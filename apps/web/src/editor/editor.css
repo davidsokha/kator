@@ -4283,7 +4283,7 @@
   padding-top: var(--kator-space-2);
 }
 
-/* Local AI settings */
+/* Uploaded copies in Settings */
 .kator-local-models {
   display: flex;
   flex-direction: column;
@@ -4300,11 +4300,6 @@
   padding: var(--kator-space-3);
   border-radius: var(--kator-radius-sm);
   background-color: var(--kator-surface-base);
-  transition: background-color var(--kator-duration-fast) var(--kator-ease-standard);
-}
-
-.kator-local-model:hover {
-  background-color: var(--kator-surface-subtle);
 }
 
 .kator-local-model__copy {
@@ -4312,13 +4307,6 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-}
-
-.kator-local-model__title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--kator-space-2);
 }
 
 .kator-local-model__meta {
@@ -4333,17 +4321,6 @@
   white-space: nowrap;
 }
 
-.kator-local-model__progress {
-  margin-top: var(--kator-space-1);
-  max-width: 28rem;
-}
-
-.kator-local-model__problem {
-  color: var(--kator-status-warning);
-  font-size: var(--kator-size-small);
-  line-height: 1.4;
-}
-
 .kator-local-model__actions {
   display: flex;
   flex-wrap: wrap;
@@ -4351,10 +4328,6 @@
   justify-content: flex-end;
   gap: var(--kator-space-2);
   flex-shrink: 0;
-}
-
-.kator-local-models__storage {
-  overflow-wrap: anywhere;
 }
 
 @media (max-width: 700px) {
@@ -4366,6 +4339,50 @@
   .kator-local-model__actions {
     justify-content: flex-start;
   }
+}
+
+/* Local AI settings; the rows themselves are provider rows. */
+.kator-local-row__state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+  flex: none;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+  white-space: nowrap;
+}
+
+.kator-local-row__warning {
+  color: var(--kator-status-warning);
+}
+
+.kator-local-row__warning > svg {
+  margin-inline-end: var(--kator-space-1);
+  vertical-align: -2px;
+}
+
+.kator-local-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+  margin: 0;
+  font-size: var(--kator-size-base);
+  line-height: 1.4;
+}
+
+.kator-local-facts > div {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  gap: var(--kator-space-2);
+}
+
+.kator-local-facts dt {
+  color: var(--kator-text-muted);
+}
+
+.kator-local-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Shared header task popover: live local worker tasks, cancellation and failed-task status. */

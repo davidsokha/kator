@@ -559,6 +559,20 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Settings section that lists uploaded media and removes copies no project uses.',
   },
   {
+    name: 'HardwareSettings',
+    displayName: 'HardwareSettings',
+    source: 'apps/web/src/editor/HardwareSettings.tsx',
+    group: 'dialogs',
+    summary: 'Settings page that shows the computer and what local AI runs on.',
+  },
+  {
+    name: 'LocalModelsSettings',
+    displayName: 'LocalModelsSettings',
+    source: 'apps/web/src/editor/LocalModelsSettings.tsx',
+    group: 'dialogs',
+    summary: 'Settings page that explains, downloads, checks and removes local models.',
+  },
+  {
     name: 'ProviderList',
     displayName: 'ProviderList',
     source: 'apps/web/src/editor/ProviderList.tsx',
@@ -571,6 +585,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     source: 'apps/web/src/editor/ProviderList.tsx',
     group: 'dialogs',
     summary: 'Shows when providers were last checked, with a button to check them again.',
+  },
+  {
+    name: 'ModelDownloadButton',
+    displayName: 'ModelDownloadButton',
+    source: 'apps/web/src/editor/ModelDownloadButton.tsx',
+    group: 'shell',
+    summary: 'Header button that shows model download progress and opens Local AI settings.',
   },
   {
     name: 'UpdateButton',

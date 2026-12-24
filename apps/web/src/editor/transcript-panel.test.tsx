@@ -762,6 +762,41 @@ describe('TranscriptPanel', () => {
     expect(ocrSampleTimeMs(PROJECT, 'missing', 2)).toBe(0);
   });
 
+  it('says when a video has no subtitle tracks, and when Kator could not look', async () => {
+    const api = fakeApi();
+    const file = async () => {
+      render(
+        <TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />,
+      );
+      fireEvent.click(await screen.findByRole('button', { name: 'File' }));
+    };
+    await file();
+    expect(await screen.findByText('This video has no subtitle tracks.')).toBeTruthy();
+    cleanup();
+    (api.sources as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('offline'));
+    await file();
+    expect(
+      await screen.findByText('Could not look for subtitle tracks in this video.'),
+    ).toBeTruthy();
+  });
+
+  it('says that Whisper replaces Krama for Khmer where Krama cannot run', async () => {
+    Element.prototype.getAnimations ??= () => [];
+    const ready = { workerAvailable: true, modelInstalled: true, workerProblem: null };
+    const api = { ...fakeApi(), asrReadiness: async () => ({ fast: ready, accurate: ready }) };
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    await screen.findByText('Model · SenseVoiceSmall INT8');
+    for (const [name, label] of [
+      ['Transcription mode', 'Accurate'],
+      ['Speech language', 'Khmer'],
+    ] as const) {
+      expect(screen.queryByText(/Whisper is used instead/)).toBeNull();
+      fireEvent.click(screen.getByRole('combobox', { name }));
+      fireEvent.click(await screen.findByRole('option', { name: label, hidden: true }));
+    }
+    expect(await screen.findByText(/Whisper is used instead/)).toBeTruthy();
+  });
+
   it('reads an embedded track and opens its transcript', async () => {
     const api = fakeApi();
     (api.sources as ReturnType<typeof vi.fn>).mockResolvedValue([

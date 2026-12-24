@@ -302,13 +302,28 @@ export interface LocalModelStatus {
   readonly problem: string | null;
   /** Whether this build can download the package itself; otherwise it installs from a folder. */
   readonly downloadable?: boolean;
+  /** Why this computer cannot install the package; absent when it can. */
+  readonly unavailable?: LocalModelUnavailable;
+  /** Free space a download needs now, including what the downloads before it still need. */
+  readonly requiredFreeBytes?: number;
   /** Present while a download or its verification runs. Bytes are measured, never estimated. */
   readonly activity?: LocalModelActivity | undefined;
+  /** Why the last download ended without an installation. Kept until the next action or restart. */
+  readonly downloadError?: string;
 }
 
+/**
+ * windows: Windows only; runtime: needs the installed app's voice runtime; gpu: no supported NVIDIA
+ * GPU; included: the app already has it; windows-app: needs a worker only the Windows app ships.
+ */
+export type LocalModelUnavailable = 'windows' | 'runtime' | 'gpu' | 'included' | 'windows-app';
+
 export interface LocalModelActivity {
-  /** downloading: bytes arriving (resumed bytes included); verifying: checking file digests. */
-  readonly phase: 'downloading' | 'verifying';
+  /**
+   * queued: waiting for the downloads before it; downloading: bytes arriving (resumed bytes
+   * included); verifying: checking file digests.
+   */
+  readonly phase: 'queued' | 'downloading' | 'verifying';
   readonly receivedBytes: number;
   readonly totalBytes: number;
 }

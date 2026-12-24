@@ -50,6 +50,7 @@ import { clearChatHistory, readChatHistory, saveChatHistory } from './editor/cha
 import { groupAssistantDeltas } from './editor/turn-deltas.js';
 import type {
   AgentSettingsConfig,
+  HardwareApi,
   LocalAiApi,
   UploadsApi,
   SettingsSectionId,
@@ -487,19 +488,18 @@ export function App() {
     [client],
   );
 
+  const hardwareApi = useMemo<HardwareApi | undefined>(
+    () => (client ? { read: () => client.getHardware() } : undefined),
+    [client],
+  );
+
   const localAiApi = useMemo<LocalAiApi | undefined>(
     () =>
       client
         ? {
             list: () => client.listLocalModels(),
             kramaReady: async () => (await client.getAsrReadiness()).kramaAvailable,
-            downloadModel: async (modelId) => {
-              try {
-                return await client.downloadModel(modelId);
-              } finally {
-                setLocalModelRevision((revision) => revision + 1);
-              }
-            },
+            downloadModel: (modelId) => client.downloadModel(modelId),
             cancelDownload: (modelId) => client.cancelModelDownload(modelId),
             importPackage: async (modelId, sourceDir) => {
               try {
@@ -523,6 +523,7 @@ export function App() {
               }
             },
             listFolder: (dir) => client.listFolder(dir),
+            onChanged: () => setLocalModelRevision((revision) => revision + 1),
           }
         : undefined,
     [client],
@@ -2157,6 +2158,7 @@ export function App() {
       dubbingClient={dubbingClient}
       localAiApi={localAiApi}
       uploadsApi={uploadsApi}
+      hardwareApi={hardwareApi}
       audioTracks={audioTrackApi}
       proxyPreparation={proxyPreparationApi}
       localTasksApi={localTasksApi}

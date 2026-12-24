@@ -124,6 +124,13 @@ const sources: DownloadSources = {
     'cublas64_13.dll': { ...cublas, start: 16_125, compressedBytes: 47_543_861 },
     'cublasLt64_13.dll': { ...cublas, start: 47_560_083, compressedBytes: 340_322_914 },
   },
+  // sherpa-onnx's conversions of pyannote segmentation 3.0 (MIT) and 3D-Speaker CAM++ (Apache-2.0).
+  'pyannote-campplus': {
+    'pyannote-segmentation-3-0/model.int8.onnx':
+      'https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.int8.onnx',
+    '3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx':
+      'https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx',
+  },
   'sensevoice-small': {
     'model.int8.onnx': sense + 'model.int8.onnx',
     'tokens.txt': sense + 'tokens.txt',

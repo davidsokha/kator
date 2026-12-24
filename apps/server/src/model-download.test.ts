@@ -1,11 +1,11 @@
-import { afterEach, it, expect, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LOCAL_MODEL_INVENTORY } from '@kator/contracts';
-import { kramaPackage, resolveKrama } from './krama.js';
+import { kramaPackage, managedKrama, resolveKrama } from './krama.js';
 import { LocalModelManager } from './local-models.js';
 const roots: string[] = [];
 afterEach(() => {
@@ -131,6 +131,7 @@ it('never fetches private packages or unconfirmed downloads', async () => {
       'voxpocket-v6.3',
       'voxcpm2',
       'voxpocket-cuda',
+      'pyannote-campplus',
     ].includes(pkg.id);
     await expect(manager.installDownload(pkg.id, !allowed)).rejects.toMatchObject({
       code: 'MODEL_INVALID',
@@ -307,20 +308,21 @@ it('keeps NVIDIA downloads on the NVIDIA host and refuses whole-archive replies'
   expect((await manager.list()).models[0]?.state).toBe('not-installed');
 });
 
-it('offers managed Krama only with the native worker and verifies all five files before use', async () => {
+it('always lists Krama, installs it only with the native worker and verifies all five files before use', async () => {
   const runtimeRoot = tempRoot();
   vi.stubEnv('KATOR_RUNTIME_ROOT', runtimeRoot);
   vi.stubEnv('KATOR_KRAMA_HOME', '');
   vi.stubEnv('KATOR_KRAMA_PYTHON', '');
   vi.stubEnv('ORT_DYLIB_PATH', '');
   const modelsDir = tempRoot();
-  expect(new LocalModelManager({ modelsDir }).inventory()).not.toContainEqual(kramaPackage);
+  expect(new LocalModelManager({ modelsDir }).inventory()).toContainEqual(kramaPackage);
+  expect(managedKrama()).toBe(false);
   const workers = path.join(runtimeRoot, 'workers');
   fs.mkdirSync(workers);
   const exe = process.platform === 'win32' ? 'kator-krama-worker.exe' : 'kator-krama-worker';
   fs.writeFileSync(path.join(workers, exe), '');
   // A worker without the pinned ONNX Runtime library is not usable.
-  expect(new LocalModelManager({ modelsDir }).inventory()).not.toContainEqual(kramaPackage);
+  expect(managedKrama()).toBe(false);
   const ort =
     process.platform === 'win32'
       ? 'onnxruntime.dll'
@@ -328,6 +330,7 @@ it('offers managed Krama only with the native worker and verifies all five files
         ? 'libonnxruntime.dylib'
         : 'libonnxruntime.so';
   fs.writeFileSync(path.join(workers, ort), '');
+  expect(managedKrama()).toBe(true);
   const models = new LocalModelManager({ modelsDir });
   expect((await models.list()).models.find((m) => m.package.id === 'krama-km')?.downloadable).toBe(
     true,
@@ -404,6 +407,8 @@ it('reports measured progress, cancels on request and resumes from the kept byte
   await vi.waitFor(async () => {
     const status = (await manager.list()).models.find((m) => m.package.id === 'krama-km');
     expect(status?.activity).toEqual({ phase: 'downloading', receivedBytes: 4, totalBytes: 40 });
+    // The space needed is for a download that has not started.
+    expect(status?.requiredFreeBytes).toBeUndefined();
   });
   expect(manager.cancelDownload('krama-km')).toBe(true);
   await expect(first).rejects.toMatchObject({ code: 'MODEL_CANCELLED' });
@@ -439,4 +444,104 @@ it('reports measured progress, cancels on request and resumes from the kept byte
   expect(result.models.find((m) => m.package.id === 'krama-km')?.state).toBe('installed');
   expect(ranges).toEqual([null, 'bytes=4-', null, null, null, null]);
   expect(seen.every((bytes, i) => bytes >= (seen[i - 1] ?? 0) && bytes <= 40)).toBe(true);
+});
+
+describe('download queue', () => {
+  const data = 'abcdefgh';
+  const small = () => {
+    const sha = createHash('sha256').update(data).digest('hex');
+    return LOCAL_MODEL_INVENTORY.filter((pkg) =>
+      ['voxcpm2', 'voxpocket-v6.3', 'htdemucs'].includes(pkg.id),
+    ).map((pkg) => ({
+      ...pkg,
+      totalBytes: 8,
+      artifacts: pkg.artifacts.map((a) => ({ ...a, bytes: 8, sha256: sha })),
+    }));
+  };
+  /** Every request waits until the test answers it. */
+  const network = () => {
+    const requests: { url: string; answer: (body: string) => void }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(
+        (url, init) =>
+          new Promise((resolve, reject) => {
+            requests.push({ url: String(url), answer: (body) => resolve(new Response(body)) });
+            init!.signal!.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      ),
+    );
+    return requests;
+  };
+  const read = async (manager: LocalModelManager, id: string) =>
+    (await manager.list()).models.find((m) => m.package.id === id)!;
+
+  it('runs one download at a time, in order, and answers before they finish', async () => {
+    const requests = network();
+    const manager = new LocalModelManager({ modelsDir: tempRoot(), inventory: small() });
+    const alone = (await read(manager, 'htdemucs')).requiredFreeBytes!;
+    await manager.queueDownload('voxcpm2', true);
+    await manager.queueDownload('voxpocket-v6.3', true);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect((await read(manager, 'voxcpm2')).activity?.phase).toBe('downloading');
+    expect((await read(manager, 'voxpocket-v6.3')).activity?.phase).toBe('queued');
+    // Both installed copies stay; their download copies are gone by then.
+    expect((await read(manager, 'htdemucs')).requiredFreeBytes).toBe(alone + 16);
+    await expect(manager.queueDownload('voxpocket-v6.3', true)).rejects.toMatchObject({
+      code: 'MODEL_BUSY',
+    });
+
+    requests[0]!.answer(data);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[0]!.url).toContain('VoxCPM2');
+    expect(requests[1]!.url).toContain('VoxPocket');
+    expect((await read(manager, 'voxcpm2')).state).toBe('installed');
+    requests[1]!.answer(data);
+    await vi.waitFor(async () =>
+      expect((await read(manager, 'voxpocket-v6.3')).state).toBe('installed'),
+    );
+    expect(manager.isBusy()).toBe(false);
+  });
+
+  it('drops a cancelled waiting download and keeps the order of the rest', async () => {
+    const requests = network();
+    const manager = new LocalModelManager({ modelsDir: tempRoot(), inventory: small() });
+    await manager.queueDownload('voxcpm2', true);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    const waiting = manager.installDownload('voxpocket-v6.3', true);
+    await vi.waitFor(async () =>
+      expect((await read(manager, 'voxpocket-v6.3')).activity?.phase).toBe('queued'),
+    );
+    await manager.queueDownload('htdemucs', true);
+    expect(manager.cancelDownload('voxpocket-v6.3')).toBe(true);
+    await expect(waiting).rejects.toMatchObject({ code: 'MODEL_CANCELLED' });
+    const cancelled = await read(manager, 'voxpocket-v6.3');
+    expect(cancelled.activity).toBeUndefined();
+    expect(cancelled.downloadError).toBeUndefined();
+    // Cancelling it did not let the next one start early.
+    expect(requests).toHaveLength(1);
+    requests[0]!.answer(data);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]!.url).toContain('htdemucs');
+    requests[1]!.answer(data);
+    await vi.waitFor(() => expect(manager.isBusy()).toBe(false));
+  });
+
+  it('reports why a queued download failed, and goes on with the next', async () => {
+    const requests = network();
+    const manager = new LocalModelManager({ modelsDir: tempRoot(), inventory: small() });
+    await manager.queueDownload('voxcpm2', true);
+    await manager.queueDownload('voxpocket-v6.3', true);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    requests[0]!.answer('short');
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect((await read(manager, 'voxcpm2')).downloadError).toContain('interrupted');
+    requests[1]!.answer(data);
+    await vi.waitFor(() => expect(manager.isBusy()).toBe(false));
+    // Trying again forgets the old problem.
+    await manager.queueDownload('voxcpm2', true);
+    expect((await read(manager, 'voxcpm2')).downloadError).toBeUndefined();
+    manager.cancelDownload('voxcpm2');
+    await vi.waitFor(() => expect(manager.isBusy()).toBe(false));
+  });
 });

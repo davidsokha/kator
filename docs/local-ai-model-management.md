@@ -19,11 +19,15 @@ distribution/acceptance status.
 - SenseVoiceSmall's licence review and other research caveats remain recorded on the package
   entries; installation does not claim redistribution clearance.
 
+## Krama package
+
+Kator always lists `krama-km`. It can be installed only where its native worker and ONNX Runtime are present, which today means the packaged Windows app or a source checkout that built the worker. Elsewhere installation is refused, `/api/models` gives `unavailable: "windows-app"`, and the row shows that reason instead of the download. An existing installation can always be removed. With the Python research preview configured there is no package to manage, and the page shows its readiness only.
+
 ## NVIDIA acceleration package
 
 `voxpocket-cuda` is a native worker, not a model, and uses the same install, verify and remove path. It holds the CUDA build of `voxcpm_tts`, its cuBLAS and Visual C++ DLLs, and their licences (635,569,636 bytes). It lives in the model store, so app updates keep it.
 
-- Kator lists it only when the app has no CUDA worker of its own and the selected GPU is an NVIDIA RTX or GTX 16 card with at least 4 GiB. An existing installation stays listed so it can be removed. Installation is refused elsewhere.
+- Kator always lists it. It can be installed only on Windows x64, when the app's voice runtime has no CUDA worker of its own and the selected GPU is an NVIDIA RTX or GTX 16 card with at least 4 GiB. Elsewhere installation is refused, `/api/models` gives the reason as `unavailable` (`windows`, `runtime`, `gpu` or `included`), and the row shows it instead of the download. An existing installation can always be removed.
 - The pinned digests match one worker build. After an update that changes the worker, the old package shows as needing attention and voice generation uses Vulkan until it is removed and installed again.
 - Removal stops the idle worker first and is refused during generation.
 - The download has two sources. The worker, Visual C++ DLLs and licences come from [Kator on Hugging Face](https://huggingface.co/kator-app/kator-cuda-voice-worker/tree/104af44b767150d64b6b723c7b918ad82e8fc42a). The two cuBLAS DLLs come from NVIDIA's own [CUDA 13.2.1 archive](https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.4.0.1-archive.zip), fetched by pinned byte range, so Kator does not host them. Every file is checked by SHA-256.
@@ -76,27 +80,39 @@ or explicitly granted native paths). Importing and removing require confirmation
 the UI and never create project revisions. All routes require the loopback capability bearer token
 and allowed origin/Host checks; no model file contents or source paths are logged.
 
-**Settings → Local AI** in `SettingsDialog` shows the inventory with size, licence, experimental or
-unavailable state, installed/needs-attention/unmanaged badges, and actions:
+**Settings → Local AI** (`LocalModelsSettings.tsx`, state in `local-models-store.ts`) groups models by purpose, in a
+fixed order. A row shows the model's short name, what it is for, its size and one action. The arrow opens
+the details: exact model, acceptance, licence, source and space needed.
 
-- **Install from folder…** opens the native OS folder picker in the desktop app, then shows the chosen path for
-  confirmation; in a browser it opens the existing folder browser (`FileBrowser` folder mode).
-  Both explain that a copy is verified by size and SHA-256 before installation.
-- **Verify** re-checks installed files; **Remove…** confirms removal of the copied files only.
-  Invalid owned installations offer **Remove files…**; unmanaged folders show a warning and no
-  install or remove action.
-- Storage folder and free space are shown in the section; model names appear only here.
+- **Download** starts at once. The page says that downloads come from Hugging Face, and a row names any other
+  host. When there is less free space than needed (`requiredFreeBytes`, which includes what the downloads
+  before it still need) the row says so and the button is disabled.
+- **Install from folder…** is in the details, or in the row for a model without a download; its details then
+  list the files needed. The desktop app opens the native folder picker and then shows the path for
+  confirmation; a browser uses `FileBrowser`. Both say that every file is verified first.
+- **Check files** re-hashes an installed model. **Remove…** asks in the row and says how much space it frees.
+  Invalid owned installations offer only removal. Unmanaged folders show a warning and their path.
+- Progress, errors and outcomes appear in the model's own row. Downloads can be queued: they run one at a time, in the order requested, and a waiting one can be cancelled.
+- State is kept per connection outside the dialog, so a download and its outcome are still there after
+  Settings closes. After a page reload the server's `activity` shows a running download again; if it
+  then ends without an installation, the row says it stopped.
+- The project header shows the current download's percentage and how many wait (`ModelDownloadButton.tsx`), then
+  briefly that the model was installed, or that it failed until Local AI is opened. It opens Local AI.
+- **Storage** shows the model folder, the space used and the free space.
 
 ## Model download amendment
 
-The Local AI button names Hugging Face and shows the package size. POST `/api/models/download` requires a supported `modelId` and explicit `consent: true`. The older `/api/models/download-whisper` endpoint remains Whisper-only. Clients cannot select a source URL.
+Local AI names the download hosts and shows the package size before the download starts; the licence is in the details. POST `/api/models/download` requires a supported `modelId` and explicit `consent: true`. The older `/api/models/download-whisper` endpoint remains Whisper-only. Clients cannot select a source URL.
 
 - VoxPocket v6.3 Q8_0 downloads the [Kator GGUF conversion](https://huggingface.co/kator-app/VoxPocket-Khmer-GGUF/tree/946842acf454d8b033f4b6a71e8f64a5c0252bc1) without a token. The original [VoxPocket, Ing Muyleang](https://huggingface.co/muyleanging/VoxPocket-v6) model is Apache-2.0. Voice recordings and transcripts are excluded.
 - Whisper Q5_0 uses ggerganov/whisper.cpp.
 - SenseVoiceSmall INT8 downloads the ONNX model and tokens directly from [csukuangfj](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07). This is an experimental local install. Redistribution review remains pending.
+- Speaker identification downloads sherpa-onnx's conversions at pinned revisions: [pyannote segmentation 3.0 INT8](https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/tree/9403a6902bb58e3d5ae8c7e77c3422de279db2e0) (MIT) and [3D-Speaker CAM++](https://huggingface.co/csukuangfj/speaker-embedding-models/tree/7829dca2f727a909e19d85983779c16db91a8f98) (Apache-2.0). Their published SHA-256 digests equal the inventory's.
 - PP-OCRv6 Small uses PaddlePaddle’s [detector](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/tree/28fe5895c24fd108c19eb3e8479f4ab385fbfc62) and [recognizer](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/tree/b8f84f0b80c529de40b4fbb3544b84fa7233a513). The downloader verifies the pinned inference.yml and reproduces the benchmark dictionary with CRLF endings. The 150,579-byte config replaces the 93,655-byte dictionary in transit.
 
-While a download runs, GET `/api/models` adds `activity` to that model: `phase` (`downloading` or `verifying`), `receivedBytes` and `totalBytes`. Received bytes are measured from the files on disk, including resumed bytes, never estimated. Local AI polls it to show a progress bar with the byte count, then an indeterminate "Checking downloaded files" state while digests are verified. POST `/api/models/cancel` with `modelId` stops a running download; the download request then fails with `MODEL_CANCELLED` (409) and the partial files are kept. Verification cannot be cancelled once it starts.
+While a download runs, GET `/api/models` adds `activity` to that model: `phase` (`queued`, `downloading` or `verifying`), `receivedBytes` and `totalBytes`. Received bytes are measured from the files on disk, including resumed bytes, never estimated. Local AI polls it to show a progress bar with the byte count, then an indeterminate "Checking downloaded files" state while digests are verified. POST `/api/models/cancel` with `modelId` stops a running download; the download request then fails with `MODEL_CANCELLED` (409) and the partial files are kept. Verification cannot be cancelled once it starts.
+
+With `background: true` the download route answers as soon as the download is queued, which is what the editor uses: a request held open per waiting download would use up the browser's connections to Kator. A failure is then reported as `downloadError` on the model until its next action or a server restart. The queue itself is not kept across a restart; partial files are.
 
 Retry resumes the interrupted file with HTTP Range and skips completed files. The folder installer checks every size and SHA-256 before publishing the complete package atomically. A hash mismatch discards the failed package cache. Budget space for two copies plus normal headroom. Other models remain excluded from downloads.
 

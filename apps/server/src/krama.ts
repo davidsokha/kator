@@ -56,7 +56,7 @@ export function kramaNativeWorker(
 }
 
 /** Research override: the Python preview, source checkouts only, with KATOR_KRAMA_HOME. */
-function pythonPreviewConfigured() {
+export function pythonPreviewConfigured() {
   return (
     !isPackagedRuntime() &&
     Boolean(process.env['KATOR_KRAMA_HOME']) &&
@@ -108,7 +108,7 @@ export const kramaPackage: LocalModelPackage = {
   totalBytes: 353206260,
 };
 
-/** Krama is offered as a managed download whenever the native worker can run it. */
+/** Krama can be installed only where the native worker can run it. */
 export function managedKrama() {
   return !!kramaNativeWorker() && !process.env['KATOR_KRAMA_HOME'];
 }

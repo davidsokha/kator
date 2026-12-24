@@ -44,6 +44,7 @@ import {
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
+import { readHardware } from './hardware.js';
 import type { ProviderAccountManager } from './agent/provider-accounts.js';
 import type { LiveProviderKind } from './agent/provider-descriptors.js';
 import type { SessionManager } from './agent/session-manager.js';
@@ -104,9 +105,9 @@ import {
   type OpenedLibraryProject,
   type ProjectLibrary,
 } from './project-library.js';
-import type { LocalModelsResponse } from '@kator/contracts';
+import type { LocalModelsResponse, LocalModelUnavailable } from '@kator/contracts';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
-import { kramaConfigured, resolveKrama } from './krama.js';
+import { kramaConfigured, managedKrama, resolveKrama } from './krama.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
 import { linesInRange, resolveDubPlacement, type DubLine } from './dub-placement.js';
@@ -2745,6 +2746,27 @@ export function handleLocalRequest(
     return;
   }
 
+  if (localModels && url.pathname === '/api/hardware' && req.method === 'GET') {
+    void (async () =>
+      writeJson(
+        res,
+        200,
+        await readHardware({
+          storageDir: localModels.modelsDir,
+          localAi: (await localTasks?.hardware()) ?? {
+            devices: [],
+            uses: { transcription: null, voice: null, gpu: null, canAddCuda: false },
+          },
+        }),
+      ))().catch(() =>
+      writeJson(res, 500, {
+        error: 'INTERNAL_ERROR',
+        message: 'Kator could not read this computer.',
+      }),
+    );
+    return;
+  }
+
   if (localModels && url.pathname.startsWith('/api/models')) {
     void handleLocalModelsRequest(req, res, url, localModels, switcher, localTasks).catch(
       (err: unknown) => {
@@ -3462,26 +3484,29 @@ async function handleLocalModelsRequest(
   switcher: ProjectSwitcher | undefined,
   localTasks: LocalTaskSupervisor | undefined,
 ): Promise<void> {
-  // NVIDIA acceleration appears only where it can help, or where it is already on disk.
+  const unavailable = async (modelId: string): Promise<LocalModelUnavailable | null> => {
+    if (modelId === CUDA_VOICE_ID)
+      return localTasks ? await localTasks.cudaVoiceUnavailable() : 'runtime';
+    if (modelId === 'krama-km') return managedKrama() ? null : 'windows-app';
+    return null;
+  };
+  // Every model is always listed, with the reason where it cannot be installed.
   const send = async (response: LocalModelsResponse) => {
-    const hidden = response.models.some(
-      (m) => m.package.id === CUDA_VOICE_ID && m.state === 'not-installed',
-    )
-      ? !(await localTasks?.cudaVoiceOffered())
-      : false;
-    writeJson(
-      res,
-      200,
-      hidden
-        ? { ...response, models: response.models.filter((m) => m.package.id !== CUDA_VOICE_ID) }
-        : response,
+    const models = await Promise.all(
+      response.models.map(async (m) => {
+        const reason = m.state === 'not-installed' ? await unavailable(m.package.id) : null;
+        return reason === null ? m : { ...m, unavailable: reason };
+      }),
     );
+    writeJson(res, 200, { ...response, models });
   };
   const assertInstallable = async (modelId: string) => {
-    if (modelId === CUDA_VOICE_ID && !(await localTasks?.cudaVoiceOffered()))
+    if ((await unavailable(modelId)) !== null)
       throw new ServerOperationError(
         'MODEL_UNAVAILABLE',
-        'NVIDIA acceleration is not available for this computer or is already included.',
+        modelId === CUDA_VOICE_ID
+          ? 'NVIDIA acceleration is not available for this computer or is already included.'
+          : 'Krama needs the Kator app for Windows.',
         400,
       );
   };
@@ -3500,7 +3525,13 @@ async function handleLocalModelsRequest(
         ? body['modelId']
         : '';
     await assertInstallable(modelId);
-    await send(await manager.installDownload(modelId, body['consent']));
+    // `background` answers once the download is queued. An open request per waiting download would
+    // use up the browser's connections to Kator.
+    await send(
+      body['background'] === true
+        ? await manager.queueDownload(modelId, body['consent'])
+        : await manager.installDownload(modelId, body['consent']),
+    );
     return;
   }
   if (url.pathname === '/api/models/cancel' && req.method === 'POST') {

@@ -686,3 +686,19 @@ On the same narration sample Whisper Turbo returned empty results or repetition.
 ### Saved voices that cannot be read (2026-12-24)
 
 A damaged `my-voices/index.json` used to look like an empty list, and the next saved voice replaced it. Now the panels say that voices could not be read, deleting is refused, and adding a voice first copies the damaged list to `index.damaged-*.json`. A list that cannot be opened is never written, and entries Kator does not understand are kept.
+
+### Local AI page redesign (2026-12-24)
+
+The owner asked for a better local model management page. It now follows the Providers page: one action per row and details on demand. After trying it, the owner asked for rows that lead with the model name, less text, and a Download button that downloads. The click on Download is the consent: the host and size are visible next to it, and the licence and acceptance status are in the details. Models are grouped by purpose instead of by installed state so that rows do not move when a model is installed. Behaviour is specified in [local model management](local-ai-model-management.md#api-and-ui).
+
+The owner then asked for a speaker identification download, a download queue and progress in the header. The two speaker files come from the upstream sherpa-onnx conversions on Hugging Face at pinned revisions, under licences already cleared in the inventory. Downloads run one at a time so that each gets the full connection and the space check stays exact.
+
+NVIDIA acceleration used to be hidden where it could not be installed. The owner asked for it to always be listed, with the reason, because its absence was not explained anywhere. Krama follows the same rule: it is listed with its reason where the Krama worker is missing.
+
+The owner then asked for other things that disappear without a reason. Hardware now names a missing engine instead of leaving out its row, Translation says which providers it needs, a video without subtitle tracks says so (and a failed check is told apart from it), and Khmer transcription says when Whisper replaces Krama.
+
+### Hardware page (2026-12-24)
+
+The owner asked for a Hardware page in Settings so that people know their own specifications. It is read-only, because Kator chooses the graphics card or processor itself (ADR-LA-03), and it shows what transcription and Khmer voices run on now. `GET /api/hardware` describes the computer that runs the server, which the page says, because a browser may be on another one. Graphics cards come from the speech worker's own report; without it Kator asks the operating system (`lspci`, `Win32_VideoController` or `system_profiler`), and `nvidia-smi` adds memory and driver. Nothing is stored or sent.
+
+NVIDIA acceleration stays in Local AI, which owns every download, queue and removal (ADR-LA-01). Where it is supported and not installed, the Khmer voices row on Hardware has a **Speed up** button that opens it there.

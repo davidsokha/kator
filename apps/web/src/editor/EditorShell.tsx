@@ -71,6 +71,7 @@ import { DesktopWindowControls } from './DesktopWindowControls.js';
 import { isDesktopShell, onNativeDrop } from '../desktop-native.js';
 import { getDesktopBridge } from '../desktop-native.js';
 import { useDesktopUpdate, type DesktopUpdate, type UpdateStatus } from '../desktop-update.js';
+import { ModelDownloadButton } from './ModelDownloadButton.js';
 import { UpdateButton } from './UpdateButton.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft, type TranslateCaptionsFn } from './CaptionsPanel.js';
@@ -100,6 +101,7 @@ import { RightPanel } from './RightPanel.js';
 import {
   SettingsDialog,
   type AgentSettingsConfig,
+  type HardwareApi,
   type LocalAiApi,
   type UploadsApi,
   type PreviewProxyMode,
@@ -239,6 +241,7 @@ export interface EditorShellProps {
   /** Settings → Local AI model management; the section is hidden without it. */
   readonly localAiApi?: LocalAiApi | undefined;
   readonly uploadsApi?: UploadsApi | undefined;
+  readonly hardwareApi?: HardwareApi | undefined;
   /** Lists and chooses a video's audio track (Matroska files). */
   readonly audioTracks?: AudioTrackApi | undefined;
   /** Builds and reports preview proxies for the monitor. */
@@ -452,6 +455,8 @@ interface EditorHeaderProps extends Pick<
   readonly onDownloadUpdate?: DesktopUpdate['download'] | undefined;
   readonly onInstallUpdate?: DesktopUpdate['install'] | undefined;
   readonly onOpenUpdate: () => void;
+  readonly localAiApi?: LocalAiApi | undefined;
+  readonly onOpenLocalAi: () => void;
 }
 
 /** Memoized, with the tabs below: the shell redraws on every playback step. */
@@ -486,6 +491,8 @@ const EditorHeader = memo(function EditorHeader({
   onDownloadUpdate,
   onInstallUpdate,
   onOpenUpdate,
+  localAiApi,
+  onOpenLocalAi,
 }: EditorHeaderProps) {
   const { t } = useI18n();
   const desktopShell = isDesktopShell();
@@ -649,6 +656,7 @@ const EditorHeader = memo(function EditorHeader({
 
           <div className="kator-editor-header__right">
             <LocalTasksIndicator api={localTasksApi} onOpenDub={onOpenDubTask} />
+            {localAiApi ? <ModelDownloadButton api={localAiApi} onOpen={onOpenLocalAi} /> : null}
             {updateStatus && onDownloadUpdate && onInstallUpdate ? (
               <UpdateButton
                 status={updateStatus}
@@ -798,6 +806,7 @@ export function EditorShell({
   dubbingClient,
   localAiApi,
   uploadsApi,
+  hardwareApi,
   audioTracks,
   proxyPreparation,
   localTasksApi,
@@ -1421,6 +1430,10 @@ export function EditorShell({
     setSettingsSection('about');
     setOpenDialog('settings');
   }, []);
+  const openLocalAi = useCallback(() => {
+    setSettingsSection('local-ai');
+    setOpenDialog('settings');
+  }, []);
   const openDialogRef = useRef(openDialog);
   openDialogRef.current = openDialog;
   const lastRequestedSettingsSeqRef = useRef(0);
@@ -1979,6 +1992,8 @@ export function EditorShell({
         onDownloadUpdate={desktopUpdate?.download}
         onInstallUpdate={desktopUpdate?.install}
         onOpenUpdate={openUpdate}
+        localAiApi={localAiApi}
+        onOpenLocalAi={openLocalAi}
         project={project}
         resolvedTheme={resolvedTheme}
         projects={projects}
@@ -2527,6 +2542,7 @@ export function EditorShell({
           agentSettings={agentSettings}
           localAiApi={localAiApi}
           uploadsApi={uploadsApi}
+          hardwareApi={hardwareApi}
           desktopUpdate={desktopUpdate}
         />
       ) : null}
