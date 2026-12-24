@@ -1,6 +1,7 @@
 import type { ProviderKind } from '@kator/contracts';
 
 const STORAGE_KEY = 'kator.agent.preferences';
+const DISABLED_KEY = 'kator.agent.disabledProviders';
 export const TRANSLATION_KEY = 'kator.translation.preferences';
 const PROVIDER_KINDS: readonly ProviderKind[] = [
   'mock',
@@ -75,6 +76,29 @@ export function saveAgentPreferences(
     storage.setItem(key, JSON.stringify(preferences));
   } catch {
     // Storage can be unavailable (private window); the choice still applies for now.
+  }
+}
+
+/** Providers the person turned off; Kator offers them for neither chat nor translation. */
+export function readDisabledProviders(
+  storage: Storage | null = safeStorage(),
+): readonly ProviderKind[] {
+  try {
+    const raw: unknown = JSON.parse(storage?.getItem(DISABLED_KEY) ?? 'null');
+    return Array.isArray(raw) ? raw.filter(isProviderKind) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveDisabledProviders(
+  providers: readonly ProviderKind[],
+  storage: Storage | null = safeStorage(),
+): void {
+  try {
+    storage?.setItem(DISABLED_KEY, JSON.stringify(providers));
+  } catch {
+    // The choice still applies until Kator closes.
   }
 }
 

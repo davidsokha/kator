@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { assertSafeAcpCwd, evaluateAcpPermissionRequest, runAcpTurn } from './acp-provider.js';
+import {
+  AcpCliAdapter,
+  assertSafeAcpCwd,
+  evaluateAcpPermissionRequest,
+  runAcpTurn,
+} from './acp-provider.js';
 
 const tempDirs: string[] = [];
 
@@ -131,8 +136,8 @@ rl.on('line', (line) => {
       autoApprove: false,
       signal: new AbortController().signal,
       emitEvent: (type, payload) => {
-        if (type === 'assistant.delta' && typeof payload['delta'] === 'string') {
-          deltas.push(payload['delta']);
+        if (type === 'assistant.delta' && typeof payload['text'] === 'string') {
+          deltas.push(payload['text']);
         }
       },
     });
@@ -157,6 +162,93 @@ rl.on('line', (line) => {
     ]);
     expect(observed.fsError.code).toBe(-32601);
   });
+
+  // The fake CLI is a script with a shebang, which Windows cannot start directly.
+  it.skipIf(process.platform === 'win32')(
+    'translates without tools or approvals, and only with the chosen model',
+    async () => {
+      const root = makeTempDir('kator-acp-translate-');
+      const observedPath = path.join(root, 'observed.json');
+      const executable = path.join(root, 'opencode');
+      fs.writeFileSync(
+        executable,
+        `#!${process.execPath}
+const fs = require('node:fs');
+const observed = {};
+const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
+let promptId;
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params, result } = JSON.parse(line);
+  if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
+  if (method === 'session/new') {
+    observed.mcpServers = params.mcpServers;
+    observed.permission = JSON.parse(fs.readFileSync(process.env.OPENCODE_CONFIG, 'utf8')).permission;
+    send({ id, result: { sessionId: 's' } });
+  }
+  if (method === 'session/set_config_option') {
+    const kept = params.value === 'go/missing' ? 'go/other' : params.value;
+    if (params.value === 'go/refused') send({ id, error: { code: -32602, message: 'no such model' } });
+    else send({ id, result: { configOptions: [{ id: 'model', currentValue: kept }] } });
+  }
+  if (method === 'session/prompt') {
+    promptId = id;
+    observed.prompt = params.prompt[0].text;
+    send({ id: 'ask', method: 'session/request_permission', params: { toolCall: { name: 'mcp__kator__propose_revision' } } });
+  }
+  if (id === 'ask') {
+    observed.decision = result.optionId;
+    fs.writeFileSync(${JSON.stringify(observedPath)}, JSON.stringify(observed));
+    send({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{}' } } } });
+    send({ id: promptId, result: { stopReason: 'end_turn' } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+      const canonicalProjectDir = path.join(root, 'project.kator');
+      fs.mkdirSync(canonicalProjectDir);
+      const deltas: unknown[] = [];
+      const translate = (model: string) =>
+        new AcpCliAdapter('opencode').runTurn({
+          translationOnly: true,
+          sessionId: 's',
+          projectId: 'p',
+          provider: 'opencode',
+          model,
+          threadId: 't',
+          baseRevision: 'rev-0001',
+          prompt: 'Input cues: []',
+          consentGranted: true,
+          policy: { allowLiveExecution: true, opencodeExecutablePath: executable },
+          sandboxRuntimeDir: path.join(root, 'runtime'),
+          canonicalProjectDir,
+          signal: new AbortController().signal,
+          emitEvent: (type, payload) => {
+            if (type === 'assistant.delta') deltas.push(payload['text']);
+          },
+          callTool: async () => {
+            throw new Error('unexpected tool call');
+          },
+          requestPermission: async () => false,
+        } as Parameters<AcpCliAdapter['runTurn']>[0]);
+
+      expect((await translate('go/chosen')).message).toBe('{}');
+      expect(deltas).toEqual(['{}']);
+      const observed = JSON.parse(fs.readFileSync(observedPath, 'utf8')) as Record<string, unknown>;
+      expect(observed).toMatchObject({
+        mcpServers: [],
+        permission: { '*': 'deny' },
+        decision: 'reject_once',
+      });
+      expect(observed['prompt']).toMatch(/^Translate timed subtitles only\./);
+
+      // Neither may fall back to a model the person did not choose.
+      fs.rmSync(observedPath);
+      await expect(translate('go/refused')).rejects.toThrow('chosen model');
+      await expect(translate('go/missing')).rejects.toThrow('chosen model');
+      expect(fs.existsSync(observedPath)).toBe(false);
+    },
+  );
 
   it('fails safely on malformed JSON-RPC frames and oversized lines', async () => {
     const root = makeTempDir('kator-acp-bad-');

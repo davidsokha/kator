@@ -11,6 +11,7 @@ import type {
   ProviderRuntimePolicy,
 } from './provider-adapter.js';
 import { detectBubblewrapSupport, resolveExecutableOnPath } from './sandbox.js';
+import { providerInstallDirectories } from './provider-install.js';
 import { getLiveProviderDescriptor, type LiveProviderKind } from './provider-descriptors.js';
 import { resolveWindowsProviderSandbox } from '../runtime-tools.js';
 
@@ -139,6 +140,14 @@ export function resolveWindowsNativeProvider(
   return undefined;
 }
 
+/** PATH, then the folders the vendors' installers use, which a running Kator may not have on PATH. */
+function searchPath(env: NodeJS.ProcessEnv): string {
+  const fallback = process.platform === 'win32' ? '' : '/usr/local/bin:/usr/bin:/bin';
+  return [env['PATH'] ?? env['Path'] ?? fallback, ...providerInstallDirectories(env)].join(
+    path.delimiter,
+  );
+}
+
 function resolveLocalBinary(
   provider: LiveProviderKind,
   env: NodeJS.ProcessEnv,
@@ -151,7 +160,7 @@ function resolveLocalBinary(
     resolved = override;
   } else {
     resolved =
-      resolveExecutableOnPath(provider, env['PATH'] ?? env['Path'], {
+      resolveExecutableOnPath(provider, searchPath(env), {
         pathExt: env['PATHEXT'],
       }) ?? undefined;
   }
@@ -172,7 +181,7 @@ function resolveAcpBinary(
   }
   const commandName = provider === 'antigravity' ? 'agy' : 'opencode';
   const fromPath =
-    resolveExecutableOnPath(commandName, env['PATH'] ?? env['Path'], {
+    resolveExecutableOnPath(commandName, searchPath(env), {
       pathExt: env['PATHEXT'],
     }) ?? undefined;
   if (fromPath) return fromPath;
@@ -186,21 +195,48 @@ function resolveAcpBinary(
   return undefined;
 }
 
+/** The containment local providers need on this computer, or null when they cannot run. */
+function localSandbox(
+  env: NodeJS.ProcessEnv,
+): { readonly windowsSandboxExecutable?: string | undefined } | null {
+  if (env['KATOR_LOCAL_PROVIDERS'] === '0') return null;
+  if (process.platform === 'linux') return detectBubblewrapSupport() ? {} : null;
+  if (process.platform !== 'win32') return null;
+  const windowsSandboxExecutable = resolveWindowsProviderSandbox(env);
+  return windowsSandboxExecutable ? { windowsSandboxExecutable } : null;
+}
+
+/** Whether this computer can run local providers, so that installing one makes sense. */
+export function canUseLocalProviders(env: NodeJS.ProcessEnv = process.env): boolean {
+  const consent = env['KATOR_LIVE_PROVIDER_CONSENT'];
+  return consent !== '0' && consent !== '1' && localSandbox(env) !== null;
+}
+
+/** CLIs installed on this computer that Kator can run once they are signed in. */
+export function installedLocalProviders(
+  env: NodeJS.ProcessEnv = process.env,
+): Partial<Record<LiveProviderKind, string>> {
+  if (!canUseLocalProviders(env)) return {};
+  const codex = resolveLocalBinary('codex', env);
+  const claude = resolveLocalBinary('claude', env);
+  const opencode = resolveAcpBinary('opencode', env);
+  const antigravity = resolveAcpBinary('antigravity', env);
+  return {
+    ...(codex ? { codex } : {}),
+    ...(claude ? { claude } : {}),
+    ...(opencode ? { opencode } : {}),
+    ...(antigravity ? { antigravity } : {}),
+  };
+}
+
 /** Local signed-in CLIs on Linux (bubblewrap) or Windows (AppContainer); no Docker or env setup. */
 function localProviderOptions(env: NodeJS.ProcessEnv): {
   adapters: ProviderAdapter[];
   policy: ProviderRuntimePolicy;
 } {
-  if (env['KATOR_LOCAL_PROVIDERS'] === '0') return offline();
-  let windowsSandboxExecutable: string | undefined;
-  if (process.platform === 'linux') {
-    if (!detectBubblewrapSupport()) return offline();
-  } else if (process.platform === 'win32') {
-    windowsSandboxExecutable = resolveWindowsProviderSandbox(env) ?? undefined;
-    if (!windowsSandboxExecutable) return offline();
-  } else {
-    return offline();
-  }
+  const sandbox = localSandbox(env);
+  if (!sandbox) return offline();
+  const { windowsSandboxExecutable } = sandbox;
 
   const adapters: ProviderAdapter[] = [];
   const localProfiles: Partial<Record<'codex' | 'claude', LocalProviderProfile>> = {};

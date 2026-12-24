@@ -1,16 +1,23 @@
 import { useState, useEffect } from 'react';
-import type { ProviderCatalogEntry, ProviderKind } from '@kator/contracts';
+import {
+  isTranslationProvider,
+  translationDestination,
+  type ProviderCatalogEntry,
+  type ProviderKind,
+} from '@kator/contracts';
 import {
   readAgentPreferences,
   saveAgentPreferences,
   TRANSLATION_KEY,
 } from './agent-preferences.js';
 
+const TRANSLATION_LABELS = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' } as const;
+
 export function useTranslationModel(catalog: readonly ProviderCatalogEntry[] = []) {
   const [prefs, setPrefs] = useState(() => readAgentPreferences(undefined, TRANSLATION_KEY));
   useEffect(() => saveAgentPreferences(prefs, undefined, TRANSLATION_KEY), [prefs]);
-  const providers = catalog.filter(
-    (entry) => entry.provider === 'codex' || entry.provider === 'claude',
+  const providers = catalog.flatMap(({ provider, models }) =>
+    isTranslationProvider(provider) ? [{ provider, models }] : [],
   );
   const current =
     providers.find((entry) => entry.provider === prefs.provider) ??
@@ -28,11 +35,15 @@ export function useTranslationModel(catalog: readonly ProviderCatalogEntry[] = [
   return {
     provider,
     model,
+    /** Who receives the subtitle text, for the notices shown before it is sent. */
+    destination: translationDestination(provider, model),
+    /** OpenCode says some of its free models may use the text to improve them. */
+    mayTrain: provider === 'opencode' && /-free$|\/big-pickle$/.test(model),
     modelOptions: models,
     reasoningEffort,
     providerOptions: providers.map((entry) => ({
       value: entry.provider,
-      label: entry.provider === 'codex' ? 'Codex' : 'Claude',
+      label: TRANSLATION_LABELS[entry.provider],
     })),
     onProviderChange: (next: ProviderKind) => setPrefs((prev) => ({ ...prev, provider: next })),
     onModelChange: (id: string) =>

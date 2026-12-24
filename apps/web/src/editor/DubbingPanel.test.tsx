@@ -488,6 +488,8 @@ describe('DubbingPanel', () => {
 
     const picker: NonNullable<import('./use-translation-model.js').TranslationModel> = {
       provider: 'codex',
+      destination: 'Codex',
+      mayTrain: false,
       model: 'gpt-5',
       reasoningEffort: 'low',
       providerOptions: [{ value: 'codex', label: 'Codex' }],

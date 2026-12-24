@@ -5,6 +5,7 @@ import type {
   OcrSampleResult,
   SourceTranscript,
   TranscriptCue,
+  TranslationProviderKind,
 } from '@kator/contracts';
 import { rationalTimeToSeconds } from '@kator/core';
 import { ServerOperationError } from '../project/project-manager.js';
@@ -127,7 +128,7 @@ export interface AgentMediaToolsHost {
   }): Promise<{
     readonly sourceLanguage: string;
     readonly targetLanguage: 'km' | 'en';
-    readonly provider: 'codex' | 'claude';
+    readonly provider: TranslationProviderKind;
     readonly model: string;
     readonly cues: readonly { readonly id: string; readonly text: string }[];
   }>;

@@ -5,6 +5,7 @@ import type {
   ProposalRecord,
   ProviderCatalogEntry,
   ProviderKind,
+  TranslationProviderKind,
 } from '@kator/contracts';
 import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 import {
@@ -38,7 +39,13 @@ import type { ImportOutcome } from './editor/ImportDialog.js';
 import type { LocalTasksApi } from './editor/LocalTasksIndicator.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
 import { CheckpointList } from './editor/CheckpointList.js';
-import { readAgentPreferences, saveAgentPreferences } from './editor/agent-preferences.js';
+import { prepareProviderAccounts, type ProviderAccountsApi } from './editor/ProviderList.js';
+import {
+  readAgentPreferences,
+  readDisabledProviders,
+  saveAgentPreferences,
+  saveDisabledProviders,
+} from './editor/agent-preferences.js';
 import { clearChatHistory, readChatHistory, saveChatHistory } from './editor/chat-history.js';
 import { groupAssistantDeltas } from './editor/turn-deltas.js';
 import type {
@@ -125,10 +132,10 @@ function enrichProjectWithDevMedia(
 
 const PROVIDER_OPTIONS: readonly SelectOption<ProviderKind>[] = [
   { value: 'mock', label: 'Mock (CI)' },
-  { value: 'codex', label: 'Codex CLI' },
-  { value: 'claude', label: 'Claude Code CLI' },
-  { value: 'opencode', label: 'OpenCode CLI' },
-  { value: 'antigravity', label: 'Antigravity CLI' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'claude', label: 'Claude Code' },
+  { value: 'opencode', label: 'OpenCode' },
+  { value: 'antigravity', label: 'Antigravity' },
 ];
 
 /** The model a provider starts with before the person chooses one. Only the mock has a fixed model. */
@@ -168,8 +175,12 @@ export function App() {
   const [token, setToken] = useState('');
   const [projectId, setProjectId] = useState('');
   const [projectSnap, setProjectSnap] = useState<ProjectSnapshotResponse | null>(null);
-  const providerOptions = PROVIDER_OPTIONS.filter((option) =>
+  const [disabledProviders, setDisabledProviders] = useState(readDisabledProviders);
+  const installedProviders = PROVIDER_OPTIONS.filter((option) =>
     projectSnap?.availableProviders?.includes(option.value),
+  );
+  const providerOptions = installedProviders.filter(
+    (option) => !disabledProviders.includes(option.value),
   );
   const provider =
     providerOptions.find((option) => option.value === providerChoice)?.value ??
@@ -203,6 +214,12 @@ export function App() {
   const handleProviderChange = useCallback((nextProvider: ProviderKind) => {
     setProviderChoice(nextProvider);
   }, []);
+  const handleProviderEnabledChange = (kind: ProviderKind, enabled: boolean) => {
+    const next = disabledProviders.filter((entry) => entry !== kind);
+    if (!enabled) next.push(kind);
+    saveDisabledProviders(next);
+    setDisabledProviders(next);
+  };
   const handleModelChange = useCallback(
     (nextModel: string) => {
       if (!provider) return;
@@ -435,6 +452,32 @@ export function App() {
       cancelled = true;
     };
   }, [client, chatProjectId]);
+
+  const refreshProjectRef = useRef<typeof handleRefreshProject>(async () => {});
+  refreshProjectRef.current = handleRefreshProject;
+  const providerAccountsApi = useMemo<ProviderAccountsApi | undefined>(
+    () =>
+      client
+        ? {
+            preview: () => client.previewProviderAccounts(),
+            list: (refresh) => client.listProviderAccounts(refresh),
+            checkAgain: () => client.checkProviderAccounts(),
+            signIn: (kind) => client.changeProviderAccount(kind, 'sign-in'),
+            submitCode: (kind, code) => client.changeProviderAccount(kind, 'code', { code }),
+            openPage: (kind) => client.changeProviderAccount(kind, 'open'),
+            cancel: (kind) => client.changeProviderAccount(kind, 'cancel'),
+            install: (kind) => client.changeProviderAccount(kind, 'install'),
+            cancelInstall: (kind) => client.changeProviderAccount(kind, 'cancel-install'),
+            signOut: (kind) => client.changeProviderAccount(kind, 'sign-out'),
+            onChanged: () => void refreshProjectRef.current({ background: true }),
+          }
+        : undefined,
+    [client],
+  );
+  // Settings then opens with its final layout. This runs no provider CLI.
+  useEffect(() => {
+    if (providerAccountsApi) void prepareProviderAccounts(providerAccountsApi);
+  }, [providerAccountsApi]);
 
   const uploadsApi = useMemo<UploadsApi | undefined>(
     () =>
@@ -734,9 +777,10 @@ export function App() {
     };
   }, [client, projectSnap, sessionSnap?.session.sessionId, sessionSnap?.session.status]);
 
-  async function handleRefreshProject() {
+  /** `background` leaves the shown error alone, for a refresh the person did not ask for. */
+  async function handleRefreshProject(options?: { readonly background: boolean }) {
     if (!client || !projectId.trim()) return;
-    setRpcError(null);
+    if (!options?.background) setRpcError(null);
     const startedAt = snapVersionRef.current;
     try {
       const snap = await client.getProjectSnapshot(projectId.trim());
@@ -753,7 +797,7 @@ export function App() {
           : snap,
       );
     } catch (err) {
-      setRpcError(err instanceof Error ? err.message : String(err));
+      if (!options?.background) setRpcError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -1695,6 +1739,7 @@ export function App() {
         void handleResolvePermission(permissionId, approved)
       }
       providerOptions={providerOptions}
+      allProvidersDisabled={installedProviders.length > 0 && providerOptions.length === 0}
       provider={provider}
       model={model}
       modelOptions={providerModelOptions}
@@ -1971,7 +2016,7 @@ export function App() {
                 readonly endMs: number;
                 readonly text: string;
               }[];
-              readonly provider?: 'codex' | 'claude' | undefined;
+              readonly provider?: TranslationProviderKind | undefined;
               readonly model?: string | undefined;
               readonly reasoningEffort?: string | undefined;
             },
@@ -2004,6 +2049,11 @@ export function App() {
     reasoningEffort,
     reasoningOptions,
     providerOptions,
+    installedProviders,
+    knownProviders: PROVIDER_OPTIONS,
+    disabledProviders,
+    accountsApi: providerAccountsApi,
+    onProviderEnabledChange: handleProviderEnabledChange,
     connected: Boolean(projectSnap),
     serverReachable: Boolean(client),
     busyReason: agentBusyReason,
@@ -2102,7 +2152,7 @@ export function App() {
       }
       transcripts={transcriptApi}
       translationCatalog={providerCatalog.filter((entry) =>
-        projectSnap?.availableProviders?.includes(entry.provider),
+        providerOptions.some((option) => option.value === entry.provider),
       )}
       dubbingClient={dubbingClient}
       localAiApi={localAiApi}

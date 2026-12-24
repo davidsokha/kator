@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
+  TRANSLATION_PROVIDERS,
+  isTranslationProvider,
   DIAGNOSTIC_ALLOWED_TOOL_NAMES,
   UI_CLIENT_ID_RE,
   type AgentEventRecord,
@@ -13,7 +15,9 @@ import {
   type ProviderCatalogEntry,
   type ProviderKind,
   type SessionContinuityMode,
+  type TranslationProviderKind,
 } from '@kator/contracts';
+import { getLiveProviderDescriptor } from './provider-descriptors.js';
 import { DiagnosticsStore } from '../diagnostics/diagnostics-store.js';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
 import { redactSensitiveText } from '../security.js';
@@ -60,6 +64,12 @@ export interface SessionContinuitySnapshot {
  * startup interrupted-session recovery, read-only event replay, fail-closed provider
  * resumption checks, and OS process-group cancellation.
  */
+const TRANSLATION_FALLBACK_MODELS: Record<TranslationProviderKind, string> = {
+  codex: 'gpt-5.4',
+  claude: 'claude-sonnet-4-6',
+  opencode: getLiveProviderDescriptor('opencode').defaultModel,
+};
+
 export class SessionManager {
   private readonly adapters = new Map<ProviderKind, ProviderAdapter>();
   private readonly toolRouter: ScopedProjectToolRouter;
@@ -76,8 +86,8 @@ export class SessionManager {
     { resolve: (granted: boolean) => void; sessionId: string }
   >();
   private readonly autoApprovePermissions: boolean;
-  private readonly policy: ProviderRuntimePolicy;
-  private readonly providerCatalog: readonly ProviderCatalogEntry[];
+  private policy: ProviderRuntimePolicy;
+  private providerCatalog: readonly ProviderCatalogEntry[];
   private readonly usedTurns = new Map<ProviderKind, number>();
   private readonly onToolExecution?:
     | ((event: {
@@ -146,6 +156,18 @@ export class SessionManager {
     this.toolRouter.setMediaToolsHost(host);
   }
 
+  /** Replaces the providers after an account changed; a running turn keeps the ones it started with. */
+  setProviders(next: {
+    readonly adapters: readonly ProviderAdapter[];
+    readonly policy: ProviderRuntimePolicy;
+    readonly providerCatalog: readonly ProviderCatalogEntry[];
+  }): void {
+    this.adapters.clear();
+    for (const adapter of next.adapters) this.adapters.set(adapter.kind, adapter);
+    this.policy = next.policy;
+    this.providerCatalog = next.providerCatalog;
+  }
+
   /** Models and reasoning levels reported for the available providers in this server run. */
   getProviderCatalog(): readonly ProviderCatalogEntry[] {
     return this.providerCatalog;
@@ -167,12 +189,12 @@ export class SessionManager {
    * under the active runtime policy. Never treats the CI mock adapter as a live provider.
    */
   hasLiveTranslationProvider(): boolean {
-    return this.availableProviders().some((p) => p === 'codex' || p === 'claude');
+    return this.availableProviders().some(isTranslationProvider);
   }
 
   /**
-   * Runs a single read-only, tool-disabled text translation turn on an authorized Codex or Claude
-   * adapter. Enforces explicit external-text consent, runtime sandbox policy, turn limits, and
+   * Runs a single read-only, tool-disabled text translation turn on an authorized Codex, Claude
+   * or OpenCode adapter. Enforces explicit external-text consent, runtime sandbox policy, turn limits, and
    * process-group cancellation without exposing project tools or media files.
    */
   async runTextTranslationTurn(input: {
@@ -181,22 +203,20 @@ export class SessionManager {
     readonly reasoningEffort?: string | undefined;
     readonly consentGranted: boolean;
     readonly onTextDelta?: ((length: number) => void) | undefined;
-    readonly provider?: 'codex' | 'claude' | undefined;
+    readonly provider?: TranslationProviderKind | undefined;
     readonly signal?: AbortSignal | undefined;
   }): Promise<{
-    readonly provider: 'codex' | 'claude';
+    readonly provider: TranslationProviderKind;
     readonly model: string;
     readonly message: string;
   }> {
     if (input.consentGranted !== true) {
       throw new ServerOperationError('PERMISSION_DENIED', 'PROVIDER_CONSENT_REQUIRED', 403);
     }
-    const liveProviders = this.availableProviders().filter(
-      (p): p is 'codex' | 'claude' => p === 'codex' || p === 'claude',
+    const available = this.availableProviders();
+    const chosen = TRANSLATION_PROVIDERS.find(
+      (p) => available.includes(p) && (input.provider === undefined || p === input.provider),
     );
-    const chosen = input.provider
-      ? liveProviders.find((p) => p === input.provider)
-      : (liveProviders.find((p) => p === 'codex') ?? liveProviders[0]);
     if (!chosen) {
       throw new ServerOperationError(
         'PROVIDER_UNAVAILABLE',
@@ -212,10 +232,13 @@ export class SessionManager {
     const reasoningEffort = normalizeReasoningEffort(input.reasoningEffort);
     this.reserveTurn(chosen);
 
+    const models = this.providerCatalog.find((entry) => entry.provider === chosen)?.models;
     const model =
       input.model ??
-      this.providerCatalog.find((entry) => entry.provider === chosen)?.models[0]?.id ??
-      (chosen === 'codex' ? 'gpt-5.4' : 'claude-sonnet-4-6');
+      // OpenCode lists free models first, and some of those may train on the text.
+      (chosen === 'opencode' ? models?.find((entry) => entry.isDefault)?.id : undefined) ??
+      models?.[0]?.id ??
+      TRANSLATION_FALLBACK_MODELS[chosen];
     const { metadata } = this.projectManager.readState();
     const controller = new AbortController();
     const pids = new Set<number>();

@@ -69,4 +69,6 @@ export * from './local-tasks.js';
 export * from './ui-transport.js';
 export * from './local-models.js';
 export * from './uploads.js';
+export * from './provider-accounts.js';
+export * from './translation-provider.js';
 export * from './dubbing.js';

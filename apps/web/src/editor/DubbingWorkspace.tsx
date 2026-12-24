@@ -58,7 +58,7 @@ export function formatDubbingErrorMessage(code: string): string {
     case 'PROVIDER_USAGE_LIMIT':
       return 'Your translation provider reached its usage or rate limit. Your separation and transcript are saved locally — switch Translation model to another provider or wait for the limit to reset, then click Retry translation.';
     case 'PROVIDER_AUTH_REQUIRED':
-      return 'Your translation provider is not signed in or its session expired. Reconnect Codex or Claude in Settings, then click Retry translation.';
+      return 'Your translation provider is not signed in or its session expired. Reconnect it in Settings, then click Retry translation.';
     case 'PROVIDER_CONTEXT_LIMIT':
       return 'The transcript exceeded this model’s context limit. Switch to another Translation model and click Retry translation.';
     case 'PROVIDER_CONNECTION_FAILED':
@@ -89,7 +89,7 @@ export function formatDubbingErrorMessage(code: string): string {
     case 'DUBBING_NO_CUES':
       return 'No speech or subtitles were detected in this clip.';
     case 'PROVIDER_UNAVAILABLE':
-      return 'No translation provider is configured. Connect Codex or Claude in Settings and try again.';
+      return 'No translation provider is configured. Connect Codex, Claude or OpenCode in Settings and try again.';
     case 'PROVIDER_CONSENT_REQUIRED':
       return 'External translation requires explicit consent. Choose a translation model before generating.';
     case 'SEPARATION_WORKER_UNAVAILABLE':
@@ -105,7 +105,9 @@ export function formatDubbingErrorMessage(code: string): string {
         ? 'Codex'
         : /\bClaude\b/i.test(code)
           ? 'Claude'
-          : 'Your translation provider';
+          : /\bOpenCode\b/i.test(code)
+            ? 'OpenCode'
+            : 'Your translation provider';
       if (/usage.?limit|rate.?limit|quota|too.?many.?requests|429/i.test(code)) {
         return `${providerName} reached its usage or rate limit. Your separation and transcript are saved locally — switch Translation model to another provider or wait for the limit to reset, then click Retry translation.`;
       }

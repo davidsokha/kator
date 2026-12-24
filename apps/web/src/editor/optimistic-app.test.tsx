@@ -379,7 +379,7 @@ describe('provider availability from the connected server', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Model: default' }));
     expect(
       within(screen.getByRole('group', { name: 'Agent provider' }))
-        .getByRole('button', { name: 'Claude Code CLI' })
+        .getByRole('button', { name: 'Claude Code' })
         .getAttribute('aria-pressed'),
     ).toBe('true');
     expect(screen.queryByText('Mock (CI)')).toBeNull();

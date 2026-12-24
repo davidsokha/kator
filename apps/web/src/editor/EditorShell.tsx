@@ -18,6 +18,7 @@ import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
   type OcrRegion,
   type RationalTime,
+  type TranslationProviderKind,
 } from '@kator/contracts';
 import {
   compareRationalTime,
@@ -201,7 +202,7 @@ export interface EditorShellProps {
   readonly translateCaptions?:
     | ((
         input: Parameters<TranslateCaptionsFn>[0] & {
-          readonly provider?: 'codex' | 'claude' | undefined;
+          readonly provider?: TranslationProviderKind | undefined;
           readonly model?: string | undefined;
           readonly reasoningEffort?: string | undefined;
         },
@@ -1354,6 +1355,14 @@ export function EditorShell({
   const [pendingStartMedia, setPendingStartMedia] = useState<InitialMedia>();
   const [dropActive, setDropActive] = useState(false);
   const translationPicker = useTranslationModel(translationCatalog);
+  const translationModelName =
+    translationPicker?.modelOptions.find((m) => m.id === translationPicker.model)?.label ??
+    (translationPicker?.model || undefined);
+  // An OpenCode model name alone does not say where the text goes.
+  const translationModelLabel =
+    translationModelName && translationPicker?.provider === 'opencode'
+      ? `${translationModelName} (${translationPicker.destination})`
+      : translationModelName;
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
   const [previewProxyMode, setPreviewProxyModeState] = useState<PreviewProxyMode>(() => {
     try {
@@ -2380,11 +2389,7 @@ export function EditorShell({
                                             translateCaptions(
                                               {
                                                 ...input,
-                                                provider:
-                                                  translationPicker.provider === 'codex' ||
-                                                  translationPicker.provider === 'claude'
-                                                    ? translationPicker.provider
-                                                    : undefined,
+                                                provider: translationPicker.provider,
                                                 model: translationPicker.model || undefined,
                                                 reasoningEffort: translationPicker.reasoningEffort,
                                               },
@@ -2392,12 +2397,7 @@ export function EditorShell({
                                             )
                                         : undefined
                                     }
-                                    translationModelLabel={
-                                      translationPicker?.modelOptions.find(
-                                        (m) => m.id === translationPicker.model,
-                                      )?.label ??
-                                      (translationPicker?.model || undefined)
-                                    }
+                                    translationModelLabel={translationModelLabel}
                                   />
                                 )}
                               </LivePlayhead>

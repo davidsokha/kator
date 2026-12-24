@@ -2,7 +2,12 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { launcherProviderOptions } from './agent/launcher-providers.js';
+import {
+  canUseLocalProviders,
+  installedLocalProviders,
+  launcherProviderOptions,
+} from './agent/launcher-providers.js';
+import { ProviderAccountManager } from './agent/provider-accounts.js';
 import { loadProviderCatalog } from './agent/provider-catalog.js';
 import { SessionManager } from './agent/session-manager.js';
 import {
@@ -83,8 +88,8 @@ async function main(): Promise<void> {
   }
   assertRuntimeReady();
   const stateDir = resolveStateDir();
-  const providers = launcherProviderOptions();
-  const providerCatalog = await loadProviderCatalog(providers.policy);
+  let providers = launcherProviderOptions();
+  let providerCatalog = await loadProviderCatalog(providers.policy);
 
   const library = new ProjectLibrary({ stateDir });
 
@@ -169,6 +174,17 @@ async function main(): Promise<void> {
     ...(nativeGrantSecret ? { nativeGrantSecret } : {}),
   };
   const localModels = new LocalModelManager({ modelsDir: path.join(stateDir, 'models') });
+  const providerAccounts = new ProviderAccountManager({
+    executables: installedLocalProviders,
+    canInstall: canUseLocalProviders,
+    hasModels: (kind) => providerCatalog.some((entry) => entry.provider === kind),
+    isAvailable: (kind) => providers.adapters.some((adapter) => adapter.kind === kind),
+    onChanged: async () => {
+      providers = launcherProviderOptions();
+      providerCatalog = await loadProviderCatalog(providers.policy);
+      handle.currentRuntime()?.sessionManager.setProviders({ ...providers, providerCatalog });
+    },
+  });
   const handle = await startLocalServer(
     serverConfig,
     manager
@@ -187,6 +203,7 @@ async function main(): Promise<void> {
           : {}),
       }),
       createSessionManager,
+      providerAccounts,
       onProjectOpened: (opened) => {
         if (desktopControl) return;
         connectionFile = writeConnectionFile(runtimeDir, {
@@ -226,6 +243,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     const open = handle.currentRuntime();
+    providerAccounts.dispose();
     if (connectionFile) {
       try {
         fs.rmSync(connectionFile, { force: true });

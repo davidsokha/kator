@@ -8,6 +8,7 @@ import type {
   CueReviewEdit,
   EditRequest,
   LocalModelsResponse,
+  ProviderAccountsResponse,
   UploadsResponse,
   LocalTaskStatus,
   LocalTasksResponse,
@@ -32,6 +33,7 @@ import type {
   UiClientRegistration,
   UiCommandEnvelope,
   UiCommandResult,
+  TranslationProviderKind,
 } from '@kator/contracts';
 import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 
@@ -648,6 +650,27 @@ export class KatorAgentRpcClient {
     return this.request('GET', `/api/library/files${query ? `?${query}` : ''}`);
   }
 
+  listProviderAccounts(refresh: boolean): Promise<ProviderAccountsResponse> {
+    return this.request('GET', `/api/provider-accounts${refresh ? '?refresh=1' : ''}`);
+  }
+
+  /** What is installed, without waiting for any provider CLI. */
+  previewProviderAccounts(): Promise<ProviderAccountsResponse> {
+    return this.request('GET', '/api/provider-accounts?preview=1');
+  }
+
+  checkProviderAccounts(): Promise<ProviderAccountsResponse> {
+    return this.request('POST', '/api/provider-accounts/check', {});
+  }
+
+  changeProviderAccount(
+    provider: ProviderKind,
+    action: 'sign-in' | 'code' | 'open' | 'cancel' | 'sign-out' | 'install' | 'cancel-install',
+    body: { readonly code?: string } = {},
+  ): Promise<ProviderAccountsResponse> {
+    return this.request('POST', `/api/provider-accounts/${provider}/${action}`, body);
+  }
+
   listUploads(): Promise<UploadsResponse> {
     return this.request('GET', '/api/uploads');
   }
@@ -981,7 +1004,7 @@ export class KatorAgentRpcClient {
         readonly endMs: number;
         readonly text: string;
       }[];
-      readonly provider?: 'codex' | 'claude' | undefined;
+      readonly provider?: TranslationProviderKind | undefined;
       readonly model?: string | undefined;
       readonly reasoningEffort?: string | undefined;
       readonly consentGranted: true;
@@ -990,7 +1013,7 @@ export class KatorAgentRpcClient {
   ): Promise<{
     readonly sourceLanguage: string;
     readonly targetLanguage: 'km' | 'en';
-    readonly provider: 'codex' | 'claude';
+    readonly provider: TranslationProviderKind;
     readonly model: string;
     readonly cues: readonly { readonly id: string; readonly text: string }[];
   }> {
@@ -1017,7 +1040,7 @@ export class KatorAgentRpcClient {
     return parsed as {
       readonly sourceLanguage: string;
       readonly targetLanguage: 'km' | 'en';
-      readonly provider: 'codex' | 'claude';
+      readonly provider: TranslationProviderKind;
       readonly model: string;
       readonly cues: readonly { readonly id: string; readonly text: string }[];
     };

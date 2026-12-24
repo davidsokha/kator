@@ -1,4 +1,10 @@
-import type { DubbingContext, DubbingCue, DubbingMode, ProviderKind } from '@kator/contracts';
+import type {
+  DubbingContext,
+  DubbingCue,
+  DubbingMode,
+  ProviderKind,
+  TranslationProviderKind,
+} from '@kator/contracts';
 import type { SessionManager } from './agent/session-manager.js';
 import { computeCueBudgetMs } from './dubbing-tts.js';
 
@@ -490,7 +496,7 @@ export async function translateTimedCaptions(input: {
     readonly durationMs: number;
     readonly text: string;
   }[];
-  readonly provider?: 'codex' | 'claude' | undefined;
+  readonly provider?: TranslationProviderKind | undefined;
   readonly model?: string | undefined;
   readonly reasoningEffort?: string | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -498,13 +504,13 @@ export async function translateTimedCaptions(input: {
 }): Promise<{
   readonly sourceLanguage: string;
   readonly targetLanguage: 'km' | 'en';
-  readonly provider: 'codex' | 'claude';
+  readonly provider: TranslationProviderKind;
   readonly model: string;
   readonly cues: readonly { readonly id: string; readonly text: string }[];
 }> {
   const sourceLanguage = detectSourceLanguage(input.cues.map((c) => c.text));
   const translated: { id: string; text: string }[] = [];
-  let usedProvider: 'codex' | 'claude' | undefined;
+  let usedProvider: TranslationProviderKind | undefined;
   let usedModel = input.model ?? '';
   const batchSize = 25;
   for (let i = 0; i < input.cues.length; i += batchSize) {
@@ -623,7 +629,7 @@ export function createSessionTranslationProvider(
   options?: {
     readonly model?: string;
     readonly reasoningEffort?: string | undefined;
-    readonly provider?: 'codex' | 'claude' | undefined;
+    readonly provider?: TranslationProviderKind | undefined;
   },
 ): TranslationProvider {
   return async (request) => {
