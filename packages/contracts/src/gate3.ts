@@ -92,6 +92,26 @@ export interface CaptionCue {
   readonly speaker?: string | undefined;
 }
 
+/**
+ * How a picture is turned and coloured. The source is rotated clockwise, then flipped. `opacity` is
+ * 0-100 %; brightness, contrast and saturation run from -100 to 100, where 0 changes nothing.
+ */
+export interface ClipLook {
+  readonly rotate: 0 | 90 | 180 | 270;
+  readonly flipX: boolean;
+  readonly flipY: boolean;
+  readonly opacity: number;
+  readonly brightness: number;
+  readonly contrast: number;
+  readonly saturation: number;
+}
+
+/** Fades at the ends of a clip, in timeline milliseconds. */
+export interface ClipFades {
+  readonly inMs: number;
+  readonly outMs: number;
+}
+
 export type EditCommand =
   | {
       readonly kind: 'insertClip';
@@ -177,6 +197,21 @@ export type EditCommand =
       readonly kind: 'setFraming';
       readonly clipId: string;
       readonly framing: ClipFraming | null;
+    }
+  | {
+      /** Null returns the picture to how it was recorded. */
+      readonly kind: 'setClipLook';
+      readonly clipId: string;
+      readonly look: ClipLook | null;
+    }
+  | {
+      /**
+       * Fades what the clip plays: a picture from and to transparent, and sound from and to
+       * silence. A video that plays its own sound fades both. Zero or null removes a fade.
+       */
+      readonly kind: 'setClipFades';
+      readonly clipId: string;
+      readonly fades: ClipFades | null;
     }
   | {
       /** Replaces the clip's masks; an empty list removes them. */

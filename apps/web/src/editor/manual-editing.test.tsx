@@ -246,7 +246,12 @@ describe('keyboard and toolbar editing', () => {
       kind: 'trim_to_playhead',
       edge: 'end',
     });
-    expect(resolveEditShortcut({ key: 'W', shiftKey: true }, 24, 1)).toBeNull();
+    expect(resolveEditShortcut({ key: 'W', shiftKey: true }, 24, 1)).toEqual({
+      kind: 'trim_to_playhead',
+      edge: 'end',
+      ripple: true,
+    });
+    expect(resolveEditShortcut({ key: 'S', shiftKey: true }, 24, 1)).toBeNull();
     expect(resolveEditShortcut({ key: '.' }, 24, 1)).toEqual({ kind: 'nudge', frames: 1 });
     expect(resolveEditShortcut({ key: '<', shiftKey: true }, 24, 1)).toEqual({
       kind: 'nudge',

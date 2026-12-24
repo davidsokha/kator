@@ -8,7 +8,7 @@ import {
   type ParsedFilmDocument,
 } from './film.js';
 import { clipLinkId, clipPlaysEmbeddedAudio } from './links.js';
-import { clipDuckOthers, clipFraming, clipMasks, clipVolume } from './reel.js';
+import { clipDuckOthers, clipFades, clipFraming, clipLook, clipMasks, clipVolume } from './reel.js';
 import { addRationalTime, createRationalTime, subtractRationalTime } from './timing.js';
 
 interface ClipPlacement {
@@ -73,6 +73,8 @@ export function invertEditCommands(
   const clipsById = new Map(before.tracks.flatMap((t) => t.clips.map((c) => [c.id, c] as const)));
   const framing = new Map([...clipsById].map(([id, clip]) => [id, clipFraming(clip)]));
   const masks = new Map([...clipsById].map(([id, clip]) => [id, clipMasks(clip)]));
+  const looks = new Map([...clipsById].map(([id, clip]) => [id, clipLook(clip)]));
+  const fades = new Map([...clipsById].map(([id, clip]) => [id, clipFades(clip)]));
   const audio = new Map(
     [...clipsById].map(([id, clip]) => [
       id,
@@ -106,6 +108,16 @@ export function invertEditCommands(
       if (!prev) return null;
       inverse.unshift({ kind: 'setMasks', clipId: cmd.clipId, masks: prev });
       masks.set(cmd.clipId, [...cmd.masks]);
+    } else if (cmd.kind === 'setClipLook') {
+      const prev = looks.get(cmd.clipId);
+      if (prev === undefined) return null;
+      inverse.unshift({ kind: 'setClipLook', clipId: cmd.clipId, look: prev });
+      looks.set(cmd.clipId, cmd.look);
+    } else if (cmd.kind === 'setClipFades') {
+      const prev = fades.get(cmd.clipId);
+      if (prev === undefined) return null;
+      inverse.unshift({ kind: 'setClipFades', clipId: cmd.clipId, fades: prev });
+      fades.set(cmd.clipId, cmd.fades);
     } else if (cmd.kind === 'setClipAudio') {
       const prev = audio.get(cmd.clipId);
       if (!prev) return null;
@@ -206,6 +218,8 @@ export function invertEditCommands(
       });
       framing.set(cmd.clipId, null);
       masks.set(cmd.clipId, []);
+      looks.set(cmd.clipId, null);
+      fades.set(cmd.clipId, null);
       audio.set(cmd.clipId, { volume: 100, duckOthers: null });
     } else if (cmd.kind === 'setTrack') {
       const prev = trackState.get(cmd.trackId);
@@ -270,6 +284,11 @@ export function invertEditCommands(
         duration: subtractRationalTime(s.duration, offset),
         linkId: null,
       });
+      // As `split` leaves them: each piece keeps the fade at its outer end.
+      const whole = fades.get(cmd.clipId);
+      fades.set(cmd.clipId, whole?.inMs ? { inMs: whole.inMs, outMs: 0 } : null);
+      fades.set(cmd.newClipId, whole?.outMs ? { inMs: 0, outMs: whole.outMs } : null);
+      looks.set(cmd.newClipId, looks.get(cmd.clipId) ?? null);
     } else if (cmd.kind === 'join') {
       const a = state.get(cmd.clipId);
       const b = state.get(cmd.nextClipId);
@@ -285,6 +304,9 @@ export function invertEditCommands(
         sourceOut: b.sourceOut,
         duration: addRationalTime(a.duration, b.duration),
       });
+      const inMs = fades.get(cmd.clipId)?.inMs ?? 0;
+      const outMs = fades.get(cmd.nextClipId)?.outMs ?? 0;
+      fades.set(cmd.clipId, inMs || outMs ? { inMs, outMs } : null);
       state.delete(cmd.nextClipId);
     } else {
       return null;

@@ -25,11 +25,17 @@ import { EMBEDDED_AUDIO_ATTR, LINK_ATTR, linkedCommands } from './links.js';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
   DUCK_ATTR,
+  FADES_ATTR,
   FRAMING_ATTR,
+  LOOK_ATTR,
+  clipFades,
+  validateFades,
+  validateLook,
   MASKS_ATTR,
   VOLUME_ATTR,
   validateFraming,
   validateMasks,
+  VOLUME_MAX,
   validatePercent,
 } from './reel.js';
 import {
@@ -496,13 +502,29 @@ export function validateEditCommand(raw: unknown): EditCommand {
       masks: validateMasks(raw['masks']),
     };
   }
+  if (kind === 'setClipLook') {
+    assertExactKeys(raw, ['kind', 'clipId', 'look'], 'setClipLook command');
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setClipLook.clipId'),
+      look: validateLook(raw['look']),
+    };
+  }
+  if (kind === 'setClipFades') {
+    assertExactKeys(raw, ['kind', 'clipId', 'fades'], 'setClipFades command');
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setClipFades.clipId'),
+      fades: validateFades(raw['fades']),
+    };
+  }
   if (kind === 'setClipAudio') {
     assertExactKeys(raw, ['kind', 'clipId', 'volume', 'duckOthers'], 'setClipAudio command');
     const duck = raw['duckOthers'];
     return {
       kind,
       clipId: assertSafeIdentifier(raw['clipId'], 'setClipAudio.clipId'),
-      volume: validatePercent(raw['volume'], 'setClipAudio.volume'),
+      volume: validatePercent(raw['volume'], 'setClipAudio.volume', VOLUME_MAX),
       duckOthers: duck === null ? null : validatePercent(duck, 'setClipAudio.duckOthers'),
     };
   }
@@ -744,11 +766,28 @@ function updateClipRecord(
   };
 }
 
+/** The clip's attributes with these fades instead of its own. */
+function withFades(
+  attrs: Readonly<Record<string, string | true>>,
+  inMs: number,
+  outMs: number,
+): Record<string, string | true> {
+  const { [FADES_ATTR]: _fades, ...rest } = attrs;
+  const fades = validateFades({ inMs, outMs });
+  return fades ? { ...rest, [FADES_ATTR]: canonicalJson(fades) } : rest;
+}
+
 /** Clip attributes that must match for a join; identity and timing are compared separately. */
 function joinComparableAttrs(clip: ParsedClip): Record<string, string | true> {
   const { id: _id, src: _src, at: _at, disabled: _disabled, ...rest } = clip.attrs;
   // A split piece may be linked to another clip than its first half, and has its own length.
-  const { [LINK_ATTR]: _link, [SPEED_DURATION_ATTR]: _duration, ...comparable } = rest;
+  // Each piece keeps the fade at its own outer end; see `split`.
+  const {
+    [LINK_ATTR]: _link,
+    [SPEED_DURATION_ATTR]: _duration,
+    [FADES_ATTR]: _fades,
+    ...comparable
+  } = rest;
   return comparable;
 }
 
@@ -886,6 +925,20 @@ function applySingleCommand(
   if (cmd.kind === 'setMasks') {
     setClipAttrs(tracks, metadata, cmd.clipId, 'setMasks', ['video', 'img'], {
       [MASKS_ATTR]: cmd.masks.length ? canonicalJson(cmd.masks) : null,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setClipLook') {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipLook', ['video', 'img'], {
+      [LOOK_ATTR]: cmd.look ? canonicalJson(cmd.look) : null,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setClipFades') {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipFades', ['video', 'img', 'audio'], {
+      [FADES_ATTR]: cmd.fades ? canonicalJson(cmd.fades) : null,
     });
     affected.add(cmd.clipId);
     return;
@@ -1198,8 +1251,11 @@ function applySingleCommand(
       );
     }
     const sped = loc.clip.timelineDuration !== undefined;
+    // The cut itself plays straight through: the fades stay at the outer ends.
+    const fades = clipFades(loc.clip);
     const firstHalf = updateClipRecord(loc.clip, {
       sourceOut: splitSourceTime,
+      attrs: withFades(loc.clip.attrs, fades?.inMs ?? 0, 0),
       ...(sped ? { timelineDuration: offsetIntoClip } : {}),
     });
     // The new piece is linked to nothing until its own partner exists; see `setLink`.
@@ -1208,7 +1264,7 @@ function applySingleCommand(
       id: cmd.newClipId,
       sourceIn: splitSourceTime,
       at: cmd.at,
-      attrs: secondAttrs,
+      attrs: withFades(secondAttrs, 0, fades?.outMs ?? 0),
       ...(sped ? { timelineDuration: subtractRationalTime(clipDuration, offsetIntoClip) } : {}),
     });
     loc.track.clips.splice(loc.clipIndex, 1, firstHalf, secondHalf);
@@ -1239,7 +1295,11 @@ function applySingleCommand(
     const a = first.clip;
     const b = second.clip;
     const firstEnd = addRationalTime(a.at, clipTimelineDuration(a));
+    const firstFades = clipFades(a);
+    const secondFades = clipFades(b);
     const continuous =
+      !firstFades?.outMs &&
+      !secondFades?.inMs &&
       first.track.id === second.track.id &&
       a.tag === b.tag &&
       a.sourcePath === b.sourcePath &&
@@ -1255,6 +1315,7 @@ function applySingleCommand(
     }
     first.track.clips[first.clipIndex] = updateClipRecord(a, {
       sourceOut: b.sourceOut,
+      attrs: withFades(a.attrs, firstFades?.inMs ?? 0, secondFades?.outMs ?? 0),
       ...(a.timelineDuration
         ? { timelineDuration: addRationalTime(a.timelineDuration, clipTimelineDuration(b)) }
         : {}),

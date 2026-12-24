@@ -1,5 +1,5 @@
 import { maskPixelRect } from '@kator/core';
-import { maskBlur, pictureRect, pictureSize, rectStyle } from './picture-layout.js';
+import { maskBlur, pictureRect, rectStyle, shownSize } from './picture-layout.js';
 import type { MediaItemView, StageSize, TimelineClipView } from './workspace-store.js';
 
 /** Draws a clip's covered areas over its picture, in the picture's own place in the stack. */
@@ -14,7 +14,7 @@ export function PictureMasks({
   readonly stage: StageSize;
   readonly zIndex: number;
 }) {
-  const source = pictureSize(media);
+  const source = shownSize(clip, media);
   const rect = pictureRect(clip, media, stage);
   if (!source || !rect || !clip.masks?.length) return null;
   const scaleX = rect.width / source.width;

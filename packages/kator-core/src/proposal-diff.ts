@@ -26,7 +26,11 @@ import {
 } from './captions.js';
 import {
   DUCK_ATTR,
+  FADES_ATTR,
   FRAMING_ATTR,
+  LOOK_ATTR,
+  clipFades,
+  clipLook,
   MASKS_ATTR,
   VOLUME_ATTR,
   clipDuckOthers,
@@ -90,7 +94,7 @@ export interface ProposalOverrideChange {
 /** A changed clip setting, in words a person reviewing the proposal can read. */
 export interface ProposalSettingChange {
   readonly clipId: string;
-  readonly setting: 'framing' | 'masks' | 'volume' | 'ducking' | 'speed';
+  readonly setting: 'framing' | 'masks' | 'volume' | 'ducking' | 'speed' | 'look' | 'fades';
   readonly before: string;
   readonly after: string;
 }
@@ -260,6 +264,25 @@ function describeFraming(clip: ParsedClip): string {
   return parts.join(', ');
 }
 
+function describeLook(clip: ParsedClip): string {
+  const look = clipLook(clip);
+  if (!look) return 'As recorded';
+  const parts: string[] = [];
+  if (look.rotate) parts.push(`rotated ${String(look.rotate)}°`);
+  if (look.flipX) parts.push('flipped left–right');
+  if (look.flipY) parts.push('flipped up–down');
+  if (look.opacity !== 100) parts.push(`opacity ${String(look.opacity)}%`);
+  for (const key of ['brightness', 'contrast', 'saturation'] as const) {
+    if (look[key]) parts.push(`${key} ${look[key] > 0 ? '+' : ''}${String(look[key])}`);
+  }
+  return parts.join(', ');
+}
+
+function describeFades(clip: ParsedClip): string {
+  const fades = clipFades(clip);
+  return fades ? `In ${String(fades.inMs / 1000)} s, out ${String(fades.outMs / 1000)} s` : 'None';
+}
+
 function describeMasks(clip: ParsedClip): string {
   const masks = clipMasks(clip);
   return masks.length
@@ -271,6 +294,8 @@ function diffSettings(before: ParsedClip | undefined, after: ParsedClip): Propos
   const describe = {
     framing: { attr: FRAMING_ATTR, text: describeFraming, initial: 'Fit' },
     masks: { attr: MASKS_ATTR, text: describeMasks, initial: 'None' },
+    look: { attr: LOOK_ATTR, text: describeLook, initial: 'As recorded' },
+    fades: { attr: FADES_ATTR, text: describeFades, initial: 'None' },
     volume: {
       attr: VOLUME_ATTR,
       text: (clip: ParsedClip) => `${String(clipVolume(clip))}%`,

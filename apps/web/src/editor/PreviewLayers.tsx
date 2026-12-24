@@ -1,5 +1,5 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
-import { resumeSharedAudioContext } from './AudioLevelMeter.js';
+import { resumeSharedAudioContext, setMediaGain } from './AudioLevelMeter.js';
 import {
   PreviewSeekScheduler,
   teardownMediaElement,
@@ -434,7 +434,7 @@ export function OverlayVisualLayer({
   });
 
   useEffect(() => {
-    if (sync.mediaRef.current) sync.mediaRef.current.volume = volume;
+    setMediaGain(sync.mediaRef.current, volume);
   }, [volume, previewUrl]);
 
   const layerStyle: CSSProperties = { ...pictureStyle, zIndex };
@@ -523,7 +523,7 @@ export function ExtraAudioLayer({
   });
 
   useEffect(() => {
-    if (sync.mediaRef.current) sync.mediaRef.current.volume = volume;
+    setMediaGain(sync.mediaRef.current, volume);
   }, [volume, previewUrl]);
 
   return (

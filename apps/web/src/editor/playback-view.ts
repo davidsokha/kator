@@ -1,3 +1,4 @@
+import type { ClipFades } from '@kator/contracts';
 import { compareRationalTime } from '@kator/core';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
@@ -5,6 +6,7 @@ import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.j
 export interface ClipSound {
   readonly trackId: string;
   readonly muted: boolean;
+  readonly fades?: ClipFades | null | undefined;
 }
 
 export interface PlaybackView {
@@ -58,6 +60,7 @@ export function playbackView(project: WorkspaceProjectView | null): PlaybackView
     volumes.set(clip.id, sound.volume);
     sounds.set(clip.id, {
       trackId: sound.trackId,
+      fades: sound.fades,
       muted: Boolean(tracks.get(sound.trackId)?.muted),
     });
   }

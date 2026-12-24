@@ -34,7 +34,9 @@ const SCALE_MARKS = [
 ] as const;
 
 let sharedAudioBus: SharedAudioBus | null = null;
-const connectedElements = new WeakSet<HTMLMediaElement>();
+/** The gain of each element that plays through Web Audio, and the boost wanted for the others. */
+const elementGains = new WeakMap<HTMLMediaElement, GainNode>();
+const wantedBoosts = new WeakMap<HTMLMediaElement, number>();
 
 function getOrCreateSharedAudioBus(): SharedAudioBus | null {
   if (sharedAudioBus) return sharedAudioBus;
@@ -80,7 +82,7 @@ function connectMediaElementToBus(
   if (!element) return sharedAudioBus;
   const bus = getOrCreateSharedAudioBus();
   if (!bus) return null;
-  if (connectedElements.has(element)) return bus;
+  if (elementGains.has(element)) return bus;
   // Routing an element into a context that is not running yet silences it and holds its playback
   // until the context starts (opening the sound device can take seconds). Until then the element
   // plays through the browser's normal output and the meter waits; the meter connects it once the
@@ -89,12 +91,38 @@ function connectMediaElementToBus(
 
   try {
     const source = bus.ctx.createMediaElementSource(element);
-    source.connect(bus.splitter);
-    source.connect(bus.ctx.destination);
-    connectedElements.add(element);
+    const gain = bus.ctx.createGain();
+    gain.gain.value = wantedBoosts.get(element) ?? 1;
+    source.connect(gain);
+    gain.connect(bus.splitter);
+    gain.connect(bus.ctx.destination);
+    elementGains.set(element, gain);
     return bus;
   } catch {
     return bus;
+  }
+}
+
+/**
+ * Sets how loud an element plays. An element's own volume ends at 100%, so anything above it is
+ * added in Web Audio, as soon as the browser allows that (after the first click or key press).
+ */
+export function setMediaGain(element: HTMLMediaElement | null, gain: number): void {
+  if (!element) return;
+  element.volume = Math.min(1, Math.max(0, gain));
+  const boost = Math.max(1, gain);
+  wantedBoosts.set(element, boost);
+  const node = elementGains.get(element);
+  if (node) {
+    node.gain.value = boost;
+    return;
+  }
+  if (boost === 1) return;
+  const bus = connectMediaElementToBus(element) ?? getOrCreateSharedAudioBus();
+  if (bus && !elementGains.has(element) && bus.ctx.state !== 'running') {
+    bus.ctx.addEventListener('statechange', () => connectMediaElementToBus(element), {
+      once: true,
+    });
   }
 }
 

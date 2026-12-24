@@ -1,4 +1,4 @@
-import type { ClipFraming, ClipMask } from '@kator/contracts';
+import type { ClipFades, ClipFraming, ClipLook, ClipMask } from '@kator/contracts';
 import { clipTimelineDuration, type ParsedClip, type ParsedFilmDocument } from './film.js';
 import { clipPlaysEmbeddedAudio } from './links.js';
 import { CoreValidationError, rationalTimeToSeconds } from './timing.js';
@@ -12,6 +12,21 @@ export const FRAMING_ATTR = 'data-kator-framing';
 export const MASKS_ATTR = 'data-kator-masks';
 export const VOLUME_ATTR = 'data-kator-volume';
 export const DUCK_ATTR = 'data-kator-duck';
+export const LOOK_ATTR = 'data-kator-look';
+export const FADES_ATTR = 'data-kator-fades';
+
+/** Clip volume can be raised to twice the recorded level, for quiet recordings. */
+export const VOLUME_MAX = 200;
+export const FADE_MAX_MS = 10_000;
+export const DEFAULT_LOOK: ClipLook = {
+  rotate: 0,
+  flipX: false,
+  flipY: false,
+  opacity: 100,
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+};
 
 export const FRAMING_ZOOM_MIN = 0.05;
 export const FRAMING_ZOOM_MAX = 8;
@@ -58,6 +73,42 @@ export function validateFraming(raw: unknown): ClipFraming {
   };
 }
 
+/** A valid look, or null when it changes nothing. */
+export function validateLook(raw: unknown): ClipLook | null {
+  if (raw === null) return null;
+  const value = record(raw, Object.keys(DEFAULT_LOOK), 'look');
+  const { rotate, flipX, flipY } = value;
+  if (rotate !== 0 && rotate !== 90 && rotate !== 180 && rotate !== 270) {
+    reject('look.rotate must be 0, 90, 180 or 270');
+  }
+  if (typeof flipX !== 'boolean' || typeof flipY !== 'boolean') {
+    reject('look.flipX and look.flipY must be true or false');
+  }
+  const amount = (key: string) => Math.round(bounded(value[key], -100, 100, `look.${key}`)) || 0;
+  const look: ClipLook = {
+    rotate,
+    flipX,
+    flipY,
+    opacity: validatePercent(value['opacity'], 'look.opacity'),
+    brightness: amount('brightness'),
+    contrast: amount('contrast'),
+    saturation: amount('saturation'),
+  };
+  const same = (Object.keys(DEFAULT_LOOK) as (keyof ClipLook)[]).every(
+    (key) => look[key] === DEFAULT_LOOK[key],
+  );
+  return same ? null : look;
+}
+
+/** Valid fades, or null when there are none. */
+export function validateFades(raw: unknown): ClipFades | null {
+  if (raw === null) return null;
+  const value = record(raw, ['inMs', 'outMs'], 'fades');
+  const inMs = Math.round(bounded(value['inMs'], 0, FADE_MAX_MS, 'fades.inMs'));
+  const outMs = Math.round(bounded(value['outMs'], 0, FADE_MAX_MS, 'fades.outMs'));
+  return inMs || outMs ? { inMs, outMs } : null;
+}
+
 export function validateMasks(raw: unknown): ClipMask[] {
   if (!Array.isArray(raw) || raw.length > MAX_CLIP_MASKS) {
     reject(`masks must be a list of at most ${String(MAX_CLIP_MASKS)}`);
@@ -75,8 +126,8 @@ export function validateMasks(raw: unknown): ClipMask[] {
   });
 }
 
-export function validatePercent(value: unknown, label: string): number {
-  return Math.round(bounded(value, 0, 100, label));
+export function validatePercent(value: unknown, label: string, max = 100): number {
+  return Math.round(bounded(value, 0, max, label));
 }
 
 function readJson(clip: Pick<ParsedClip, 'id' | 'attrs'>, attr: string): unknown {
@@ -100,9 +151,66 @@ export function clipMasks(clip: Pick<ParsedClip, 'id' | 'attrs'>): ClipMask[] {
   return raw === undefined ? [] : validateMasks(raw);
 }
 
+export function clipLook(clip: Pick<ParsedClip, 'id' | 'attrs'>): ClipLook | null {
+  return validateLook(readJson(clip, LOOK_ATTR) ?? null);
+}
+
+export function clipFades(clip: Pick<ParsedClip, 'id' | 'attrs'>): ClipFades | null {
+  return validateFades(readJson(clip, FADES_ATTR) ?? null);
+}
+
+/** Fade lengths in seconds, none longer than the clip itself (it may have been trimmed since). */
+export function fadeSeconds(
+  fades: ClipFades | null | undefined,
+  durationSec: number,
+): { readonly in: number; readonly out: number } {
+  return {
+    in: Math.min(durationSec, (fades?.inMs ?? 0) / 1000),
+    out: Math.min(durationSec, (fades?.outMs ?? 0) / 1000),
+  };
+}
+
+/** 0-1 strength of a clip `localSec` after its start. Both ramps are linear. */
+export function fadeGainAt(
+  fades: ClipFades | null | undefined,
+  localSec: number,
+  durationSec: number,
+): number {
+  if (!fades) return 1;
+  const ramp = fadeSeconds(fades, durationSec);
+  const part = (value: number, length: number) =>
+    length > 0 ? Math.min(1, Math.max(0, value / length)) : 1;
+  return part(localSec, ramp.in) * part(durationSec - localSec, ramp.out);
+}
+
+/**
+ * The colour factors of a look, applied in the order of CSS `saturate() brightness() contrast()`,
+ * each clipped to the valid range before the next. Null when colours stay as they are.
+ */
+export function lookColor(look: ClipLook): {
+  readonly saturation: number;
+  readonly brightness: number;
+  readonly contrast: number;
+} | null {
+  if (!look.brightness && !look.contrast && !look.saturation) return null;
+  return {
+    saturation: 1 + look.saturation / 100,
+    brightness: 1 + look.brightness / 100,
+    contrast: 1 + look.contrast / 100,
+  };
+}
+
+/** The picture's size once turned: a quarter turn swaps width and height. */
+export function turnedSize<T extends { readonly width: number; readonly height: number }>(
+  size: T,
+  look: ClipLook | null | undefined,
+): { readonly width: number; readonly height: number } {
+  return look && look.rotate % 180 !== 0 ? { width: size.height, height: size.width } : size;
+}
+
 export function clipVolume(clip: Pick<ParsedClip, 'attrs'>): number {
   const raw = clip.attrs[VOLUME_ATTR];
-  return typeof raw === 'string' ? validatePercent(Number(raw), VOLUME_ATTR) : 100;
+  return typeof raw === 'string' ? validatePercent(Number(raw), VOLUME_ATTR, VOLUME_MAX) : 100;
 }
 
 export function clipDuckOthers(clip: Pick<ParsedClip, 'attrs'>): number | null {

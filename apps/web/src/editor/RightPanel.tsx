@@ -18,6 +18,9 @@ import { EmptyState, StatusBadge, Tabs, ToggleButton, type TabItem } from '../ui
 import type { PlannedEdit } from './edit-planning.js';
 import { toFrames } from './edit-planning.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
+import { AlignControls } from './AlignControls.js';
+import { alignableClips } from './align-planning.js';
+import { FadeSection } from './LookSections.js';
 import { ClipInspector } from './ClipInspector.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { WorkspaceDraft } from './clip-draft.js';
@@ -144,6 +147,8 @@ const InspectorBody = memo(function InspectorBody({
         (sum, clip) => sum + rationalTimeToSeconds(clip.durationTime),
         0,
       );
+      const fading = selectedClips.filter((clip) => !clip.caption && !clip.template);
+      const pictures = alignableClips(project, timelineSelection);
       const trackCount = new Set(selectedClips.map((clip) => clip.trackId)).size;
       return (
         <div className="kator-inspector-stack">
@@ -168,6 +173,25 @@ const InspectorBody = memo(function InspectorBody({
               <dd className="kator-num">{project.revision}</dd>
             </dl>
           </div>
+          {onSubmitEdit && pictures.length > 0 ? (
+            <InspectorSection title={t('inspector.align')}>
+              <AlignControls
+                project={project}
+                clipIds={pictures.map((clip) => clip.id)}
+                disabled={Boolean(editingDisabled) || pictures.some((clip) => clip.locked)}
+                onAlign={(plan) => void onSubmitEdit(plan)}
+              />
+            </InspectorSection>
+          ) : null}
+          {onSubmitEdit && fading.length > 0 ? (
+            <FadeSection
+              clips={fading}
+              disabled={Boolean(editingDisabled) || fading.some((clip) => clip.locked)}
+              onSend={(plan) => {
+                if (plan.ok) void onSubmitEdit(plan);
+              }}
+            />
+          ) : null}
         </div>
       );
     }
@@ -175,7 +199,8 @@ const InspectorBody = memo(function InspectorBody({
     const clipMediaKind = project.media.find((item) => item.id === clip.mediaId)?.kind;
     const ClipIcon = clip.caption
       ? CaptionsIcon
-      : clipMediaKind === 'audio'
+      : clipMediaKind === 'audio' ||
+          project.tracks.find((track) => track.id === clip.trackId)?.kind === 'audio'
         ? AudioWaveformIcon
         : clipMediaKind === 'image'
           ? ImageIcon

@@ -16,6 +16,7 @@ import {
   fromFrames,
   isPropertyLocked,
   linkedPartners,
+  planTrimEdge,
   toFrames,
   withLinkedClips,
   type EditPlan,
@@ -239,6 +240,71 @@ export function planRippleRemove(
     commands,
     preview: { start: cuts[0]?.start ?? 0, length: 0 },
     summary: 'Ripple delete selected clips',
+  };
+}
+
+/** Later than any project, so a clip put there has nothing before it on the timeline. */
+const FAR_FRAME = 1_000_000_000;
+
+/**
+ * Moves one edge of a clip, and those linked to it, and closes or opens the timeline behind it.
+ * The clip keeps its start whichever edge moves; only the source limits how far it can grow.
+ */
+export function planRippleTrim(
+  project: WorkspaceProjectView,
+  clipId: string,
+  edge: 'start' | 'end',
+  deltaFrames: number,
+): EditPlan {
+  const clip = project.clips.find((item) => item.id === clipId);
+  // Subtitles have no source to uncover and nothing to pull along.
+  if (!clip || clip.caption) return planTrimEdge(project, clipId, edge, deltaFrames);
+  const group = [clip, ...linkedPartners(project, clip)];
+  const trimmed = planTrimEdge(
+    {
+      ...project,
+      clips: group.map((item) => ({
+        ...item,
+        startTime: fromFrames(toFrames(item.startTime, project) + FAR_FRAME, project),
+      })),
+    },
+    clipId,
+    edge,
+    deltaFrames,
+  );
+  if (!trimmed.ok) return trimmed;
+  const change = trimmed.preview.length - toFrames(clip.durationTime, project);
+  const lengths = new Map(
+    group.map((item) => [item.id, toFrames(item.durationTime, project) + change]),
+  );
+  const main = mainTrackId(project);
+  const lead = group.find((item) => item.trackId === main) ?? clip;
+  const { start, end } = spanOf(project, lead);
+  const cutFrom = edge === 'start' ? start : end + Math.min(0, change);
+  const cutTo = edge === 'start' ? start - Math.min(0, change) : end;
+  const retimed = retimeCommands({
+    project,
+    removed: new Set(),
+    lengths,
+    map: (frame) =>
+      change < 0
+        ? frame - Math.max(0, Math.min(frame, cutTo) - cutFrom)
+        : // Uncovered frames open up at the edge that moved.
+          (edge === 'start' ? frame > start : frame >= end)
+          ? frame + change
+          : frame,
+    tracks: lead.trackId === main ? null : new Set(group.map((item) => item.trackId)),
+  });
+  if ('ok' in retimed) return retimed;
+  return {
+    ok: true,
+    // The start does not move, so the moves of an ordinary start trim are left out.
+    commands: [...trimmed.commands.filter((command) => command.kind === 'trim'), ...retimed],
+    preview: {
+      start: toFrames(clip.startTime, project),
+      length: trimmed.preview.length,
+    },
+    summary: `Ripple trim ${clip.label}`,
   };
 }
 

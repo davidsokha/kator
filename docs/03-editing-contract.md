@@ -79,6 +79,8 @@ type EditCommand =
   | { kind: 'setFraming'; clipId: string; framing: ClipFraming | null }
   | { kind: 'setMasks'; clipId: string; masks: readonly ClipMask[] }
   | { kind: 'setClipAudio'; clipId: string; volume: number; duckOthers: number | null }
+  | { kind: 'setClipLook'; clipId: string; look: ClipLook | null }
+  | { kind: 'setClipFades'; clipId: string; fades: { inMs: number; outMs: number } | null }
   | { kind: 'setCaptions'; trackId: string; cues: readonly CaptionCue[]; style: CaptionStyle }
   | { kind: 'setCaption'; trackId: string; cue: CaptionCue }
   | { kind: 'setCaptionStyle'; trackId: string; style: CaptionStyle }
@@ -93,7 +95,9 @@ Define Time as `ticks × rateDenominator / rateNumerator` seconds, with positive
 
 Linked clips share a `linkId` (`data-kator-link`). A video with `embeddedAudio: false` (`data-kator-audio="off"`) leaves its sound to a clip of the same asset on an audio track. Preview and export play a linked pair whose timing still matches as one clip. `setSpeed` accepts 0.1 to 10 and saves the resulting timeline length with the clip. `shiftClips` moves several clips by one amount in one command; ripple delete and speed changes use it. Moves, trims, splits and removals of linked clips are expanded to all of them before validation, and a locked partner refuses the edit. See [linked clips, ripple and speed](08-roadmap-decisions.md#linked-clips-ripple-delete-and-clip-speed-2026-12-24).
 
-Framing, covered areas, volume and ducking are optional attributes of a clip in `film.html`; a clip without them plays as before. Masks use fractions of the displayed source picture, so they stay on the same part of the footage when the clip is reframed. Volume is 0–100% of the recorded level. Caption cues are clips on one caption track, timed in whole milliseconds. `removeTrack` refuses a track that still holds media. See [ADR-P1-01](08-roadmap-decisions.md#adr-p1-01--short-drama-reel-editing-in-the-existing-composition-and-export-path).
+Framing, covered areas, volume and ducking are optional attributes of a clip in `film.html`; a clip without them plays as before. Masks use fractions of the displayed source picture, so they stay on the same part of the footage when the clip is reframed. Volume is 0–200% of the recorded level; agents can set up to 100%. Caption cues are clips on one caption track, timed in whole milliseconds. `removeTrack` refuses a track that still holds media. See [ADR-P1-01](08-roadmap-decisions.md#adr-p1-01--short-drama-reel-editing-in-the-existing-composition-and-export-path).
+
+`setClipLook` turns a picture by quarter turns, flips it, and sets opacity (0–100%) and brightness, contrast and saturation (−100 to 100). The source is rotated, then flipped, then colored; framing and masks apply to the turned picture. `setClipFades` sets linear fades of up to 10 seconds for a picture, or for a sound clip. A clip's own sound fades with its picture. Both are stored on the clip (`data-kator-look`, `data-kator-fades`), and values that change nothing are removed. A split leaves the fade-in on the first piece and the fade-out on the second; `join` refuses pieces that fade where they meet. See [look, fades and dissolves](08-roadmap-decisions.md#look-fades-and-dissolves-2026-12-24).
 
 Both manual changes and semantic tools lower to these validated primitives. Server checks project permission, base revision, target IDs, locks, asset bounds and structural lint. Commands in a batch succeed together or leave the canonical composition unchanged. Drag/scrub interaction may preview continuously; commit one meaningful transaction on completion.
 

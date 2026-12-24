@@ -721,3 +721,26 @@ Requested by the owner. All of it uses the existing revision-aware command path;
 - **Speed.** 10% to 1000%, constant for the clip, with pitch preserved. The rounded timeline length is saved with the clip, so pieces of a split clip meet exactly. Dubbing refuses clips with a changed speed. Browsers may mute preview sound at extreme speeds; export includes it.
 - **Preview.** Opening a source and selecting in the preview are transient and create no revision.
 - **Agents.** The four new commands are not in the proposal schema yet.
+
+### Source marks, group moves, clipboard and ripple trim (2026-12-24)
+
+Requested by the owner. These plan edits from existing commands; the editing contract is unchanged.
+
+- **Source marks.** In and out marks belong to the open editor, not the project. They last until the project is changed or the page reloads. Adding from the source preview uses them; adding from the asset panel uses the whole source.
+- **Group moves.** Selected clips and everything linked to them move by one amount, the nearest that covers no other clip. Only clips on the dragged clip's track can change track with it, and only when no other moving clip is already there. One locked clip refuses the move.
+- **Clipboard.** Copied clips stay in the editor, for the same project, and never reach the system clipboard. A paste keeps the clips' settings and distances but not their locks, and gives linked clips a link of their own. When the original track is occupied, clips go to a free or new track rather than cover anything. Subtitles need a free place on the caption track. Duplicate pastes right after the copied clips.
+- **Ripple trim.** Follows the ripple delete rules. The clip keeps its start on the timeline whichever edge is trimmed, and can extend into its neighbour's place by pushing it. The toolbar switch is off by default and remembered in the browser.
+- **Alignment.** Six Inspector buttons put a picture's edge or center on the frame's, using the saved framing and the size export uses. Each direction is set on its own and the zoom stays. Several selected pictures are aligned to the frame, each by its own size, not to each other.
+
+### Look, fades and dissolves (2026-12-24)
+
+Requested by the owner as the tools an editor needs every day. This adds `setClipLook` and `setClipFades` to the editing contract and raises the volume limit to 200%.
+
+- **Scope.** Rotation, flips, opacity and three basic color controls are corrections, not grading: no curves, wheels, LUTs or keyframes.
+- **Same result in preview and export.** The preview uses CSS filters and the exporter the same factors on luma and chroma, clipped at the same steps. Export tests compare rendered pixels with the CSS formula. Strongly saturated colors can differ slightly, because the exporter does not convert to RGB.
+- **See-through pictures.** A clip with a look or fades is placed exactly, without black bars, so the track below shows around it as well as through it. Masks fade with their picture.
+- **Dissolve.** Not a new object: one clip is lengthened under or over the other and the upper one fades. Neither cut moves, nothing behind them shifts, and each part can be edited or undone like any other. Clips on one track end up on two. Without trimmed-off footage at the cut it is refused with the reason. Linked sound keeps its own cut. The outgoing clip's own sound does not fade when it is the lower one.
+- **Paste settings.** Copies framing, look, covered areas, fades and volume, by kind of clip. Speed is left out because it changes the length.
+- **Volume above 100%.** Plays through Web Audio in the preview. Loud recordings can clip, in the preview and in the export; there is no limiter.
+- **Agents.** The proposal schema does not offer look or fades yet, and keeps its 100% volume limit. Proposal review names both settings.
+- **Not included.** Markers, freeze frames, keyframes, J/K/L playback (L links clips) and automatic loudness.

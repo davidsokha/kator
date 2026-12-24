@@ -463,6 +463,27 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Collapsible inspector section wrapper with optional divide and actions.',
   },
   {
+    name: 'ShortcutsDialog',
+    displayName: 'ShortcutsDialog',
+    source: 'apps/web/src/editor/ShortcutsDialog.tsx',
+    group: 'shell',
+    summary: 'Every editor shortcut, by task.',
+  },
+  {
+    name: 'LookSections',
+    displayName: 'LookSections',
+    source: 'apps/web/src/editor/LookSections.tsx',
+    group: 'timeline',
+    summary: 'Turning, opacity, colour and fades of the selected clip.',
+  },
+  {
+    name: 'AlignControls',
+    displayName: 'AlignControls',
+    source: 'apps/web/src/editor/AlignControls.tsx',
+    group: 'timeline',
+    summary: 'Aligns the selected pictures to the edges or middle of the frame.',
+  },
+  {
     name: 'ClipInspector',
     displayName: 'ClipInspector',
     source: 'apps/web/src/editor/ClipInspector.tsx',

@@ -401,6 +401,139 @@
   margin: var(--kator-space-2) var(--kator-space-3) 0;
 }
 
+.kator-align-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kator-space-1) var(--kator-space-3);
+}
+
+.kator-align-controls__row {
+  display: flex;
+  gap: var(--kator-space-1);
+}
+
+.kator-look-turns {
+  display: flex;
+  gap: var(--kator-space-1);
+}
+
+/* A fade darkens the corner of the clip that it takes away. */
+.kator-timeline-clip__fade {
+  position: absolute;
+  /* Below the clip's name. */
+  inset-block: 16px 0;
+  z-index: 1;
+  background-color: color-mix(in srgb, var(--kator-surface-base) 65%, transparent);
+  pointer-events: none;
+}
+
+.kator-timeline-clip__fade-handle {
+  position: absolute;
+  top: 18px;
+  z-index: 4;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--kator-surface-base);
+  border-radius: 50%;
+  background-color: var(--kator-text-primary);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+/* A larger area to grab than the dot itself. */
+.kator-timeline-clip__fade-handle::before {
+  position: absolute;
+  inset: -6px;
+  content: '';
+}
+
+.kator-timeline-clip__fade-handle--in {
+  transform: translateX(-50%);
+}
+
+.kator-timeline-clip__fade-handle--out {
+  transform: translateX(50%);
+}
+
+.kator-timeline-clip__fade-value {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  padding: 0 var(--kator-space-1);
+  border-radius: var(--kator-radius-sm);
+  background-color: var(--kator-surface-base);
+  color: var(--kator-text-primary);
+  font-size: var(--kator-size-small);
+  transform: translateX(-50%);
+}
+
+.kator-shortcuts {
+  columns: 2 280px;
+  column-gap: var(--kator-space-6);
+}
+
+.kator-shortcuts section {
+  margin-bottom: var(--kator-space-4);
+  break-inside: avoid;
+}
+
+.kator-shortcuts h3 {
+  margin: 0;
+}
+
+.kator-shortcuts dl {
+  margin: var(--kator-space-1) 0 0;
+}
+
+.kator-shortcuts__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--kator-space-3);
+  padding-block: var(--kator-space-1);
+}
+
+.kator-shortcuts__row dd {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--kator-space-1);
+  margin: 0;
+}
+
+.kator-shortcuts kbd {
+  padding: 0 var(--kator-space-1);
+  border: 1px solid var(--kator-border-subtle);
+  border-radius: var(--kator-radius-sm);
+  background-color: var(--kator-surface-hover);
+  font: inherit;
+  font-size: var(--kator-size-small);
+}
+
+.kator-timeline-clip__fade--in {
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+
+.kator-timeline-clip__fade--out {
+  right: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+
+/* The marked part of the source, under the position slider. */
+.kator-source-monitor__range {
+  position: relative;
+  height: 3px;
+  margin: 0 var(--kator-space-3);
+}
+
+.kator-source-monitor__range > span {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  border-radius: 999px;
+  background-color: var(--kator-text-primary);
+}
+
 /* Asset library (left column) */
 .kator-side-panel--left {
   container-type: inline-size;
@@ -923,6 +1056,22 @@
   object-fit: contain;
   display: block;
   background-color: var(--kator-stage-canvas);
+}
+
+.kator-preview-group {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.kator-preview-group > .kator-preview-video {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+
+.kator-preview-group > .kator-preview-video--standby {
+  pointer-events: none;
 }
 
 .kator-preview-video--image {

@@ -15,7 +15,7 @@ import {
   StepForwardIcon,
 } from '../ui/icons.js';
 import { Button, DropdownMenu, EmptyState, IconButton } from '../ui/primitives.js';
-import { canInsertPart, type MediaParts } from './edit-planning.js';
+import { canInsertPart, type MediaParts, type SourceRange } from './edit-planning.js';
 import { resolveClipPreviewUrl } from './PreviewMonitor.js';
 import {
   ProxyPreparationPanel,
@@ -29,6 +29,9 @@ export interface SourceControls {
   readonly toggle: () => void;
   readonly step: (frames: number) => void;
   readonly seek: (edge: 'start' | 'end') => void;
+  /** Marks the shown frame as the first or last one to add. */
+  readonly mark: (edge: 'start' | 'end') => void;
+  readonly insert: () => void;
 }
 
 export interface SourceMonitorProps {
@@ -39,7 +42,11 @@ export interface SourceMonitorProps {
   readonly proxyPreparation?: ProxyPreparationApi | undefined;
   readonly controlsRef: RefObject<SourceControls | null>;
   readonly onClose: () => void;
-  readonly onInsert?: ((mediaId: string, parts: MediaParts) => void) | undefined;
+  /** The marked part, or null for the whole source. A viewer choice: it never edits the project. */
+  readonly range: SourceRange | null;
+  readonly onRangeChange: (range: SourceRange | null) => void;
+  readonly onInsert?:
+    ((mediaId: string, parts: MediaParts, range?: SourceRange) => void) | undefined;
 }
 
 /**
@@ -54,6 +61,8 @@ export function SourceMonitor({
   proxyPreparation,
   controlsRef,
   onClose,
+  range,
+  onRangeChange,
   onInsert,
 }: SourceMonitorProps) {
   const { t } = useI18n();
@@ -82,11 +91,21 @@ export function SourceMonitor({
   const duration = loadedDuration ?? media.durationSeconds;
   const frameSeconds = fpsDenominator / fpsNumerator;
   const disabled = !element || failed;
+  const totalFrames = Math.floor((media.durationSeconds * fpsNumerator) / fpsDenominator + 1e-6);
+  // The frame on screen; the small allowance is for times a decoder reports just short of it.
+  const frameAt = (at: number) => Math.floor(at / frameSeconds + 0.01);
+  /** Where playback stops: the marked end, when playback started before it. */
+  const stopAtRef = useRef<number | null>(null);
+  const armStop = (from: number) => {
+    stopAtRef.current = range && frameAt(from) < range.end - 1 ? range.end : null;
+  };
+  const insert = (parts: MediaParts) => onInsert?.(media.id, parts, range ?? undefined);
 
   const seekTo = (next: number) => {
     if (!element) return;
     const clamped = Math.min(Math.max(0, next), duration);
     element.currentTime = clamped;
+    armStop(clamped);
     setSeconds(clamped);
   };
   const controls: SourceControls = {
@@ -96,7 +115,12 @@ export function SourceMonitor({
         element.pause();
         return;
       }
-      if (duration > 0 && element.currentTime >= duration - frameSeconds / 2) seekTo(0);
+      if (range && frameAt(element.currentTime) === range.end - 1) {
+        seekTo(range.start * frameSeconds);
+      } else if (duration > 0 && element.currentTime >= duration - frameSeconds / 2) {
+        seekTo(0);
+      }
+      armStop(element.currentTime);
       void element.play()?.catch(() => setIsPlaying(false));
     },
     step(frames) {
@@ -106,6 +130,21 @@ export function SourceMonitor({
     },
     seek(edge) {
       if (!disabled) seekTo(edge === 'start' ? 0 : duration);
+    },
+    mark(edge) {
+      if (disabled || totalFrames < 1) return;
+      const frame = Math.min(frameAt(element.currentTime), totalFrames - 1);
+      const current = range ?? { start: 0, end: totalFrames };
+      // A mark on the wrong side of the other one replaces it.
+      const next =
+        edge === 'start'
+          ? { start: frame, end: current.end > frame ? current.end : totalFrames }
+          : { start: current.start <= frame ? current.start : 0, end: frame + 1 };
+      stopAtRef.current = null;
+      onRangeChange(next.start === 0 && next.end === totalFrames ? null : next);
+    },
+    insert() {
+      if (!missing) insert('both');
     },
   };
   useEffect(() => {
@@ -136,12 +175,18 @@ export function SourceMonitor({
     if (!isPlaying || !element) return undefined;
     let raf = 0;
     const tick = () => {
+      const stopAt = stopAtRef.current;
+      if (stopAt !== null && element.currentTime >= stopAt * frameSeconds) {
+        stopAtRef.current = null;
+        element.pause();
+        element.currentTime = (stopAt - 1) * frameSeconds;
+      }
       setSeconds(element.currentTime);
       raf = window.requestAnimationFrame(tick);
     };
     raf = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(raf);
-  }, [isPlaying, element]);
+  }, [isPlaying, element, frameSeconds]);
 
   const handleError = () => {
     if (previewUrl && proxies.revalidate(previewUrl)) return;
@@ -185,7 +230,8 @@ export function SourceMonitor({
               size="sm"
               variant="secondary"
               data-agent-confirm={`Adds ${media.name} to the timeline at the playhead`}
-              onClick={() => onInsert(media.id, 'both')}
+              title={range ? t('source.addRangeTitle') : t('source.addTitle')}
+              onClick={() => insert('both')}
             >
               <PlusIcon size={14} />
               {t('source.add')}
@@ -203,14 +249,14 @@ export function SourceMonitor({
                     id: 'add-video-only',
                     label: t('media.insertVideoOnly'),
                     icon: <FilmIcon size={14} />,
-                    onSelect: () => onInsert(media.id, 'video'),
+                    onSelect: () => insert('video'),
                   },
                   {
                     id: 'add-audio-only',
                     label: t('media.insertAudioOnly'),
                     icon: <AudioWaveformIcon size={14} />,
                     disabled: !canInsertPart(media, 'audio'),
-                    onSelect: () => onInsert(media.id, 'audio'),
+                    onSelect: () => insert('audio'),
                   },
                 ]}
               />
@@ -269,6 +315,16 @@ export function SourceMonitor({
             }
             onChange={(event) => seekTo(Number(event.target.value))}
           />
+          <div className="kator-source-monitor__range" aria-hidden="true">
+            {range ? (
+              <span
+                style={{
+                  left: `${String((range.start / totalFrames) * 100)}%`,
+                  width: `${String(((range.end - range.start) / totalFrames) * 100)}%`,
+                }}
+              />
+            ) : null}
+          </div>
           <div
             className="kator-preview-transport"
             role="toolbar"
@@ -329,7 +385,48 @@ export function SourceMonitor({
                 <SkipForwardIcon size={16} />
               </IconButton>
             </div>
-            <div className="kator-preview-transport__side" />
+            <div
+              className="kator-preview-transport__side kator-preview-transport__side--right"
+              role="group"
+              aria-label={t('source.rangeAria')}
+            >
+              {range ? (
+                <>
+                  <span className="kator-num" title={t('source.rangeLengthTitle')}>
+                    {timecode((range.end - range.start) * frameSeconds)}
+                  </span>
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    aria-label={t('source.clearRange')}
+                    title={t('source.clearRange')}
+                    onClick={() => onRangeChange(null)}
+                  >
+                    <CloseIcon size={14} />
+                  </IconButton>
+                </>
+              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={disabled}
+                aria-label={t('source.markInAria')}
+                title={t('source.markInTitle')}
+                onClick={() => controls.mark('start')}
+              >
+                {t('source.markIn')}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={disabled}
+                aria-label={t('source.markOutAria')}
+                title={t('source.markOutTitle')}
+                onClick={() => controls.mark('end')}
+              >
+                {t('source.markOut')}
+              </Button>
+            </div>
           </div>
         </div>
       ) : null}

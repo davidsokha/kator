@@ -10,6 +10,17 @@ import { Sun } from '@phosphor-icons/react/dist/ssr/Sun';
 import { Moon } from '@phosphor-icons/react/dist/ssr/Moon';
 import { ClosedCaptioning } from '@phosphor-icons/react/dist/ssr/ClosedCaptioning';
 import { Info } from '@phosphor-icons/react/dist/ssr/Info';
+import { AlignLeft } from '@phosphor-icons/react/dist/ssr/AlignLeft';
+import { AlignCenterHorizontal } from '@phosphor-icons/react/dist/ssr/AlignCenterHorizontal';
+import { AlignRight } from '@phosphor-icons/react/dist/ssr/AlignRight';
+import { AlignTop } from '@phosphor-icons/react/dist/ssr/AlignTop';
+import { AlignCenterVertical } from '@phosphor-icons/react/dist/ssr/AlignCenterVertical';
+import { AlignBottom } from '@phosphor-icons/react/dist/ssr/AlignBottom';
+import { ArrowClockwise } from '@phosphor-icons/react/dist/ssr/ArrowClockwise';
+import { Keyboard } from '@phosphor-icons/react/dist/ssr/Keyboard';
+import { FlipHorizontal } from '@phosphor-icons/react/dist/ssr/FlipHorizontal';
+import { FlipVertical } from '@phosphor-icons/react/dist/ssr/FlipVertical';
+import { ArrowLineLeft } from '@phosphor-icons/react/dist/ssr/ArrowLineLeft';
 import { ArrowsInLineHorizontal } from '@phosphor-icons/react/dist/ssr/ArrowsInLineHorizontal';
 import { LinkSimple } from '@phosphor-icons/react/dist/ssr/LinkSimple';
 import { LinkSimpleBreak } from '@phosphor-icons/react/dist/ssr/LinkSimpleBreak';
@@ -1402,6 +1413,138 @@ export function UnlinkIcon({ size = 16, className, style }: IconProps) {
 export function CloseGapIcon({ size = 16, className, style }: IconProps) {
   return (
     <ArrowsInLineHorizontal
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function RippleTrimIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowLineLeft
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function AlignLeftIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <AlignLeft
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function AlignCenterIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <AlignCenterHorizontal
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function AlignRightIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <AlignRight
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function AlignTopIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <AlignTop
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function AlignMiddleIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <AlignCenterVertical
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function AlignBottomIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <AlignBottom
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function RotateIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowClockwise
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function FlipHorizontalIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <FlipHorizontal
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function FlipVerticalIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <FlipVertical
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function KeyboardIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Keyboard
       size={size}
       weight={ICON_WEIGHT}
       className={className}

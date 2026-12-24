@@ -7,6 +7,7 @@ import {
   MAX_CLIP_MASKS,
   SPEED_MAX,
   SPEED_MIN,
+  VOLUME_MAX,
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { AudioWaveformIcon, PlusIcon, TrashIcon, VolumeIcon } from '../ui/icons.js';
@@ -33,6 +34,9 @@ import {
 } from './edit-planning.js';
 import { planSpeed, speedForDuration } from './ripple-planning.js';
 import { AudioTrackSection, type AudioTrackApi } from './AudioTrackSection.js';
+import { FadeSection, LookSection } from './LookSections.js';
+import { planDissolve } from './look-planning.js';
+import { AlignControls } from './AlignControls.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
@@ -79,8 +83,9 @@ export function ClipInspector({
   const duckOthers = clip.duckOthers ?? null;
   const locked = disabled || clip.locked;
   const band = subtitleBand(media ?? {});
-  const hasPicture = media?.kind === 'video' || media?.kind === 'image';
   const onPicture = project.tracks.find((track) => track.id === clip.trackId)?.kind !== 'audio';
+  // The sound of a video, on an audio track, has no picture to change.
+  const hasPicture = onPicture && (media?.kind === 'video' || media?.kind === 'image');
   const hasSound = media?.kind === 'audio' || (media ? canInsertPart(media, 'audio') : false);
   /** A picture whose sound plays from another clip, or not at all. */
   const soundOff = clip.embeddedAudio === false;
@@ -164,6 +169,7 @@ export function ClipInspector({
               />
             ))}
           </div>
+          <AlignControls project={project} clipIds={[clip.id]} disabled={locked} onAlign={send} />
           <p className="kator-inspector-hint">{t('inspector.dragHint')}</p>
           {siblings.length > 0 ? (
             <Button
@@ -186,6 +192,26 @@ export function ClipInspector({
           ) : null}
         </InspectorSection>
       ) : null}
+
+      {hasPicture ? (
+        <LookSection clip={clip} disabled={locked} onSend={send} onDraft={onDraft} />
+      ) : null}
+
+      <FadeSection
+        key={clip.id}
+        clips={[clip]}
+        disabled={locked}
+        onSend={send}
+        onDissolve={
+          hasPicture
+            ? () => {
+                const plan = planDissolve(project, clip.id);
+                send(plan);
+                return plan.ok ? null : plan.reason;
+              }
+            : undefined
+        }
+      />
 
       {hasPicture && media?.width ? (
         <InspectorSection
@@ -337,7 +363,7 @@ export function ClipInspector({
                 label={t('inspector.volume')}
                 value={volume}
                 min={0}
-                max={100}
+                max={VOLUME_MAX}
                 step={1}
                 unit="%"
                 disabled={locked}

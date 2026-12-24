@@ -50,12 +50,16 @@ const SETTING_LABEL_KEYS: Record<
   | 'review.setting.volume'
   | 'review.setting.ducking'
   | 'review.setting.speed'
+  | 'review.setting.look'
+  | 'review.setting.fades'
 > = {
   framing: 'review.setting.framing',
   masks: 'review.setting.masks',
   volume: 'review.setting.volume',
   ducking: 'review.setting.ducking',
   speed: 'review.setting.speed',
+  look: 'review.setting.look',
+  fades: 'review.setting.fades',
 };
 const MAX_CAPTION_CHANGES = 40;
 

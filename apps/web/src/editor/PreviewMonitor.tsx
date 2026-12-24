@@ -16,6 +16,7 @@ import {
   compareRationalTime,
   convertRationalTime,
   duckGainAt,
+  fadeGainAt,
   rationalTimeToSeconds,
   secondsToRationalTime,
 } from '@kator/core';
@@ -45,7 +46,7 @@ import {
   ToggleButton,
   type SelectOption,
 } from '../ui/primitives.js';
-import { resumeSharedAudioContext } from './AudioLevelMeter.js';
+import { resumeSharedAudioContext, setMediaGain } from './AudioLevelMeter.js';
 import {
   ExtraAudioLayer,
   OverlayVisualLayer,
@@ -69,7 +70,7 @@ import { playbackView, type ClipSound } from './playback-view.js';
 import { clipAtPreviewPoint } from './preview-hit-test.js';
 import { OcrRegionOverlay } from './OcrRegionOverlay.js';
 import { PreviewTransform, type ClipEditHandlers } from './PreviewTransform.js';
-import { framedPictureStyle, pictureRect, rectStyle } from './picture-layout.js';
+import { framedPictureStyle, isPlaced, pictureRect, rectStyle } from './picture-layout.js';
 import {
   parseProxyUrl,
   ProxyPreparationPanel,
@@ -173,6 +174,8 @@ interface StandbyClip {
   /** Starts exactly where the active clip ends, so the cut can hand over without React. */
   readonly contiguous: boolean;
   readonly frameStyle: CSSProperties | null;
+  /** How solid the picture is at its first frame. */
+  readonly opacity: number;
 }
 
 function isMediaElementReadyForStart(el: HTMLMediaElement): boolean {
@@ -837,6 +840,7 @@ export function PreviewMonitor({
             : offsetSeconds,
           contiguous,
           frameStyle: framedPictureStyle(nextClip, nextMedia, stage),
+          opacity: nextClip.fades?.inMs ? 0 : (nextClip.look?.opacity ?? 100) / 100,
         };
       }
     }
@@ -909,26 +913,47 @@ export function PreviewMonitor({
     if (!item) return monitorVolume;
     const others = (project?.duckSpans ?? []).filter((s) => s.trackId !== item.soundTrackId);
     const gain =
-      ((item.clip.volume ?? 100) / 100) * duckGainAt(others, playheadSeconds) * monitorVolume;
-    return Math.min(1, Math.max(0, gain));
+      ((item.clip.volume ?? 100) / 100) *
+      duckGainAt(others, playheadSeconds) *
+      fadeGainAt(
+        sounds.has(item.clip.id) ? sounds.get(item.clip.id)?.fades : item.clip.fades,
+        playheadSeconds - item.startSeconds,
+        item.durationSeconds,
+      ) *
+      monitorVolume;
+    return Math.max(0, gain);
   };
+  /** How solid a picture is: its opacity and fades, by the rule export uses. */
+  const pictureOpacity = (item: ActivePreviewClip): number =>
+    ((item.clip.look?.opacity ?? 100) / 100) *
+    fadeGainAt(item.clip.fades, playheadSeconds - item.startSeconds, item.durationSeconds);
   const primaryGain = clipGain(active);
   const audioGain = clipGain(activeAudio);
   const primaryGainRef = useRef(primaryGain);
   primaryGainRef.current = primaryGain;
   useEffect(() => {
-    if (videoRef.current) videoRef.current.volume = primaryGain;
+    setMediaGain(videoRef.current, primaryGain);
   }, [primaryGain, activePreviewUrl, isVideoClip, activeSlot]);
   useEffect(() => {
-    if (audioRef.current) audioRef.current.volume = audioGain;
+    setMediaGain(audioRef.current, audioGain);
   }, [audioGain, activeAudioUrl, isAudioClip]);
 
   const activeFrameStyle = active ? framedPictureStyle(active.clip, active.media, stage) : null;
-  const activeRect = active?.clip.framing ? pictureRect(active.clip, active.media, stage) : null;
+  const activeRect =
+    active && isPlaced(active.clip) ? pictureRect(active.clip, active.media, stage) : null;
   // The OCR area is normalized to the source picture, so lay its overlay over the picture rect
   // (contained or reframed) rather than the whole stage when letterboxed.
   const ocrPictureRect = active ? pictureRect(active.clip, active.media, stage) : null;
   const ocrPictureStyle = ocrPictureRect ? rectStyle(ocrPictureRect, stage) : undefined;
+  // One layer for the picture and what covers it, so opacity applies to them as a whole.
+  const primaryGroupStyle: CSSProperties = {
+    zIndex: primaryZIndex,
+    opacity: active ? pictureOpacity(active) : 1,
+  };
+  const primaryMasks =
+    active && !pictureHidden ? (
+      <PictureMasks clip={active.clip} media={active.media} stage={stage} zIndex={primaryZIndex} />
+    ) : null;
   const editable =
     clipEditing && !isPlaying && selectedClipId
       ? activeVisualClips.find(
@@ -1064,11 +1089,12 @@ export function PreviewMonitor({
       }
     }
     incoming.muted = mutedRef.current || standby.muted;
-    incoming.volume = primaryGainRef.current;
+    setMediaGain(incoming, primaryGainRef.current);
     incoming.style.zIndex = outgoing.style.zIndex;
     incoming.style.opacity = '';
     incoming.classList.remove('kator-preview-video--standby');
     outgoing.style.opacity = '0';
+    if (incoming.parentElement) incoming.parentElement.style.opacity = String(standby.opacity);
     outgoing.pause();
     outgoing.muted = true;
     if (incoming.paused) playMediaElement(incoming);
@@ -1879,118 +1905,124 @@ export function PreviewMonitor({
                     onOpenStorage={onOpenPreviewStorage}
                   />
                 ) : activePreviewUrl && active?.media?.kind === 'image' ? (
-                  <img
-                    src={activePreviewUrl}
-                    alt={active.clip.label}
-                    className="kator-preview-video kator-preview-video--image"
-                    style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
-                    data-hidden={pictureHidden ? 'true' : undefined}
-                    onError={handleMediaError}
-                  />
+                  <div className="kator-preview-group" style={primaryGroupStyle}>
+                    <img
+                      src={activePreviewUrl}
+                      alt={active.clip.label}
+                      className="kator-preview-video kator-preview-video--image"
+                      style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
+                      data-hidden={pictureHidden ? 'true' : undefined}
+                      onError={handleMediaError}
+                    />
+                    {primaryMasks}
+                  </div>
                 ) : activePreviewUrl ? (
                   // Slots render in a fixed order: reordering would move a playing <video> in the DOM.
-                  ([0, 1] as const).map((slot) => {
-                    if (slot !== activeSlot && !standbyInfo) return null;
-                    if (slot !== activeSlot) {
+                  <div className="kator-preview-group" style={primaryGroupStyle}>
+                    {([0, 1] as const).map((slot) => {
+                      if (slot !== activeSlot && !standbyInfo) return null;
+                      if (slot !== activeSlot) {
+                        return (
+                          <video
+                            key={`video-slot-${String(slot)}`}
+                            ref={slot === 0 ? setVideoSlot0 : setVideoSlot1}
+                            crossOrigin="anonymous"
+                            muted
+                            playsInline
+                            preload="auto"
+                            aria-hidden="true"
+                            data-preview-standby={standbyInfo?.clipId}
+                            className="kator-preview-video kator-preview-video--standby"
+                            style={{ ...standbyInfo?.frameStyle, opacity: 0, zIndex: 0 }}
+                          />
+                        );
+                      }
                       return (
                         <video
                           key={`video-slot-${String(slot)}`}
                           ref={slot === 0 ? setVideoSlot0 : setVideoSlot1}
                           crossOrigin="anonymous"
-                          muted
+                          // No thumbnail poster: browsers keep a poster up while a paused video sits on its
+                          // first frame, so the monitor would show a small sample of a later frame instead
+                          // of the frame at the playhead.
+                          muted={videoMuted}
+                          data-hidden={pictureHidden ? 'true' : undefined}
                           playsInline
-                          preload="auto"
-                          aria-hidden="true"
-                          data-preview-standby={standbyInfo?.clipId}
-                          className="kator-preview-video kator-preview-video--standby"
-                          style={{ ...standbyInfo?.frameStyle, opacity: 0, zIndex: 0 }}
+                          preload={lowSpecProfile ? 'metadata' : 'auto'}
+                          className="kator-preview-video"
+                          style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
+                          onPlay={(event) => {
+                            const video = event.currentTarget;
+                            if (
+                              !video.seeking &&
+                              !seekScheduler.inFlight &&
+                              seekScheduler.pendingTarget === null
+                            ) {
+                              setPrimaryBuffering(false);
+                            }
+                            resumeSharedAudioContext();
+                          }}
+                          onWaiting={() => setPrimaryBuffering(true)}
+                          onSeeking={() => setPrimaryBuffering(true)}
+                          onLoadedData={() => setLoadedVideoUrl(mountedVideoUrl)}
+                          onCanPlay={(event) => {
+                            const video = event.currentTarget;
+                            if (
+                              !video.seeking &&
+                              !seekScheduler.inFlight &&
+                              seekScheduler.pendingTarget === null
+                            ) {
+                              setPrimaryBuffering(false);
+                            }
+                          }}
+                          onLoadedMetadata={(event) => {
+                            const video = event.currentTarget;
+                            if (video !== videoRef.current) return;
+                            seekScheduler.onLoadedMetadata(
+                              video,
+                              offsetRef.current,
+                              seekScheduler.generation,
+                            );
+                            if (masterPlaying && video.paused) {
+                              playMediaElement(video);
+                            }
+                          }}
+                          onSeeked={(event) => {
+                            const video = event.currentTarget;
+                            if (video !== videoRef.current) return;
+                            const gen = seekScheduler.generation;
+                            const expectedSeekVersion = latestSeekVersionRef.current;
+                            seekScheduler.onSeeked(video, gen);
+                            if (
+                              !video.seeking &&
+                              !seekScheduler.inFlight &&
+                              seekScheduler.pendingTarget === null
+                            ) {
+                              setPrimaryBuffering(false);
+                            }
+                            if (awaitingCommittedFrame && !activeScrubTile) {
+                              window.requestAnimationFrame(() => {
+                                if (
+                                  seekScheduler.generation !== gen ||
+                                  latestSeekVersionRef.current !== expectedSeekVersion
+                                ) {
+                                  return;
+                                }
+                                setAwaitingCommittedFrame(false);
+                              });
+                            }
+                          }}
+                          onEnded={() => {
+                            if (isPlaying) {
+                              advanceToNextClipOrStop();
+                            }
+                          }}
+                          onError={handleMediaError}
                         />
                       );
-                    }
-                    return (
-                      <video
-                        key={`video-slot-${String(slot)}`}
-                        ref={slot === 0 ? setVideoSlot0 : setVideoSlot1}
-                        crossOrigin="anonymous"
-                        // No thumbnail poster: browsers keep a poster up while a paused video sits on its
-                        // first frame, so the monitor would show a small sample of a later frame instead
-                        // of the frame at the playhead.
-                        muted={videoMuted}
-                        data-hidden={pictureHidden ? 'true' : undefined}
-                        playsInline
-                        preload={lowSpecProfile ? 'metadata' : 'auto'}
-                        className="kator-preview-video"
-                        style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
-                        onPlay={(event) => {
-                          const video = event.currentTarget;
-                          if (
-                            !video.seeking &&
-                            !seekScheduler.inFlight &&
-                            seekScheduler.pendingTarget === null
-                          ) {
-                            setPrimaryBuffering(false);
-                          }
-                          resumeSharedAudioContext();
-                        }}
-                        onWaiting={() => setPrimaryBuffering(true)}
-                        onSeeking={() => setPrimaryBuffering(true)}
-                        onLoadedData={() => setLoadedVideoUrl(mountedVideoUrl)}
-                        onCanPlay={(event) => {
-                          const video = event.currentTarget;
-                          if (
-                            !video.seeking &&
-                            !seekScheduler.inFlight &&
-                            seekScheduler.pendingTarget === null
-                          ) {
-                            setPrimaryBuffering(false);
-                          }
-                        }}
-                        onLoadedMetadata={(event) => {
-                          const video = event.currentTarget;
-                          if (video !== videoRef.current) return;
-                          seekScheduler.onLoadedMetadata(
-                            video,
-                            offsetRef.current,
-                            seekScheduler.generation,
-                          );
-                          if (masterPlaying && video.paused) {
-                            playMediaElement(video);
-                          }
-                        }}
-                        onSeeked={(event) => {
-                          const video = event.currentTarget;
-                          if (video !== videoRef.current) return;
-                          const gen = seekScheduler.generation;
-                          const expectedSeekVersion = latestSeekVersionRef.current;
-                          seekScheduler.onSeeked(video, gen);
-                          if (
-                            !video.seeking &&
-                            !seekScheduler.inFlight &&
-                            seekScheduler.pendingTarget === null
-                          ) {
-                            setPrimaryBuffering(false);
-                          }
-                          if (awaitingCommittedFrame && !activeScrubTile) {
-                            window.requestAnimationFrame(() => {
-                              if (
-                                seekScheduler.generation !== gen ||
-                                latestSeekVersionRef.current !== expectedSeekVersion
-                              ) {
-                                return;
-                              }
-                              setAwaitingCommittedFrame(false);
-                            });
-                          }
-                        }}
-                        onEnded={() => {
-                          if (isPlaying) {
-                            advanceToNextClipOrStop();
-                          }
-                        }}
-                        onError={handleMediaError}
-                      />
-                    );
-                  })
+                    })}
+                    {primaryMasks}
+                  </div>
                 ) : active?.clip.missing ? (
                   <>
                     <StatusBadge
@@ -2022,14 +2054,6 @@ export function PreviewMonitor({
                 loadedVideoUrl !== mountedVideoUrl ? (
                   <PreparingNotice key={`preparing-${mountedVideoUrl}`} />
                 ) : null}
-                {active && !pictureHidden && !mediaFailed ? (
-                  <PictureMasks
-                    clip={active.clip}
-                    media={active.media}
-                    stage={stage}
-                    zIndex={primaryZIndex}
-                  />
-                ) : null}
                 {displayedScrubOverlay ? (
                   <div
                     data-contact-sheet-overlay="true"
@@ -2051,7 +2075,8 @@ export function PreviewMonitor({
                       <div
                         style={{
                           position: 'absolute',
-                          ...rectStyle((activeRect ?? ocrPictureRect)!, stage),
+                          ...(activeFrameStyle ??
+                            rectStyle((activeRect ?? ocrPictureRect)!, stage)),
                           backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
                           ...sheetTilePosition(displayedScrubOverlay.tile),
                         }}
@@ -2095,48 +2120,53 @@ export function PreviewMonitor({
                   );
                   if (!resolved.previewUrl) return null;
                   return (
-                    <OverlayVisualLayer
+                    <div
                       key={layer.clip.id}
-                      item={layer}
-                      previewUrl={resolved.previewUrl}
-                      isPlaying={followersPlaying}
-                      muted={muted}
-                      lowSpecProfile={lowSpecProfile}
-                      seekVersion={seekVersion}
-                      seekIntent={seekIntent}
-                      zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
-                      volume={clipGain(layer)}
-                      pictureStyle={framedPictureStyle(layer.clip, layer.media, stage)}
-                      readLiveTimelineSeconds={readLiveTimelineSeconds}
-                      onMediaError={(failedUrl) => {
-                        if (proxies.revalidate(failedUrl)) return;
-                        if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
-                          setFailedProxyUrls((prev) => {
-                            if (prev.has(failedUrl)) return prev;
-                            const next = new Set(prev);
-                            if (next.size >= 64) {
-                              const oldest = next.values().next().value;
-                              if (oldest !== undefined) next.delete(oldest);
-                            }
-                            next.add(failedUrl);
-                            return next;
-                          });
-                        }
+                      className="kator-preview-group"
+                      style={{
+                        zIndex: zOrder?.get(layer.clip.id) ?? index + 1,
+                        opacity: pictureOpacity(layer),
                       }}
-                    />
+                    >
+                      <OverlayVisualLayer
+                        item={layer}
+                        previewUrl={resolved.previewUrl}
+                        isPlaying={followersPlaying}
+                        muted={muted}
+                        lowSpecProfile={lowSpecProfile}
+                        seekVersion={seekVersion}
+                        seekIntent={seekIntent}
+                        zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
+                        volume={clipGain(layer)}
+                        pictureStyle={framedPictureStyle(layer.clip, layer.media, stage)}
+                        readLiveTimelineSeconds={readLiveTimelineSeconds}
+                        onMediaError={(failedUrl) => {
+                          if (proxies.revalidate(failedUrl)) return;
+                          if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
+                            setFailedProxyUrls((prev) => {
+                              if (prev.has(failedUrl)) return prev;
+                              const next = new Set(prev);
+                              if (next.size >= 64) {
+                                const oldest = next.values().next().value;
+                                if (oldest !== undefined) next.delete(oldest);
+                              }
+                              next.add(failedUrl);
+                              return next;
+                            });
+                          }
+                        }}
+                      />
+                      {layer.trackHidden ? null : (
+                        <PictureMasks
+                          clip={layer.clip}
+                          media={layer.media}
+                          stage={stage}
+                          zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
+                        />
+                      )}
+                    </div>
                   );
                 })}
-                {extraVisualClips.map((layer, index) =>
-                  layer.trackHidden ? null : (
-                    <PictureMasks
-                      key={`mask-${layer.clip.id}`}
-                      clip={layer.clip}
-                      media={layer.media}
-                      stage={stage}
-                      zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
-                    />
-                  ),
-                )}
                 {project ? (
                   <TemplateOverlays
                     project={project}

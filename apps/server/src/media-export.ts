@@ -6,6 +6,8 @@ import path from 'node:path';
 import type {
   CaptionCue,
   CaptionStyle,
+  ClipFades,
+  ClipLook,
   ClipMask,
   MediaAssetRecord,
   ProjectMetadata,
@@ -17,7 +19,12 @@ import {
   MASK_COLOR,
   captionTrackCues,
   captionTrackStyle,
+  clipFades,
   clipFraming,
+  clipLook,
+  fadeSeconds,
+  lookColor,
+  turnedSize,
   clipMasks,
   clipPlaysEmbeddedAudio,
   clipSpeed,
@@ -135,6 +142,11 @@ export interface PlannedExportClip {
   /** 0-1 clip volume and the spans in which other tracks lower it; absent when unchanged. */
   readonly volume?: number;
   readonly ducks?: readonly DuckSpan[];
+  /** How the picture is turned and coloured. */
+  readonly look?: ClipLook;
+  /** Fades of the picture, and of the sound, which can come from a linked clip. */
+  readonly fades?: ClipFades;
+  readonly soundFades?: ClipFades;
 }
 
 /** Part of the timeline to export, in seconds. */
@@ -468,6 +480,7 @@ export async function tryBuildStreamCopyArgs(
   if (activeVisual.length !== 1) return null;
   const clip = activeVisual[0]!;
   if (clip.kind !== 'video' || clip.frame || clip.masks?.length || clip.speed) return null;
+  if (clip.look || clip.fades) return null;
   if (activeAudio.some((a) => a !== clip)) return null;
 
   const headTrim = Math.max(0, rangeStart - clip.atSec);
@@ -484,7 +497,10 @@ export async function tryBuildStreamCopyArgs(
   const fps = plan.fpsNumerator / plan.fpsDenominator;
   const hasOwnAudio = !clip.muted && clip.hasAudio;
   const needAudioCopy =
-    hasOwnAudio && (clip.volume ?? 1) === 1 && !(clip.ducks && clip.ducks.length > 0);
+    hasOwnAudio &&
+    (clip.volume ?? 1) === 1 &&
+    !clip.soundFades &&
+    !(clip.ducks && clip.ducks.length > 0);
   const probe = await probeStreamCopyEligibility(
     clip.sourcePath,
     {
@@ -1005,13 +1021,24 @@ export async function buildCompositionRenderPlan(
       const endSec = atSec + durationSec;
       if (endSec > maxEndSec) maxEndSec = endSec;
 
-      const source = { width: asset.width, height: asset.height };
+      const look = clip.tag === 'audio' ? null : clipLook(clip);
+      const fades = clip.tag === 'audio' ? null : clipFades(clip);
+      const soundFades = sound ? clipFades(linkedSound?.clip ?? clip) : null;
+      // Everything after the turn, masks included, works on the turned picture.
+      const source = turnedSize({ width: asset.width, height: asset.height }, look);
       const framing = clip.tag === 'audio' ? null : clipFraming(clip);
       const masks = clip.tag === 'audio' ? [] : clipMasks(clip);
       const volume = clipVolume(linkedSound?.clip ?? clip) / 100;
       const ducks = duckSpansFor(ducking, linkedSound?.track.id ?? track.id, atSec, endSec);
       clips.push({
-        ...(framing ? { frame: framingRect(framing, source, doc) } : {}),
+        // A picture that is see-through or coloured is placed exactly, without black bars that
+        // would cover what is below or change colour with it. The preview does the same.
+        ...((framing || look || fades) && source.width > 0 && source.height > 0
+          ? { frame: framingRect(framing, source, doc) }
+          : {}),
+        ...(look ? { look } : {}),
+        ...(fades ? { fades } : {}),
+        ...(soundFades ? { soundFades } : {}),
         ...(masks.length
           ? {
               masks: masks.map((mask) => ({ rect: maskPixelRect(mask, source), mode: mask.mode })),
@@ -1033,7 +1060,7 @@ export async function buildCompositionRenderPlan(
         hidden,
         hasAudio: sound !== null,
         ...(asset.width > 0 && asset.height > 0
-          ? { sourceWidth: asset.width, sourceHeight: asset.height }
+          ? { sourceWidth: source.width, sourceHeight: source.height }
           : {}),
         ...sound,
       });
@@ -1113,16 +1140,76 @@ function gainFilter(
       level: d.level,
     }))
     .filter((d) => d.endSec > 0 && d.startSec < totalDurationSec);
-  if (volume === 1 && !ducks.length) return '';
-  if (!ducks.length) return `,volume=${volume.toFixed(2)}`;
+  const fade = fadeSeconds(item.soundFades, item.durationSec);
+  const startSec = item.atSec - rangeStartSec;
+  const endSec = startSec + item.durationSec;
+  const ramps = [
+    ...(fade.in > 0 ? [`clip((t-(${startSec.toFixed(4)}))/${fade.in.toFixed(4)},0,1)`] : []),
+    ...(fade.out > 0 ? [`clip((${endSec.toFixed(4)}-t)/${fade.out.toFixed(4)},0,1)`] : []),
+  ];
+  if (volume === 1 && !ducks.length && !ramps.length) return '';
+  if (!ducks.length && !ramps.length) return `,volume=${volume.toFixed(2)}`;
   const gain = ducks
     .map(({ startSec, endSec, level }) => {
       const ramp = Math.min(DUCK_RAMP_SECONDS, (endSec - startSec) / 2).toFixed(4);
       const depth = `clip(min((t-${startSec.toFixed(4)})/${ramp},(${endSec.toFixed(4)}-t)/${ramp}),0,1)`;
       return `(1-${(1 - level).toFixed(2)}*${depth})`;
     })
-    .reduce((all, next) => `min(${all},${next})`);
-  return `,volume=volume='${volume.toFixed(2)}*${gain}':eval=frame`;
+    .reduce<string | null>((all, next) => (all ? `min(${all},${next})` : next), null);
+  const factors = [volume.toFixed(2), ...(gain ? [gain] : []), ...ramps].join('*');
+  return `,volume=volume='${factors}':eval=frame`;
+}
+
+/** Turns and colours a picture, before anything else is done to it. Starts with a comma. */
+function lookFilter(item: PlannedExportClip): string {
+  const { look } = item;
+  if (!look) return '';
+  const parts: string[] = [];
+  if (look.rotate === 90) parts.push('transpose=clock');
+  if (look.rotate === 270) parts.push('transpose=cclock');
+  const half = look.rotate === 180;
+  if (look.flipX !== half) parts.push('hflip');
+  if (look.flipY !== half) parts.push('vflip');
+  const color = lookColor(look);
+  if (color) {
+    // Brightness and contrast scale luma and chroma alike, so no trip through RGB is needed. Luma
+    // is clipped in between, as the preview does.
+    const chromaGain = color.saturation * color.brightness * color.contrast;
+    const chroma = `clip(128+${chromaGain.toFixed(4)}*(val-128),minval,maxval)`;
+    const lit = `clip(${color.brightness.toFixed(4)}*(val-minval),0,maxval-minval)`;
+    const middle = '(maxval-minval)/2';
+    const luma = `clip(minval+${middle}+${color.contrast.toFixed(4)}*(${lit}-${middle}),minval,maxval)`;
+    parts.push(
+      `format=${item.kind === 'image' ? 'yuva420p' : 'yuv420p'}`,
+      `lutyuv=y='${luma}':u='${chroma}':v='${chroma}'`,
+    );
+  }
+  return parts.map((part) => `,${part}`).join('');
+}
+
+function hasAlpha(item: PlannedExportClip): boolean {
+  return Boolean(item.fades) || (item.look?.opacity ?? 100) < 100;
+}
+
+/**
+ * Opacity and fades, for frames that start at zero. Frame times are first moved to where they are
+ * in the clip, so an export range or part that starts inside a fade continues it.
+ */
+function alphaFilter(item: PlannedExportClip, headTrimSec: number): string {
+  if (!hasAlpha(item)) return '';
+  const opacity = item.look?.opacity ?? 100;
+  const fade = fadeSeconds(item.fades, item.durationSec);
+  return [
+    ',format=yuva420p',
+    ...(opacity < 100 ? [`lutyuv=a='val*${(opacity / 100).toFixed(2)}'`] : []),
+    ...(fade.in > 0 || fade.out > 0 ? [`setpts=PTS-STARTPTS+${headTrimSec.toFixed(6)}/TB`] : []),
+    ...(fade.in > 0 ? [`fade=t=in:st=0:d=${fade.in.toFixed(6)}:alpha=1`] : []),
+    ...(fade.out > 0
+      ? [
+          `fade=t=out:st=${(item.durationSec - fade.out).toFixed(6)}:d=${fade.out.toFixed(6)}:alpha=1`,
+        ]
+      : []),
+  ].join(',');
 }
 
 interface ActiveExportClip {
@@ -1263,7 +1350,8 @@ export function buildCompositionFfmpegArgs(
 
   // A sped-up or slowed-down clip is retimed before it is put on the project frame grid.
   const restartPts = (item: PlannedExportClip) =>
-    item.speed ? `setpts=(PTS-STARTPTS)/${String(item.speed)}` : 'setpts=PTS-STARTPTS';
+    (item.speed ? `setpts=(PTS-STARTPTS)/${String(item.speed)}` : 'setpts=PTS-STARTPTS') +
+    lookFilter(item);
   // Its last picture is held to the clip's exact length, which is rounded to whole frames.
   const tailPad = (clip: ActiveExportClip) =>
     clip.item.speed
@@ -1472,6 +1560,7 @@ export function buildCompositionFfmpegArgs(
 
       const fit = fitFilterFor(item, item.kind === 'image');
       const fitPart = fit ? `,${fit}` : '';
+      const alpha = alphaFilter(item, clip.headTrim);
       if (item.kind === 'video') {
         // Trim FIRST so masks (gblur/drawbox) only run on kept frames, in source coordinates.
         let srcLabel = `${String(clip.inputIdx)}:v`;
@@ -1482,17 +1571,24 @@ export function buildCompositionFfmpegArgs(
           );
           srcLabel = appendMasks(trimmed, clip);
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=yuv420p,setsar=1[${prepared}]`,
+            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1[${prepared}]`,
           );
         } else {
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${holdOverlay(clip)},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=yuv420p,setsar=1[${prepared}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1[${prepared}]`,
           );
         }
       } else {
-        const maskedLabel = appendMasks(`${String(clip.inputIdx)}:v`, clip);
+        let imageLabel = `${String(clip.inputIdx)}:v`;
+        const look = lookFilter(item);
+        if (look) {
+          const looked = `vlook${String(clip.inputIdx)}`;
+          filters.push(`[${imageLabel}]${look.slice(1)}[${looked}]`);
+          imageLabel = looked;
+        }
+        const maskedLabel = appendMasks(imageLabel, clip);
         filters.push(
-          `[${maskedLabel}]format=rgba,setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr}${fitPart},setsar=1[${prepared}]`,
+          `[${maskedLabel}]format=rgba${alpha},setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr}${fitPart},setsar=1[${prepared}]`,
         );
       }
 

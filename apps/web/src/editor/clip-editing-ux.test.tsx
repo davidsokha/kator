@@ -4,7 +4,7 @@ import { createRationalTime } from '@kator/core';
 import { createAgent } from '@ui-sdk/react/agent';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorShell, type EditorShellProps } from './EditorShell.js';
-import { resolveEditShortcut } from './shortcuts.js';
+import { resolveClipboardShortcut, resolveEditShortcut } from './shortcuts.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const t = (frames: number) => createRationalTime(String(frames), 30, 1);
@@ -96,6 +96,7 @@ beforeAll(() => {
   HTMLElement.prototype.showPopover = function () {};
   HTMLElement.prototype.hidePopover = function () {};
   Element.prototype.getAnimations = () => [];
+  document.elementFromPoint = () => null;
   Element.prototype.checkVisibility = () => true;
   agent = createAgent({ allow: (step) => !step.confirm });
 });
@@ -305,5 +306,174 @@ describe('shortcuts', () => {
     expect(key({ key: 'Backspace', shiftKey: true })).toEqual({ kind: 'ripple_remove' });
     expect(key({ key: 'ល', code: 'KeyL' })).toEqual({ kind: 'toggle_link' });
     expect(key({ key: 'l', ctrlKey: true })).toBeNull();
+  });
+});
+
+/** Marks frames 30 to 59 of the open source, with the buttons' shortcuts. */
+function markSource() {
+  const video = source()!.querySelector('video')!;
+  video.currentTime = 1;
+  fireEvent.keyDown(document.body, { key: 'i' });
+  video.currentTime = 59 / 30;
+  fireEvent.keyDown(document.body, { key: 'o' });
+  return video;
+}
+
+describe('marking a part of a source', () => {
+  it('adds only the marked part, and clears the marks', () => {
+    const { commands, onSubmitEdit } = open();
+    fireEvent.doubleClick(mediaCard(/episode/));
+    markSource();
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+    const marked = within(source()!).getByRole('group', { name: 'Marked part' });
+    expect(marked.textContent).toContain('00:00:01.000');
+
+    fireEvent.keyDown(document.body, { key: 'I', shiftKey: true });
+    expect(commands()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'insertClip', sourceIn: t(30), sourceOut: t(60) }),
+      ]),
+    );
+    fireEvent.click(within(marked).getByRole('button', { name: 'Clear the marks' }));
+    expect(marked.textContent).not.toContain('00:00:01.000');
+  });
+
+  it('keeps the marks while the source is closed, and plays them again from the start', () => {
+    open();
+    fireEvent.doubleClick(mediaCard(/episode/));
+    markSource();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    fireEvent.doubleClick(mediaCard(/episode/));
+    expect(within(source()!).getByRole('button', { name: 'Clear the marks' })).toBeTruthy();
+    const video = source()!.querySelector('video')!;
+    video.currentTime = 59 / 30;
+    fireEvent.click(within(source()!).getByRole('button', { name: 'Play source' }));
+    expect(video.currentTime).toBe(1);
+  });
+
+  it('drops a mark that ends up on the wrong side', () => {
+    open();
+    fireEvent.doubleClick(mediaCard(/episode/));
+    const video = markSource();
+    video.currentTime = 5;
+    fireEvent.click(within(source()!).getByRole('button', { name: 'Mark in' }));
+    // From 5 s to the end of the 10 s source.
+    expect(source()!.textContent).toContain('00:00:05.000');
+  });
+});
+
+describe('clipboard', () => {
+  /** The shell with a project that takes the edits' inserted clips, as the server would. */
+  function openLive() {
+    const onSubmitEdit = vi.fn<NonNullable<EditorShellProps['onSubmitEdit']>>(async () => {});
+    const view = render(<EditorShell initialProject={PROJECT} onSubmitEdit={onSubmitEdit} />);
+    return { onSubmitEdit, view };
+  }
+
+  it('copies and pastes at the playhead without an edit for the copy', () => {
+    const { onSubmitEdit } = openLive();
+    fireEvent.keyDown(document.body, { key: 'v', ctrlKey: true });
+    fireEvent.click(timelineClip(/^Next/));
+    fireEvent.keyDown(document.body, { key: 'c', ctrlKey: true });
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+    // The clicked clip keeps the focus; the playhead keys work from there.
+    fireEvent.keyDown(timelineClip(/^Next/), { key: 'End' });
+    fireEvent.keyDown(document.body, { key: 'v', metaKey: true });
+    expect(onSubmitEdit.mock.calls[0]![0].commands).toEqual([
+      expect.objectContaining({ kind: 'insertClip', trackId: 'v1', at: t(150) }),
+    ]);
+  });
+
+  it('cuts with a removal and leaves copied text on the page alone', () => {
+    const { onSubmitEdit } = openLive();
+    fireEvent.click(timelineClip(/^Next/));
+    const selection = vi
+      .spyOn(window, 'getSelection')
+      .mockReturnValue({ toString: () => 'text' } as Selection);
+    // fireEvent returns false when the default was prevented.
+    expect(fireEvent.keyDown(document.body, { key: 'c', ctrlKey: true })).toBe(true);
+    selection.mockRestore();
+    expect(fireEvent.keyDown(document.body, { key: 'x', ctrlKey: true })).toBe(false);
+    expect(onSubmitEdit.mock.calls[0]![0].commands).toEqual([
+      { kind: 'removeClip', clipId: 'next' },
+    ]);
+  });
+
+  it('duplicates from the menu, after the clip', () => {
+    const { onSubmitEdit } = openLive();
+    fireEvent.contextMenu(timelineClip(/^Next/));
+    expect(menuItem(/^Paste at playhead/).getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(menuItem(/^Duplicate/));
+    expect(onSubmitEdit.mock.calls[0]![0].commands).toEqual([
+      expect.objectContaining({ kind: 'insertClip', trackId: 'v1', at: t(150) }),
+    ]);
+  });
+
+  it('leaves the keys alone in a text field', () => {
+    const input = document.createElement('input');
+    document.body.append(input);
+    expect(
+      resolveClipboardShortcut({ key: 'v', ctrlKey: true, target: input } as never),
+    ).toBeNull();
+    input.remove();
+    expect(resolveClipboardShortcut({ key: 'អ', code: 'KeyV', ctrlKey: true } as never)).toEqual({
+      kind: 'paste',
+    });
+  });
+});
+
+describe('dragging on the timeline', () => {
+  const drag = async (element: HTMLElement, byPx: number) => {
+    const at = (clientX: number) => ({ button: 0, pointerId: 1, clientX, clientY: 0 });
+    fireEvent.pointerDown(element, at(500));
+    fireEvent.pointerMove(element, at(500 + byPx));
+    fireEvent.pointerUp(element, at(500 + byPx));
+    // The next drag waits for this edit's answer.
+    await act(async () => {});
+  };
+
+  it('moves every selected clip together, and an unselected one alone', async () => {
+    const { onSubmitEdit } = open();
+    fireEvent.click(timelineClip(/^Next/));
+    await drag(timelineClip(/^Next/), 200);
+    expect(onSubmitEdit.mock.calls[0]![0].commands).toEqual([
+      expect.objectContaining({ clipId: 'next' }),
+    ]);
+    // The drag's own click is swallowed.
+    fireEvent.click(timelineClip(/^Next/));
+    fireEvent.click(timelineClip(/^Scene on/), { ctrlKey: true });
+    await drag(timelineClip(/^Next/), 200);
+    const command = onSubmitEdit.mock.calls.at(-1)![0].commands[0]!;
+    expect(command.kind).toBe('shiftClips');
+    expect(command.kind === 'shiftClips' && [...command.clipIds].sort()).toEqual([
+      'next',
+      'pic',
+      'snd',
+    ]);
+  });
+
+  it('closes the gap behind a dragged edge when ripple trim is on', async () => {
+    const { onSubmitEdit, commands } = open();
+    const toggle = screen.getByRole('button', { name: 'Ripple trim' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    const edge = () =>
+      timelineClip(/^Scene on/).querySelector<HTMLElement>('[data-trim-edge="end"]')!;
+    await drag(edge(), -60);
+    expect(commands()!.every((command) => command.kind === 'trim')).toBe(true);
+    fireEvent.click(toggle);
+    expect(window.localStorage.getItem('kator.timeline.rippleTrim')).toBe('on');
+    await drag(edge(), -60);
+    expect(onSubmitEdit).toHaveBeenCalledTimes(2);
+    expect(commands()).toContainEqual(
+      expect.objectContaining({ kind: 'shiftClips', clipIds: ['next'] }),
+    );
+  });
+
+  it('ripple trims to the playhead from the keyboard', () => {
+    expect(resolveEditShortcut({ key: 'Q', shiftKey: true } as never, 30, 1)).toEqual({
+      kind: 'trim_to_playhead',
+      edge: 'start',
+      ripple: true,
+    });
   });
 });

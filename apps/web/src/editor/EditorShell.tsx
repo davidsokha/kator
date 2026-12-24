@@ -34,6 +34,7 @@ import {
   FilmIcon,
   FolderOpenIcon,
   GearIcon,
+  KeyboardIcon,
   KatorMark,
   PanelLeftIcon,
   PanelRightIcon,
@@ -112,10 +113,15 @@ import {
 import { TimelinePanel } from './TimelinePanel.js';
 import {
   isPlayPauseKey,
+  resolveClipboardShortcut,
+  resolveEditPointShortcut,
+  resolveSourceShortcut,
+  shouldSuppressShortcut,
   isTextEntryTarget,
   resolveEditShortcut,
   resolveEditorShortcut,
   resolveLogicalKey,
+  type ClipboardIntent,
   type EditIntent,
 } from './shortcuts.js';
 
@@ -132,6 +138,7 @@ function pickKeyFields(event: globalThis.KeyboardEvent) {
   };
 }
 import {
+  fromFrames,
   planEditIntent,
   planFraming,
   planMasks,
@@ -141,7 +148,11 @@ import {
   type PlannedEdit,
   linkedPartners,
   type MediaParts,
+  type SourceRange,
 } from './edit-planning.js';
+import { nextEditPoint, planPasteSettings } from './look-planning.js';
+import { ShortcutsDialog } from './ShortcutsDialog.js';
+import { copyClips, planPaste, type ClipClipboard } from './clipboard-planning.js';
 import {
   createInitialWorkspaceState,
   formatTimecode,
@@ -425,7 +436,7 @@ function ProjectStatus({
   );
 }
 
-type EditorDialog = 'export' | 'import' | 'projects' | 'settings';
+type EditorDialog = 'export' | 'import' | 'projects' | 'settings' | 'shortcuts';
 
 interface EditorHeaderProps extends Pick<
   EditorShellProps,
@@ -670,6 +681,18 @@ const EditorHeader = memo(function EditorHeader({
                 onInstall={onInstallUpdate}
                 onOpenDetails={onOpenUpdate}
               />
+            ) : null}
+            {!showHome && project ? (
+              <IconButton
+                variant="ghost"
+                size="sm"
+                aria-label={t('shortcuts.title')}
+                title={`${t('shortcuts.title')} (?)`}
+                aria-haspopup="dialog"
+                onClick={() => onOpenDialog('shortcuts')}
+              >
+                <KeyboardIcon size={18} />
+              </IconButton>
             ) : null}
             <IconButton
               variant="ghost"
@@ -1021,6 +1044,11 @@ export function EditorShell({
     setSourceMediaId(mediaId);
   }, []);
   const handleCloseSource = useCallback(() => setSourceMediaId(null), []);
+  // Marked parts of sources, for this session and project. Never saved with the project.
+  const [sourceRanges, setSourceRanges] = useState<Readonly<Record<string, SourceRange | null>>>(
+    {},
+  );
+  const [clipboard, setClipboard] = useState<ClipClipboard | null>(null);
   useEffect(() => {
     if (state.isPlaying) setSourceMediaId(null);
   }, [state.isPlaying]);
@@ -1307,7 +1335,16 @@ export function EditorShell({
           clip.sourceOut &&
           compareRationalTime(prev.sourceOut, clip.sourceOut) !== 0);
       const settings = (c: typeof clip) =>
-        JSON.stringify([c.framing, c.masks, c.volume, c.duckOthers, c.caption, c.speed]);
+        JSON.stringify([
+          c.framing,
+          c.masks,
+          c.volume,
+          c.duckOthers,
+          c.caption,
+          c.speed,
+          c.look,
+          c.fades,
+        ]);
       if (moved || resized || trimmed || settings(prev) !== settings(clip)) {
         modifiedIds.add(clip.id);
       }
@@ -1500,6 +1537,10 @@ export function EditorShell({
       dispatch({ type: 'select_timeline', id: undefined, mode: 'clear', orderedIds: [] });
       dispatch({ type: 'select_media', id: undefined, mode: 'clear', orderedIds: [] });
       dispatch({ type: 'set_playhead', time: secondsToRationalTime(0, 30, 1, 'round') });
+      // Another project can use the same media IDs for other files.
+      setSourceMediaId(null);
+      setSourceRanges({});
+      setClipboard(null);
       setSeekIntent('commit');
       setSeekVersion((prev) => prev + 1);
     }
@@ -1527,11 +1568,17 @@ export function EditorShell({
     onNotice: setEditNotice,
   });
   const handleInsertMediaById = useCallback(
-    (mediaId: string, parts: MediaParts = 'both') => {
+    (mediaId: string, parts: MediaParts = 'both', range?: SourceRange) => {
       if (!project || !canSubmitEdits) return;
       const media = project.media.find((item) => item.id === mediaId);
       if (!media) return;
-      const plan = planPlaceMedia(project, media.id, toFrames(playheadRef.current, project), parts);
+      const plan = planPlaceMedia(
+        project,
+        media.id,
+        toFrames(playheadRef.current, project),
+        parts,
+        range,
+      );
       if (!plan.ok) {
         setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
         return;
@@ -1845,7 +1892,101 @@ export function EditorShell({
     [],
   );
 
+  // What to select, or where to put the playhead, once an edit shows in the project.
+  const afterEditRef = useRef<{
+    readonly arrived: (project: WorkspaceProjectView) => boolean;
+    readonly select?: readonly string[];
+    readonly playheadFrame?: number;
+  } | null>(null);
+  useEffect(() => {
+    const after = afterEditRef.current;
+    if (!project || !after?.arrived(project)) return;
+    afterEditRef.current = null;
+    const { select, playheadFrame } = after;
+    if (select?.length) {
+      dispatch({ type: 'select_timeline', id: select[0], mode: 'replace', orderedIds: select });
+      if (select.length > 1) {
+        dispatch({ type: 'select_timeline', id: select.at(-1), mode: 'range', orderedIds: select });
+      }
+    }
+    if (playheadFrame !== undefined) {
+      dispatch({ type: 'set_playhead', time: fromFrames(playheadFrame, project) });
+      setSeekIntent('commit');
+      setSeekVersion((prev) => prev + 1);
+    }
+  }, [project]);
+
+  /** Whether a clipboard key has something to work on. If not, the browser keeps it. */
+  const canRunClipboard = (kind: ClipboardIntent['kind']) => {
+    if (!project || previewProject) return false;
+    if (kind === 'paste') return canSubmitEdits && clipboard !== null;
+    if (kind === 'paste_settings' && !clipboard) return false;
+    return (
+      state.activeSelectionContext === 'timeline' &&
+      state.timelineSelection.length > 0 &&
+      (kind === 'copy' || canSubmitEdits)
+    );
+  };
+  const canRunClipboardRef = useRef(canRunClipboard);
+  canRunClipboardRef.current = canRunClipboard;
+  const runClipboard = (kind: ClipboardIntent['kind']) => {
+    if (!project || !canRunClipboard(kind)) return;
+    if (kind === 'paste_settings') {
+      const plan = planPasteSettings(project, clipboard!, state.timelineSelection);
+      if (plan.ok) void submitEdit(plan);
+      else setEditNotice(plan.reason);
+      return;
+    }
+    const copied = kind === 'paste' ? clipboard : copyClips(project, state.timelineSelection);
+    if (!copied) return;
+    if (kind === 'copy') {
+      setClipboard(copied);
+      setEditNotice(null);
+      return;
+    }
+    if (kind === 'cut') {
+      const plan = planEditIntent(
+        project,
+        { kind: 'remove' },
+        playheadRef.current,
+        state.timelineSelection,
+      );
+      if (!plan.ok) {
+        setEditNotice(plan.reason);
+        return;
+      }
+      setClipboard(copied);
+      void submitEdit(plan);
+      return;
+    }
+    const at = kind === 'paste' ? toFrames(playheadRef.current, project) : copied.end;
+    const plan = planPaste(project, copied, at);
+    if (!plan.ok) {
+      setEditNotice(plan.reason);
+      return;
+    }
+    const ids = plan.pastedClipIds;
+    afterEditRef.current = {
+      arrived: (next) => ids.every((id) => next.clips.some((clip) => clip.id === id)),
+      select: ids,
+      // After the pasted clips, so pasting again continues from there.
+      ...(kind === 'paste' ? { playheadFrame: at + plan.preview.length } : {}),
+    };
+    void submitEdit(plan);
+  };
+
   const runEditIntent = (intent: EditIntent) => {
+    afterEditRef.current = null;
+    if (
+      intent.kind === 'copy' ||
+      intent.kind === 'cut' ||
+      intent.kind === 'paste' ||
+      intent.kind === 'duplicate' ||
+      intent.kind === 'paste_settings'
+    ) {
+      runClipboard(intent.kind);
+      return;
+    }
     if (!project || !canSubmitEdits) return;
     if (
       (intent.kind === 'remove' ||
@@ -1870,6 +2011,20 @@ export function EditorShell({
       setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
       return;
     }
+    if (intent.kind === 'trim_to_playhead' && intent.ripple && intent.edge === 'start') {
+      // The frame under the playhead moves to where the clip starts; follow it there.
+      const { start, length } = plan.preview;
+      const trimmed = plan.commands.flatMap((command) =>
+        command.kind === 'trim' ? [command.clipId] : [],
+      );
+      afterEditRef.current = {
+        arrived: (next) =>
+          next.clips.some(
+            (clip) => trimmed.includes(clip.id) && toFrames(clip.durationTime, next) === length,
+          ),
+        playheadFrame: start,
+      };
+    }
     void submitEdit(plan);
   };
   const runEditIntentRef = useRef(runEditIntent);
@@ -1878,6 +2033,14 @@ export function EditorShell({
     (intent: EditIntent) => runEditIntentRef.current(intent),
     [],
   );
+
+  const seekEditPointRef = useRef<(direction: -1 | 1) => void>(() => undefined);
+  seekEditPointRef.current = (direction) => {
+    const shown = previewProject ?? project;
+    if (!shown) return;
+    const frame = nextEditPoint(shown, toFrames(playheadRef.current, shown), direction);
+    if (frame !== null) handleUserSeek(fromFrames(frame, shown));
+  };
 
   const togglePlayRef = useRef(handleTogglePlay);
   togglePlayRef.current = sourceMedia
@@ -1974,6 +2137,33 @@ export function EditorShell({
       )
         return;
 
+      if (event.key === '?' && !event.repeat && !shouldSuppressShortcut(event.target, event.key)) {
+        event.preventDefault();
+        handleOpenDialog('shortcuts');
+        return;
+      }
+
+      const clipboardIntent = resolveClipboardShortcut(event);
+      if (
+        clipboardIntent &&
+        canRunClipboardRef.current(clipboardIntent.kind) &&
+        // Text selected on the page is what the person means to copy.
+        !(clipboardIntent.kind === 'copy' && window.getSelection()?.toString())
+      ) {
+        event.preventDefault();
+        runEditIntentRef.current(clipboardIntent);
+        return;
+      }
+      if (sourceOpenRef.current) {
+        const action = resolveSourceShortcut(event);
+        if (action) {
+          event.preventDefault();
+          if (action === 'insert') sourceControlsRef.current?.insert();
+          else sourceControlsRef.current?.mark(action === 'mark_in' ? 'start' : 'end');
+          return;
+        }
+      }
+
       const intent = resolveEditShortcut(
         event,
         shortcutContextRef.current.fpsNumerator,
@@ -1988,6 +2178,12 @@ export function EditorShell({
       if (sourceOpenRef.current && event.key === 'Escape' && !isTextEntryTarget(target)) {
         event.preventDefault();
         setSourceMediaId(null);
+        return;
+      }
+      const editPoint = sourceOpenRef.current ? null : resolveEditPointShortcut(event);
+      if (editPoint) {
+        event.preventDefault();
+        seekEditPointRef.current(editPoint);
         return;
       }
       const action = resolveEditorShortcut(event, shortcutContextRef.current);
@@ -2221,6 +2417,10 @@ export function EditorShell({
                           proxyPreparation={proxyPreparation}
                           controlsRef={sourceControlsRef}
                           onClose={handleCloseSource}
+                          range={sourceRanges[sourceMedia.id] ?? null}
+                          onRangeChange={(range) =>
+                            setSourceRanges((prev) => ({ ...prev, [sourceMedia.id]: range }))
+                          }
                           onInsert={canSubmitEdits ? handleInsertMediaById : undefined}
                         />
                       ) : null}
@@ -2548,6 +2748,7 @@ export function EditorShell({
                     onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
                     editingDisabled={!canSubmitEdits}
                     onEditIntent={handleEditIntent}
+                    canPaste={canSubmitEdits && clipboard !== null}
                     mediaDropTrackId={mediaTimelineDrag.dropTrackId}
                     notice={editNotice ?? editError}
                     onDismissNotice={editNotice ? () => setEditNotice(null) : undefined}
@@ -2597,6 +2798,7 @@ export function EditorShell({
           />
         ) : null
       ) : null}
+      {openDialog === 'shortcuts' ? <ShortcutsDialog onClose={() => setOpenDialog(null)} /> : null}
       {project && projects && openDialog === 'projects' ? (
         <Modal
           open
