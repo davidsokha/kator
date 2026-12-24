@@ -14,7 +14,7 @@ The approved user-supplied concept has an off-white K and a separate lime chevro
 | --- | --- | --- |
 | Carbon | `#171916` | App tile and dark surface |
 | Graphite | `#292D28` | Secondary surfaces |
-| Lime | `#D3EF8D` | Brand mark and the editor's Export action and the preview's bounding box; not a general interface accent, and not the sole state cue |
+| Lime | `#D3EF8D` | Brand mark, the editor's Export action and the preview's bounding box; not a general interface accent, and not the sole state cue |
 | Chalk | `#F0F2E9` | Foreground on dark |
 
 These are adopted working values from the earlier palette proposal, not sampled colors. Use Inter for Latin UI (system fallback), Noto Sans Khmer for Khmer text if appropriately licensed. The wordmark uses outlined Inter Display Bold where available. The Phase 0 video templates use unmodified Inter 4.1 SemiBold (owner-approved on 2026-12-11). The experimental caption renderer, caption editor, and Khmer UI typography use unmodified Noto Sans Khmer (`NotoSansKhmer-Regular.ttf` and `NotoSansKhmer-Bold.ttf`) under ADR-P1-01 and ADR-L10N-01. All bundled font files and their SIL Open Font License 1.1 notices are in `apps/server/assets/fonts/` (see [third-party notices](THIRD_PARTY_NOTICES.md)). Latin UI still uses Inter/system fallback. Bundle no other font without review. Verify font licenses before distributing them. Verify actual text/background contrast and focus indicators in the application. Avoid decorative AI motifs, excessive borders and gradients.

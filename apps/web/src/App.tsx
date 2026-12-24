@@ -1520,7 +1520,7 @@ export function App() {
         const history = historyRef.current;
         updateHistory({ ...history, [direction]: history[direction].slice(0, -1) });
         setEditError(
-          'Later edits are protected. To replace the current project, choose a checkpoint in Review.',
+          'Later edits are protected. To replace the current project, choose a checkpoint in Version history.',
         );
       } else {
         setEditError(describeHistoryError(direction, message));

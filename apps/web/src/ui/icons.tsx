@@ -17,11 +17,13 @@ import { AlignTop } from '@phosphor-icons/react/dist/ssr/AlignTop';
 import { AlignCenterVertical } from '@phosphor-icons/react/dist/ssr/AlignCenterVertical';
 import { AlignBottom } from '@phosphor-icons/react/dist/ssr/AlignBottom';
 import { ArrowClockwise } from '@phosphor-icons/react/dist/ssr/ArrowClockwise';
+import { ClockCounterClockwise } from '@phosphor-icons/react/dist/ssr/ClockCounterClockwise';
 import { Flag } from '@phosphor-icons/react/dist/ssr/Flag';
 import { Keyboard } from '@phosphor-icons/react/dist/ssr/Keyboard';
 import { FlipHorizontal } from '@phosphor-icons/react/dist/ssr/FlipHorizontal';
 import { FlipVertical } from '@phosphor-icons/react/dist/ssr/FlipVertical';
 import { ArrowLineLeft } from '@phosphor-icons/react/dist/ssr/ArrowLineLeft';
+import { ArrowsOutLineHorizontal } from '@phosphor-icons/react/dist/ssr/ArrowsOutLineHorizontal';
 import { ArrowsInLineHorizontal } from '@phosphor-icons/react/dist/ssr/ArrowsInLineHorizontal';
 import { LinkSimple } from '@phosphor-icons/react/dist/ssr/LinkSimple';
 import { LinkSimpleBreak } from '@phosphor-icons/react/dist/ssr/LinkSimpleBreak';
@@ -1411,6 +1413,18 @@ export function UnlinkIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
+export function FitWidthIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowsOutLineHorizontal
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
 export function CloseGapIcon({ size = 16, className, style }: IconProps) {
   return (
     <ArrowsInLineHorizontal
@@ -1546,6 +1560,18 @@ export function FlipVerticalIcon({ size = 16, className, style }: IconProps) {
 export function KeyboardIcon({ size = 16, className, style }: IconProps) {
   return (
     <Keyboard
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function HistoryIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ClockCounterClockwise
       size={size}
       weight={ICON_WEIGHT}
       className={className}

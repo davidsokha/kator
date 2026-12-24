@@ -163,7 +163,8 @@
   flex-shrink: 0;
 }
 
-.kator-sidebar-trigger {
+.kator-sidebar-trigger,
+.kator-history-trigger {
   position: relative;
 }
 
@@ -172,7 +173,8 @@
   color: var(--kator-text-primary);
 }
 
-.kator-sidebar-trigger__busy {
+.kator-sidebar-trigger__busy,
+.kator-history-trigger__dot {
   position: absolute;
   inset-block-start: var(--kator-space-1);
   inset-inline-end: var(--kator-space-1);
@@ -510,7 +512,7 @@
   break-inside: avoid;
 }
 
-.kator-shortcuts h3 {
+.kator-shortcuts h4 {
   margin: 0;
 }
 
@@ -3574,18 +3576,6 @@
   font-size: var(--kator-size-base);
 }
 
-/* Right panel: tabs and the active tab's own actions share one bar. */
-.kator-right-panel__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kator-space-2);
-  padding: var(--kator-space-2);
-  border-bottom: 1px solid var(--kator-border-subtle);
-  container: right-bar / inline-size;
-}
-
 .kator-checkpoints {
   display: flex;
   flex-direction: column;
@@ -3644,92 +3634,6 @@
   padding: 0 var(--kator-space-2);
   font-size: var(--kator-size-small);
   color: var(--kator-text-muted);
-}
-
-/* At the panel's usual width the tabs leave room for the icon only; its name stays for tooltips. */
-@container right-bar (max-width: 340px) {
-  .kator-right-panel__table {
-    width: 28px;
-    margin-left: -4px;
-    padding: 0;
-  }
-
-  .kator-right-panel__table span {
-    display: none;
-  }
-}
-
-.kator-right-panel__bar .kator-tabs {
-  gap: var(--kator-space-1);
-  padding: var(--kator-space-1);
-  min-width: 0;
-  border-bottom: none;
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-subtle);
-}
-
-.kator-right-panel__bar .kator-tab {
-  min-height: 24px;
-  padding: 0 var(--kator-space-2);
-  gap: var(--kator-space-1);
-  white-space: nowrap;
-}
-
-.kator-right-panel__bar .kator-tab[aria-selected='true'] {
-  background-color: var(--kator-surface-active);
-}
-
-/* With the three original tabs, below 270px they keep their words and drop their icons. */
-@container right-bar (max-width: 270px) {
-  .kator-right-panel__bar:not(:has(.kator-tab:nth-child(4))) .kator-tab svg {
-    display: none;
-  }
-}
-
-/*
- * Four tabs (Inspector, Subtitles, Transcript, Review) need about 300px with their words and
- * more with icons. The panel can be dragged from 240px to 480px wide, so the strip adapts instead
- * of cutting a tab off: icons and words down to 380px, then words alone (with tighter padding
- * below 340px, so the Table button still fits beside them), then icons alone below 290px. The
- * words stay in the accessible name, and each tab has a title.
- */
-@container right-bar (max-width: 380px) {
-  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab svg {
-    display: none;
-  }
-}
-
-@container right-bar (max-width: 340px) {
-  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab {
-    padding: 0 4px;
-  }
-}
-
-@container right-bar (max-width: 290px) {
-  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab {
-    position: relative;
-  }
-
-  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab svg {
-    display: inline-block;
-  }
-
-  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab > span:not(.kator-tab__dot) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-
-.kator-right-panel__actions {
-  display: inline-flex;
-  margin-left: auto;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
 }
 
 /* Agent: its own full-height column, beside the workspace rather than inside another panel. */
@@ -3868,6 +3772,7 @@
   border-bottom: 1px solid var(--kator-border-subtle);
   background-color: var(--kator-surface-elevated);
   contain: layout style;
+  container: timeline-toolbar / inline-size;
 }
 
 .kator-timeline-toolbar__group {
@@ -3877,9 +3782,20 @@
   min-width: 0;
 }
 
-/* The zoom controls never clip; the clip summary gives way first. */
-.kator-timeline-toolbar__group:last-child {
+/* The panel and zoom controls never clip; the clip summary gives way first. */
+.kator-timeline-toolbar__group:first-of-type {
+  flex: 1 1 0;
+}
+
+.kator-timeline-toolbar__group:not(:first-of-type) {
   flex-shrink: 0;
+}
+
+/* In a narrow toolbar the zoom slider leaves its two buttons. */
+@container timeline-toolbar (max-width: 700px) {
+  .kator-timeline-toolbar .kator-timeline-zoom-slider {
+    display: none;
+  }
 }
 
 .kator-timeline-toolbar__summary {
@@ -3920,8 +3836,12 @@
 .kator-settings-dialog {
   --kator-settings-rail: var(--kator-surface-subtle);
   --kator-settings-active-page: var(--kator-surface-active);
-  width: min(1040px, calc(100vw - 48px));
-  height: min(740px, calc(100dvh - 48px));
+  --kator-settings-edge: var(--kator-space-6);
+  /* Fills the height under the title bar. The side gaps grow with the window. */
+  --kator-settings-side: clamp(var(--kator-settings-edge), calc((100vw - 900px) / 4), 320px);
+  width: calc(100vw - 2 * var(--kator-settings-side));
+  height: calc(100dvh - var(--kator-header-height, 0px) - 2 * var(--kator-settings-edge));
+  max-height: none;
 }
 
 :root[data-theme='light'] .kator-settings-dialog {
@@ -4073,7 +3993,7 @@
   flex-direction: column;
   gap: var(--kator-space-5);
   width: 100%;
-  max-width: 720px;
+  max-width: 960px;
   margin-inline: auto;
   animation: kator-section-in var(--kator-duration-fast) var(--kator-ease-standard);
 }
@@ -4331,6 +4251,10 @@
 }
 
 @media (max-width: 560px) {
+  .kator-settings-dialog {
+    --kator-settings-edge: var(--kator-space-4);
+  }
+
   .kator-settings {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);

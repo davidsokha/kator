@@ -27,11 +27,11 @@ import {
   AlertTriangleIcon,
   CropIcon,
   KatorMark,
-  PanelRightIcon,
   PauseIcon,
   PlayIcon,
   SkipBackIcon,
   SkipForwardIcon,
+  SlidersIcon,
   StepBackIcon,
   StepForwardIcon,
   VolumeIcon,
@@ -1899,7 +1899,7 @@ export function PreviewMonitor({
               data-crossed={inspectorOpen ? undefined : 'true'}
               aria-hidden="true"
             >
-              <PanelRightIcon size={16} />
+              <SlidersIcon size={16} />
             </span>
           </ToggleButton>
         </div>

@@ -155,7 +155,7 @@ test.describe('PR A.1 critical usability regressions', () => {
     // Pick wider zoom label ("200%") to verify no hidden overflow clipping at intermediate pane widths.
     await page.getByRole('combobox', { name: 'Preview zoom' }).click();
     await page.getByRole('option', { name: '200%' }).click();
-    await page.getByRole('tab', { name: 'Subtitles' }).click();
+    await page.getByRole('button', { name: 'Subtitles', exact: true }).click();
     await page.getByRole('button', { name: 'Table' }).click();
     await expect(page.getByRole('button', { name: 'Toggle safe zones' })).toBeVisible();
 

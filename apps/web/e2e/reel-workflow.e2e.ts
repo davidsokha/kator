@@ -284,7 +284,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
     ),
   ]);
   expect(fonts).toHaveLength(1);
-  await page.getByRole('tab', { name: 'Subtitles' }).click();
+  await page.getByRole('button', { name: 'Subtitles', exact: true }).click();
   await page.getByLabel('Subtitle file').setInputFiles(path.join(root, 'media/Drama/khmer.srt'));
   await expect(page.getByLabel('Subtitle 2 text')).toHaveValue('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
   await saved(page);
@@ -307,10 +307,12 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await saved(page);
 
   // The same subtitles as a wide table: name the speaker, then hear one line on its own.
-  // The button shares the tabs' row at the panel's normal width.
+  // The button is in the panel's header.
   const tableButton = await page.getByRole('button', { name: 'Table' }).boundingBox();
-  const subtitlesTab = await page.getByRole('tab', { name: 'Subtitles' }).boundingBox();
-  expect(tableButton!.y).toBeLessThan(subtitlesTab!.y + subtitlesTab!.height / 2);
+  const subtitlesTitle = await page
+    .getByRole('heading', { name: 'Subtitles', exact: true })
+    .boundingBox();
+  expect(tableButton!.y).toBeLessThan(subtitlesTitle!.y + subtitlesTitle!.height);
   await page.getByRole('button', { name: 'Table' }).click();
   const stylePanel = page.locator('.kator-captions__style');
   await stylePanel.getByRole('button', { name: 'Style' }).click();

@@ -145,7 +145,7 @@ test.describe('PR C workspace consolidation', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openEditor(page);
 
-    await page.getByRole('tab', { name: 'Subtitles' }).click();
+    await page.getByRole('button', { name: 'Subtitles', exact: true }).click();
     await page.getByRole('button', { name: 'Add at playhead' }).click();
     const newText = page.getByRole('textbox', { name: 'New subtitle text' });
     await newText.fill('សួស្តី Hello');
@@ -177,10 +177,12 @@ test.describe('PR C workspace consolidation', () => {
       { width: 900, height: 670 },
     ]) {
       await page.setViewportSize(vp);
-      const overflow = await page.getByRole('tabpanel', { name: 'Subtitles' }).evaluate((el) => ({
-        scrollWidth: el.scrollWidth,
-        clientWidth: el.clientWidth,
-      }));
+      const overflow = await page
+        .getByRole('region', { name: 'Subtitles', exact: true })
+        .evaluate((el) => ({
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }));
       expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 1);
       const row = page.getByRole('list', { name: 'Subtitles' }).locator('li').first();
       await row.scrollIntoViewIfNeeded();

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProposalRecord } from '@kator/contracts';
 import { createRationalTime, type ProposalComparison } from '@kator/core';
@@ -437,5 +437,95 @@ describe('ProposalReviewPanel', () => {
       { tool: 'open_tab', tab: 'review' },
     );
     await waitFor(() => expect(onRightTabChange).toHaveBeenCalledWith('review'));
+  });
+
+  it('opens version history from the title bar and returns to the earlier panel', () => {
+    const historyProject: WorkspaceProjectView = {
+      projectId: 'proj-history',
+      projectName: 'Test',
+      revision: 'rev-1',
+      fpsNumerator: 30,
+      fpsDenominator: 1,
+      stage: { width: 1920, height: 1080 },
+      tracks: [],
+      media: [],
+      clips: [],
+    };
+    const { rerender } = render(
+      <EditorShell
+        initialProject={historyProject}
+        hasReviewableProposal={true}
+        reviewSlot={<p>Proposal content</p>}
+      />,
+    );
+    expect(screen.queryByRole('tab', { name: /review/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }));
+
+    const button = screen.getByRole('button', { name: 'Version history' });
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(button.getAttribute('aria-description')).toBe('Pending review');
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('region', { name: 'Version history' }).textContent).toBe(
+      'Proposal content',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close version history' }));
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(document.activeElement).toBe(button);
+    const subtitles = screen.getByRole('button', { name: 'Subtitles' });
+    expect(subtitles.getAttribute('aria-pressed')).toBe('true');
+
+    // A proposal opened from the chat shows it too, and the button closes it.
+    rerender(
+      <EditorShell
+        initialProject={historyProject}
+        requestedRightTab={{ tab: 'review', seq: 1 }}
+        reviewSlot={<p>Proposal content</p>}
+      />,
+    );
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(button.getAttribute('aria-description')).toBeNull();
+    fireEvent.click(button);
+    expect(screen.queryByRole('region', { name: 'Version history' })).toBeNull();
+  });
+
+  it('opens subtitles from the timeline toolbar in place of the Inspector', () => {
+    render(
+      <EditorShell
+        initialProject={{
+          projectId: 'proj-panels',
+          projectName: 'Test',
+          revision: 'rev-1',
+          fpsNumerator: 30,
+          fpsDenominator: 1,
+          stage: { width: 1920, height: 1080 },
+          tracks: [],
+          media: [],
+          clips: [],
+        }}
+      />,
+    );
+    const toolbar = screen.getByRole('toolbar', { name: 'Side panels' });
+    const button = within(toolbar).getByRole('button', { name: 'Subtitles' });
+    // Panels that are not available have no button.
+    expect(within(toolbar).getAllByRole('button')).toEqual([button]);
+    if (button.getAttribute('aria-pressed') === 'true') fireEvent.click(button);
+    expect(screen.getByRole('region', { name: 'Inspector' })).toBeTruthy();
+
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('region', { name: 'Inspector' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close panel' }));
+    expect(screen.getByRole('region', { name: 'Inspector' })).toBeTruthy();
+    expect(document.activeElement).toBe(button);
+
+    // Opened while the side is collapsed, it collapses again.
+    fireEvent.keyDown(window, { key: ']' });
+    expect(screen.queryByRole('complementary', { name: 'Inspector panel' })).toBeNull();
+    fireEvent.click(button);
+    expect(screen.getByRole('region', { name: 'Subtitles' })).toBeTruthy();
+    fireEvent.click(button);
+    expect(screen.queryByRole('complementary', { name: 'Inspector panel' })).toBeNull();
   });
 });

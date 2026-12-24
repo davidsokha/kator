@@ -13,6 +13,7 @@ import {
   DarkThemeIcon,
   GraphicsCardIcon,
   InfoIcon,
+  KeyboardIcon,
   LightThemeIcon,
   SlidersIcon,
   SystemThemeIcon,
@@ -34,6 +35,7 @@ import { HardwareSettings, type HardwareApi } from './HardwareSettings.js';
 import { LocalModelsSettings, useLocalModelsPreload } from './LocalModelsSettings.js';
 import type { LocalAiApi } from './local-models-store.js';
 import { PreviewStorageSettings, type PreviewStorageApi } from './PreviewStorageSettings.js';
+import { ShortcutsSettings } from './ShortcutsSettings.js';
 import { UpdateSettings } from './UpdateSettings.js';
 import { UploadsSettings, type UploadsApi } from './UploadsSettings.js';
 import {
@@ -45,7 +47,8 @@ import {
 
 export type { HardwareApi, LocalAiApi, UploadsApi };
 
-export type SettingsSectionId = 'general' | 'agents' | 'local-ai' | 'hardware' | 'about';
+export type SettingsSectionId =
+  'general' | 'agents' | 'local-ai' | 'hardware' | 'shortcuts' | 'about';
 
 /** Server-backed model management actions surfaced in Settings → Local AI. */
 type SettingsGroup = 'Preferences' | 'Agents' | 'Resources';
@@ -92,6 +95,13 @@ const SETTINGS_SECTIONS: readonly {
     group: 'Preferences',
     terms:
       'speed up driver operating computer spec cpu processor gpu graphics card nvidia memory ram storage disk system ផ្នែករឹង កុំព្យូទ័រ អង្គចងចាំ',
+  },
+  {
+    id: 'shortcuts',
+    label: 'Shortcuts',
+    labelKey: 'settings.section.shortcuts',
+    group: 'Preferences',
+    terms: 'keyboard keys hotkeys keybindings ក្ដារចុច គ្រាប់ចុច ផ្លូវកាត់',
   },
   {
     id: 'agents',
@@ -222,6 +232,7 @@ export function SettingsDialog({
   const sections = SETTINGS_SECTIONS.filter(
     ({ id, label, labelKey, terms }) =>
       (id === 'general' ||
+        id === 'shortcuts' ||
         Boolean(
           id === 'local-ai' ? localAiApi : id === 'hardware' ? hardwareApi : agentSettings,
         )) &&
@@ -351,6 +362,8 @@ export function SettingsDialog({
                             <CpuIcon size={16} />
                           ) : section.id === 'hardware' ? (
                             <GraphicsCardIcon size={16} />
+                          ) : section.id === 'shortcuts' ? (
+                            <KeyboardIcon size={16} />
                           ) : section.id === 'about' ? (
                             <InfoIcon size={16} />
                           ) : (
@@ -388,6 +401,7 @@ export function SettingsDialog({
           </aside>
 
           <div ref={contentRef} className="kator-settings__content">
+            {displayedSection === 'shortcuts' ? <ShortcutsSettings /> : null}
             {displayedSection === 'general' ? (
               <section
                 key="general"

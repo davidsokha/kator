@@ -16,7 +16,7 @@ import {
 } from './look-planning.js';
 import { ClipInspector } from './ClipInspector.js';
 import { FadeSection, TurnButtons } from './LookSections.js';
-import { ShortcutsDialog } from './ShortcutsDialog.js';
+import { ShortcutsSettings } from './ShortcutsSettings.js';
 import { framedPictureStyle } from './picture-layout.js';
 import {
   EDITOR_SHORTCUTS,
@@ -202,9 +202,8 @@ describe('several clips', () => {
 });
 
 describe('the shortcut list', () => {
-  it('names every shortcut once', async () => {
-    render(<ShortcutsDialog onClose={vi.fn()} />);
-    expect(await screen.findByRole('dialog', { hidden: true })).toBeDefined();
+  it('names every shortcut once', () => {
+    render(<ShortcutsSettings />);
     expect(screen.getByText('Keyboard shortcuts')).toBeDefined();
     expect(document.querySelectorAll('.kator-shortcuts__row')).toHaveLength(
       EDITOR_SHORTCUTS.length,

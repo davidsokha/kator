@@ -470,9 +470,9 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Collapsible inspector section wrapper with optional divide and actions.',
   },
   {
-    name: 'ShortcutsDialog',
-    displayName: 'ShortcutsDialog',
-    source: 'apps/web/src/editor/ShortcutsDialog.tsx',
+    name: 'ShortcutsSettings',
+    displayName: 'ShortcutsSettings',
+    source: 'apps/web/src/editor/ShortcutsSettings.tsx',
     group: 'shell',
     summary: 'Every editor shortcut, by task.',
   },

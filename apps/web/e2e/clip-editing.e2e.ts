@@ -489,7 +489,7 @@ test.describe('clip editing', () => {
     await dissolve.click();
     await expect(page.getByText(/spare footage past the cut/)).toBeVisible();
     await page.keyboard.press('?');
-    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('shortcuts.png') });
     await page.keyboard.press('Escape');
     await page.keyboard.press('Home');

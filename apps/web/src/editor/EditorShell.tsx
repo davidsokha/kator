@@ -34,7 +34,7 @@ import {
   FilmIcon,
   FolderOpenIcon,
   GearIcon,
-  KeyboardIcon,
+  HistoryIcon,
   KatorMark,
   PanelLeftIcon,
   PanelRightIcon,
@@ -110,7 +110,7 @@ import {
   type PreviewProxyMode,
   type SettingsSectionId,
 } from './SettingsDialog.js';
-import { TimelinePanel } from './TimelinePanel.js';
+import { TimelinePanel, toolPanelButtonId, type ToolPanelId } from './TimelinePanel.js';
 import {
   isPlayPauseKey,
   resolveClipboardShortcut,
@@ -157,7 +157,6 @@ import {
 import { markerAt, nextMarkerFrame, planAddMarker } from './marker-planning.js';
 import { chooseFreezeFrame } from './ripple-planning.js';
 import { nextEditPoint, planPasteSettings } from './look-planning.js';
-import { ShortcutsDialog } from './ShortcutsDialog.js';
 import { copyClips, planPaste, type ClipClipboard } from './clipboard-planning.js';
 import {
   createInitialWorkspaceState,
@@ -445,7 +444,7 @@ function ProjectStatus({
   );
 }
 
-type EditorDialog = 'export' | 'import' | 'projects' | 'settings' | 'shortcuts';
+type EditorDialog = 'export' | 'import' | 'projects' | 'settings';
 
 interface EditorHeaderProps extends Pick<
   EditorShellProps,
@@ -483,7 +482,14 @@ interface EditorHeaderProps extends Pick<
   readonly onOpenUpdate: () => void;
   readonly localAiApi?: LocalAiApi | undefined;
   readonly onOpenLocalAi: () => void;
+  readonly reviewOpen: boolean;
+  /** A proposal is waiting for the user's decision. */
+  readonly reviewPending: boolean;
+  readonly onToggleReview: () => void;
 }
+
+/** Closing the panel from inside it returns focus here. */
+const HISTORY_BUTTON_ID = 'kator-history-button';
 
 /** Memoized, with the tabs below: the shell redraws on every playback step. */
 const EditorHeader = memo(function EditorHeader({
@@ -519,6 +525,9 @@ const EditorHeader = memo(function EditorHeader({
   onOpenUpdate,
   localAiApi,
   onOpenLocalAi,
+  reviewOpen,
+  reviewPending,
+  onToggleReview,
 }: EditorHeaderProps) {
   const { t } = useI18n();
   const desktopShell = isDesktopShell();
@@ -692,16 +701,21 @@ const EditorHeader = memo(function EditorHeader({
               />
             ) : null}
             {!showHome && project ? (
-              <IconButton
+              <ToggleButton
+                id={HISTORY_BUTTON_ID}
                 variant="ghost"
-                size="sm"
-                aria-label={t('shortcuts.title')}
-                title={`${t('shortcuts.title')} (?)`}
-                aria-haspopup="dialog"
-                onClick={() => onOpenDialog('shortcuts')}
+                pressed={reviewOpen}
+                onPressedChange={onToggleReview}
+                className="kator-btn--icon kator-history-trigger"
+                aria-label={t('header.history')}
+                aria-description={reviewPending ? t('common.pendingReview') : undefined}
+                title={reviewPending ? t('header.historyPending') : t('header.history')}
               >
-                <KeyboardIcon size={18} />
-              </IconButton>
+                <HistoryIcon size={18} />
+                {reviewPending ? (
+                  <span className="kator-history-trigger__dot" aria-hidden="true" />
+                ) : null}
+              </ToggleButton>
             ) : null}
             <IconButton
               variant="ghost"
@@ -1071,7 +1085,7 @@ export function EditorShell({
       if (id) setSourceMediaId(null);
       dispatch({ type: 'select_timeline', id, mode, orderedIds });
       if (!id || mode !== 'replace') return;
-      // Show the tab that edits what was picked, unless the Review tab is in use.
+      // Show the tab that edits what was picked, unless version history is open.
       const isCaption = Boolean(clipsRef.current?.find((clip) => clip.id === id)?.caption);
       const wanted = isCaption ? 'captions' : 'inspector';
       const other = isCaption ? 'inspector' : 'captions';
@@ -1084,9 +1098,40 @@ export function EditorShell({
   const handleScriptTable = useCallback((open: boolean) => {
     dispatch({ type: 'set_script_table', open });
   }, []);
-  const handleRightTabChange = useCallback((tab: RightPanelTab) => {
-    dispatch({ type: 'set_right_tab', tab });
-  }, []);
+  // Panels opened from the title bar and the timeline toolbar take the Inspector's place. Closing
+  // version history shows the panel that was open before it; closing any other shows the Inspector.
+  // A side that was collapsed collapses again.
+  const openPanel = state.inspectorCollapsed ? null : state.activeRightTab;
+  const beforeReviewRef = useRef<RightPanelTab>('inspector');
+  const wasCollapsedRef = useRef(false);
+  useEffect(() => {
+    if (state.activeRightTab !== 'review') beforeReviewRef.current = state.activeRightTab;
+    if (openPanel === 'inspector') wasCollapsedRef.current = false;
+  }, [state.activeRightTab, openPanel]);
+  const handleTogglePanel = useCallback(
+    (panel: RightPanelTab) => {
+      if (openPanel !== panel) {
+        if (openPanel === null) wasCollapsedRef.current = true;
+        dispatch({ type: 'set_right_tab', tab: panel });
+        return;
+      }
+      const collapse = wasCollapsedRef.current;
+      dispatch({
+        type: 'set_right_tab',
+        tab: panel === 'review' ? beforeReviewRef.current : 'inspector',
+      });
+      if (collapse) dispatch({ type: 'toggle_inspector_collapsed', collapsed: true });
+    },
+    [openPanel],
+  );
+  const handleToggleReview = useCallback(() => handleTogglePanel('review'), [handleTogglePanel]);
+  const handleClosePanel = useCallback(() => {
+    if (openPanel === null || openPanel === 'inspector') return;
+    handleTogglePanel(openPanel);
+    document
+      .getElementById(openPanel === 'review' ? HISTORY_BUTTON_ID : toolPanelButtonId(openPanel))
+      ?.focus();
+  }, [handleTogglePanel, openPanel]);
 
   useEffect(() => {
     onRightTabChange?.(state.activeRightTab);
@@ -1752,6 +1797,7 @@ export function EditorShell({
       : !activeIds.length && underPlayhead.length === 1
         ? underPlayhead[0]
         : undefined;
+  const voiceAvailable = Boolean(transcripts?.tts || (dubbingClient && drafted));
   const dubVisible = state.activeRightTab === 'voice' && voiceToolMode === 'dub';
   const chosenId = dubClip?.id;
   useEffect(() => {
@@ -1837,6 +1883,15 @@ export function EditorShell({
       playheadSeconds,
       onUndo,
     ],
+  );
+  const transcriptAvailable = Boolean(transcriptSlot);
+  const toolPanels = useMemo<readonly ToolPanelId[]>(
+    () => [
+      'captions',
+      ...(transcriptAvailable ? (['transcript'] as const) : []),
+      ...(voiceAvailable ? (['voice'] as const) : []),
+    ],
+    [transcriptAvailable, voiceAvailable],
   );
   const draftedPreview = useMemo(
     () => applyDraft(activePreviewProject, draft),
@@ -2270,7 +2325,8 @@ export function EditorShell({
 
       if (event.key === '?' && !event.repeat && !shouldSuppressShortcut(event.target, event.key)) {
         event.preventDefault();
-        handleOpenDialog('shortcuts');
+        setSettingsSection('shortcuts');
+        setOpenDialog('settings');
         return;
       }
 
@@ -2429,6 +2485,9 @@ export function EditorShell({
         }
         localTasksApi={localTasksApi}
         inspectorOpen={!state.inspectorCollapsed}
+        reviewOpen={openPanel === 'review'}
+        reviewPending={Boolean(hasReviewableProposal)}
+        onToggleReview={handleToggleReview}
         exportState={exportState}
         onExport={onExport}
         onCancelExport={onCancelExport}
@@ -2647,14 +2706,13 @@ export function EditorShell({
                           activeSelectionContext={state.activeSelectionContext}
                           mediaSelection={state.mediaSelection}
                           timelineSelection={state.timelineSelection}
-                          onTabChange={handleRightTabChange}
                           scriptTable={state.scriptTable}
                           onScriptTableChange={handleScriptTable}
                           reviewSlot={reviewSlot}
                           audioTracks={audioTracks}
                           transcriptSlot={transcriptSlot}
                           voiceSlot={
-                            transcripts?.tts || (dubbingClient && drafted) ? (
+                            voiceAvailable ? (
                               <div className="kator-voice-tab">
                                 <Segmented
                                   ariaLabel="Voice workflow"
@@ -2857,7 +2915,7 @@ export function EditorShell({
                           onDraft={setDraft}
                           onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
                           editingDisabled={!canSubmitEdits}
-                          hasReviewableProposal={hasReviewableProposal}
+                          onClosePanel={handleClosePanel}
                         />
                       </ResizablePane>
                     </>
@@ -2876,6 +2934,11 @@ export function EditorShell({
               >
                 <div className="kator-timeline-row">
                   <TimelinePanel
+                    toolPanels={toolPanels}
+                    openToolPanel={
+                      openPanel === 'inspector' || openPanel === 'review' ? null : openPanel
+                    }
+                    onToggleToolPanel={handleTogglePanel}
                     project={activePreviewProject}
                     zoomPxPerSecond={state.timelineZoom}
                     playhead={previewPlayhead}
@@ -2944,7 +3007,6 @@ export function EditorShell({
           />
         ) : null
       ) : null}
-      {openDialog === 'shortcuts' ? <ShortcutsDialog onClose={() => setOpenDialog(null)} /> : null}
       {project && projects && openDialog === 'projects' ? (
         <Modal
           open

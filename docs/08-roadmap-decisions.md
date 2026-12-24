@@ -766,3 +766,19 @@ Requested by the owner, with another editor's Inspector as the reference for str
 - **Source part.** **From** under Timing shows another part of the source in the same place and for the same length. It uses `trim` on the clip and everything linked to it.
 - **Agents.** The proposal schema offers neither crop nor angle. An agent's framing change replaces the whole setting and removes them; proposal review shows that.
 - **Not included.** Keyframes, stretching out of proportion, rounded corners, blend modes and reversed clips.
+
+### Version history in the title bar (2026-12-24)
+
+Requested by the owner. Review is no longer a tab of the right panel. A clock button in the title bar, **Version history**, opens the same content (the waiting proposal, Before/After and the checkpoints) in the right panel, so the preview stays visible while comparing.
+
+- **Closing.** The button or the panel's close button puts the panel back as it was: the earlier panel, or collapsed.
+- **Waiting proposals.** The button has a dot, also in its tooltip and description. Opening a proposal from the agent chat still opens the panel.
+- **Agents.** `open_tab` with `review` works as before.
+
+### Subtitles, Transcript and Voice in the timeline toolbar (2026-12-24)
+
+Requested by the owner. The right panel has no tabs any more. It shows the Inspector, and **Subtitles**, **Transcript** and **Voice** open in its place from the timeline toolbar.
+
+- **Closing.** The same button or the panel's close button returns to the Inspector, or collapses the side again if it was collapsed. Closing version history returns to the panel that was open before it.
+- **Selecting.** Picking a subtitle still opens Subtitles, and picking another clip from there returns to the Inspector. Transcript, Voice and version history stay open.
+- **Icons only.** These buttons and the timeline's fit button show an icon, with the name as tooltip and accessible name. In a narrow toolbar the zoom slider hides and its two buttons stay.

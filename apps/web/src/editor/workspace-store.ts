@@ -573,10 +573,9 @@ export function createInitialWorkspaceState(
     scriptTable: Boolean(prefs?.scriptTable ?? false),
     mediaSearch: '',
     mediaViewMode: prefs?.mediaViewMode === 'list' ? 'list' : 'grid',
+    // Version history ('review') is opened on request and never restored.
     activeRightTab:
-      prefs?.activeRightTab === 'captions' ||
-      prefs?.activeRightTab === 'transcript' ||
-      prefs?.activeRightTab === 'review'
+      prefs?.activeRightTab === 'captions' || prefs?.activeRightTab === 'transcript'
         ? prefs.activeRightTab
         : 'inspector',
     previewZoom: 'fit',
@@ -999,8 +998,7 @@ export function parseLayoutPrefs(raw: string | null | undefined): Partial<Worksp
     if (
       record.activeRightTab === 'inspector' ||
       record.activeRightTab === 'captions' ||
-      record.activeRightTab === 'transcript' ||
-      record.activeRightTab === 'review'
+      record.activeRightTab === 'transcript'
     ) {
       prefs.activeRightTab = record.activeRightTab;
     }

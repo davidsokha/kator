@@ -1,16 +1,18 @@
 import { useI18n } from '../i18n/index.js';
-import { Modal } from '../ui/primitives.js';
 import { EDITOR_SHORTCUTS, SHORTCUT_GROUPS } from './shortcuts.js';
 
-/** Every editor shortcut, by task. */
-export function ShortcutsDialog({ onClose }: { readonly onClose: () => void }) {
+/** Settings page listing every editor shortcut, by task. */
+export function ShortcutsSettings() {
   const { t } = useI18n();
   return (
-    <Modal open onClose={onClose} title={t('shortcuts.title')} size="lg">
+    <section className="kator-settings__section" aria-labelledby="kator-settings-shortcuts">
+      <h3 id="kator-settings-shortcuts" className="kator-settings__section-title">
+        {t('shortcuts.title')}
+      </h3>
       <div className="kator-shortcuts">
         {SHORTCUT_GROUPS.map((group) => (
           <section key={group} aria-label={t(`shortcuts.group.${group}`)}>
-            <h3 className="kator-section-label">{t(`shortcuts.group.${group}`)}</h3>
+            <h4 className="kator-section-label">{t(`shortcuts.group.${group}`)}</h4>
             <dl>
               {EDITOR_SHORTCUTS.filter((item) => item.group === group).map((item) => (
                 <div key={item.id} className="kator-shortcuts__row">
@@ -26,6 +28,6 @@ export function ShortcutsDialog({ onClose }: { readonly onClose: () => void }) {
           </section>
         ))}
       </div>
-    </Modal>
+    </section>
   );
 }
