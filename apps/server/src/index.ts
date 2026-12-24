@@ -52,6 +52,7 @@ import type { LiveProviderKind } from './agent/provider-descriptors.js';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError, sha256Hex } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
+import { MEDIA_BEATS_ROUTE, serveMediaBeats } from './media-beats.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
 import {
   REVIEW_ERROR_STATUS,
@@ -2576,6 +2577,24 @@ export function handleLocalRequest(
         metadata: runtime.projectManager.readState().metadata,
         projectId: peaksMatch[1],
         assetId: peaksMatch[2],
+        signer: mediaSignerFor(runtime),
+        resolveAudio: (asset) => resolvePlaybackAudio(asset, streamInventoryFor(runtime)),
+      });
+    } catch {
+      if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+    }
+    return;
+  }
+
+  // Beats are worked out only when asked for, behind the same grant.
+  const beatsMatch = runtime ? MEDIA_BEATS_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && beatsMatch?.[1] && beatsMatch[2]) {
+    try {
+      serveMediaBeats(req, res, {
+        url: new URL(req.url ?? '/', 'http://kator.invalid'),
+        metadata: runtime.projectManager.readState().metadata,
+        projectId: beatsMatch[1],
+        assetId: beatsMatch[2],
         signer: mediaSignerFor(runtime),
         resolveAudio: (asset) => resolvePlaybackAudio(asset, streamInventoryFor(runtime)),
       });

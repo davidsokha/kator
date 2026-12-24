@@ -154,6 +154,7 @@ import {
   type MediaParts,
   type SourceRange,
 } from './edit-planning.js';
+import { BeatMarkersDialog } from './BeatMarkersDialog.js';
 import { markerAt, nextMarkerFrame, planAddMarker } from './marker-planning.js';
 import { chooseFreezeFrame } from './ripple-planning.js';
 import { nextEditPoint, planPasteSettings } from './look-planning.js';
@@ -445,7 +446,7 @@ function ProjectStatus({
   );
 }
 
-type EditorDialog = 'export' | 'import' | 'projects' | 'settings';
+type EditorDialog = 'beats' | 'export' | 'import' | 'projects' | 'settings';
 
 interface EditorHeaderProps extends Pick<
   EditorShellProps,
@@ -1560,6 +1561,11 @@ export function EditorShell({
     return () => window.clearTimeout(id);
   }, [editNotice]);
   const [openDialog, setOpenDialog] = useState<EditorDialog | null>(null);
+  const [beatClipId, setBeatClipId] = useState<string | null>(null);
+  const handleFindBeats = useCallback((clipId: string) => {
+    setBeatClipId(clipId);
+    setOpenDialog('beats');
+  }, []);
   const [showHome, setShowHome] = useState(false);
   // Media chosen before the import dialog opened: a drop on the editor, or the start screen.
   const [importInitial, setImportInitial] = useState<InitialMedia>();
@@ -1725,6 +1731,12 @@ export function EditorShell({
   );
   const handleOcrRegionChange = useCallback((region: OcrRegion) => setOcrRegion(region), []);
 
+  const beatClip = project?.clips.find((clip) => clip.id === beatClipId);
+  const beatClipGone = openDialog === 'beats' && !beatClip;
+  useEffect(() => {
+    // Otherwise a dialog nobody can see would keep the shortcuts off.
+    if (beatClipGone) setOpenDialog(null);
+  }, [beatClipGone]);
   const submitPlan = (plan: EditPlan) => {
     if (plan.ok) void submitEdit(plan);
     else if (plan.reason !== 'No change.') setEditNotice(plan.reason);
@@ -2957,6 +2969,7 @@ export function EditorShell({
                     onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
                     editingDisabled={!canSubmitEdits}
                     onEditIntent={handleEditIntent}
+                    onFindBeats={handleFindBeats}
                     openMarkerId={openMarkerId}
                     onOpenMarkerChange={setOpenMarkerId}
                     canPaste={canSubmitEdits && clipboard !== null}
@@ -2977,6 +2990,15 @@ export function EditorShell({
         </ResizableGroup>
       )}
 
+      {project && beatClip && openDialog === 'beats' ? (
+        <BeatMarkersDialog
+          project={project}
+          clip={beatClip}
+          disabled={!canSubmitEdits}
+          onSubmit={submitPlan}
+          onClose={() => setOpenDialog(null)}
+        />
+      ) : null}
       {project && openDialog === 'export' ? (
         <ExportDialog
           open

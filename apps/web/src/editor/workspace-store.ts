@@ -199,12 +199,12 @@ export function stageOf(project: WorkspaceProjectView | null | undefined): Stage
 const SERVER_MEDIA_URL = /^(.*\/api\/projects\/[^/?#]+\/media\/[^/?#]+?)(?:\/proxy)?(\?.*)$/;
 
 /**
- * A sub-route of one of the Kator server's media URLs (`peaks`, `thumbnail` or `filmstrip`), with
+ * A sub-route of one of the Kator server's media URLs (`peaks`, `beats`, `thumbnail` or `filmstrip`), with
  * the same grant, or null for media the server does not serve, such as dev files read from Vite.
  */
 export function serverMediaRouteUrl(
   previewUrl: string,
-  route: 'peaks' | 'thumbnail' | 'filmstrip',
+  route: 'peaks' | 'beats' | 'thumbnail' | 'filmstrip',
 ): string | null {
   const match = SERVER_MEDIA_URL.exec(previewUrl);
   return match?.[1] && match[2] ? `${match[1]}/${route}${match[2]}` : null;

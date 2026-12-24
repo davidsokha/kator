@@ -1,0 +1,38 @@
+{
+  "heldOutKator": {
+    "mean": {
+      "F": 0.7811183573162669,
+      "CMLt": 0.6301896203047519,
+      "AMLt": 0.8390207706263422,
+      "half/double/offbeat F": 0.8615592625232444
+    },
+    "medianErrorMs": 1.05895691610014
+  },
+  "heldOutLibrosa": {
+    "mean": {
+      "F": 0.728244425969808,
+      "CMLt": 0.5519621608244001,
+      "AMLt": 0.7572695217386493,
+      "half/double/offbeat F": 0.8226551295924661
+    },
+    "medianErrorMs": 24.664399092969802
+  },
+  "heldOutUnderNarrationKator": {
+    "mean": {
+      "F": 0.5068692436341599,
+      "CMLt": 0.3795375359471213,
+      "AMLt": 0.5159304674371561,
+      "half/double/offbeat F": 0.5873619320822716
+    },
+    "medianErrorMs": 3.4648526077099007
+  },
+  "tuningKator": {
+    "mean": {
+      "F": 0.7945590523004215,
+      "CMLt": 0.674491642730398,
+      "AMLt": 0.8423443298697515,
+      "half/double/offbeat F": 0.8563701661244342
+    },
+    "medianErrorMs": 0.8639455782315508
+  }
+}

@@ -85,6 +85,7 @@ import {
   type TrackFlag,
   type PlannedEdit,
 } from './edit-planning.js';
+import { clipBeatsUrl } from './beat-markers.js';
 import { TimelineMarkers } from './TimelineMarkers.js';
 import { planRippleTrim } from './ripple-planning.js';
 import { TemplateComposer } from './TemplateComposer.js';
@@ -153,6 +154,8 @@ export interface TimelinePanelProps {
   readonly editingDisabled?: boolean | undefined;
   /** Requests a toolbar edit (split at the playhead). */
   readonly onEditIntent?: ((intent: EditIntent) => void) | undefined;
+  /** Opens the beat dialog for a clip that plays sound. */
+  readonly onFindBeats?: ((clipId: string) => void) | undefined;
   /** The marker whose name is being edited. */
   readonly openMarkerId?: string | null | undefined;
   readonly onOpenMarkerChange?: ((markerId: string | null) => void) | undefined;
@@ -916,6 +919,7 @@ const TimelineTracks = memo(function TimelineTracks({
   snapping,
   rippleTrim,
   onEditIntent,
+  onFindBeats,
   canPaste,
   mediaDropTrackId,
 }: {
@@ -926,6 +930,7 @@ const TimelineTracks = memo(function TimelineTracks({
   readonly snapping: boolean;
   readonly rippleTrim: boolean;
   readonly onEditIntent?: ((intent: EditIntent) => void) | undefined;
+  readonly onFindBeats?: ((clipId: string) => void) | undefined;
   readonly canPaste: boolean;
   readonly onNotice: (message: string | null) => void;
   readonly proposalDiff?: TimelineProposalDiff | null | undefined;
@@ -1358,6 +1363,7 @@ const TimelineTracks = memo(function TimelineTracks({
             : clip.linkId
               ? null
               : () => planRestoreAudio(project, clip.id);
+      const hasBeats = Boolean(onFindBeats && clipBeatsUrl(project, clip));
       const hasLinkEntry = Boolean(clip.linkId) || (removeIds.length > 1 && !clip.caption);
       // Planned again when chosen: the playhead may have moved since the menu opened.
       const action = (intent: Parameters<typeof planEditIntent>[1], clipIds = [clip.id]) => {
@@ -1473,6 +1479,17 @@ const TimelineTracks = memo(function TimelineTracks({
               },
             ]
           : []),
+        ...(hasBeats
+          ? [
+              {
+                id: 'beat-markers',
+                label: t('timeline.ctx.beatMarkers'),
+                icon: <MarkerIcon size={14} />,
+                disabled: !canEdit,
+                onSelect: () => onFindBeats?.(clip.id),
+              },
+            ]
+          : []),
         ...(onEditIntent && onPicture && media?.kind === 'video'
           ? [
               {
@@ -1495,7 +1512,7 @@ const TimelineTracks = memo(function TimelineTracks({
               },
             ]
           : []),
-        ...(hasLinkEntry || soundPlan || (onPicture && !clip.template)
+        ...(hasLinkEntry || soundPlan || hasBeats || (onPicture && !clip.template)
           ? [{ type: 'separator' as const, id: 'sep-clip-3' }]
           : []),
         {
@@ -2005,6 +2022,7 @@ export const TimelinePanel = memo(function TimelinePanel({
   onSubmitEdit,
   editingDisabled = false,
   onEditIntent,
+  onFindBeats,
   toolPanels,
   openToolPanel = null,
   onToggleToolPanel,
@@ -2671,6 +2689,7 @@ export const TimelinePanel = memo(function TimelinePanel({
               snapping={snapping}
               rippleTrim={rippleTrim}
               onEditIntent={onEditIntent}
+              onFindBeats={onFindBeats}
               canPaste={canPaste}
               proposalDiff={proposalDiff}
               project={project}

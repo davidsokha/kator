@@ -248,10 +248,22 @@ export function invertEditCommands(
       const changed = cmd.markers.flatMap(({ markerId }) => markers.get(markerId) ?? []);
       const added = cmd.markers.filter(({ markerId }) => !markers.has(markerId));
       inverse.unshift(
-        ...added.map(({ markerId }) => ({ kind: 'removeMarker' as const, markerId })),
+        ...(added.length > 1
+          ? [
+              {
+                kind: 'removeMarkers' as const,
+                markerIds: [...new Set(added.map(({ markerId }) => markerId))],
+              },
+            ]
+          : added.map(({ markerId }) => ({ kind: 'removeMarker' as const, markerId }))),
         ...(changed.length ? [{ kind: 'setMarkers' as const, markers: changed }] : []),
       );
       for (const marker of cmd.markers) markers.set(marker.markerId, marker);
+    } else if (cmd.kind === 'removeMarkers') {
+      const prev = cmd.markerIds.flatMap((markerId) => markers.get(markerId) ?? []);
+      if (prev.length !== cmd.markerIds.length) return null;
+      inverse.unshift({ kind: 'setMarkers', markers: prev });
+      for (const markerId of cmd.markerIds) markers.delete(markerId);
     } else if (cmd.kind === 'removeMarker') {
       const prev = markers.get(cmd.markerId);
       if (!prev) return null;

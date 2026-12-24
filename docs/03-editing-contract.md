@@ -83,6 +83,7 @@ type EditCommand =
   | { kind: 'setClipFades'; clipId: string; fades: { inMs: number; outMs: number } | null }
   | { kind: 'setMarkers'; markers: readonly TimelineMarker[] }
   | { kind: 'removeMarker'; markerId: string }
+  | { kind: 'removeMarkers'; markerIds: readonly string[] }
   | { kind: 'setCaptions'; trackId: string; cues: readonly CaptionCue[]; style: CaptionStyle }
   | { kind: 'setCaption'; trackId: string; cue: CaptionCue }
   | { kind: 'setCaptionStyle'; trackId: string; style: CaptionStyle }
@@ -103,7 +104,7 @@ Framing can also carry `crop` (`top`, `right`, `bottom` and `left` as fractions 
 
 `setClipLook` turns a picture by quarter turns, flips it, and sets opacity (0–100%) and brightness, contrast and saturation (−100 to 100). The source is rotated, then flipped, then colored; framing and masks apply to the turned picture. `setClipFades` sets linear fades of up to 10 seconds for a picture, or for a sound clip. A clip's own sound fades with its picture. Both are stored on the clip (`data-kator-look`, `data-kator-fades`), and values that change nothing are removed. A split leaves the fade-in on the first piece and the fade-out on the second; `join` refuses pieces that fade where they meet. See [look, fades and dissolves](08-roadmap-decisions.md#look-fades-and-dissolves-2026-12-24).
 
-`setMarkers` adds markers or replaces those with the same ID; `removeMarker` removes one. A marker has a time and an optional one-line name of up to 120 characters, and a film holds up to 500. They are stored together on the `<body>` of `film.html` (`data-kator-markers`), which is absent when there are none. Markers never affect preview or export. See [playback keys, markers and freeze frames](08-roadmap-decisions.md#playback-keys-markers-and-freeze-frames-2026-12-24).
+`setMarkers` adds markers or replaces those with the same ID; `removeMarker` removes one and `removeMarkers` several, so undoing a batch of added markers stays one command. A marker has a time and an optional one-line name of up to 120 characters, and a film holds up to 500. They are stored together on the `<body>` of `film.html` (`data-kator-markers`), which is absent when there are none. Markers never affect preview or export. See [playback keys, markers and freeze frames](08-roadmap-decisions.md#playback-keys-markers-and-freeze-frames-2026-12-24).
 
 Both manual changes and semantic tools lower to these validated primitives. Server checks project permission, base revision, target IDs, locks, asset bounds and structural lint. Commands in a batch succeed together or leave the canonical composition unchanged. Drag/scrub interaction may preview continuously; commit one meaningful transaction on completion.
 

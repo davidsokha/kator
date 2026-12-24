@@ -4,7 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ProjectMetadata } from '@kator/contracts';
+import type { MediaBeats, ProjectMetadata } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { buildSyntheticWavBuffer } from './dev-timeline.js';
 import {
@@ -66,7 +66,7 @@ describe('peak accumulator', () => {
 });
 
 describe.skipIf(!hasFfmpeg())('server waveform peaks', () => {
-  it('serves peaks through the media grant, and none for a file without audio', async () => {
+  it('serves peaks and beats through the media grant, and none for a file without audio', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-peaks-'));
     tempDirs.push(root);
     const wavPath = path.join(root, 'bed.wav');
@@ -82,6 +82,13 @@ describe.skipIf(!hasFfmpeg())('server waveform peaks', () => {
       '-pix_fmt',
       'yuv420p',
       silentPath,
+    ]);
+    // A short 60 Hz thump every half second.
+    const clicksPath = path.join(root, 'clicks.wav');
+    execFileSync('ffmpeg', [
+      ...['-v', 'error', '-f', 'lavfi', '-i'],
+      'aevalsrc=0.8*sin(2*PI*60*t)*exp(-25*mod(t\\,0.5)):s=22050:d=12',
+      clicksPath,
     ]);
     const asset = (assetId: string, locator: string, codec: string, frames: number) => ({
       assetId,
@@ -101,7 +108,12 @@ describe.skipIf(!hasFfmpeg())('server waveform peaks', () => {
       defaultTimebase: { rateNumerator: 10, rateDenominator: 1 },
       activeRevision: 'rev-0001',
       locks: [],
-      assets: [asset('a-bed', wavPath, 'pcm_s16le', 20), asset('a-pic', silentPath, 'h264', 10)],
+      assets: [
+        asset('a-bed', wavPath, 'pcm_s16le', 20),
+        asset('a-pic', silentPath, 'h264', 10),
+        asset('a-clicks', clicksPath, 'pcm_s16le', 120),
+        asset('a-long', wavPath, 'pcm_s16le', 12_010),
+      ],
     };
     const pm = trackProject(
       ProjectManager.initialize({
@@ -145,6 +157,25 @@ describe.skipIf(!hasFfmpeg())('server waveform peaks', () => {
       const levels = Buffer.from(parsed.peaks, 'base64');
       expect(levels.length).toBe(200);
       expect(Math.max(...levels)).toBe(255);
+
+      // Beats: same grant, worked out from the same sound.
+      expect((await get(`${base}/media/a-bed/beats`)).status).toBe(401);
+      const beatsOf = (id: string) =>
+        get(`${server.url}${pathFor(id).replace('?', '/beats?')}`).then(({ status, body }) => ({
+          status,
+          body: JSON.parse(body) as MediaBeats,
+        }));
+      const clicks = await beatsOf('a-clicks');
+      expect(clicks.status).toBe(200);
+      expect(clicks.body.certainty).toBe('clear');
+      expect(clicks.body.bpm).toBeCloseTo(120, 0);
+      const nearest = Math.min(...clicks.body.beats.map((beat) => Math.abs(beat - 5)));
+      expect(nearest).toBeLessThan(0.03);
+      expect(await beatsOf('a-pic')).toEqual({
+        status: 200,
+        body: { beats: [], bpm: null, certainty: 'none' },
+      });
+      expect(await beatsOf('a-long')).toEqual({ status: 422, body: { error: 'AUDIO_TOO_LONG' } });
 
       const pic = await get(`${server.url}${pathFor('a-pic').replace('?', '/peaks?')}`);
       expect(pic.status).toBe(200);

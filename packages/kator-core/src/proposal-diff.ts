@@ -357,7 +357,12 @@ function findLockConflicts(
   const trackById = new Map(doc.tracks.map((t) => [t.id, t]));
 
   for (const cmd of commands) {
-    if (cmd.kind === 'setStage' || cmd.kind === 'setMarkers' || cmd.kind === 'removeMarker')
+    if (
+      cmd.kind === 'setStage' ||
+      cmd.kind === 'setMarkers' ||
+      cmd.kind === 'removeMarker' ||
+      cmd.kind === 'removeMarkers'
+    )
       continue;
     if (cmd.kind === 'setTrack') {
       const tr = trackById.get(cmd.trackId);

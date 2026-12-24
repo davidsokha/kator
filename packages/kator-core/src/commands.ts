@@ -494,6 +494,20 @@ export function validateEditCommand(raw: unknown): EditCommand {
     assertExactKeys(raw, ['kind', 'markerId'], 'removeMarker command');
     return { kind, markerId: assertSafeIdentifier(raw['markerId'], 'removeMarker.markerId') };
   }
+  if (kind === 'removeMarkers') {
+    assertExactKeys(raw, ['kind', 'markerIds'], 'removeMarkers command');
+    const ids = raw['markerIds'];
+    if (!Array.isArray(ids) || !ids.length || ids.length > MAX_MARKERS) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `removeMarkers must list between 1 and ${String(MAX_MARKERS)} markers`,
+      );
+    }
+    return {
+      kind,
+      markerIds: ids.map((id) => assertSafeIdentifier(id, 'removeMarkers.markerIds')),
+    };
+  }
   if (kind === 'addTrack') {
     assertExactKeys(raw, ['kind', 'trackId', 'trackKind'], 'addTrack command');
     const trackId = assertSafeIdentifier(raw['trackId'], 'addTrack.trackId');
@@ -925,9 +939,11 @@ function applySingleCommand(
     }
     return;
   }
-  if (cmd.kind === 'removeMarker') {
-    if (!markers.delete(cmd.markerId)) {
-      throw new CoreValidationError('UNSUPPORTED_MUTATION', `Unknown marker "${cmd.markerId}"`);
+  if (cmd.kind === 'removeMarker' || cmd.kind === 'removeMarkers') {
+    for (const markerId of cmd.kind === 'removeMarker' ? [cmd.markerId] : cmd.markerIds) {
+      if (!markers.delete(markerId)) {
+        throw new CoreValidationError('UNSUPPORTED_MUTATION', `Unknown marker "${markerId}"`);
+      }
     }
     return;
   }
