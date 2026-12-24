@@ -60,6 +60,9 @@ export const ASSET_SCOPE_LABEL_KEYS = {
   library: 'assets.scope.library',
 } as const;
 
+/** Favorite sound effects are the same in every project, so they are kept under their own key. */
+export const SOUND_FAVORITES_ID = 'library:sounds';
+
 export const ASSET_FAVORITES_STORAGE_KEY = 'kator.asset-library.favorites';
 
 type FavoritesStorage = Pick<Storage, 'getItem' | 'setItem'>;

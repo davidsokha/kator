@@ -757,6 +757,17 @@ Requested by the owner. This adds `setMarkers` and `removeMarker` to the editing
 - **Picture color.** Export now writes pictures with the footage's color matrix. Before, pictures in HD exports used the SD matrix and came out with slightly wrong colors, which would have made a freeze frame flash. Output is tagged only when the footage is. HDR frames get no special handling.
 - **Agents.** The proposal schema does not offer markers or freeze frames.
 
+### Sound effects (2026-12-25)
+
+Requested by the owner. **Sounds → Library** holds 20 short sound effects that come with Kator.
+
+- **Provenance.** All are CC0, checked on each sound's own source page, and listed with maker, source and hash in [PROVENANCE.md](../apps/server/assets/sound-effects/PROVENANCE.md). A test compares the files with that list. Sounds whose licence page could not be checked, and Mixkit sounds, which may not be redistributed, were left out.
+- **Copied, not linked.** Adding a sound writes it as WAV to the project's runtime folder, because projects do not accept Ogg files and MP3 or AAC would add a short delay at the start, and registers the copy as project media, like a freeze frame. An app update can then never change or remove a sound a project uses. These copies are project media, not a cache.
+- **Placement.** At the playhead, on a free sound track, as one undoable edit. Undo leaves the sound in the project's media.
+- **Favorites** are kept locally and are the same in every project.
+- **Offline.** Nothing is downloaded. The sounds add about 0.4 MB to the app.
+- **Not included.** Dragging a sound to the timeline, automatic placement on cuts, music, and agent access.
+
 ### Beat markers (2026-12-25)
 
 Requested by the owner. **Add markers on beats** in a clip's menu finds the beat of its sound and adds timeline markers, so dragged clips snap to the music.

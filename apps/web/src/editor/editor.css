@@ -970,6 +970,37 @@
   white-space: nowrap;
 }
 
+.kator-sounds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-3);
+}
+
+.kator-sounds__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kator-sounds__row {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+  border-radius: var(--kator-radius-sm);
+}
+
+.kator-sounds__row:hover {
+  background-color: var(--kator-surface-hover);
+}
+
+.kator-sounds__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Follows the pointer while dragging a media-bin item onto a timeline track lane. */
 .kator-media-drag-ghost {
   position: fixed;

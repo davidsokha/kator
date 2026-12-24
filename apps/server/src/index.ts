@@ -104,6 +104,8 @@ import { ProxyPreparations, type ProxyPreparationRequest } from './proxy-prepara
 import { LocalTaskSupervisor } from './local-tasks.js';
 import { probeFileForImport, projectRateFor, type ProbedFile } from './media-import.js';
 import { receiveUpload } from './media-upload.js';
+import { isSoundEffectId } from '@kator/contracts';
+import { keepSoundEffect, soundEffectFile } from './sound-effects.js';
 import { saveStillFrame } from './still-frame.js';
 import { listUploads, recordUploadUse, removeUploads } from './upload-usage.js';
 import {
@@ -1321,6 +1323,32 @@ async function handleMediaUpload(
   }
 }
 
+/** Adds a built-in sound to the project's media, on the same revision-checked path as an import. */
+async function handleSoundEffect(
+  req: IncomingMessage,
+  res: ServerResponse,
+  projectManager: ProjectManager,
+): Promise<void> {
+  const body = await readJsonBody(req);
+  const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+  const soundId = body['soundId'];
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(requestId) || !isSoundEffectId(soundId)) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Choose a sound from the library', 400);
+  }
+  assertReadyToImport(projectManager, body['baseRevision']);
+  const file = await keepSoundEffect(soundId, projectManager.runtimeDir);
+  await importFiles(res, projectManager, [file], requestId, [`${soundId}.wav`], true);
+}
+
+function assertReadyToImport(projectManager: ProjectManager, baseRevision: unknown): void {
+  if (baseRevision !== projectManager.readState().metadata.activeRevision) {
+    throw new ServerOperationError('STALE_REVISION', 'The project changed; try again', 409);
+  }
+  if (importProgress.has(projectManager)) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
+  }
+}
+
 /**
  * Takes one frame of a registered video as a picture and adds it to the project's media, on the
  * same revision-checked path as an import. The timeline does not change here.
@@ -1349,14 +1377,7 @@ async function handleStillFrame(
   if (inferMediaKind(asset.codec, asset.aliasPath) !== 'video') {
     throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Only a video has frames to take', 400);
   }
-  const assertReady = () => {
-    if (body['baseRevision'] !== projectManager.readState().metadata.activeRevision) {
-      throw new ServerOperationError('STALE_REVISION', 'The project changed; try again', 409);
-    }
-    if (importProgress.has(projectManager)) {
-      throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
-    }
-  };
+  const assertReady = () => assertReadyToImport(projectManager, body['baseRevision']);
   assertReady();
   let file: string;
   try {
@@ -1499,6 +1520,26 @@ async function handleProjectApiRequest(
 
   if (subPath === '/still-frame' && req.method === 'POST') {
     await handleStillFrame(req, res, projectManager);
+    return;
+  }
+
+  if (subPath === '/sound-effect' && req.method === 'POST') {
+    await handleSoundEffect(req, res, projectManager);
+    return;
+  }
+
+  if (subPath === '/sound-effect' && req.method === 'GET') {
+    const soundId = url.searchParams.get('id');
+    if (!isSoundEffectId(soundId)) {
+      throw new ServerOperationError('MISSING_ASSET', 'Unknown sound', 404);
+    }
+    const bytes = fs.readFileSync(soundEffectFile(soundId));
+    res.writeHead(200, {
+      'content-type': 'audio/ogg',
+      'content-length': bytes.length,
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(bytes);
     return;
   }
 

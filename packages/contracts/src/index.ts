@@ -77,3 +77,11 @@ export * from './uploads.js';
 export * from './provider-accounts.js';
 export * from './translation-provider.js';
 export * from './dubbing.js';
+
+export {
+  SOUND_EFFECTS,
+  SOUND_EFFECT_GROUPS,
+  isSoundEffectId,
+  type SoundEffectGroup,
+  type SoundEffectId,
+} from './sound-effects.js';

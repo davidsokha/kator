@@ -32,6 +32,12 @@ Kator's own MIT license is separate from upstream obligations. For each pinned d
 
 No upstream license is certified here. Preserve applicable notices and obtain review before shipping. Brand rights and ownership of the approved reference require separate review before public distribution.
 
+## Sound effects
+
+The sound effects in `apps/server/assets/sound-effects` are dedicated to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Makers and sources are listed in
+[PROVENANCE.md](apps/server/assets/sound-effects/PROVENANCE.md).
+
 ## Marked 17.0.1
 
 [Marked](https://github.com/markedjs/marked/tree/v17.0.1) provides the Markdown lexer for agent replies. Kator renders an allowlist of tokens with React.

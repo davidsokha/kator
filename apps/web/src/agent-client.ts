@@ -37,6 +37,7 @@ import type {
   UiCommandEnvelope,
   UiCommandResult,
   TranslationProviderKind,
+  SoundEffectId,
 } from '@kator/contracts';
 import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 
@@ -875,6 +876,29 @@ export class KatorAgentRpcClient {
       assetId,
       atSeconds,
     });
+  }
+
+  /** Adds one of Kator's own sound effects to the project's media. */
+  addSoundEffect(
+    projectId: string,
+    baseRevision: string,
+    soundId: SoundEffectId,
+  ): Promise<MediaImportResponse> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/sound-effect`, {
+      requestId: `sound-${crypto.randomUUID()}`,
+      baseRevision,
+      soundId,
+    });
+  }
+
+  /** A sound effect to listen to; `<audio src>` cannot send the token the route needs. */
+  async fetchSoundEffect(projectId: string, soundId: SoundEffectId): Promise<Blob> {
+    const res = await serverFetch(
+      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/sound-effect?id=${soundId}`,
+      { headers: { authorization: `Bearer ${this.conn.capabilityToken}` } },
+    );
+    if (!res.ok) throw new KatorRpcError('MISSING_ASSET', res.status, res.statusText);
+    return res.blob();
   }
 
   /**
