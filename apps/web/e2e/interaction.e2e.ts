@@ -507,3 +507,223 @@ test.describe('preview monitor', () => {
     });
   }
 });
+test('agent chat keeps long bilingual replies readable and restores drafts', async ({
+  page,
+  project,
+}) => {
+  const { metadata } = await project.snapshot();
+  await page.addInitScript((projectId) => {
+    const timestamp = new Date().toISOString();
+    localStorage.setItem(
+      'kator.chat.history.' + encodeURIComponent(projectId),
+      JSON.stringify([
+        { id: 'q', role: 'user', timestamp, text: 'Review captions' },
+        {
+          id: 'r',
+          role: 'assistant',
+          timestamp,
+          text: '**កាត់ត**\n\n' + '- **Cue 1** ការងារ (work)\n'.repeat(80),
+        },
+      ]),
+    );
+  }, metadata.projectId);
+  await openEditor(page, { stabilize: false });
+  const agent = page.getByRole('tab', { name: /^Agent/ });
+  await agent.click();
+  const log = page.getByRole('log', { name: 'Agent chat' });
+  await expect(log.locator('strong').first()).toHaveText('កាត់ត');
+  for (const width of [280, 320, 416]) {
+    await page.locator('.kator-workspace-sidebar').evaluate((el, w) => {
+      el.style.width = w + 'px';
+    }, width);
+    await expect
+      .poll(() => log.evaluate((el) => Math.round(el.getBoundingClientRect().width)))
+      .toBe(width);
+    await expect.poll(() => log.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+  await page.locator('.kator-workspace-sidebar').evaluate((el) => el.style.removeProperty('width'));
+  await page.getByRole('button', { name: 'Conversation history' }).click();
+  await page.getByRole('button', { name: /1\. Review captions/ }).click();
+  const jump = page.getByRole('button', { name: 'Jump to latest' });
+  await expect(jump).toBeVisible();
+  const chat = page.getByRole('textbox', { name: 'Message the agent' });
+  await chat.fill('កាត់ត');
+  await page.getByRole('tab', { name: /^Assets/ }).click();
+  await agent.click();
+  await expect(chat).toHaveValue('កាត់ត');
+  await expect(jump).toBeVisible();
+  await test.info().attach('Bilingual chat', {
+    body: await page
+      .locator('.kator-workspace-sidebar')
+      .screenshot({ path: test.info().outputPath('chat.png') }),
+    contentType: 'image/png',
+  });
+  await jump.click();
+  await expect(jump).toBeHidden();
+  await expect
+    .poll(() => log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThan(2);
+  const reset = page.getByRole('button', { name: 'New chat', exact: true });
+  await reset.click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(chat).toHaveValue('កាត់ត');
+  await reset.click();
+  await page.locator('[data-agent-confirm="Clears conversation and draft"]').click();
+  await expect(chat).toHaveValue('');
+  await expect(log.locator('strong')).toHaveCount(0);
+  await expectNoRevision(project, metadata.activeRevision);
+});
+
+test('accepts a staged edit directly in chat with one revision', async ({ page, project }) => {
+  await openEditor(page);
+  const before = await project.revision();
+  await page.getByRole('tab', { name: /^Agent/ }).click();
+  await page.getByRole('textbox', { name: 'Message the agent' }).fill('Trim clip-01');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const accept = page.getByRole('button', { name: 'Accept', exact: true });
+  const allow = page.getByRole('button', { name: 'Allow', exact: true });
+  await expect(accept.or(allow).first()).toBeVisible();
+  if (await allow.isVisible()) await allow.click();
+  await expect(accept).toBeEnabled();
+  expect(await project.revision()).toBe(before);
+  await page
+    .locator('.kator-workspace-sidebar')
+    .screenshot({ path: test.info().outputPath('proposal.png') });
+  await page.getByRole('button', { name: /Model: mock-v1/ }).click();
+  await page.getByRole('button', { name: 'Auto edit', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expectNoRevision(project, before);
+  await accept.click();
+  await expect(
+    page.getByRole('log', { name: 'Agent chat' }).getByText('Accepted', { exact: true }),
+  ).toBeVisible();
+  await expectExactlyOneRevision(project, before);
+  await expect(page.getByRole('region', { name: 'Staged proposal review' })).toBeHidden();
+});
+
+test('auto edit applies only new turns and persists on reload', async ({ page, project }) => {
+  await openEditor(page);
+  const before = await project.revision();
+  await page.getByRole('tab', { name: /^Agent/ }).click();
+  const model = page.getByRole('button', { name: /Model: mock-v1/ });
+  await model.click();
+  await expect(page.getByRole('button', { name: 'Propose edits' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByRole('button', { name: 'Auto edit', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(model).toContainText('Auto edit');
+  await page.getByRole('textbox', { name: 'Message the agent' }).fill('Trim clip-01');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const accepted = page
+    .getByRole('log', { name: 'Agent chat' })
+    .getByText('Accepted', { exact: true });
+  const allow = page.getByRole('button', { name: 'Allow', exact: true });
+  await expect(accepted.or(allow).first()).toBeVisible();
+  if (await allow.isVisible()) await allow.click();
+  await expect(accepted).toBeVisible();
+  await expectExactlyOneRevision(project, before);
+  await page.reload();
+  await page.getByRole('tab', { name: /^Agent/ }).click();
+  await model.click();
+  await expect(page.getByRole('button', { name: 'Auto edit', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+});
+
+test('edit mode settings and chat share global permissions', async ({ page, project }) => {
+  await openEditor(page);
+  const before = await project.revision();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit mode', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Full access', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Full access', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await dialog.screenshot({ path: test.info().outputPath('edit-mode.png') });
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: /^Agent/ }).click();
+  const model = page.getByRole('button', { name: /Model: mock-v1/ });
+  await expect(model).toContainText('Full access');
+  const other = await page.context().newPage();
+  await openEditor(other);
+  await other.getByRole('tab', { name: /^Agent/ }).click();
+  const otherModel = other.getByRole('button', { name: /Model: mock-v1/ });
+  await expect(otherModel).toContainText('Full access');
+  await model.click();
+  await page.getByRole('button', { name: 'Propose edits', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(model).not.toContainText('Full access');
+  await expect(otherModel).not.toContainText('Full access');
+  await other.close();
+  await expectNoRevision(project, before);
+});
+
+test('compact Khmer edit mode keeps choices and active access visible', async ({
+  page,
+  project,
+}) => {
+  await project.revision();
+  await page.setViewportSize({ width: 1024, height: 660 });
+  await page.addInitScript(() => {
+    localStorage.setItem('kator.settings.locale', 'km');
+    localStorage.setItem('kator.settings.theme', 'light');
+    localStorage.setItem('kator.agent.editMode', 'full');
+  });
+  await openEditor(page, { expectProject: false, stabilize: false });
+  await page.locator('#tab-agent').click();
+  const trigger = page.locator('.kator-chat-model');
+  await trigger.click();
+  const popup = page.locator('.kator-chat-model-popover');
+  await expect(popup).toBeVisible();
+  await popup.screenshot({ path: test.info().outputPath('picker.png') });
+  await page.keyboard.press('Escape');
+  await page
+    .locator('.kator-workspace-sidebar')
+    .screenshot({ path: test.info().outputPath('composer.png') });
+  const badge = trigger.locator('.kator-chat-model__mode');
+  expect.soft(await badge.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.getByRole('button', { name: 'ការកំណត់', exact: true }).click();
+  await page.getByRole('button', { name: 'របៀបកែសម្រួល', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.screenshot({ path: test.info().outputPath('settings-km.png') });
+  await expect(dialog.locator('.edit-mode-copy')).toHaveCount(3);
+  for (const el of await dialog.locator('.edit-mode-copy').all())
+    expect(await el.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+});
+
+test('pending agent launch prevents overlapping sends', async ({ page, project }) => {
+  await project.revision();
+  await openEditor(page);
+  await page.getByRole('tab', { name: /^Agent/ }).click();
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/projects/*/sessions', async (route) => {
+    await wait;
+    await route.continue();
+  });
+  const chat = page.getByRole('textbox', { name: 'Message the agent' });
+  await chat.fill('Trim clip-01');
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  const request = page.waitForRequest(
+    (req) => req.method() === 'POST' && req.url().endsWith('/sessions'),
+  );
+  await send.click();
+  await request;
+  try {
+    await chat.fill('Next draft');
+    await expect(send).toBeDisabled();
+    await chat.press('Enter');
+    await expect(chat).toHaveValue('Next draft');
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('button', { name: 'Accept', exact: true })).toBeVisible();
+  await expect(chat).toHaveValue('Next draft');
+});

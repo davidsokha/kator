@@ -682,6 +682,9 @@ export const EN_MESSAGES = {
   // Agent panel & chat
   'agent.panelAria': 'Agent panel',
   'agent.title': 'Agent',
+  'agent.history': 'Conversation history',
+  'agent.latest': 'Jump to latest',
+  'agent.resetConfirm': 'Clear conversation and draft?',
   'agent.newChat': 'New chat',
   'agent.connectionSettings': 'Connection settings',
   'agent.setModelHint': 'Set a model in connection settings',
@@ -906,6 +909,25 @@ export const EN_MESSAGES = {
   'agent.warningCount.other': '{count} warnings',
   'agent.repairCount.one': '{count} repair',
   'agent.repairCount.other': '{count} repairs',
+  'agent.editMode': 'Edit mode',
+  'agent.proposeEdits': 'Propose edits',
+  'agent.autoEdit': 'Auto edit',
+  'agent.fullAccess': 'Full access',
+  'agent.allProjects': 'All projects',
+  'agent.modeScope':
+    'Choose how the agent handles new requests across all projects on this device. Your choice is saved automatically.',
+  'agent.proposeHint': 'Review each proposed edit in chat and choose Accept or Reject.',
+  'agent.autoHint':
+    'Apply edits automatically when all checks pass. Pause for repairs or warnings.',
+  'agent.fullHint':
+    'Also approve staging requests and apply edits with informational repairs. Warnings still require review.',
+  'agent.modeGuard':
+    'All modes respect locked clips, revision checks and media permissions. Full access grants no shell or filesystem privileges.',
+  'agent.modeSaveFailed':
+    'Could not save the edit mode. Check local storage before changing projects.',
+  'agent.accept': 'Accept',
+  'agent.checkProposal':
+    'This edit could not be applied. Review the latest changes and check for conflicts.',
   'agent.reviewChanges': 'Review changes',
   'agent.basedOn': 'Based on {revision}',
   'agent.stepsAria': 'Steps',
@@ -928,6 +950,7 @@ export const EN_MESSAGES = {
   'agent.describeChange': 'Describe what to change…',
   'agent.providerAria': 'Agent provider',
   'agent.modelTooltip': 'Model (change in Settings → Agents)',
+  'agent.stopping': 'Stopping…',
   'agent.stopAria': 'Stop the agent',
   'agent.sendTitle': 'Send (Enter)',
   'review.setting.framing': 'Framing',

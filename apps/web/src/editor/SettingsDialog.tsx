@@ -1,3 +1,5 @@
+import { EditModePicker } from './EditModePicker.js';
+import type { EditMode } from './auto-edit.js';
 import { ModelPicker } from './AgentChatPanel.js';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type {
@@ -9,6 +11,7 @@ import type {
 import type { DesktopUpdate } from '../desktop-update.js';
 import { useI18n, type LocalePreference, type MessageKey } from '../i18n/index.js';
 import {
+  PencilIcon,
   CpuIcon,
   DarkThemeIcon,
   GraphicsCardIcon,
@@ -48,7 +51,7 @@ import {
 export type { HardwareApi, LocalAiApi, UploadsApi };
 
 export type SettingsSectionId =
-  'general' | 'agents' | 'local-ai' | 'hardware' | 'shortcuts' | 'about';
+  'general' | 'edit-mode' | 'agents' | 'local-ai' | 'hardware' | 'shortcuts' | 'about';
 
 /** Server-backed model management actions surfaced in Settings → Local AI. */
 type SettingsGroup = 'Preferences' | 'Agents' | 'Resources';
@@ -112,6 +115,13 @@ const SETTINGS_SECTIONS: readonly {
       'agents model models default codex openai chatgpt claude code anthropic opencode antigravity google gemini mock account sign in out log login email plan install cli reasoning translation translate ភ្នាក់ងារ គណនី ចូល ចេញ ដំឡើង បកប្រែ ម៉ូដែល',
   },
   {
+    id: 'edit-mode',
+    label: 'Edit mode',
+    labelKey: 'agent.editMode',
+    group: 'Agents',
+    terms: 'agent access approval propose edits auto edit full access permissions កែសម្រួល ស្វ័យប្រវត្តិ',
+  },
+  {
     id: 'about',
     label: 'About',
     labelKey: 'settings.section.about',
@@ -124,6 +134,8 @@ const SETTINGS_SECTIONS: readonly {
 export interface AgentSettingsConfig {
   /** Address of the local server, shown read-only because the app connects automatically. */
   readonly serverUrl: string;
+  readonly editMode?: EditMode;
+  readonly onEditModeChange?: (mode: EditMode) => void;
   readonly provider: ProviderKind | null;
   readonly model: string;
   readonly modelOptions?: readonly ProviderModelOption[] | undefined;
@@ -234,7 +246,13 @@ export function SettingsDialog({
       (id === 'general' ||
         id === 'shortcuts' ||
         Boolean(
-          id === 'local-ai' ? localAiApi : id === 'hardware' ? hardwareApi : agentSettings,
+          id === 'edit-mode'
+            ? agentSettings?.onEditModeChange
+            : id === 'local-ai'
+              ? localAiApi
+              : id === 'hardware'
+                ? hardwareApi
+                : agentSettings,
         )) &&
       words.every((word) => `${id} ${label} ${t(labelKey)} ${terms}`.toLowerCase().includes(word)),
   );
@@ -356,7 +374,9 @@ export function SettingsDialog({
                           aria-current={displayedSection === section.id ? 'page' : undefined}
                           onClick={() => selectSection(section.id)}
                         >
-                          {section.id === 'general' ? (
+                          {section.id === 'edit-mode' ? (
+                            <PencilIcon size={16} />
+                          ) : section.id === 'general' ? (
                             <SlidersIcon size={16} />
                           ) : section.id === 'local-ai' ? (
                             <CpuIcon size={16} />
@@ -491,6 +511,25 @@ export function SettingsDialog({
               </section>
             ) : null}
 
+            {displayedSection === 'edit-mode' && agentSettings?.onEditModeChange && (
+              <section className="kator-settings__section" aria-labelledby="kator-edit-mode">
+                <div className="kator-settings__group">
+                  <h3 id="kator-edit-mode" className="kator-settings__section-title">
+                    {t('agent.editMode')}
+                  </h3>
+                  <p className="kator-settings__hint">{t('agent.modeScope')}</p>
+                </div>
+                <EditModePicker
+                  detailed
+                  mode={agentSettings.editMode ?? 'propose'}
+                  onChange={agentSettings.onEditModeChange}
+                  disabled={agentLocked}
+                />
+                {agentSettings.busyReason && (
+                  <p className="kator-settings__hint">{agentSettings.busyReason}</p>
+                )}
+              </section>
+            )}
             {displayedSection === 'agents' && agentSettings ? (
               <section className="kator-settings__section" aria-labelledby="kator-settings-agents">
                 <div className="kator-settings__section-header">

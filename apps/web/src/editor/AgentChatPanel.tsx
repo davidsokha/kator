@@ -1,3 +1,7 @@
+import { EditModePicker } from './EditModePicker.js';
+import type { EditMode } from './auto-edit.js';
+import { ChatMarkdown } from './ChatMarkdown.js';
+import { useChatScroll } from './useChatScroll.js';
 import {
   useEffect,
   useLayoutEffect,
@@ -144,9 +148,13 @@ export interface AgentChatPanelProps {
   readonly onTokenChange?: ((token: string) => void) | undefined;
   readonly onRefreshProject?: (() => void) | undefined;
   readonly onSendMessage: (overridePrompt?: string) => void;
-  readonly onCancelSession: () => void;
+  readonly onCancelSession: () => void | Promise<void>;
   readonly onNewChat: () => void;
   readonly onApproveProposal?: ((proposalId: string) => void) | undefined;
+  readonly onAcceptProposal?: (proposal: ProposalRecord) => void;
+  readonly editMode?: EditMode;
+  readonly onEditModeChange?: ((mode: EditMode) => void) | undefined;
+  readonly decisionBusy?: boolean;
   readonly onReviewProposal: (proposalId: string) => void;
   readonly onRejectProposal: (proposalId: string) => void;
 }
@@ -296,12 +304,16 @@ function ProposalCard({
   proposal,
   activeRevision,
   hasUnreconciled,
+  onAccept,
+  busy,
   onReview,
   onReject,
 }: {
   readonly proposal: ProposalRecord;
   readonly activeRevision: string;
   readonly hasUnreconciled: boolean;
+  readonly onAccept: ((proposal: ProposalRecord) => void) | undefined;
+  readonly busy: boolean;
   readonly onReview: () => void;
   readonly onReject: () => void;
 }) {
@@ -314,19 +326,40 @@ function ProposalCard({
   const blocked = blockedReason(proposal, activeRevision, hasUnreconciled, locale);
   const status = proposal.status === 'reviewable' && blocked ? 'stale' : proposal.status;
 
+  const summary = t('agent.proposalSummary', {
+    clips: tPlural('agent.clipCount', clipCount),
+    length: describeLengthChange(proposal.diff.deltaSeconds, locale),
+    warnings: warnings > 0 ? ' · ' + tPlural('agent.warningCount', warnings) : '',
+    repairs: repairs > 0 ? ' · ' + tPlural('agent.repairCount', repairs) : '',
+  });
+  const quickAccept = onAccept && !blocked && warnings === 0;
+  if (status === 'applied' || status === 'rejected') {
+    return (
+      <details className="chat-receipt">
+        <summary>
+          <StatusBadge
+            tone={status === 'applied' ? 'success' : 'neutral'}
+            label={t(PROPOSAL_STATUS_KEYS[status])}
+          />
+          {tPlural('agent.clipCount', clipCount)}
+          <ChevronDownIcon size={12} />
+        </summary>
+        <p>{summary}</p>
+        <p>{t('agent.basedOn', { revision: proposal.baseRevision })}</p>
+      </details>
+    );
+  }
   return (
     <section className="kator-chat-proposal" aria-label={t('agent.proposedEdit')}>
       <div className="kator-chat-proposal__head">
         <strong>{t('agent.proposedEdit')}</strong>
         <StatusBadge
           tone={
-            status === 'applied'
-              ? 'success'
-              : status === 'stale' || status === 'invalid'
-                ? 'warning'
-                : status === 'reviewable'
-                  ? 'info'
-                  : 'neutral'
+            status === 'stale' || status === 'invalid'
+              ? 'warning'
+              : status === 'reviewable'
+                ? 'info'
+                : 'neutral'
           }
           label={t(PROPOSAL_STATUS_KEYS[status])}
         />
@@ -334,24 +367,29 @@ function ProposalCard({
       {proposal.status === 'invalid' ? (
         <p className="kator-chat-proposal__note">{invalidReason(proposal, locale)}</p>
       ) : (
-        <p className="kator-chat-proposal__summary">
-          {t('agent.proposalSummary', {
-            clips: tPlural('agent.clipCount', clipCount),
-            length: describeLengthChange(proposal.diff.deltaSeconds, locale),
-            warnings: warnings > 0 ? ` · ${tPlural('agent.warningCount', warnings)}` : '',
-            repairs: repairs > 0 ? ` · ${tPlural('agent.repairCount', repairs)}` : '',
-          })}
-        </p>
+        <p className="kator-chat-proposal__summary">{summary}</p>
       )}
       {blocked ? <p className="kator-chat-proposal__note">{blocked}</p> : null}
       {proposal.status === 'reviewable' ? (
         <div className="kator-chat-proposal__actions">
-          <Button size="sm" variant="primary" onClick={onReview}>
+          {quickAccept && (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy}
+              data-agent-confirm="Applies this staged edit to the project"
+              onClick={() => onAccept(proposal)}
+            >
+              {t('agent.accept')}
+            </Button>
+          )}
+          <Button size="sm" variant={quickAccept ? 'ghost' : 'primary'} onClick={onReview}>
             {t('agent.reviewChanges')}
           </Button>
           <Button
             size="sm"
             variant="secondary"
+            disabled={busy}
             data-agent-confirm="Rejects the staged proposal"
             onClick={onReject}
           >
@@ -359,9 +397,11 @@ function ProposalCard({
           </Button>
         </div>
       ) : null}
-      <p className="kator-chat-proposal__meta">
-        {t('agent.basedOn', { revision: proposal.baseRevision })}
-      </p>
+      {proposal.status !== 'reviewable' && (
+        <p className="kator-chat-proposal__meta">
+          {t('agent.basedOn', { revision: proposal.baseRevision })}
+        </p>
+      )}
     </section>
   );
 }
@@ -371,9 +411,11 @@ function WorkTrace({
   tools,
   summary,
   usage,
+  live = false,
 }: {
+  readonly live?: boolean;
   readonly steps: readonly string[];
-  readonly tools: readonly ChatToolCallSummary[];
+  readonly tools: readonly Pick<ChatToolCallSummary, 'name' | 'seq'>[];
   readonly summary: string;
   readonly usage: string | null;
 }) {
@@ -389,7 +431,7 @@ function WorkTrace({
           <ul className="kator-chat-trace__list" aria-label={t('agent.stepsAria')}>
             {tools.map((tool) => (
               <li key={tool.seq} title={tool.name}>
-                <CheckIcon size={12} className="kator-chat-trace__done" />
+                {!live && <CheckIcon size={12} className="kator-chat-trace__done" />}
                 {describeToolName(tool.name, locale)}
               </li>
             ))}
@@ -437,18 +479,23 @@ export function AgentChatPanel({
   onSendMessage,
   onCancelSession,
   onNewChat,
+  onAcceptProposal,
+  editMode = 'propose',
+  onEditModeChange,
+  decisionBusy = false,
   onReviewProposal,
   onRejectProposal,
   allProvidersDisabled,
 }: AgentChatPanelProps) {
   const { locale, t, tPlural } = useI18n();
+  const [stopping, setStopping] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [attachQuery, setAttachQuery] = useState('');
   const [attachedIds, setAttachedIds] = useState<readonly string[]>([]);
   const [copyState, setCopyState] = useState<{ id: string; ok: boolean } | null>(null);
   const copyTimerRef = useRef<number | null>(null);
-  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const scroll = useChatScroll(messages[0]?.id);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const providerLabel = (kind: ProviderKind | null | undefined): string =>
@@ -470,10 +517,6 @@ export function AgentChatPanel({
     return () => window.clearInterval(timer);
   }, [isRunning, turnStartedAtMs]);
 
-  useEffect(() => {
-    threadEndRef.current?.scrollIntoView?.({ block: 'end' });
-  }, [messages.length, liveEvents.length, isRunning]);
-
   useEffect(
     () => () => {
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -491,7 +534,10 @@ export function AgentChatPanel({
 
   // The app connects itself; a connected project is all the chat needs.
   const connectionReady = connected;
+  const starting = turnStartedAtMs !== null && !isRunning;
   const canSend =
+    !starting &&
+    !decisionBusy &&
     connectionReady &&
     provider !== null &&
     (provider === 'mock' ? Boolean(model.trim()) : true) &&
@@ -503,7 +549,8 @@ export function AgentChatPanel({
   // Put the cursor in the composer when the thread is new and nothing else has focus.
   useEffect(() => {
     if (messages.length > 0 || !connectionReady || !provider || isRunning) return;
-    if (document.activeElement === document.body) textareaRef.current?.focus();
+    if (!textareaRef.current?.closest('[hidden]') && document.activeElement === document.body)
+      textareaRef.current?.focus();
   }, [messages.length, connectionReady, provider, isRunning]);
 
   const proposalById = new Map(proposals.map((p) => [p.proposalId, p]));
@@ -577,173 +624,226 @@ export function AgentChatPanel({
 
   return (
     <div className="kator-chat-panel">
-      <div className="kator-chat-thread" role="log" aria-label={t('agent.chatAria')}>
-        {messages.length === 0 && !isRunning ? (
-          <div className="kator-chat-empty">
-            {connectionReady ? (
-              <>
-                <h2 className="kator-chat-empty__title">
-                  {provider
-                    ? t('agent.emptyTitle')
-                    : allProvidersDisabled
-                      ? t('agent.allProvidersOff')
-                      : t('agent.noProviders')}
-                </h2>
-                {provider ? (
+      <div className="chat-viewport">
+        <div
+          ref={scroll.thread}
+          onScroll={scroll.onScroll}
+          className="kator-chat-thread"
+          role="log"
+          aria-label={t('agent.chatAria')}
+        >
+          <div className="chat-turns">
+            {messages.length === 0 && !isRunning ? (
+              <div className="kator-chat-empty">
+                {connectionReady ? (
                   <>
-                    <p>{t('agent.emptyDesc')}</p>
-                    <div className="kator-chat-suggestions" aria-label={t('agent.suggestionsAria')}>
-                      {SUGGESTION_KEYS.map((key) => {
-                        const text = t(key);
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            className="kator-chat-suggestion"
-                            onClick={() => applySuggestion(text)}
-                          >
-                            <span>{text}</span>
-                            <ArrowRightIcon size={12} className="kator-chat-suggestion__arrow" />
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <h2 className="kator-chat-empty__title">
+                      {provider
+                        ? t('agent.emptyTitle')
+                        : allProvidersDisabled
+                          ? t('agent.allProvidersOff')
+                          : t('agent.noProviders')}
+                    </h2>
+                    {provider ? (
+                      <>
+                        <p>{t('agent.emptyDesc')}</p>
+                        <div
+                          className="kator-chat-suggestions"
+                          aria-label={t('agent.suggestionsAria')}
+                        >
+                          {SUGGESTION_KEYS.map((key) => {
+                            const text = t(key);
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                className="kator-chat-suggestion"
+                                onClick={() => applySuggestion(text)}
+                              >
+                                <span>{text}</span>
+                                <ArrowRightIcon
+                                  size={12}
+                                  className="kator-chat-suggestion__arrow"
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <p>
+                          {t(
+                            allProvidersDisabled
+                              ? 'agent.allProvidersOffDesc'
+                              : 'agent.noSignedInCli',
+                          )}
+                        </p>
+                        {onOpenAgentSettings ? (
+                          <Button size="sm" variant="secondary" onClick={onOpenAgentSettings}>
+                            {t('agent.providerSettings')}
+                          </Button>
+                        ) : null}
+                      </>
+                    )}
                   </>
                 ) : (
                   <>
-                    <p>
-                      {t(
-                        allProvidersDisabled ? 'agent.allProvidersOffDesc' : 'agent.noSignedInCli',
-                      )}
-                    </p>
-                    {onOpenAgentSettings ? (
-                      <Button size="sm" variant="secondary" onClick={onOpenAgentSettings}>
-                        {t('agent.providerSettings')}
-                      </Button>
-                    ) : null}
+                    <h2 className="kator-chat-empty__title">{t('agent.noProjectTitle')}</h2>
+                    <p>{t('agent.noProjectDesc')}</p>
                   </>
                 )}
-              </>
+              </div>
             ) : (
-              <>
-                <h2 className="kator-chat-empty__title">{t('agent.noProjectTitle')}</h2>
-                <p>{t('agent.noProjectDesc')}</p>
-              </>
-            )}
-          </div>
-        ) : (
-          messages.map((msg) => {
-            if (msg.role === 'user') {
-              return (
-                <div key={msg.id} className="kator-chat-bubble">
-                  {msg.text}
-                </div>
-              );
-            }
-            const proposal = msg.proposalId ? proposalById.get(msg.proposalId) : undefined;
-            const tools = msg.toolCalls ?? [];
-            const notes = msg.thinkingSteps ?? [];
-            const stepCount = tools.length > 0 ? tools.length : notes.length;
-            const isLast = msg.id === lastAssistantId;
-            const showTrace = stepCount > 0 || (isLast && usageText !== null);
-            return (
-              <div key={msg.id} className="kator-chat-reply">
-                {showTrace ? (
-                  <WorkTrace
-                    steps={notes}
-                    tools={tools}
-                    summary={formatWorkedSummary(msg.durationMs, stepCount, locale)}
-                    usage={isLast ? usageText : null}
-                  />
-                ) : null}
-                {msg.failed ? (
-                  <p className="kator-chat-reply__text kator-chat-error">{msg.text}</p>
-                ) : (
-                  <div className="kator-chat-reply__text">{msg.text}</div>
-                )}
-                {msg.text.trim() ? (
-                  <div className="kator-chat-reply__actions">
-                    <IconButton
-                      aria-label={t('agent.copyReply')}
-                      title={t('agent.copyReply')}
-                      variant="ghost"
-                      className="kator-chat-reply__copy"
-                      onClick={() => void copyReply(msg)}
+              messages.map((msg) => {
+                if (msg.role === 'user') {
+                  return (
+                    <div
+                      key={msg.id}
+                      tabIndex={-1}
+                      id={'chat-turn-' + msg.id}
+                      className="kator-chat-bubble"
                     >
-                      <CopyIcon size={13} />
-                    </IconButton>
-                    {copyState?.id === msg.id ? (
-                      <span className="kator-chat-reply__copy-status" role="status">
-                        {copyState.ok ? t('agent.copied') : t('agent.copyFailed')}
-                      </span>
+                      {msg.text}
+                    </div>
+                  );
+                }
+                const proposal = msg.proposalId ? proposalById.get(msg.proposalId) : undefined;
+                const tools = msg.toolCalls ?? [];
+                const notes = msg.thinkingSteps ?? [];
+                const stepCount = tools.length > 0 ? tools.length : notes.length;
+                const isLast = msg.id === lastAssistantId;
+                const showTrace = stepCount > 0 || (isLast && usageText !== null);
+                return (
+                  <div key={msg.id} className="kator-chat-reply">
+                    {showTrace ? (
+                      <WorkTrace
+                        steps={notes}
+                        tools={tools}
+                        summary={formatWorkedSummary(msg.durationMs, stepCount, locale)}
+                        usage={isLast ? usageText : null}
+                      />
+                    ) : null}
+                    {msg.failed ? (
+                      <p className="kator-chat-reply__text kator-chat-error">{msg.text}</p>
+                    ) : (
+                      <ChatMarkdown text={msg.text} />
+                    )}
+                    {msg.text.trim() ? (
+                      <div className="kator-chat-reply__actions">
+                        <IconButton
+                          aria-label={t('agent.copyReply')}
+                          title={t('agent.copyReply')}
+                          variant="ghost"
+                          className="kator-chat-reply__copy"
+                          onClick={() => void copyReply(msg)}
+                        >
+                          <CopyIcon size={13} />
+                        </IconButton>
+                        {copyState?.id === msg.id ? (
+                          <span className="kator-chat-reply__copy-status" role="status">
+                            {copyState.ok ? t('agent.copied') : t('agent.copyFailed')}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {proposal ? (
+                      <ProposalCard
+                        proposal={proposal}
+                        activeRevision={activeRevision}
+                        hasUnreconciled={hasUnreconciled}
+                        onAccept={onAcceptProposal}
+                        busy={decisionBusy || !connected || isRunning || starting}
+                        onReview={() => onReviewProposal(proposal.proposalId)}
+                        onReject={() => onRejectProposal(proposal.proposalId)}
+                      />
                     ) : null}
                   </div>
-                ) : null}
-                {proposal ? (
-                  <ProposalCard
-                    proposal={proposal}
-                    activeRevision={activeRevision}
-                    hasUnreconciled={hasUnreconciled}
-                    onReview={() => onReviewProposal(proposal.proposalId)}
-                    onReject={() => onRejectProposal(proposal.proposalId)}
+                );
+              })
+            )}
+
+            {pendingPermission ? (
+              <div
+                className="kator-chat-permission"
+                role="group"
+                aria-label={t('agent.permission.aria')}
+              >
+                <p className="kator-chat-permission__title">{t('agent.permission.title')}</p>
+                <p className="kator-chat-permission__summary">{pendingPermission.summary}</p>
+                <p className="kator-chat-permission__hint">
+                  {t(
+                    editMode === 'full'
+                      ? 'agent.fullHint'
+                      : editMode === 'auto'
+                        ? 'agent.autoHint'
+                        : 'agent.permission.hint',
+                  )}
+                </p>
+                <div className="kator-chat-permission__actions">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    data-agent-confirm="Allows the requested agent action"
+                    onClick={() => onResolvePermission?.(pendingPermission.permissionId, true)}
+                  >
+                    {t('agent.allow')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    data-agent-confirm="Declines the requested agent action"
+                    onClick={() => onResolvePermission?.(pendingPermission.permissionId, false)}
+                  >
+                    {t('agent.permission.decline')}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {isRunning ? (
+              <div className="kator-chat-reply kator-chat-live" role="status">
+                <div className="kator-chat-live__line">
+                  <span className="kator-chat-live__dot" aria-hidden="true" />
+                  <span>
+                    {stopping
+                      ? t('agent.stopping')
+                      : awaitingPermission
+                        ? t('agent.awaitingPermission')
+                        : t('agent.working')}
+                    {formatWorkedDuration(elapsedMs, locale)
+                      ? ` ${formatWorkedDuration(elapsedMs, locale)!}`
+                      : ''}
+                    {liveTools.length > 0
+                      ? ` · ${tPlural('agent.stepCount', liveTools.length)}`
+                      : ''}
+                  </span>
+                </div>
+                {latestActivity ? (
+                  <WorkTrace
+                    live
+                    steps={liveNotes}
+                    tools={liveTools}
+                    summary={latestActivity}
+                    usage={null}
                   />
                 ) : null}
               </div>
-            );
-          })
-        )}
+            ) : null}
 
-        {pendingPermission ? (
-          <div
-            className="kator-chat-permission"
-            role="group"
-            aria-label={t('agent.permission.aria')}
-          >
-            <p className="kator-chat-permission__title">{t('agent.permission.title')}</p>
-            <p className="kator-chat-permission__summary">{pendingPermission.summary}</p>
-            <p className="kator-chat-permission__hint">{t('agent.permission.hint')}</p>
-            <div className="kator-chat-permission__actions">
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => onResolvePermission?.(pendingPermission.permissionId, true)}
-              >
-                {t('agent.allow')}
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => onResolvePermission?.(pendingPermission.permissionId, false)}
-              >
-                {t('agent.permission.decline')}
-              </Button>
-            </div>
+            {rpcError ? (
+              <p role="alert" className="kator-chat-error">
+                {rpcError}
+              </p>
+            ) : null}
           </div>
+        </div>
+        {scroll.away ? (
+          <Button className="chat-latest" variant="secondary" size="sm" onClick={scroll.jump}>
+            <ChevronDownIcon size={12} />
+            {pendingPermission ? t('agent.permission.title') : t('agent.latest')}
+          </Button>
         ) : null}
-
-        {isRunning ? (
-          <div className="kator-chat-reply kator-chat-live" role="status">
-            <div className="kator-chat-live__line">
-              <span className="kator-chat-live__dot" aria-hidden="true" />
-              <span>
-                {awaitingPermission ? t('agent.awaitingPermission') : t('agent.working')}
-                {formatWorkedDuration(elapsedMs, locale)
-                  ? ` ${formatWorkedDuration(elapsedMs, locale)!}`
-                  : ''}
-                {liveTools.length > 0 ? ` · ${tPlural('agent.stepCount', liveTools.length)}` : ''}
-              </span>
-            </div>
-            {latestActivity ? <p className="kator-chat-live__activity">{latestActivity}</p> : null}
-          </div>
-        ) : null}
-
-        {rpcError ? (
-          <p role="alert" className="kator-chat-error">
-            {rpcError}
-          </p>
-        ) : null}
-
-        <div ref={threadEndRef} />
       </div>
 
       {showComposer ? (
@@ -851,8 +951,10 @@ export function AgentChatPanel({
               </Popover>
               {provider ? (
                 <ModelPicker
+                  editMode={editMode}
+                  onEditModeChange={onEditModeChange}
                   provider={provider}
-                  isRunning={isRunning}
+                  isRunning={isRunning || starting || decisionBusy}
                   providerOptions={providerOptions}
                   model={model}
                   modelOptions={modelOptions}
@@ -870,7 +972,16 @@ export function AgentChatPanel({
                   variant="secondary"
                   size="md"
                   className="kator-chat-send kator-chat-stop"
-                  onClick={onCancelSession}
+                  data-agent-confirm="Stops the running turn"
+                  disabled={stopping}
+                  onClick={async () => {
+                    setStopping(true);
+                    try {
+                      await onCancelSession();
+                    } finally {
+                      setStopping(false);
+                    }
+                  }}
                 >
                   <StopIcon size={16} />
                 </IconButton>
@@ -897,6 +1008,8 @@ export function AgentChatPanel({
 }
 
 export function ModelPicker({
+  editMode = 'propose',
+  onEditModeChange,
   provider,
   settingsRow = false,
   isRunning,
@@ -911,6 +1024,8 @@ export function ModelPicker({
   onOpenAgentSettings,
 }: Pick<
   AgentChatPanelProps,
+  | 'editMode'
+  | 'onEditModeChange'
   | 'providerOptions'
   | 'model'
   | 'modelOptions'
@@ -1004,7 +1119,11 @@ export function ModelPicker({
             <span className="kator-chat-model__value">
               {hasCatalog || model ? modelDisplayLabel : providerLabel(provider)}
             </span>
-            {hasCatalog && activeReasoningLabel ? (
+            {editMode !== 'propose' ? (
+              <span className="kator-chat-model__mode">
+                {t(editMode === 'full' ? 'agent.fullAccess' : 'agent.autoEdit')}
+              </span>
+            ) : hasCatalog && activeReasoningLabel ? (
               <span className="kator-chat-model__reasoning">{activeReasoningLabel}</span>
             ) : null}
             {settingsRow ? (
@@ -1014,7 +1133,13 @@ export function ModelPicker({
             ) : null}
           </>
         }
-        triggerAriaLabel={modelTriggerAriaLabel}
+        triggerAriaLabel={
+          editMode !== 'propose'
+            ? modelTriggerAriaLabel +
+              ', ' +
+              t(editMode === 'full' ? 'agent.fullAccess' : 'agent.autoEdit')
+            : modelTriggerAriaLabel
+        }
         triggerTitle={
           hasCatalog
             ? t('agent.model.chooseAll', { provider: providerLabel(provider) })
@@ -1033,6 +1158,9 @@ export function ModelPicker({
         side="top"
         className="kator-chat-model-popover"
       >
+        {onEditModeChange && (
+          <EditModePicker mode={editMode} onChange={onEditModeChange} disabled={isRunning} />
+        )}
         <div className="kator-chat-model-layout">
           <div className="kator-chat-model-rail" role="group" aria-label={t('agent.providerAria')}>
             {providerOptions.map((option) => (

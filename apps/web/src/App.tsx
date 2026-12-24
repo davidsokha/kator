@@ -1,3 +1,10 @@
+import {
+  eligibleDiagnostics,
+  mayStage,
+  automaticProposal,
+  type EditMode,
+  type AuthorizedTurn,
+} from './editor/auto-edit.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   EditCommand,
@@ -42,6 +49,9 @@ import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalRevi
 import { CheckpointList } from './editor/CheckpointList.js';
 import { prepareProviderAccounts, type ProviderAccountsApi } from './editor/ProviderList.js';
 import {
+  EDIT_MODE_KEY,
+  readEditMode,
+  saveEditMode,
   readAgentPreferences,
   readDisabledProviders,
   saveAgentPreferences,
@@ -91,9 +101,9 @@ import {
 } from './editor/workspace-store.js';
 import { planFreezeFrame } from './editor/ripple-planning.js';
 import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
-import { NewChatIcon } from './ui/icons.js';
+import { HistoryIcon, NewChatIcon } from './ui/icons.js';
 import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
-import { Button, EmptyState, IconButton, StatusBadge, type SelectOption } from './ui/primitives.js';
+import { Button, EmptyState, Popover, StatusBadge, type SelectOption } from './ui/primitives.js';
 
 /** The part of an accepted edit or restore response the editor shows immediately. */
 function isAcceptedMutation(
@@ -401,6 +411,39 @@ export function App() {
     [token, serverUrl],
   );
   const chatProjectId = projectSnap?.metadata.projectId ?? null;
+  const [editMode, setEditMode] = useState<EditMode>(() => readEditMode());
+  type EditConsent = { mode: 'auto' | 'full' };
+  const consent = useRef<EditConsent | null>(editMode === 'propose' ? null : { mode: editMode });
+  const authorizedTurn = useRef<AuthorizedTurn | null>(null);
+  const [automatic, setAutomatic] = useState<{
+    proposal: ProposalRecord;
+    consent: EditConsent;
+  } | null>(null);
+  function applyEditMode(mode: EditMode) {
+    consent.current = mode === 'propose' ? null : { mode };
+    authorizedTurn.current = null;
+    setAutomatic(null);
+    setEditMode(mode);
+  }
+  function changeEditMode(mode: EditMode) {
+    if (!saveEditMode(mode)) {
+      if (mode === 'propose') applyEditMode(mode);
+      setRpcError(t('agent.modeSaveFailed'));
+      return;
+    }
+    applyEditMode(mode);
+  }
+  useEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.key === EDIT_MODE_KEY || event.key === null) applyEditMode(readEditMode());
+    }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+  useEffect(() => {
+    // Invalidate the previous project's turn token, keeping the global preference.
+    applyEditMode(readEditMode());
+  }, [chatProjectId]);
   const [localModelRevision, setLocalModelRevision] = useState(0);
 
   // Keep each project's chat bubbles across reloads; the server still owns sessions and events.
@@ -696,6 +739,12 @@ export function App() {
       return;
     }
 
+    const authorized = authorizedTurn.current;
+    if (authorized && authorized.sessionId === detail.session.sessionId) {
+      authorizedTurn.current = null;
+      const proposal = automaticProposal(authorized, detail);
+      if (proposal && consent.current) setAutomatic({ proposal, consent: consent.current });
+    }
     const turnEvents = detail.events.filter((e) => e.seq > lastProcessedSeqRef.current);
     lastProcessedSeqRef.current = detail.session.lastSeq;
     const elapsedMs =
@@ -803,11 +852,17 @@ export function App() {
     if (!client || !projectId.trim()) return;
     if (!options?.background) setRpcError(null);
     const startedAt = snapVersionRef.current;
+    const owner = chatHistoryOwnerRef.current;
     try {
       const snap = await client.getProjectSnapshot(projectId.trim());
       // An edit shown or accepted while this request was in flight is newer than this response;
       // queued edits refresh again once the server has confirmed them.
-      if (snapVersionRef.current !== startedAt || editQueueRef.current.length > 0) return;
+      if (
+        snapVersionRef.current !== startedAt ||
+        editQueueRef.current.length > 0 ||
+        owner !== chatHistoryOwnerRef.current
+      )
+        return;
       // Keep the current project objects when the refresh brings the same project, so the
       // timeline and preview are not rebuilt for an identical state.
       setProjectSnap((prev) =>
@@ -836,6 +891,8 @@ export function App() {
   }
 
   async function handleSendMessage(overridePrompt?: string) {
+    if (turnStartedAtRef.current !== null || agentRunning || decisionInFlight.current || automatic)
+      return;
     const text = (overridePrompt ?? prompt).trim();
     if (
       !client ||
@@ -847,6 +904,25 @@ export function App() {
       return;
     }
     // The thread shows what was typed; the agent also gets what is selected in the editor.
+    const permission = consent.current;
+    const revision = projectSnap?.metadata.activeRevision;
+    authorizedTurn.current = null;
+    function bindTurn(detail: SessionSnapshotResponse) {
+      if (
+        permission &&
+        permission === consent.current &&
+        revision &&
+        chatProjectId === detail.session.projectId
+      ) {
+        authorizedTurn.current = {
+          mode: permission.mode,
+          projectId: detail.session.projectId,
+          sessionId: detail.session.sessionId,
+          revision,
+          afterSeq: lastProcessedSeqRef.current,
+        };
+      }
+    }
     const agentPrompt = selectionContext ? `${text}\n\n${selectionContext}` : text;
     setRpcError(null);
     setPrompt('');
@@ -869,9 +945,7 @@ export function App() {
       const canResume = Boolean(
         sessionSnap &&
         sessionSnap.session.provider === provider &&
-        sessionSnap.continuity?.canResumeProvider &&
-        sessionSnap.session.status !== 'running' &&
-        sessionSnap.session.status !== 'awaiting_permission',
+        sessionSnap.continuity?.canResumeProvider,
       );
 
       if (canResume && sessionSnap) {
@@ -887,11 +961,16 @@ export function App() {
           sessionSnap.session.sessionId,
           0,
         );
+        if (
+          turnStartedAtRef.current !== startedAt ||
+          chatHistoryOwnerRef.current !== targetProjectId
+        )
+          return;
+        bindTurn(detail);
         setSessionSnap(detail);
         if (detail.session.status !== 'running') {
           appendSettledTurnMessage(detail);
-          const refreshed = await client.getProjectSnapshot(targetProjectId);
-          acceptServerSnapshot(refreshed);
+          await handleRefreshProject();
         }
       } else {
         lastProcessedSeqRef.current = 0;
@@ -905,14 +984,21 @@ export function App() {
           uiClientId,
         });
         const detail = await client.getSessionSnapshot(targetProjectId, sess.sessionId, 0);
+        if (
+          turnStartedAtRef.current !== startedAt ||
+          chatHistoryOwnerRef.current !== targetProjectId
+        )
+          return;
+        bindTurn(detail);
         setSessionSnap(detail);
         if (detail.session.status !== 'running') {
           appendSettledTurnMessage(detail);
-          const refreshed = await client.getProjectSnapshot(targetProjectId);
-          acceptServerSnapshot(refreshed);
+          await handleRefreshProject();
         }
       }
     } catch (err) {
+      if (turnStartedAtRef.current !== startedAt || chatHistoryOwnerRef.current !== chatProjectId)
+        return;
       turnStartedAtRef.current = null;
       setTurnStartedAtMs(null);
       setRpcError(err instanceof Error ? err.message : String(err));
@@ -920,6 +1006,8 @@ export function App() {
   }
 
   function resetChatState() {
+    authorizedTurn.current = null;
+    setAutomatic(null);
     setSessionSnap(null);
     setChatMessages([]);
     setRpcError(null);
@@ -1223,6 +1311,7 @@ export function App() {
   );
 
   async function handleCancelSession() {
+    authorizedTurn.current = null;
     if (!client || !projectSnap || !sessionSnap) return;
     setRpcError(null);
     try {
@@ -1269,12 +1358,6 @@ export function App() {
     displayRef.current = { metadata, document };
     snapVersionRef.current += 1;
     setProjectSnap((prev) => (prev ? { ...prev, metadata, document } : prev));
-  }
-
-  /** Accepts a full snapshot from the server unless edits are still waiting to be confirmed. */
-  function acceptServerSnapshot(snap: ProjectSnapshotResponse) {
-    if (editQueueRef.current.length > 0) return;
-    setProjectSnap(snap);
   }
 
   /** Restores a checkpoint chosen from the checkpoint list; undo restores the one before it. */
@@ -1546,13 +1629,88 @@ export function App() {
     handleHistoryStep('redo');
   }
 
-  function handleRejectProposalById(proposalId: string) {
-    if (!client || !projectSnap) return;
-    void client
-      .rejectProposal(projectSnap.metadata.projectId, proposalId, 'Rejected in agent panel')
-      .then(() => handleRefreshProject())
-      .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
+  const [deciding, setDeciding] = useState<string | null>(null);
+  const decisionInFlight = useRef(false);
+  async function decideProposal(
+    proposal: ProposalRecord,
+    rejection?: string,
+    permission?: EditConsent,
+  ) {
+    if (
+      !client ||
+      !projectSnap ||
+      decisionInFlight.current ||
+      proposal.projectId !== projectSnap.metadata.projectId
+    )
+      return;
+    const { projectId, activeRevision } = projectSnap.metadata;
+    const { proposalId } = proposal;
+    if (
+      rejection === undefined &&
+      (!canApproveProposal(proposal, activeRevision, projectSnap.unreconciledJournals.length > 0)
+        .allowed ||
+        mutationInFlightRef.current ||
+        editQueueRef.current.length)
+    )
+      return;
+    decisionInFlight.current = true;
+    setDeciding(proposalId);
+    setRpcError(null);
+    try {
+      if (rejection !== undefined) {
+        await client.rejectProposal(projectId, proposalId, rejection);
+      } else {
+        const { proposal: fresh, comparison } = await client.getProposalReview(
+          projectId,
+          proposalId,
+        );
+        if (chatHistoryOwnerRef.current !== projectId) return;
+        if (
+          permission &&
+          (permission !== consent.current || !eligibleDiagnostics(fresh, permission.mode))
+        )
+          return;
+        if (
+          fresh.projectId !== projectId ||
+          fresh.proposalId !== proposalId ||
+          fresh.proposalHash !== proposal.proposalHash ||
+          !canApproveProposal(fresh, activeRevision, false).allowed ||
+          comparison.proposalId !== proposalId ||
+          comparison.currentRevision !== activeRevision ||
+          comparison.baseRevision !== activeRevision ||
+          comparison.stale ||
+          comparison.lockConflicts.length ||
+          comparison.validationErrors.length ||
+          mutationInFlightRef.current ||
+          editQueueRef.current.length
+        ) {
+          throw new Error(t('agent.checkProposal'));
+        }
+        const result = await client.approveProposal(projectId, proposalId, activeRevision);
+        if (chatHistoryOwnerRef.current !== projectId) return;
+        recordRestoreStep(activeRevision, result);
+        applyAcceptedState(result);
+      }
+      if (chatHistoryOwnerRef.current !== projectId) return;
+      setReviewPreviewMode('before');
+      await handleRefreshProject();
+    } catch (error) {
+      if (chatHistoryOwnerRef.current !== projectId) return;
+      setRpcError(error instanceof Error ? error.message : String(error));
+      await handleRefreshProject({ background: true });
+    } finally {
+      decisionInFlight.current = false;
+      setDeciding(null);
+    }
   }
+
+  useEffect(() => {
+    if (!automatic) return;
+    setAutomatic(null);
+    if (automatic.consent === consent.current && automatic.proposal.projectId === chatProjectId) {
+      void decideProposal(automatic.proposal, undefined, automatic.consent);
+    }
+  }, [automatic]);
 
   const devFixture = useMemo(
     () =>
@@ -1634,7 +1792,7 @@ export function App() {
     (selectedProposalId
       ? allProposals.find((p) => p.proposalId === selectedProposalId)
       : undefined) ??
-    sessionSnap?.proposals[0] ??
+    allProposals.find((p) => p.proposalId === sessionSnap?.proposals[0]?.proposalId) ??
     projectSnap?.proposals[0] ??
     null;
   const activeRevision = projectSnap?.metadata.activeRevision ?? 'none';
@@ -1730,9 +1888,6 @@ export function App() {
   const handleRightTabChange = useCallback((tab: RightPanelTab) => {
     if (tab !== 'review') setReviewPreviewMode('before');
   }, []);
-  const approveGate = activeProposal
-    ? canApproveProposal(activeProposal, activeRevision, hasUnreconciled)
-    : null;
   const liveTurnEvents = sessionSnap
     ? sessionSnap.events.filter((e) => e.seq > lastProcessedSeqRef.current)
     : [];
@@ -1776,20 +1931,100 @@ export function App() {
     }
   }
 
+  const lastStagingRequest = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      !pendingPermission ||
+      !sessionSnap ||
+      !client ||
+      !projectId.trim() ||
+      consent.current?.mode !== 'full'
+    )
+      return;
+    const id = pendingPermission.permissionId;
+    if (lastStagingRequest.current === id || !mayStage(authorizedTurn.current, sessionSnap, id))
+      return;
+    lastStagingRequest.current = id;
+    void handleResolvePermission(id, true);
+  }, [pendingPermission, sessionSnap, client, projectId]);
+
   const agentRunning =
+    turnStartedAtMs !== null ||
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
+  const [chatMenu, setChatMenu] = useState<'history' | 'reset' | null>(null);
+  const [chatGeneration, setChatGeneration] = useState(0);
+  useEffect(() => setChatMenu(null), [chatProjectId]);
+  const questions = chatMessages.filter((m) => m.role === 'user');
   const agentActions = (
-    <IconButton
-      aria-label={t('agent.newChat')}
-      title={t('agent.newChat')}
-      disabled={agentRunning || (chatMessages.length === 0 && !sessionSnap)}
-      onClick={handleNewChat}
-    >
-      <NewChatIcon size={16} />
-    </IconButton>
+    <>
+      {questions.length > 0 && (
+        <Popover
+          open={chatMenu === 'history'}
+          onOpenChange={(open) => setChatMenu(open ? 'history' : null)}
+          ariaLabel={t('agent.history')}
+          triggerLabel={<HistoryIcon />}
+          triggerAriaLabel={t('agent.history')}
+          triggerTitle={t('agent.history')}
+          triggerVariant="ghost"
+          triggerSize="sm"
+          align="end"
+          width={260}
+        >
+          <div className="chat-history">
+            {questions.map((m, index) => (
+              <Button
+                key={m.id}
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setChatMenu(null);
+                  const target = document.getElementById('chat-turn-' + m.id);
+                  target?.scrollIntoView({ block: 'start' });
+                  requestAnimationFrame(() => target?.focus({ preventScroll: true }));
+                }}
+              >
+                <span>
+                  {index + 1}. {m.text}
+                </span>
+              </Button>
+            ))}
+          </div>
+        </Popover>
+      )}
+      <Popover
+        open={chatMenu === 'reset'}
+        onOpenChange={(open) => setChatMenu(open ? 'reset' : null)}
+        ariaLabel={t('agent.newChat')}
+        triggerLabel={<NewChatIcon size={16} />}
+        triggerAriaLabel={t('agent.newChat')}
+        triggerTitle={t('agent.newChat')}
+        triggerVariant="ghost"
+        triggerSize="sm"
+        align="end"
+        width={240}
+        triggerDisabled={agentRunning || (chatMessages.length === 0 && !sessionSnap && !prompt)}
+      >
+        <p>{t('agent.resetConfirm')}</p>
+        <Button size="sm" variant="ghost" onClick={() => setChatMenu(null)}>
+          {t('common.cancel')}
+        </Button>
+        <Button
+          size="sm"
+          disabled={agentRunning}
+          data-agent-confirm="Clears conversation and draft"
+          onClick={() => {
+            setChatMenu(null);
+            setPrompt('');
+            setChatGeneration((n) => n + 1);
+            handleNewChat();
+          }}
+        >
+          {t('agent.newChat')}
+        </Button>
+      </Popover>
+    </>
   );
-
   const [selectionContextLabel, setSelectionContextLabel] = useState<string | null>(null);
   const [selectionContext, setSelectionContext] = useState<string | null>(null);
   const handleSelectionSummaryChange = useCallback(
@@ -1802,6 +2037,7 @@ export function App() {
 
   const agentSlot = (
     <AgentChatPanel
+      key={JSON.stringify([chatProjectId, chatGeneration])}
       onOpenAgentSettings={openAgentProviders}
       pendingPermission={pendingPermission}
       onResolvePermission={(permissionId, approved) =>
@@ -1834,13 +2070,20 @@ export function App() {
       onPromptChange={setPrompt}
       onRefreshProject={() => void handleRefreshProject()}
       onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
-      onCancelSession={() => void handleCancelSession()}
+      onCancelSession={handleCancelSession}
       onNewChat={handleNewChat}
       onReviewProposal={(proposalId) => {
         setSelectedProposalId(proposalId);
         setRequestedRightTab((prev) => ({ tab: 'review', seq: (prev?.seq ?? 0) + 1 }));
       }}
-      onRejectProposal={handleRejectProposalById}
+      editMode={editMode}
+      onEditModeChange={changeEditMode}
+      decisionBusy={deciding !== null || automatic !== null || pendingEdits > 0}
+      onAcceptProposal={(proposal) => void decideProposal(proposal)}
+      onRejectProposal={(id) => {
+        const proposal = allProposals.find((p) => p.proposalId === id);
+        if (proposal) void decideProposal(proposal, 'Rejected in agent panel');
+      }}
     />
   );
 
@@ -1897,28 +2140,12 @@ export function App() {
         hasUnreconciled={hasUnreconciled}
         previewMode={reviewPreviewMode}
         onPreviewModeChange={setReviewPreviewMode}
-        disabled={!client || !projectSnap}
+        disabled={!client || !projectSnap || deciding !== null || pendingEdits > 0}
         onApprove={() => {
-          if (!client || !projectSnap || !activeProposal) return;
-          const prevRev = projectSnap.metadata.activeRevision;
-          void client
-            .approveProposal(
-              projectSnap.metadata.projectId,
-              activeProposal.proposalId,
-              activeRevision,
-            )
-            .then((result) => {
-              recordRestoreStep(prevRev, result);
-              return handleRefreshProject();
-            })
-            .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
+          if (activeProposal) void decideProposal(activeProposal);
         }}
         onReject={(reason) => {
-          if (!client || !projectSnap || !activeProposal) return;
-          void client
-            .rejectProposal(projectSnap.metadata.projectId, activeProposal.proposalId, reason)
-            .then(() => handleRefreshProject())
-            .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
+          if (activeProposal) void decideProposal(activeProposal, reason);
         }}
       />
 
@@ -2111,6 +2338,8 @@ export function App() {
   // The connection is established automatically; Settings only reports it. Provider and model
   // apply immediately, exactly as they do from the chat composer.
   const agentSettingsConfig: AgentSettingsConfig = {
+    editMode,
+    onEditModeChange: changeEditMode,
     serverUrl,
     provider,
     model,
@@ -2173,6 +2402,12 @@ export function App() {
       }
       connected={Boolean(projectSnap)}
       pendingEdits={pendingEdits}
+      conversationTitle={
+        chatMessages
+          .find((m) => m.role === 'user')
+          ?.text.split('\n')[0]
+          ?.slice(0, 80) || t('agent.newChat')
+      }
       agentActions={agentActions}
       uiBridgeRegistry={uiBridgeRegistry}
       uiClientId={uiClientId}

@@ -25,6 +25,14 @@ In the Inspector, you can also rotate or flip a picture and change its opacity, 
 
 Switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Approve audio in **Version history** (the clock button in the title bar).
 
+In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Review changes** opens the detailed comparison and Before/After preview. **Propose edits** is the default. Choose an edit mode in the model picker or **Settings → Agents → Edit mode**. Kator saves the choice locally for all projects in this app profile. It applies to new requests and stays in effect after you restart. Existing proposals still need your decision.
+
+- **Propose edits** waits for your approval.
+- **Auto edit** applies a single clean edit from a completed request.
+- **Full access** also approves staging requests for edits and rough cuts and accepts informational repairs. It grants no extra shell, filesystem or media access.
+
+Warnings and conflicts still require review. Undo restores the preceding revision. Open **Conversation history** to jump to a prompt in the current project chat. Expand a work summary for tool activity or an accepted edit for its revision. **Jump to latest** resumes following replies. **New chat** asks before clearing the conversation and draft.
+
 Speech processing and rendering run locally. Translation sends subtitle text to your provider. Agents can receive approved project context. See [Privacy](PRIVACY.md).
 
 For a missing engine, use **Repair Whisper** in Transcript or **Repair voice engine** in Speak. If repair fails, update or reinstall Kator.
