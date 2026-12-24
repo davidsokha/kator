@@ -28,6 +28,9 @@ export class DubFailure extends Error {
     super(code);
   }
 }
+export const VOICES_UNREADABLE =
+  'Some of your saved voices could not be read, so they are not listed. Kator has not deleted them.';
+
 export class DubbingClient {
   readonly #baseUrl: string;
   readonly #token: string | undefined;
@@ -159,6 +162,8 @@ export class DubbingClient {
   async listVoices(): Promise<{
     readonly presets: readonly KhmerVoicePreset[];
     readonly userPresets: readonly UserVoicePreset[];
+    /** Some saved voices could not be read, so `userPresets` is not complete. */
+    readonly userPresetsUnreadable?: boolean;
   }> {
     return this.#fetch('/api/dubbing/voices');
   }

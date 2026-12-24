@@ -182,6 +182,8 @@ export interface DubbingPanelProps {
   readonly onOpenVoices?: (() => void) | undefined;
   readonly builtinPresets?: readonly KhmerVoicePreset[] | undefined;
   readonly userPresets?: readonly UserVoicePreset[] | undefined;
+  /** `userPresets` is not complete, which the workspace says above. */
+  readonly userPresetsUnreadable?: boolean | undefined;
   readonly onModeChange: (mode: DubbingMode) => void;
   readonly speechQuality?: import('@kator/contracts').DubQuality;
   readonly onSpeechQualityChange?: (quality: import('@kator/contracts').DubQuality) => void;
@@ -735,6 +737,7 @@ export function DubbingPanel({
 export function VoiceLibrary({
   view = 'voices',
   userPresets = [],
+  userPresetsUnreadable = false,
   builtinPresets = BUILTIN_KHMER_VOICE_PRESETS,
   onCreateUserVoice,
   onDeleteUserVoice,
@@ -744,6 +747,7 @@ export function VoiceLibrary({
   DubbingPanelProps,
   | 'view'
   | 'userPresets'
+  | 'userPresetsUnreadable'
   | 'builtinPresets'
   | 'onCreateUserVoice'
   | 'onDeleteUserVoice'
@@ -827,7 +831,7 @@ export function VoiceLibrary({
                 );
               })}
             </ul>
-          ) : view === 'voices' && !addVoiceOpen ? (
+          ) : view === 'voices' && !addVoiceOpen && !userPresetsUnreadable ? (
             <p className="kator-muted">No custom voices yet. Add an authorized 5–10s Khmer clip.</p>
           ) : null}
           {onCreateUserVoice && addVoiceOpen && (

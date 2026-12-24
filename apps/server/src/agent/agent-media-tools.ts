@@ -78,6 +78,8 @@ export interface AgentVoiceList {
     readonly style: string;
     readonly durationMs: number;
   }[];
+  /** Some saved voices could not be read, so `custom` is not complete. */
+  readonly customUnreadable?: boolean;
 }
 
 export interface AgentLocalTaskSummary {

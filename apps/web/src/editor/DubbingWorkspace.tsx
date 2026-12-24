@@ -8,7 +8,7 @@ import type {
   KhmerVoicePreset,
 } from '@kator/contracts';
 import { Button } from '../ui/primitives.js';
-import { DubFailure, DubbingClient } from './dubbing-client.js';
+import { DubFailure, DubbingClient, VOICES_UNREADABLE } from './dubbing-client.js';
 import { VoiceLibrary, DubbingPanel, type DubbingPanelView } from './DubbingPanel.js';
 
 // Keep identifiers only, scoped to the current server connection and project.
@@ -80,6 +80,8 @@ export function formatDubbingErrorMessage(code: string): string {
       return 'Could not play the preview. Check audio output and try again.';
     case 'DUBBING_VOICES_FAILED':
       return 'Could not load saved voices. Reopen Voices to retry.';
+    case 'USER_VOICE_LIST_UNREADABLE':
+      return 'Your saved voices could not be read, so nothing was changed. Restart Kator and try again.';
     case 'DUBBING_AUDIO_NOT_FOUND':
       return 'Could not load the audio preview.';
     case 'DUBBING_BUSY':
@@ -158,6 +160,7 @@ export function DubbingWorkspace({
   const [session, setSession] = useState<DubbingSession | null>(null);
   const [builtinPresets, setBuiltinPresets] = useState<readonly KhmerVoicePreset[]>();
   const [userPresets, setUserPresets] = useState<readonly UserVoicePreset[]>([]);
+  const [voicesUnreadable, setVoicesUnreadable] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -169,6 +172,7 @@ export function DubbingWorkspace({
         if (active) {
           setBuiltinPresets(res.presets);
           setUserPresets(res.userPresets);
+          setVoicesUnreadable(res.userPresetsUnreadable === true);
         }
       })
       .catch(() => {
@@ -573,7 +577,13 @@ export function DubbingWorkspace({
     return (
       <div className="kator-dubbing-panel">
         {error && <div role="alert">{formatDubbingErrorMessage(error)}</div>}
+        {voicesUnreadable ? (
+          <p className="kator-inspector-hint" role="status">
+            {VOICES_UNREADABLE}
+          </p>
+        ) : null}
         <VoiceLibrary
+          userPresetsUnreadable={voicesUnreadable}
           userPresets={userPresets}
           builtinPresets={builtinPresets}
           onCreateUserVoice={handleCreateUserVoice}
@@ -605,6 +615,11 @@ export function DubbingWorkspace({
         <div role="alert" className="kator-dubbing-error">
           <span>{formatDubbingErrorMessage(error)}</span>
         </div>
+      ) : null}
+      {voicesUnreadable ? (
+        <p className="kator-inspector-hint" role="status">
+          {VOICES_UNREADABLE}
+        </p>
       ) : null}
       {pending && pollFailed && <p role="status">Progress unavailable. Retrying automatically…</p>}
       {mix ? (

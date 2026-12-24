@@ -28,7 +28,7 @@ import {
   Select,
   type ContextMenuEntry,
 } from '../ui/primitives.js';
-import type { DubbingClient } from './dubbing-client.js';
+import { VOICES_UNREADABLE, type DubbingClient } from './dubbing-client.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 
 const CUSTOM_VOICE_ID = '__custom__';
@@ -163,6 +163,7 @@ export function VoicePanel({
   const [checkFailed, setCheckFailed] = useState(false);
   const [builtinPresets, setBuiltinPresets] = useState(BUILTIN_KHMER_VOICE_PRESETS);
   const [userPresets, setUserPresets] = useState<readonly UserVoicePreset[]>([]);
+  const [voicesUnreadable, setVoicesUnreadable] = useState(false);
   const [quality, setQuality] = useState<import('@kator/contracts').SpeechQuality>('standard');
   const [selectedVoice, setSelectedVoice] = useState<string>(() => persistedSpeak.selectedVoice);
   const [text, setText] = useState(() => persistedSpeak.text);
@@ -224,6 +225,7 @@ export function VoicePanel({
       .then((res) => {
         if (active) {
           setUserPresets(res.userPresets);
+          setVoicesUnreadable(res.userPresetsUnreadable === true);
           const first = res.presets?.[0];
           if (first) {
             setBuiltinPresets(res.presets);
@@ -697,6 +699,11 @@ export function VoicePanel({
                 Add at playhead
               </Button>
             )}
+            {voicesUnreadable ? (
+              <p className="kator-inspector-hint" role="status">
+                {VOICES_UNREADABLE}
+              </p>
+            ) : null}
             {error ? <InlineError>{error}</InlineError> : null}
 
             {result && audioUrl && !busy ? (

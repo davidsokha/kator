@@ -20,7 +20,8 @@ export class UserVoiceError extends Error {
     | 'USER_VOICE_INVALID_INPUT'
     | 'USER_VOICE_TOO_LARGE'
     | 'USER_VOICE_DURATION_OUT_OF_RANGE'
-    | 'USER_VOICE_TRANSCODE_FAILED';
+    | 'USER_VOICE_TRANSCODE_FAILED'
+    | 'USER_VOICE_LIST_UNREADABLE';
   readonly statusCode: number;
 
   constructor(code: UserVoiceError['code'], statusCode: number, message: string = code) {
@@ -53,31 +54,58 @@ function wavPathFor(stateDir: string, voiceId: string): string {
   return path.join(voicesDir(stateDir), `${voiceId}.wav`);
 }
 
-async function readIndex(stateDir: string): Promise<UserVoicePreset[]> {
-  const file = indexPath(stateDir);
-  if (!fs.existsSync(file)) return [];
-  try {
-    const raw = await fsp.readFile(file, 'utf8');
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is UserVoicePreset =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        typeof (item as UserVoicePreset).id === 'string' &&
-        USER_VOICE_ID_PATTERN.test((item as UserVoicePreset).id) &&
-        (item as UserVoicePreset).authorized === true &&
-        (item as UserVoicePreset).provenance === 'user-local-voice',
-    );
-  } catch {
-    return [];
-  }
+interface VoiceIndex {
+  /**
+   * damaged: the file is not a list, so a new voice needs a new one; unreadable: it could not be
+   * opened now, so nothing may replace it.
+   */
+  readonly state: 'ok' | 'damaged' | 'unreadable';
+  readonly presets: readonly UserVoicePreset[];
+  /** Every entry as stored, so that writing the list never drops one Kator does not understand. */
+  readonly entries: readonly unknown[];
 }
 
-async function writeIndexAtomic(
-  stateDir: string,
-  presets: readonly UserVoicePreset[],
-): Promise<void> {
+function isUserVoicePreset(item: unknown): item is UserVoicePreset {
+  return (
+    Boolean(item) &&
+    typeof item === 'object' &&
+    typeof (item as UserVoicePreset).id === 'string' &&
+    USER_VOICE_ID_PATTERN.test((item as UserVoicePreset).id) &&
+    typeof (item as UserVoicePreset).referenceText === 'string' &&
+    (item as UserVoicePreset).authorized === true &&
+    (item as UserVoicePreset).provenance === 'user-local-voice'
+  );
+}
+
+async function readIndex(stateDir: string): Promise<VoiceIndex> {
+  let raw: string;
+  try {
+    raw = await fsp.readFile(indexPath(stateDir), 'utf8');
+  } catch (err) {
+    const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+    return { state: missing ? 'ok' : 'unreadable', presets: [], entries: [] };
+  }
+  try {
+    const entries = JSON.parse(raw) as unknown;
+    if (Array.isArray(entries))
+      return { state: 'ok', presets: entries.filter(isUserVoicePreset), entries };
+  } catch {
+    // Reported as damaged below.
+  }
+  return { state: 'damaged', presets: [], entries: [] };
+}
+
+/** Whether saved voices are missing from the list because Kator could not read them. */
+export async function userVoicesUnreadable(stateDir: string): Promise<boolean> {
+  const { state, presets, entries } = await readIndex(stateDir);
+  return state !== 'ok' || presets.length !== entries.length;
+}
+
+function unreadableList(): UserVoiceError {
+  return new UserVoiceError('USER_VOICE_LIST_UNREADABLE', 409);
+}
+
+async function writeIndexAtomic(stateDir: string, presets: readonly unknown[]): Promise<void> {
   const dir = voicesDir(stateDir);
   await fsp.mkdir(dir, { recursive: true });
   const target = indexPath(stateDir);
@@ -140,7 +168,7 @@ async function transcodeToReferenceWav(
 }
 
 export async function listUserVoicePresets(stateDir: string): Promise<readonly UserVoicePreset[]> {
-  const items = await readIndex(stateDir);
+  const { presets: items } = await readIndex(stateDir);
   const available: UserVoicePreset[] = [];
   for (const item of items) {
     const file = wavPathFor(stateDir, item.id);
@@ -178,7 +206,7 @@ export async function resolveUserVoicePreset(
   stateDir: string,
 ): Promise<ResolvedUserVoicePreset | null> {
   if (!USER_VOICE_ID_PATTERN.test(voiceId)) return null;
-  const items = await readIndex(stateDir);
+  const { presets: items } = await readIndex(stateDir);
   const preset = items.find((item) => item.id === voiceId);
   if (!preset) return null;
   const audioPath = wavPathFor(stateDir, voiceId);
@@ -236,10 +264,12 @@ export async function resolveUserVoiceForSynthesis(
 
 export async function deleteUserVoicePreset(stateDir: string, voiceId: string): Promise<boolean> {
   if (!USER_VOICE_ID_PATTERN.test(voiceId)) return false;
-  const items = await readIndex(stateDir);
-  const next = items.filter((item) => item.id !== voiceId);
+  const { state, entries } = await readIndex(stateDir);
+  // Without the list there is no telling what the recording is, so it stays.
+  if (state !== 'ok') throw unreadableList();
+  const next = entries.filter((item) => (item as { id?: unknown } | null)?.id !== voiceId);
   const audioPath = wavPathFor(stateDir, voiceId);
-  const existed = next.length !== items.length || fs.existsSync(audioPath);
+  const existed = next.length !== entries.length || fs.existsSync(audioPath);
   if (!existed) return false;
   await fsp.rm(audioPath, { force: true }).catch(() => undefined);
   await fsp.rm(promptPath(audioPath), { force: true });
@@ -326,8 +356,14 @@ export async function createUserVoicePreset(
       authorized: true,
       provenance: 'user-local-voice',
     };
-    const existing = await readIndex(stateDir);
-    await writeIndexAtomic(stateDir, [...existing, preset]);
+    const { state, entries } = await readIndex(stateDir);
+    if (state === 'unreadable') throw unreadableList();
+    if (state === 'damaged') {
+      // Kept beside the new list, so the old voices can still be recovered from it.
+      const kept = `index.damaged-${Date.now()}-${randomBytes(4).toString('hex')}.json`;
+      await fsp.copyFile(indexPath(stateDir), path.join(dir, kept), fs.constants.COPYFILE_EXCL);
+    }
+    await writeIndexAtomic(stateDir, [...entries, preset]);
     return preset;
   } catch (err) {
     await fsp.rm(tmpOut, { force: true }).catch(() => undefined);

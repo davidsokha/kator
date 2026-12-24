@@ -22,6 +22,7 @@ import {
   deleteUserVoicePreset,
   listUserVoicePresets,
   resolveUserVoicePreset,
+  userVoicesUnreadable,
 } from './user-voices.js';
 import { findBuiltinVoicePreset, listBuiltinVoicePresets } from './voice-presets.js';
 import { detectSilenceIntervals, mixDubbingAudio } from './dubbing-mixdown.js';
@@ -161,6 +162,7 @@ export class DubbingRouteController {
       deps.writeJson(res, 200, {
         presets: await listBuiltinVoicePresets(deps.stateDir),
         userPresets,
+        ...((await userVoicesUnreadable(deps.stateDir)) ? { userPresetsUnreadable: true } : {}),
       });
       return true;
     }
@@ -226,7 +228,14 @@ export class DubbingRouteController {
 
     const userVoiceDeleteMatch = /^\/api\/dubbing\/voices\/(uv-[a-f0-9]{12})$/.exec(url.pathname);
     if (userVoiceDeleteMatch?.[1] && req.method === 'DELETE') {
-      const deleted = await deleteUserVoicePreset(deps.stateDir, userVoiceDeleteMatch[1]);
+      let deleted: boolean;
+      try {
+        deleted = await deleteUserVoicePreset(deps.stateDir, userVoiceDeleteMatch[1]);
+      } catch (err) {
+        if (!(err instanceof UserVoiceError)) throw err;
+        deps.writeJson(res, err.statusCode, { error: err.code });
+        return true;
+      }
       if (!deleted) {
         deps.writeJson(res, 404, { error: 'USER_VOICE_NOT_FOUND' });
         return true;

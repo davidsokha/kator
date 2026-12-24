@@ -665,3 +665,7 @@ The dedicated research and qualification charter is in [docs/research/khmer-asr/
 ### Proposed ASR amendment — opt-in Krama preview (2026-12-22)
 
 On the same narration sample Whisper Turbo returned empty results or repetition. Krama produced reviewable Khmer with significant remaining errors. Permit a [source-only Krama experiment](research/khmer-asr/krama-preview.md) for explicit Accurate Khmer requests using the existing task supervisor and transcript review. The experiment isolates the ONNX dependencies outside the workspace. Allow an explicit user download of the pinned Krama package and Silero detector into the verified local store when the source worker is configured. Show the selected model before transcription and the recorded model ID in draft summaries so Auto-detect and Khmer can be distinguished. It confers no production model selection, packaged Python exception, new runtime distribution approval or Gate 6 acceptance. Revisit after native packaging, redistribution review and qualification on independent recordings.
+
+### Saved voices that cannot be read (2026-12-24)
+
+A damaged `my-voices/index.json` used to look like an empty list, and the next saved voice replaced it. Now the panels say that voices could not be read, deleting is refused, and adding a voice first copies the damaged list to `index.damaged-*.json`. A list that cannot be opened is never written, and entries Kator does not understand are kept.

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { BUILTIN_KHMER_VOICE_PRESETS } from '@kator/contracts';
-import { DubbingClient } from './dubbing-client.js';
+import { DubbingClient, VOICES_UNREADABLE } from './dubbing-client.js';
+import { DubbingWorkspace } from './DubbingWorkspace.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -222,4 +223,24 @@ it('shows the local pack in the named Khmer voice selector', async () => {
   fireEvent.click(selector);
   expect(screen.getByRole('option', { name: 'Drama Female Lead', hidden: true })).toBeTruthy();
   expect(screen.queryByRole('option', { name: /Warm Narrator/, hidden: true })).toBeNull();
+});
+
+it('says when saved voices could not be read, and not when they could', async () => {
+  const client = new DubbingClient({ baseUrl: '' });
+  const list = vi.spyOn(client, 'listVoices');
+  const answer = { presets: [BUILTIN_KHMER_VOICE_PRESETS[0]!], userPresets: [] };
+  list.mockResolvedValue({ ...answer, userPresetsUnreadable: true });
+  const speak = render(<VoicePanel api={createApi()} dubbingClient={client} />);
+  expect(await screen.findByText(VOICES_UNREADABLE)).toBeTruthy();
+  speak.unmount();
+  const library = () =>
+    render(<DubbingWorkspace projectId="p" assetId="a" client={client} view="voices" />);
+  const damaged = library();
+  expect(await screen.findByText(VOICES_UNREADABLE)).toBeTruthy();
+  expect(screen.queryByText(/No custom voices yet/)).toBeNull();
+  damaged.unmount();
+  list.mockResolvedValue(answer);
+  library();
+  expect(await screen.findByText(/No custom voices yet/)).toBeTruthy();
+  expect(screen.queryByText(VOICES_UNREADABLE)).toBeNull();
 });
