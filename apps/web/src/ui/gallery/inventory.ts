@@ -601,6 +601,20 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
       'Agent chat thread, suggestions, composer, provider/model picker, live steps and attachment chips.',
   },
   {
+    name: 'ChatMarkdown',
+    displayName: 'ChatMarkdown',
+    source: 'apps/web/src/editor/ChatMarkdown.tsx',
+    group: 'agent',
+    summary: 'Renders formatted assistant replies while keeping HTML and remote media inert.',
+  },
+  {
+    name: 'EditModePicker',
+    displayName: 'EditModePicker',
+    source: 'apps/web/src/editor/EditModePicker.tsx',
+    group: 'agent',
+    summary: 'Selects the app-wide edit mode from the chat composer or Settings.',
+  },
+  {
     name: 'ProposalReviewPanel',
     displayName: 'ProposalReviewPanel',
     source: 'apps/web/src/editor/ProposalReviewPanel.tsx',
