@@ -269,6 +269,125 @@ describe('selecting in the preview', () => {
   });
 });
 
+describe('hovering in the preview', () => {
+  it('outlines what a click would select, until it is selected or left', () => {
+    open();
+    const stage = document.querySelector<HTMLElement>('.kator-preview-stage')!;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 960,
+      height: 540,
+    } as DOMRect);
+    const hovered = () =>
+      document.querySelector('[data-hover-clip]')?.getAttribute('data-hover-clip') ?? null;
+    const hover = (init: object = {}) =>
+      fireEvent(
+        stage,
+        new MouseEvent('pointermove', { bubbles: true, clientX: 480, clientY: 270, ...init }),
+      );
+    hover();
+    expect(hovered()).toBe('pic');
+    hover({ buttons: 1 });
+    expect(hovered()).toBeNull();
+    hover();
+    fireEvent(stage, new MouseEvent('pointerleave'));
+    expect(hovered()).toBeNull();
+    hover();
+    fireEvent.click(stage, { clientX: 480, clientY: 270 });
+    expect(hovered()).toBeNull();
+  });
+});
+
+describe('dragging in the preview', () => {
+  const small = (id: string, x: number, locked = false) => ({
+    ...PROJECT.clips[2]!,
+    id,
+    label: id,
+    trackId: id === 'left' ? 'v2' : 'v3',
+    startTime: t(0),
+    framing: { mode: 'fit' as const, zoom: 0.2, x, y: 0 },
+    locked,
+  });
+  /** Two small pictures, at a quarter and three quarters of the frame's width. */
+  const start = (locked = false) => {
+    const onSubmitEdit = vi.fn<NonNullable<EditorShellProps['onSubmitEdit']>>(async () => {});
+    const project = {
+      ...PROJECT,
+      tracks: [
+        ...PROJECT.tracks,
+        { id: 'v2', label: 'V2', kind: 'video' as const, locked: false, muted: false },
+        { id: 'v3', label: 'V3', kind: 'video' as const, locked: false, muted: false },
+      ],
+      clips: [...PROJECT.clips, small('left', -0.25), small('right', 0.25, locked)],
+    };
+    render(<EditorShell initialProject={project} onSubmitEdit={onSubmitEdit} />);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 960,
+      height: 540,
+    } as DOMRect);
+    const boxed = () =>
+      document.querySelector('[data-transform-clip]')?.getAttribute('data-transform-clip') ?? null;
+    const send = (type: string, x: number, target: EventTarget, buttons = 1) =>
+      fireEvent(
+        target as Element,
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: 270,
+          buttons,
+        }),
+      );
+    /** Presses at `from`, on whatever takes presses there, and lets go at `to`. */
+    const drag = (from: number, to: number, end = 'pointerup') => {
+      const target =
+        document.querySelector('.kator-transform') ??
+        document.querySelector('.kator-preview-stage')!;
+      send('pointerdown', from, target);
+      if (to !== from) send('pointermove', to, document.body);
+      if (end === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
+      send('pointerup', to, document.body, 0);
+      send('click', to, document.querySelector('.kator-preview-stage')!, 0);
+    };
+    return { drag, boxed, onSubmitEdit };
+  };
+
+  it('selects and moves the clip under the pointer, not the selected one', () => {
+    const { drag, boxed, onSubmitEdit } = start();
+    drag(240, 336);
+    expect(boxed()).toBe('left');
+    expect(onSubmitEdit.mock.lastCall?.[0].commands).toEqual([
+      { kind: 'setFraming', clipId: 'left', framing: { mode: 'fit', zoom: 0.2, x: -0.15, y: 0 } },
+    ]);
+    drag(720, 624);
+    expect(boxed()).toBe('right');
+    expect(onSubmitEdit).toHaveBeenCalledTimes(2);
+    expect(onSubmitEdit.mock.lastCall?.[0].commands).toEqual([
+      { kind: 'setFraming', clipId: 'right', framing: { mode: 'fit', zoom: 0.2, x: 0.15, y: 0 } },
+    ]);
+  });
+
+  it('only selects without a drag, and Escape puts it back', () => {
+    const { drag, boxed, onSubmitEdit } = start();
+    drag(240, 240);
+    expect(boxed()).toBe('left');
+    drag(720, 720);
+    expect(boxed()).toBe('right');
+    drag(240, 336, 'Escape');
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+  });
+
+  it('does not move a locked clip, or the selected one instead of it', () => {
+    const { drag, onSubmitEdit } = start(true);
+    drag(240, 240);
+    drag(720, 624);
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+  });
+});
+
 describe('speed and duration in the inspector', () => {
   const enter = (name: string, value: string) => {
     const field = screen.getByRole('textbox', { name });

@@ -1,21 +1,12 @@
 import { useState } from 'react';
-import type { ClipFraming, ClipMask } from '@kator/contracts';
-import {
-  DEFAULT_FRAMING,
-  FRAMING_ZOOM_MAX,
-  FRAMING_ZOOM_MIN,
-  MAX_CLIP_MASKS,
-  SPEED_MAX,
-  SPEED_MIN,
-  VOLUME_MAX,
-} from '@kator/core';
+import type { ClipMask } from '@kator/contracts';
+import { MAX_CLIP_MASKS, VOLUME_MAX } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { AudioWaveformIcon, PlusIcon, TrashIcon, VolumeIcon } from '../ui/icons.js';
 import {
   Button,
   CheckField,
   IconButton,
-  InlineError,
   NumberField,
   RangeField,
   Segmented,
@@ -24,19 +15,17 @@ import {
   canInsertPart,
   linkedPartners,
   planClipAudio,
-  planFraming,
   planMasks,
   planRestoreAudio,
   planSeparateAudio,
-  toFrames,
   type EditPlan,
   type PlannedEdit,
 } from './edit-planning.js';
-import { planSpeed, speedForDuration } from './ripple-planning.js';
 import { AudioTrackSection, type AudioTrackApi } from './AudioTrackSection.js';
 import { FadeSection, LookSection } from './LookSections.js';
 import { planDissolve } from './look-planning.js';
-import { AlignControls } from './AlignControls.js';
+import { CropSection, PositionSection } from './PictureSections.js';
+import { TimingSection } from './TimingSection.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
@@ -77,7 +66,6 @@ export function ClipInspector({
 }: ClipInspectorProps) {
   const { t } = useI18n();
   const media = project.media.find((item) => item.id === clip.mediaId);
-  const framing = clip.framing ?? DEFAULT_FRAMING;
   const masks = clip.masks ?? [];
   const volume = clip.volume ?? 100;
   const duckOthers = clip.duckOthers ?? null;
@@ -106,95 +94,18 @@ export function ClipInspector({
     if (plan.ok) void onSubmitEdit(plan);
     onDraft(null);
   };
-  const commitFraming = (next: ClipFraming) => send(planFraming([clip.id], next));
-  const draftFraming = (next: ClipFraming) =>
-    onDraft({ kind: 'clip', clipId: clip.id, framing: next });
 
   return (
     <>
       {hasPicture && media?.width ? (
-        <InspectorSection
-          title={t('inspector.framing')}
-          actions={
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={locked || !clip.framing}
-              onClick={() => send(planFraming([clip.id], null))}
-            >
-              {t('common.reset')}
-            </Button>
-          }
-        >
-          <Segmented
-            ariaLabel={t('inspector.framing')}
-            value={framing.mode}
-            disabled={locked}
-            options={[
-              { value: 'fit', label: t('inspector.wholePicture') },
-              { value: 'fill', label: t('inspector.fillFrame') },
-            ]}
-            onChange={(mode) => commitFraming({ ...framing, mode, zoom: 1, x: 0, y: 0 })}
-          />
-          <RangeField
-            label={t('inspector.zoom')}
-            value={Math.round(framing.zoom * 100)}
-            min={FRAMING_ZOOM_MIN * 100}
-            max={Math.min(400, FRAMING_ZOOM_MAX * 100)}
-            step={1}
-            unit="%"
-            disabled={locked}
-            onChange={(zoom) => draftFraming({ ...framing, zoom: zoom / 100 })}
-            onCommit={(zoom) => commitFraming({ ...framing, zoom: zoom / 100 })}
-          />
-          <div className="kator-field-pair">
-            {(
-              [
-                [t('inspector.axisX'), t('inspector.leftRight'), 'x'],
-                [t('inspector.axisY'), t('inspector.upDown'), 'y'],
-              ] as const
-            ).map(([label, name, axis]) => (
-              <NumberField
-                key={axis}
-                label={label}
-                ariaLabel={t('common.exactValue', { label: name })}
-                value={Math.round(framing[axis] * 1000) / 10}
-                digits={1}
-                min={-150}
-                max={150}
-                step={0.5}
-                unit="%"
-                disabled={locked}
-                onCommit={(value) => commitFraming({ ...framing, [axis]: value / 100 })}
-              />
-            ))}
-          </div>
-          <AlignControls project={project} clipIds={[clip.id]} disabled={locked} onAlign={send} />
-          <p className="kator-inspector-hint">{t('inspector.dragHint')}</p>
-          {siblings.length > 0 ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={locked}
-              onClick={() =>
-                send(
-                  planFraming(
-                    siblings.map((other) => other.id).slice(0, 100),
-                    clip.framing ?? null,
-                  ),
-                )
-              }
-            >
-              {siblings.length === 1
-                ? t('inspector.useFramingOther')
-                : t('inspector.useFramingAll', { count: siblings.length + 1 })}
-            </Button>
-          ) : null}
-        </InspectorSection>
-      ) : null}
-
-      {hasPicture ? (
-        <LookSection clip={clip} disabled={locked} onSend={send} onDraft={onDraft} />
+        <PositionSection
+          project={project}
+          clip={clip}
+          media={media}
+          disabled={locked}
+          onSend={send}
+          onDraft={onDraft}
+        />
       ) : null}
 
       <FadeSection
@@ -212,6 +123,30 @@ export function ClipInspector({
             : undefined
         }
       />
+
+      {hasPicture && media?.width ? (
+        <CropSection
+          clip={clip}
+          media={media}
+          siblings={siblings}
+          disabled={locked}
+          onSend={send}
+          onDraft={onDraft}
+        />
+      ) : null}
+
+      {hasPicture ? (
+        <>
+          <LookSection
+            part="appearance"
+            clip={clip}
+            disabled={locked}
+            onSend={send}
+            onDraft={onDraft}
+          />
+          <LookSection part="color" clip={clip} disabled={locked} onSend={send} onDraft={onDraft} />
+        </>
+      ) : null}
 
       {hasPicture && media?.width ? (
         <InspectorSection
@@ -315,8 +250,14 @@ export function ClipInspector({
         </InspectorSection>
       ) : null}
 
-      {media?.kind === 'video' || media?.kind === 'audio' ? (
-        <SpeedSection project={project} clip={clip} disabled={locked} onSubmitEdit={onSubmitEdit} />
+      {media ? (
+        <TimingSection
+          key={`timing-${clip.id}`}
+          project={project}
+          clip={clip}
+          disabled={locked}
+          onSubmitEdit={onSubmitEdit}
+        />
       ) : null}
 
       {hasSound ? (
@@ -389,105 +330,6 @@ export function ClipInspector({
         </InspectorSection>
       ) : null}
     </>
-  );
-}
-
-const SPEED_RIPPLE_KEY = 'kator.inspector.speedRipple';
-
-function readSpeedRipple(): boolean {
-  try {
-    return window.localStorage.getItem(SPEED_RIPPLE_KEY) !== 'off';
-  } catch {
-    return true;
-  }
-}
-
-/** Speed as a percentage or as the length it gives, and what happens to the clips behind it. */
-function SpeedSection({
-  project,
-  clip,
-  disabled,
-  onSubmitEdit,
-}: {
-  readonly project: WorkspaceProjectView;
-  readonly clip: TimelineClipView;
-  readonly disabled: boolean;
-  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
-}) {
-  const { t } = useI18n();
-  const [ripple, setRipple] = useState(readSpeedRipple);
-  const [error, setError] = useState<string | null>(null);
-  const percent = (clip.speed ?? 1) * 100;
-  const seconds =
-    (toFrames(clip.durationTime, project) * project.fpsDenominator) / project.fpsNumerator;
-
-  const apply = (speed: number) => {
-    const plan = planSpeed(project, clip.id, { speed, ripple });
-    setError(plan.ok || plan.reason === 'No change.' ? null : plan.reason);
-    if (plan.ok) void onSubmitEdit(plan);
-  };
-
-  return (
-    <InspectorSection
-      title={t('inspector.speed')}
-      actions={
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={disabled || !clip.speed}
-          onClick={() => apply(1)}
-        >
-          {t('common.reset')}
-        </Button>
-      }
-    >
-      <div className="kator-field-pair">
-        <NumberField
-          label={t('inspector.speedLabel')}
-          ariaLabel={t('inspector.speedAria')}
-          value={percent}
-          digits={Number.isInteger(Number(percent.toFixed(2))) ? 0 : 2}
-          min={SPEED_MIN * 100}
-          max={SPEED_MAX * 100}
-          step={5}
-          unit="%"
-          disabled={disabled}
-          onCommit={(value) => apply(value / 100)}
-        />
-        <NumberField
-          label={t('inspector.durationLabel')}
-          ariaLabel={t('inspector.durationAria')}
-          value={seconds}
-          digits={2}
-          min={project.fpsDenominator / project.fpsNumerator}
-          step={0.1}
-          unit="s"
-          disabled={disabled}
-          onCommit={(value) => {
-            const frames = Math.max(
-              1,
-              Math.round((value * project.fpsNumerator) / project.fpsDenominator),
-            );
-            apply(speedForDuration(project, clip, frames));
-          }}
-        />
-      </div>
-      <CheckField
-        label={t('inspector.speedRipple')}
-        checked={ripple}
-        disabled={disabled}
-        onChange={(on) => {
-          setRipple(on);
-          setError(null);
-          try {
-            window.localStorage.setItem(SPEED_RIPPLE_KEY, on ? 'on' : 'off');
-          } catch {
-            // The choice still applies to this clip.
-          }
-        }}
-      />
-      {error ? <InlineError>{error}</InlineError> : null}
-    </InspectorSection>
   );
 }
 

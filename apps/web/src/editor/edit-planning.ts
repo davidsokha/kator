@@ -10,6 +10,7 @@ import type {
   TemplateId,
 } from '@kator/contracts';
 import {
+  addRationalTime,
   DEFAULT_CAPTION_STYLE,
   MIN_CAPTION_MS,
   captionTextProblem,
@@ -1453,6 +1454,45 @@ export function clipSettingPlan(summary: string, commands: readonly EditCommand[
   return commands.length
     ? { ok: true, commands, preview: { start: 0, length: 0 }, summary }
     : { ok: false, reason: 'No change.' };
+}
+
+/**
+ * Shows another part of the source in the same place and for the same time. Linked clips go along,
+ * so sound and picture stay together.
+ */
+export function planSlip(
+  project: WorkspaceProjectView,
+  clipId: string,
+  deltaFrames: number,
+): EditPlan {
+  const clip = findClip(project, clipId);
+  if (!clip) return { ok: false, reason: 'That clip is no longer on the timeline.' };
+  const parts = [clip, ...linkedPartners(project, clip)].filter(
+    (part) =>
+      part.sourceIn &&
+      part.sourceOut &&
+      project.media.find((item) => item.id === part.mediaId)?.kind !== 'image',
+  );
+  if (parts.some((part) => isPropertyLocked(part, 'trim'))) {
+    return parts.length > 1 ? LINKED_LOCKED : { ok: false, reason: LOCK_REASONS.trim };
+  }
+  let delta = deltaFrames;
+  for (const part of parts) {
+    const { sourceIn, sourceOut, sourceLength } = clipFrames(part, project);
+    delta = Math.max(-sourceIn, delta);
+    if (sourceLength !== null) delta = Math.min(Math.max(0, sourceLength - sourceOut), delta);
+  }
+  if (!delta) return { ok: false, reason: 'No change.' };
+  const shift = fromFrames(delta, project);
+  return clipSettingPlan(
+    'Change source part',
+    parts.map((part) => ({
+      kind: 'trim',
+      clipId: part.id,
+      sourceIn: addRationalTime(part.sourceIn!, shift),
+      sourceOut: addRationalTime(part.sourceOut!, shift),
+    })),
+  );
 }
 
 /** Reframes clips; null shows the whole picture again. */

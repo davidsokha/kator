@@ -261,6 +261,11 @@ function describeFraming(clip: ParsedClip): string {
   if (framing.x !== 0 || framing.y !== 0) {
     parts.push(`moved ${percent(framing.x)} × ${percent(framing.y)}`);
   }
+  if (framing.crop) {
+    const { top, right, bottom, left } = framing.crop;
+    parts.push(`cropped ${[top, right, bottom, left].map(percent).join(' ')}`);
+  }
+  if (framing.angle) parts.push(`turned ${String(framing.angle)}°`);
   return parts.join(', ');
 }
 

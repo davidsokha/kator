@@ -218,10 +218,14 @@ export {
   duckSpans,
   duckSpansFor,
   framingRect,
+  shownPicture,
+  CROP_KEEP_MIN,
+  NO_CROP,
   maskBlurSigma,
   maskPixelRect,
   type DuckSpan,
   type PixelRect,
+  type ShownPicture,
 } from './reel.js';
 
 export {

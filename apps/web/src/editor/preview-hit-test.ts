@@ -4,9 +4,10 @@ import {
   layoutTemplate,
   measureTemplateText,
   normalizeTemplateProps,
+  shownPicture,
   type PixelRect,
 } from '@kator/core';
-import { pictureRect } from './picture-layout.js';
+import { isOnPicture, pictureRect } from './picture-layout.js';
 import { compositionZOrder } from './template-overlay.js';
 import {
   clipCoversTime,
@@ -110,7 +111,46 @@ export function clipAtPreviewPoint(
     }
     const rect = pictureRect(clip, media.get(clip.mediaId), stage);
     // Without a known size the picture is taken to fill the stage.
-    if (!rect || contains(rect, point.x, point.y)) return clip;
+    if (!rect || isOnPicture(clip, rect, point)) return clip;
   }
   return null;
+}
+
+export interface ClipOutline {
+  /** What `angle` turns around the middle of, in stage pixels. */
+  readonly around: PixelRect;
+  readonly angle: number;
+  /** What is seen of the clip, measured from the corner of `around`. */
+  readonly box: PixelRect;
+}
+
+/** Where a clip is drawn on the stage, or null when that is not known. */
+export function clipOutline(
+  project: WorkspaceProjectView,
+  clip: TimelineClipView,
+): ClipOutline | null {
+  const stage = stageOf(project);
+  const upright = (rects: readonly PixelRect[]): ClipOutline | null => {
+    if (!rects.length) return null;
+    const slop = Math.min(stage.width, stage.height) * TEXT_SLOP;
+    const x = Math.max(0, Math.min(...rects.map((rect) => rect.x)) - slop);
+    const y = Math.max(0, Math.min(...rects.map((rect) => rect.y)) - slop);
+    const right = Math.min(stage.width, Math.max(...rects.map((r) => r.x + r.width)) + slop);
+    const bottom = Math.min(stage.height, Math.max(...rects.map((r) => r.y + r.height)) + slop);
+    const around = { x, y, width: right - x, height: bottom - y };
+    return { around, angle: 0, box: { ...around, x: 0, y: 0 } };
+  };
+  if (clip.caption) {
+    const rect = captionRect(clip, project, stage);
+    return upright(rect ? [rect] : []);
+  }
+  if (clip.template) return upright(templateRects(clip, stage));
+  const rect = pictureRect(
+    clip,
+    project.media.find((item) => item.id === clip.mediaId),
+    stage,
+  );
+  if (!rect) return null;
+  const { crop, angle } = shownPicture(clip.framing ?? null, rect);
+  return { around: rect, angle, box: crop ?? { ...rect, x: 0, y: 0 } };
 }

@@ -10,8 +10,8 @@ import { InspectorSection } from './InspectorSection.js';
 import { planFades, planLook, planTurn } from './look-planning.js';
 import type { TimelineClipView } from './workspace-store.js';
 
-const SLIDERS = [
-  ['opacity', 'inspector.opacity', 0, '%'],
+const APPEARANCE = [['opacity', 'inspector.opacity', 0, '%']] as const;
+const COLOR = [
   ['brightness', 'inspector.brightness', -100, ''],
   ['contrast', 'inspector.contrast', -100, ''],
   ['saturation', 'inspector.saturation', -100, ''],
@@ -23,55 +23,76 @@ interface SectionProps {
   readonly onSend: (plan: EditPlan) => void;
 }
 
-/** Turning, opacity and basic colour of a picture. */
+/** Quarter turns and flips of the picture as it is shown. */
+export function TurnButtons({ clip, disabled, onSend }: SectionProps) {
+  const { t } = useI18n();
+  return (
+    <div className="kator-look-turns" role="group" aria-label={t('inspector.turn')}>
+      {(
+        [
+          ['clockwise', 'inspector.rotate', RotateIcon],
+          ['flipX', 'inspector.flipX', FlipHorizontalIcon],
+          ['flipY', 'inspector.flipY', FlipVerticalIcon],
+        ] as const
+      ).map(([turn, label, Icon]) => (
+        <IconButton
+          key={turn}
+          size="sm"
+          variant="secondary"
+          disabled={disabled}
+          aria-label={t(label)}
+          title={t(label)}
+          onClick={() => onSend(planTurn(clip, turn))}
+        >
+          <Icon size={16} />
+        </IconButton>
+      ))}
+    </div>
+  );
+}
+
+/** How see-through a picture is, or its basic colours. */
 export function LookSection({
   clip,
   disabled,
   onSend,
   onDraft,
-}: SectionProps & { readonly onDraft: (draft: WorkspaceDraft | null) => void }) {
+  part,
+}: SectionProps & {
+  readonly onDraft: (draft: WorkspaceDraft | null) => void;
+  readonly part: 'appearance' | 'color';
+}) {
+  const sliders = part === 'color' ? COLOR : APPEARANCE;
   const { t } = useI18n();
   const look = clip.look ?? DEFAULT_LOOK;
-  const withValue = (key: (typeof SLIDERS)[number][0], value: number): ClipLook => ({
+  const changed = sliders.some(([key]) => look[key] !== DEFAULT_LOOK[key]);
+  // Only this section's settings; turning belongs to the picture's position.
+  const plain: ClipLook = {
+    ...look,
+    ...Object.fromEntries(sliders.map(([key]) => [key, DEFAULT_LOOK[key]])),
+  };
+  const withValue = (
+    key: (typeof APPEARANCE | typeof COLOR)[number][0],
+    value: number,
+  ): ClipLook => ({
     ...look,
     [key]: value,
   });
   return (
     <InspectorSection
-      title={t('inspector.look')}
+      title={t(part === 'color' ? 'inspector.color' : 'inspector.appearance')}
       actions={
         <Button
           size="sm"
           variant="ghost"
-          disabled={disabled || !clip.look}
-          onClick={() => onSend(planLook(clip.id, null))}
+          disabled={disabled || !changed}
+          onClick={() => onSend(planLook(clip.id, plain))}
         >
           {t('common.reset')}
         </Button>
       }
     >
-      <div className="kator-look-turns" role="group" aria-label={t('inspector.turn')}>
-        {(
-          [
-            ['clockwise', 'inspector.rotate', RotateIcon],
-            ['flipX', 'inspector.flipX', FlipHorizontalIcon],
-            ['flipY', 'inspector.flipY', FlipVerticalIcon],
-          ] as const
-        ).map(([turn, label, Icon]) => (
-          <IconButton
-            key={turn}
-            size="sm"
-            variant="secondary"
-            disabled={disabled}
-            aria-label={t(label)}
-            title={t(label)}
-            onClick={() => onSend(planTurn(clip, turn))}
-          >
-            <Icon size={16} />
-          </IconButton>
-        ))}
-      </div>
-      {SLIDERS.map(([key, label, min, unit]) => (
+      {sliders.map(([key, label, min, unit]) => (
         <RangeField
           key={key}
           label={t(label)}

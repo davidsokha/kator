@@ -256,9 +256,11 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await page.getByRole('button', { name: 'Use on the other clip on this track' }).click();
   await saved(page);
   const transform = page.locator('.kator-transform');
+  const across = page.getByLabel('Left–right, exact value');
+  const filled = await across.inputValue();
   await drag(page, transform, 40, 0);
   await saved(page);
-  await expect(page.getByLabel('Left–right, exact value')).not.toHaveValue('0.0');
+  await expect(across).not.toHaveValue(filled);
 
   // Cover the burned-in subtitles.
   const coveredAreas = page.getByRole('button', { name: 'Covered areas' });

@@ -219,6 +219,178 @@ test.describe('clip editing', () => {
     await page.screenshot({ path: test.info().outputPath('align.png') });
   });
 
+  test('crops, turns and places a picture from the Inspector', async ({ page, project }) => {
+    const first = revisionNumber(await project.revision());
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await openEditor(page);
+    await expect(page.locator('.kator-preview-stage video').first()).toBeVisible();
+    await page.locator('[data-clip-id]').first().click();
+    const enter = async (name: string, value: string) => {
+      const field = page.getByRole('textbox', { name, exact: true });
+      await field.fill(value);
+      await field.press('Enter');
+      await expect(field).toHaveValue(value);
+    };
+    await enter('Picture width, pixels', '320');
+    await enter('Angle, degrees clockwise', '20');
+    await page.getByRole('button', { name: '1:1', exact: true }).click();
+    const outline = page.locator('.kator-transform__outline');
+    // 180 × 180 of a 640-wide frame, turned 20°.
+    const size = async () => {
+      const box = (await outline.boundingBox())!;
+      const stage = (await page.locator('.kator-preview-stage').boundingBox())!;
+      return (box.width / stage.width) * 640;
+    };
+    await expect.poll(size).toBeGreaterThan(228);
+    expect(await size()).toBeLessThan(234);
+    await expect.poll(async () => revisionNumber(await project.revision())).toBe(first + 3);
+    await page.screenshot({ path: test.info().outputPath('inspector.png') });
+
+    // The knob turns it, a side handle crops it, and each drag is one edit.
+    const pull = async (handle: string, dx: number, dy: number, during?: string) => {
+      const before = revisionNumber(await project.revision());
+      const box = (await page.locator(handle).boundingBox())!;
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy, { steps: 6 });
+      if (during) await page.screenshot({ path: test.info().outputPath(during) });
+      await page.mouse.up();
+      await expect.poll(async () => revisionNumber(await project.revision())).toBe(before + 1);
+    };
+    const value = (name: string) =>
+      page.getByRole('textbox', { name, exact: true }).inputValue().then(Number);
+    await pull('.kator-transform__knob', 60, 40, 'inspector-turning.png');
+    expect(await value('Angle, degrees clockwise')).toBeGreaterThan(25);
+    await pull('[data-picture-side="right"]', -40, -20, 'inspector-cropping.png');
+    expect(await value('Crop from the right, percent')).toBeGreaterThan(25);
+    expect(await value('Crop from the left, percent')).toBe(21.9);
+    // A small picture keeps its middle free: a drag that starts near its edge still moves it.
+    await enter('Angle, degrees clockwise', '0');
+    await enter('Picture width, pixels', '64');
+    await expect(page.locator('[data-picture-side="top"]')).toBeHidden();
+    await page.screenshot({ path: test.info().outputPath('inspector-small.png') });
+    const small = (await outline.boundingBox())!;
+    // Hovering it without a selection outlines just what a click would select.
+    await page.locator('.kator-preview-viewport').click({ position: { x: 20, y: 5 } });
+    await expect(outline).toHaveCount(0);
+    await page.mouse.move(small.x + small.width / 2, small.y + small.height / 2);
+    const hover = page.locator('.kator-preview-hover__box');
+    await expect(hover).toBeVisible();
+    expect(Math.abs((await hover.boundingBox())!.width - small.width)).toBeLessThan(1);
+    await page.screenshot({ path: test.info().outputPath('inspector-hover.png') });
+    // One drag selects it and moves it.
+    const middle = { x: small.x + small.width / 2, y: small.y + small.height / 2 };
+    const beforeGrab = revisionNumber(await project.revision());
+    await page.mouse.down();
+    await page.mouse.move(middle.x - 60, middle.y + 50, { steps: 5 });
+    await expect(outline).toBeVisible();
+    await page.mouse.up();
+    await expect.poll(async () => revisionNumber(await project.revision())).toBe(beforeGrab + 1);
+    const grabbed = (await outline.boundingBox())!;
+    expect(Math.abs(grabbed.x - (small.x - 60))).toBeLessThan(2);
+    await pull('.kator-transform__outline', 60, -50);
+    await expect(hover).toHaveCount(0);
+    const left = await value('Left–right, exact value');
+    await page.mouse.move(small.x + 6, small.y + 6);
+    await page.mouse.down();
+    await page.mouse.move(small.x + 86, small.y + 6, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => value('Left–right, exact value')).toBeGreaterThan(left + 50);
+    expect(await value('Picture width, pixels')).toBe(64);
+    await pull('[data-picture-corner="se"]', 60, 40);
+    expect(await value('Picture width, pixels')).toBeGreaterThan(64);
+    // A picture as large as the frame has its knob inside, within reach.
+    await page.locator('[data-clip-id]').nth(1).click();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('.kator-transform__knob')).toHaveAttribute('data-inside', 'true');
+    await page.screenshot({ path: test.info().outputPath('inspector-full.png') });
+    await page.keyboard.press('Home');
+    await page.locator('[data-clip-id]').first().click();
+    await page.getByRole('button', { name: '2×', exact: true }).scrollIntoViewIfNeeded();
+    await page.getByRole('button', { name: '2×', exact: true }).click();
+    await page.screenshot({ path: test.info().outputPath('inspector-lower.png') });
+  });
+
+  test('keeps a picture under the pointer while earlier drags are being saved', async ({
+    page,
+    project,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openEditor(page);
+    const start = revisionNumber(await project.revision());
+    const picture = page
+      .locator('.kator-preview-group video:not(.kator-preview-video--standby)')
+      .first();
+    await expect(picture).toBeVisible();
+    await page.locator('[data-clip-id]').first().click();
+    const width = page.getByRole('textbox', { name: 'Picture width, pixels' });
+    await width.fill('160');
+    await width.press('Enter');
+    await expect.poll(async () => revisionNumber(await project.revision())).toBe(start + 1);
+    // Answers arrive in the middle of a later drag.
+    await page.route('**/commands', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      await route.continue();
+    });
+    const box = (await picture.boundingBox())!;
+    const grip = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    // Every drawn frame: how far the picture's middle is from the pointer, and how wide it is.
+    await page.evaluate(() => {
+      const frames: { off: number; width: number }[] = [];
+      let pointer: { x: number; y: number } | null = null;
+      Object.assign(window, { frames });
+      window.addEventListener(
+        'pointermove',
+        (event) => (pointer = { x: event.clientX, y: event.clientY }),
+        true,
+      );
+      const look = () => {
+        const shown = document.querySelector(
+          '.kator-preview-group video:not(.kator-preview-video--standby)',
+        );
+        const rect = shown?.getBoundingClientRect();
+        if (pointer) {
+          frames.push({
+            off: rect
+              ? Math.hypot(
+                  rect.x + rect.width / 2 - pointer.x,
+                  rect.y + rect.height / 2 - pointer.y,
+                )
+              : Infinity,
+            width: rect?.width ?? 0,
+          });
+        }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    let at = grip;
+    await page.mouse.move(at.x, at.y);
+    for (const [dx, dy] of [
+      [150, 60],
+      [-220, 40],
+      [90, -130],
+      [120, 80],
+      [-160, -50],
+    ] as const) {
+      await page.mouse.down();
+      for (let step = 1; step <= 24; step += 1) {
+        await page.mouse.move(at.x + (dx * step) / 24, at.y + (dy * step) / 24);
+      }
+      at = { x: at.x + dx, y: at.y + dy };
+      await page.mouse.up();
+    }
+    await expect.poll(async () => revisionNumber(await project.revision())).toBe(start + 6);
+    const frames = await page.evaluate(
+      () => (window as unknown as { frames: { off: number; width: number }[] }).frames,
+    );
+    expect(frames.length).toBeGreaterThan(60);
+    // A step of the pointer, or the snap to the middle, is as far as it gets.
+    expect(Math.max(...frames.map((frame) => frame.off))).toBeLessThan(25);
+    expect(Math.max(...frames.map((frame) => frame.width))).toBeLessThan(box.width + 2);
+  });
+
   test('turns, colours and fades a picture, and pastes its settings', async ({ page, project }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openEditor(page);

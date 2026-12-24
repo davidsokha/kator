@@ -1627,10 +1627,11 @@ export function EditorShell({
     }
     if (shownProjectId !== undefined) lastProjectIdRef.current = shownProjectId;
   }, [shownProjectId]);
-  // A saved change, another project or a preview switch replaces whatever was being dragged.
+  // Another project, clip or preview replaces whatever was being dragged. A new revision does not:
+  // that is often an earlier edit being confirmed, and the control would jump back while in use.
   useEffect(
     () => setDraft(null),
-    [project?.projectId, project?.revision, previewProject?.revision],
+    [project?.projectId, previewProject?.revision, state.timelineSelection],
   );
 
   const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled && !previewProject;

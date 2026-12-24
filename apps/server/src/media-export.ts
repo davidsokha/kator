@@ -34,6 +34,8 @@ import {
   duckSpansFor,
   foldLinkedAudio,
   framingRect,
+  shownPicture,
+  type ShownPicture,
   inferMediaKind,
   isCaptionClip,
   isCaptionTrack,
@@ -138,6 +140,8 @@ export interface PlannedExportClip {
   readonly fadeSec?: number;
   /** Where a reframed picture lands; absent for the default centred fit. */
   readonly frame?: PixelRect;
+  /** What a crop and an angle leave of it; absent when it is shown whole and upright. */
+  readonly shown?: ShownPicture;
   readonly masks?: readonly { readonly rect: PixelRect; readonly mode: ClipMask['mode'] }[];
   readonly maskSigma?: number;
   /** 0-1 clip volume and the spans in which other tracks lower it; absent when unchanged. */
@@ -1033,11 +1037,16 @@ export async function buildCompositionRenderPlan(
       const masks = clip.tag === 'audio' ? [] : clipMasks(clip);
       const volume = clipVolume(linkedSound?.clip ?? clip) / 100;
       const ducks = duckSpansFor(ducking, linkedSound?.track.id ?? track.id, atSec, endSec);
+      const frame =
+        (framing || look || fades) && source.width > 0 && source.height > 0
+          ? framingRect(framing, source, doc)
+          : null;
       clips.push({
         // A picture that is see-through or coloured is placed exactly, without black bars that
         // would cover what is below or change colour with it. The preview does the same.
-        ...((framing || look || fades) && source.width > 0 && source.height > 0
-          ? { frame: framingRect(framing, source, doc) }
+        ...(frame ? { frame } : {}),
+        ...(frame && (framing?.crop || framing?.angle)
+          ? { shown: shownPicture(framing, frame) }
           : {}),
         ...(look ? { look } : {}),
         ...(fades ? { fades } : {}),
@@ -1204,7 +1213,7 @@ function lookFilter(item: PlannedExportClip): string {
 }
 
 function hasAlpha(item: PlannedExportClip): boolean {
-  return Boolean(item.fades) || (item.look?.opacity ?? 100) < 100;
+  return Boolean(item.fades) || Boolean(item.shown?.angle) || (item.look?.opacity ?? 100) < 100;
 }
 
 /**
@@ -1226,6 +1235,42 @@ function alphaFilter(item: PlannedExportClip, headTrimSec: number): string {
         ]
       : []),
   ].join(',');
+}
+
+/** The even-sized box a turned picture is drawn in, with room for its smoothed edges. */
+function turnedBox({ bounds }: ShownPicture): { readonly width: number; readonly height: number } {
+  const size = (value: number) => Math.ceil(value / 2) * 2 + 4;
+  return { width: size(bounds.width), height: size(bounds.height) };
+}
+
+/** Crops and turns a picture that already has its size on the stage. Starts with a comma. */
+function shownFilter({ shown }: PlannedExportClip): string {
+  if (!shown) return '';
+  const { crop, angle } = shown;
+  const parts: string[] = [];
+  if (crop) {
+    parts.push(`crop=${[crop.width, crop.height, crop.x, crop.y].map(String).join(':')}:exact=1`);
+  }
+  if (angle) {
+    const box = turnedBox(shown);
+    parts.push(
+      // A clear border lets the edges blend with what is below them.
+      'pad=iw+4:ih+4:2:2:color=black@0',
+      `rotate=${((angle * Math.PI) / 180).toFixed(8)}:ow=${String(box.width)}:oh=${String(box.height)}:c=black@0`,
+    );
+  }
+  return parts.map((part) => `,${part}`).join('');
+}
+
+/** Where a clip's prepared picture is laid over the stage. */
+function overlayOrigin({ frame, shown }: PlannedExportClip): string {
+  if (!frame) return '0:0';
+  if (!shown?.angle) {
+    return `${String(frame.x + (shown?.crop?.x ?? 0))}:${String(frame.y + (shown?.crop?.y ?? 0))}`;
+  }
+  const box = turnedBox(shown);
+  const { x, y, width, height } = shown.bounds;
+  return `${String(Math.round(x + (width - box.width) / 2))}:${String(Math.round(y + (height - box.height) / 2))}`;
 }
 
 interface ActiveExportClip {
@@ -1417,7 +1462,7 @@ export function buildCompositionFfmpegArgs(
 
   const fitFilterFor = (item: PlannedExportClip, isImage: boolean): string => {
     if (item.frame) {
-      return `scale=${String(item.frame.width)}:${String(item.frame.height)}`;
+      return `scale=${String(item.frame.width)}:${String(item.frame.height)}${shownFilter(item)}`;
     }
     if (!isImage && item.sourceWidth === plan.width && item.sourceHeight === plan.height) {
       return '';
@@ -1612,7 +1657,7 @@ export function buildCompositionFfmpegArgs(
         );
       }
 
-      const origin = item.frame ? `${String(item.frame.x)}:${String(item.frame.y)}` : '0:0';
+      const origin = overlayOrigin(item);
       filters.push(
         `[${currentVideoLabel}][${prepared}]overlay=${origin}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
       );

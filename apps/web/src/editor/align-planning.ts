@@ -1,5 +1,5 @@
 import type { ClipFraming } from '@kator/contracts';
-import { DEFAULT_FRAMING, FRAMING_OFFSET_MAX } from '@kator/core';
+import { DEFAULT_FRAMING, FRAMING_OFFSET_MAX, shownPicture } from '@kator/core';
 import { MAX_EDIT_COMMANDS, clipSettingPlan, type EditPlan } from './edit-planning.js';
 import { pictureRect, pictureSize } from './picture-layout.js';
 import {
@@ -51,8 +51,12 @@ function alignedFraming(
   const framing = clip.framing ?? DEFAULT_FRAMING;
   const media = project.media.find((item) => item.id === clip.mediaId);
   const rect = pictureRect(clip, media, stage)!;
-  const [frame, picture] = axis === 'x' ? [stage.width, rect.width] : [stage.height, rect.height];
-  const offset = ((part - 0.5) * (frame - picture)) / frame;
+  const { bounds } = shownPicture(framing, rect);
+  const side = axis === 'x' ? 'width' : 'height';
+  const [frame, picture] = [stage[side], bounds[side]];
+  // With a crop, what is shown is not in the middle of the picture.
+  const aside = bounds[axis] + picture / 2 - (rect[axis] + rect[side] / 2);
+  const offset = ((part - 0.5) * (frame - picture) - aside) / frame;
   // Rounded as it is saved; that is less than half a pixel, so the edges still meet exactly.
   const saved = Math.round(offset * 10_000) / 10_000;
   return {

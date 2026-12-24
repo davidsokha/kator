@@ -8,10 +8,12 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import type { OcrRegion, RationalTime } from '@kator/contracts';
+import type { ClipFraming, OcrRegion, RationalTime } from '@kator/contracts';
 import {
+  DEFAULT_FRAMING,
   addRationalTime,
   compareRationalTime,
   convertRationalTime,
@@ -69,8 +71,21 @@ import { PictureMasks } from './PictureMasks.js';
 import { playbackView, type ClipSound } from './playback-view.js';
 import { clipAtPreviewPoint } from './preview-hit-test.js';
 import { OcrRegionOverlay } from './OcrRegionOverlay.js';
-import { PreviewTransform, type ClipEditHandlers } from './PreviewTransform.js';
-import { framedPictureStyle, isPlaced, pictureRect, rectStyle } from './picture-layout.js';
+import { usePreviewDragDraft } from './preview-drag-draft.js';
+import { PreviewHover } from './PreviewHover.js';
+import {
+  PreviewTransform,
+  SLOP_PX,
+  dragFraming,
+  type ClipEditHandlers,
+} from './PreviewTransform.js';
+import {
+  framedPictureStyle,
+  isPlaced,
+  isOnPicture,
+  pictureRect,
+  rectStyle,
+} from './picture-layout.js';
 import {
   parseProxyUrl,
   ProxyPreparationPanel,
@@ -100,6 +115,16 @@ import {
   clipCoversTime,
   stageOf,
 } from './workspace-store.js';
+
+/** Whether an element is the picture itself, not a control or message on top of it. */
+function isStageSurface({ classList }: HTMLElement): boolean {
+  return [
+    'kator-preview-stage',
+    'kator-preview-stage__clip',
+    'kator-preview-video',
+    'kator-preview-layer',
+  ].some((name) => classList.contains(name));
+}
 
 export interface PreviewMonitorProps {
   /** Builds and reports preview proxies. Absent in fixtures and tests, where proxies count as ready. */
@@ -512,7 +537,7 @@ const MuteButton = memo(function MuteButton({
 export function PreviewMonitor({
   proxyPreparation,
   onOpenPreviewStorage,
-  project: editedProject,
+  project: savedProject,
   playhead: committedPlayhead,
   playbackClock,
   projectDuration,
@@ -537,7 +562,7 @@ export function PreviewMonitor({
   loadCaptionImage,
   isDraftingCaptionStyle,
   selectedClipId,
-  clipEditing,
+  clipEditing: editorClipEditing,
   emptyAction,
   onClearSelection,
   onSelectClip,
@@ -550,6 +575,10 @@ export function PreviewMonitor({
   // Running backwards is a series of seeks made by the editor, so the media itself is paused.
   const playbackRate = shuttleRate > 0 ? shuttleRate : 1;
   const playhead = usePlaybackTime(playbackClock, committedPlayhead, isPlaying);
+  const { project: editedProject, editing: clipEditing } = usePreviewDragDraft(
+    savedProject,
+    editorClipEditing,
+  );
   const { project, sounds } = useMemo(() => playbackView(editedProject), [editedProject]);
   const { t } = useI18n();
   const zoomOptions: readonly SelectOption<PreviewZoomMode>[] = [
@@ -960,11 +989,12 @@ export function PreviewMonitor({
     active && !pictureHidden ? (
       <PictureMasks clip={active.clip} media={active.media} stage={stage} zIndex={primaryZIndex} />
     ) : null;
-  const editable =
-    clipEditing && !isPlaying && selectedClipId
+  /** The clip's picture when it can be dragged now. */
+  const reframable = (clipId: string | null | undefined) =>
+    clipEditing && !isPlaying && clipId
       ? activeVisualClips.find(
           (item) =>
-            item.clip.id === selectedClipId &&
+            item.clip.id === clipId &&
             !item.clip.locked &&
             !item.clip.missing &&
             !item.trackHidden &&
@@ -973,6 +1003,7 @@ export function PreviewMonitor({
             !(activePendingProxyUrl && item.clip.id === active?.clip.id),
         )
       : undefined;
+  const editable = reframable(selectedClipId);
 
   useEffect(() => {
     onMutedChange?.(muted);
@@ -1013,18 +1044,107 @@ export function PreviewMonitor({
     setFailedProxyUrls((prev) => (prev.has(url) ? prev : new Set(prev).add(url)));
   }
 
+  /** A place on the screen in stage pixels, or null while the stage has no size. */
+  function stagePoint(clientX: number, clientY: number) {
+    const box = stageRef.current?.getBoundingClientRect();
+    return box && box.width > 0 && box.height > 0
+      ? {
+          x: ((clientX - box.left) / box.width) * stage.width,
+          y: ((clientY - box.top) / box.height) * stage.height,
+        }
+      : null;
+  }
+
+  function clipAt(clientX: number, clientY: number) {
+    const point = stagePoint(clientX, clientY);
+    return project && point ? clipAtPreviewPoint(project, playhead, point) : null;
+  }
+
   /** Selects what is drawn under a click on the stage, or clears the selection. */
   function selectAtPoint(clientX: number, clientY: number) {
-    const box = stageRef.current?.getBoundingClientRect();
-    const hit =
-      project && onSelectClip && box && box.width > 0 && box.height > 0
-        ? clipAtPreviewPoint(project, playhead, {
-            x: ((clientX - box.left) / box.width) * stage.width,
-            y: ((clientY - box.top) / box.height) * stage.height,
-          })
-        : null;
+    const hit = onSelectClip ? clipAt(clientX, clientY) : null;
     if (hit) onSelectClip?.(hit.id);
     else onClearSelection?.();
+  }
+
+  /** Whether a press belongs to another clip: the selected one keeps every press on itself. */
+  function isOnOtherClip(clientX: number, clientY: number): boolean {
+    if (!onSelectClip || !editable) return false;
+    const point = stagePoint(clientX, clientY);
+    const rect = pictureRect(editable.clip, editable.media, stage);
+    if (!point || !rect || isOnPicture(editable.clip, rect, point)) return false;
+    return clipAt(clientX, clientY) !== null;
+  }
+
+  const cancelGrabRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelGrabRef.current?.(), []);
+
+  /**
+   * A press on a clip that has no box yet. Dragging selects the clip and moves it in one go; a
+   * press without a drag is a click, and selects.
+   */
+  function startGrab(event: ReactPointerEvent<HTMLElement>) {
+    const target = event.target;
+    if (event.button !== 0 || !onSelectClip || !clipEditing || !(target instanceof HTMLElement)) {
+      return;
+    }
+    const onHandles = target.closest('.kator-transform') !== null;
+    if (!onHandles && !isStageSurface(target)) return;
+    const { pointerId, clientX, clientY } = event;
+    const box = stageRef.current?.getBoundingClientRect();
+    const clip = reframable(clipAt(clientX, clientY)?.id)?.clip;
+    if (!box || !box.width || !box.height) return;
+    cancelGrabRef.current?.();
+    let last: ClipFraming | null = null;
+    let dragged = false;
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      const [px, py] = [e.clientX - clientX, e.clientY - clientY];
+      if (!dragged && Math.hypot(px, py) < SLOP_PX) return;
+      if (!dragged) {
+        dragged = true;
+        if (clip) onSelectClip(clip.id);
+      }
+      if (!clip) return;
+      last = dragFraming(clip.framing ?? DEFAULT_FRAMING, px / box.width, py / box.height);
+      clipEditing.onDraftFraming(clip.id, last);
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('keydown', key, true);
+      cancelGrabRef.current = null;
+    };
+    const cancel = () => {
+      stop();
+      if (last) clipEditing.onCancel();
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      stop();
+      if (!dragged) {
+        // The stage's own click selects, except through the drag layer of another clip.
+        if (onHandles) selectAtPoint(clientX, clientY);
+        return;
+      }
+      // The click that ends a drag must not select what now lies under the pointer.
+      const swallow = (click: MouseEvent) => click.stopPropagation();
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', swallow, true), 0);
+      if (clip && last) clipEditing.onCommitFraming(clip.id, last);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !dragged) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      cancel();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('keydown', key, true);
+    cancelGrabRef.current = cancel;
   }
 
   function playMediaElement(mediaEl: HTMLMediaElement) {
@@ -1752,12 +1872,7 @@ export function PreviewMonitor({
       onClick={(event) => {
         const target = event.target;
         if (!(target instanceof HTMLElement)) return;
-        if (
-          target.classList.contains('kator-preview-stage') ||
-          target.classList.contains('kator-preview-stage__clip') ||
-          target.classList.contains('kator-preview-video') ||
-          target.classList.contains('kator-preview-layer')
-        ) {
+        if (isStageSurface(target)) {
           selectAtPoint(event.clientX, event.clientY);
         } else if (
           target === event.currentTarget ||
@@ -1876,6 +1991,8 @@ export function PreviewMonitor({
                     zoom === 'fit' ? undefined : `${String(stage.width * ZOOM_SCALE[zoom])}px`,
                 } as CSSProperties
               }
+              onPointerDown={startGrab}
+              onDragStart={(event) => event.preventDefault()}
               data-stage={`${String(stage.width)}x${String(stage.height)}`}
             >
               <div className="kator-preview-stage__clip">
@@ -2272,6 +2389,14 @@ export function PreviewMonitor({
                   </div>
                 ) : null}
               </div>
+              {project && onSelectClip && !isPlaying ? (
+                <PreviewHover
+                  stageRef={stageRef}
+                  project={project}
+                  playhead={playhead}
+                  boxedClipId={editable?.clip.id}
+                />
+              ) : null}
               {editable && clipEditing ? (
                 <PreviewTransform
                   clip={editable.clip}
@@ -2279,6 +2404,7 @@ export function PreviewMonitor({
                   stage={stage}
                   handlers={clipEditing}
                   onPickAt={selectAtPoint}
+                  isOnOther={isOnOtherClip}
                 />
               ) : null}
             </div>

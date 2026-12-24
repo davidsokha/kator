@@ -1,8 +1,16 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import type { ClipFraming, ClipMask } from '@kator/contracts';
-import { DEFAULT_FRAMING, FRAMING_ZOOM_MIN, MASK_MIN_SIDE } from '@kator/core';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import type { ClipCrop, ClipFraming, ClipMask } from '@kator/contracts';
+import {
+  CROP_KEEP_MIN,
+  NO_CROP,
+  DEFAULT_FRAMING,
+  FRAMING_ZOOM_MIN,
+  MASK_MIN_SIDE,
+  shownPicture,
+} from '@kator/core';
 import { useI18n } from '../i18n/index.js';
-import { pictureRect, rectStyle, visibleRect } from './picture-layout.js';
+import { RotateIcon } from '../ui/icons.js';
+import { pictureRect, rectStyle, tidyAngle, turnVector } from './picture-layout.js';
 import type { MediaItemView, StageSize, TimelineClipView } from './workspace-store.js';
 
 export interface ClipEditHandlers {
@@ -15,9 +23,14 @@ export interface ClipEditHandlers {
 
 type Corner = 'nw' | 'ne' | 'sw' | 'se';
 const CORNERS: readonly Corner[] = ['nw', 'ne', 'sw', 'se'];
+const SIDES = ['top', 'right', 'bottom', 'left'] as const;
+type Side = (typeof SIDES)[number];
+/** A turn close to a quarter settles on it; with Shift it goes in steps. */
+const ANGLE_SNAP = 2;
+const ANGLE_STEP = 15;
 /** Pulls the picture onto the stage's centre lines when it is dragged close to them. */
 const CENTRE_SNAP = 0.012;
-const SLOP_PX = 3;
+export const SLOP_PX = 3;
 /** The same ceiling as the Zoom slider. */
 export const PICTURE_ZOOM_MAX = 4;
 const ZOOM_SNAP = 0.015;
@@ -47,6 +60,39 @@ export function scaleFraming(
   return { ...start, zoom: Math.abs(zoom - 1) < ZOOM_SNAP ? 1 : Math.round(zoom * 100) / 100 };
 }
 
+/** Hides more or less at one side. `dx` and `dy` are fractions of the picture, along its sides. */
+export function dragCrop(start: ClipFraming, side: Side, dx: number, dy: number): ClipFraming {
+  const crop = start.crop ?? NO_CROP;
+  const opposite = SIDES[(SIDES.indexOf(side) + 2) % 4]!;
+  const inward = { top: dy, right: -dx, bottom: -dy, left: dx }[side];
+  const part = clamp(crop[side] + inward, 0, 1 - CROP_KEEP_MIN - crop[opposite]);
+  const next: ClipCrop = { ...crop, [side]: part < CENTRE_SNAP ? 0 : round(part) };
+  return { ...start, crop: next };
+}
+
+/** Turns with the pointer. `from` is where it was pressed, measured from the picture's middle. */
+export function dragAngle(
+  start: ClipFraming,
+  from: { readonly x: number; readonly y: number },
+  delta: { readonly x: number; readonly y: number },
+  inSteps: boolean,
+): ClipFraming {
+  const turned = Math.atan2(from.y + delta.y, from.x + delta.x) - Math.atan2(from.y, from.x);
+  const angle = (start.angle ?? 0) + (turned * 180) / Math.PI;
+  const quarter = Math.round(angle / 90) * 90;
+  const settled = inSteps
+    ? Math.round(angle / ANGLE_STEP) * ANGLE_STEP
+    : Math.abs(angle - quarter) < ANGLE_SNAP
+      ? quarter
+      : angle;
+  return { ...start, angle: tidyAngle(settled) };
+}
+
+const CURSORS = ['ns-resize', 'nesw-resize', 'ew-resize', 'nwse-resize'] as const;
+/** The resize cursor for a handle that points `degrees` clockwise from up, once turned. */
+const cursorAt = (degrees: number) => CURSORS[((Math.round(degrees / 45) % 4) + 4) % 4]!;
+const CORNER_AT: Readonly<Record<Corner, number>> = { ne: 45, se: 135, sw: 225, nw: 315 };
+
 /** Moves a covered area, or pulls one corner, keeping it inside the picture. */
 export function dragMask(start: ClipMask, corner: Corner | null, dx: number, dy: number): ClipMask {
   if (!corner) {
@@ -75,7 +121,8 @@ export function dragMask(start: ClipMask, corner: Corner | null, dx: number, dy:
 
 /**
  * Handles over the preview for the selected clip: drag the picture to reframe it, pull a corner
- * to zoom, and drag or resize its covered areas. A label shows the size while it is in use. The Inspector offers the same controls as fields.
+ * to zoom, a side to crop or the knob to turn it, and drag or resize its covered areas. A label
+ * under the picture shows its size. The Inspector offers the same controls as fields.
  */
 export function PreviewTransform({
   clip,
@@ -83,6 +130,7 @@ export function PreviewTransform({
   stage,
   handlers,
   onPickAt,
+  isOnOther,
 }: {
   readonly clip: TimelineClipView;
   readonly media: MediaItemView | undefined;
@@ -90,27 +138,38 @@ export function PreviewTransform({
   readonly handlers: ClipEditHandlers;
   /** A click without a drag selects what is under it, as on the rest of the preview. */
   readonly onPickAt?: ((clientX: number, clientY: number) => void) | undefined;
+  /** Whether a press is on another clip and not on this one; the stage then handles it. */
+  readonly isOnOther?: ((clientX: number, clientY: number) => boolean) | undefined;
 }) {
   const { t } = useI18n();
   const rootRef = useRef<HTMLDivElement | null>(null);
-  /** What is being dragged: the picture, or a covered area by its number. */
-  const [active, setActive] = useState<'picture' | number | null>(null);
+  /** What is being dragged: the picture, its angle, or a covered area by its number. */
+  const [active, setActive] = useState<'picture' | 'angle' | number | null>(null);
+  /** Ends a drag whose handles go away, so what it drew does not stay behind. */
+  const cancelRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelRef.current?.(), []);
   const rect = pictureRect(clip, media, stage);
   if (!rect) return null;
   const framing = clip.framing ?? DEFAULT_FRAMING;
   const masks = clip.masks ?? [];
-  // A filled picture reaches past the stage, so its handles sit on the part that can be seen.
-  const shown = visibleRect(rect, stage);
+  const { crop, angle, bounds } = shownPicture(framing, rect);
+  const shownBox = crop ?? { x: 0, y: 0, width: rect.width, height: rect.height };
+  const pictureStyle = {
+    ...rectStyle(rect, stage),
+    ...(angle ? { transform: `rotate(${String(angle)}deg)` } : {}),
+  };
 
   /** Runs one drag: `draft` on every move, `commit` on release, nothing for a plain click. */
   function startDrag<T>(
     event: ReactPointerEvent<HTMLElement>,
-    subject: 'picture' | number,
+    subject: 'picture' | 'angle' | number,
     widthPx: number,
     heightPx: number,
-    next: (dx: number, dy: number) => T,
+    next: (dx: number, dy: number, shift: boolean) => T,
     draft: (value: T) => void,
     commit: (value: T) => void,
+    /** For handles that turn with the picture: movement is measured along its own sides. */
+    turned = 0,
   ) {
     if (event.button !== 0 || !(widthPx > 0) || !(heightPx > 0)) return;
     event.preventDefault();
@@ -125,7 +184,8 @@ export function PreviewTransform({
       const py = e.clientY - clientY;
       if (last === null && Math.hypot(px, py) < SLOP_PX) return;
       if (last === null) setActive(subject);
-      last = next(px / widthPx, py / heightPx);
+      const along = turnVector({ x: px, y: py }, -turned);
+      last = next(along.x / widthPx, along.y / heightPx, e.shiftKey);
       draft(last);
     };
     const finish = (keep: boolean) => {
@@ -133,6 +193,7 @@ export function PreviewTransform({
       target.removeEventListener('pointerup', up);
       target.removeEventListener('pointercancel', cancel);
       window.removeEventListener('keydown', key, true);
+      cancelRef.current = null;
       setActive(null);
       if (last === null) return;
       if (keep) commit(last);
@@ -150,11 +211,28 @@ export function PreviewTransform({
       e.stopImmediatePropagation();
       finish(false);
     };
+    cancelRef.current = () => finish(false);
     target.addEventListener('pointermove', move);
     target.addEventListener('pointerup', up);
     target.addEventListener('pointercancel', cancel);
     window.addEventListener('keydown', key, true);
   }
+
+  // The label goes under the picture. Without room there, it shows only during a drag.
+  const labelTop = (bounds.y + bounds.height) / stage.height;
+  const labelLeft = clamp((bounds.x + bounds.width / 2) / stage.width, 0.1, 0.9);
+  const labelFits = labelTop > 0 && labelTop < 0.92;
+  // The knob stands off the top side, or inside it when that would be off the stage.
+  const knob = turnVector(
+    {
+      x: shownBox.x + shownBox.width / 2 - rect.width / 2,
+      y: shownBox.y - rect.height / 2 - stage.height * 0.07,
+    },
+    angle,
+  );
+  const knobX = rect.x + rect.width / 2 + knob.x;
+  const knobY = rect.y + rect.height / 2 + knob.y;
+  const knobOutside = knobX > 0 && knobX < stage.width && knobY > 0 && knobY < stage.height;
 
   const stageBox = () => rootRef.current?.getBoundingClientRect();
 
@@ -165,6 +243,7 @@ export function PreviewTransform({
       data-transform-clip={clip.id}
       title={t('transform.reframeTitle')}
       onPointerDown={(event) => {
+        if (isOnOther?.(event.clientX, event.clientY)) return;
         const box = stageBox();
         startDrag(
           event,
@@ -177,7 +256,8 @@ export function PreviewTransform({
         );
       }}
     >
-      <div className="kator-transform__picture" style={rectStyle(rect, stage)}>
+      <div className="kator-transform__picture" style={pictureStyle}>
+        <div className="kator-transform__outline" style={rectStyle(shownBox, rect)} />
         {masks.map((mask, index) => {
           const start = (event: ReactPointerEvent<HTMLElement>, corner: Corner | null) => {
             const box = stageBox();
@@ -190,6 +270,7 @@ export function PreviewTransform({
                 masks.map((item, i) => (i === index ? dragMask(mask, corner, dx, dy) : item)),
               (value) => handlers.onDraftMasks(clip.id, value),
               (value) => handlers.onCommitMasks(clip.id, value),
+              angle,
             );
           };
           return (
@@ -220,41 +301,101 @@ export function PreviewTransform({
           );
         })}
       </div>
-      <div className="kator-transform__visible" style={rectStyle(rect, stage)}>
-        {CORNERS.map((corner) => (
+      <div className="kator-transform__visible" style={pictureStyle}>
+        <div className="kator-transform__handles" style={rectStyle(shownBox, rect)}>
+          {CORNERS.map((corner) => (
+            <span
+              key={corner}
+              className={`kator-transform__corner kator-transform__corner--${corner}`}
+              data-picture-corner={corner}
+              style={{ cursor: cursorAt(CORNER_AT[corner] + angle) }}
+              title={t('transform.zoomTitle')}
+              onPointerDown={(event) => {
+                const box = stageBox();
+                const from = {
+                  x: shownBox.x + (corner.includes('e') ? shownBox.width : 0) - rect.width / 2,
+                  y: shownBox.y + (corner.includes('s') ? shownBox.height : 0) - rect.height / 2,
+                };
+                startDrag(
+                  event,
+                  'picture',
+                  box?.width ?? 0,
+                  box?.height ?? 0,
+                  (dx, dy) =>
+                    scaleFraming(
+                      framing,
+                      from,
+                      { x: dx * stage.width, y: dy * stage.height },
+                      stage.width,
+                    ),
+                  (value) => handlers.onDraftFraming(clip.id, value),
+                  (value) => handlers.onCommitFraming(clip.id, value),
+                  angle,
+                );
+              }}
+            />
+          ))}
+          {SIDES.map((side, index) => (
+            <span
+              key={side}
+              className={`kator-transform__side kator-transform__side--${side}`}
+              data-picture-side={side}
+              title={t('transform.cropTitle')}
+              style={{ cursor: cursorAt(index * 90 + angle) }}
+              onPointerDown={(event) => {
+                const box = stageBox();
+                startDrag(
+                  event,
+                  'picture',
+                  ((box?.width ?? 0) * rect.width) / stage.width,
+                  ((box?.height ?? 0) * rect.height) / stage.height,
+                  (dx, dy) => dragCrop(framing, side, dx, dy),
+                  (value) => handlers.onDraftFraming(clip.id, value),
+                  (value) => handlers.onCommitFraming(clip.id, value),
+                  angle,
+                );
+              }}
+            />
+          ))}
           <span
-            key={corner}
-            className={`kator-transform__corner kator-transform__corner--${corner}`}
-            data-picture-corner={corner}
-            title={t('transform.zoomTitle')}
+            className="kator-transform__knob"
+            data-inside={!knobOutside}
+            title={t('transform.rotateTitle')}
             onPointerDown={(event) => {
               const box = stageBox();
-              const from = {
-                x: (corner.includes('e') ? rect.width : 0) - rect.width / 2,
-                y: (corner.includes('s') ? rect.height : 0) - rect.height / 2,
+              if (!box) return;
+              const middle = {
+                x: box.left + ((rect.x + rect.width / 2) / stage.width) * box.width,
+                y: box.top + ((rect.y + rect.height / 2) / stage.height) * box.height,
               };
+              const from = { x: event.clientX - middle.x, y: event.clientY - middle.y };
               startDrag(
                 event,
-                'picture',
-                box?.width ?? 0,
-                box?.height ?? 0,
-                (dx, dy) =>
-                  scaleFraming(
-                    framing,
-                    from,
-                    { x: dx * stage.width, y: dy * stage.height },
-                    stage.width,
-                  ),
+                'angle',
+                1,
+                1,
+                (x, y, shift) => dragAngle(framing, from, { x, y }, shift),
                 (value) => handlers.onDraftFraming(clip.id, value),
                 (value) => handlers.onCommitFraming(clip.id, value),
               );
             }}
-          />
-        ))}
-        <span className="kator-transform__size kator-num" data-active={active === 'picture'}>
-          {`${String(rect.width)} × ${String(rect.height)} · ${String(Math.round(framing.zoom * 100))}%`}
-        </span>
+          >
+            <RotateIcon size={10} />
+          </span>
+        </div>
       </div>
+      <span
+        className="kator-transform__label kator-num"
+        data-shown={labelFits || active === 'picture' || active === 'angle'}
+        style={{
+          left: `${String(labelLeft * 100)}%`,
+          top: `min(${String(labelTop * 100)}% + 10px, 100% - 30px)`,
+        }}
+      >
+        {active === 'angle'
+          ? `${String(angle)}°`
+          : `${String(shownBox.width)} × ${String(shownBox.height)}`}
+      </span>
     </div>
   );
 }

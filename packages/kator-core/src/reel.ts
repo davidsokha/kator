@@ -1,4 +1,4 @@
-import type { ClipFades, ClipFraming, ClipLook, ClipMask } from '@kator/contracts';
+import type { ClipCrop, ClipFades, ClipFraming, ClipLook, ClipMask } from '@kator/contracts';
 import { clipTimelineDuration, type ParsedClip, type ParsedFilmDocument } from './film.js';
 import { clipPlaysEmbeddedAudio } from './links.js';
 import { CoreValidationError, rationalTimeToSeconds } from './timing.js';
@@ -31,6 +31,9 @@ export const DEFAULT_LOOK: ClipLook = {
 export const FRAMING_ZOOM_MIN = 0.05;
 export const FRAMING_ZOOM_MAX = 8;
 export const FRAMING_OFFSET_MAX = 4;
+/** At least this much of the picture stays between two cropped edges. */
+export const CROP_KEEP_MIN = 0.05;
+export const NO_CROP: ClipCrop = { top: 0, right: 0, bottom: 0, left: 0 };
 export const MAX_CLIP_MASKS = 4;
 export const MASK_MIN_SIDE = 0.01;
 /** Solid masks are black, as a subtitle bar is. */
@@ -62,15 +65,40 @@ function bounded(value: unknown, min: number, max: number, label: string): numbe
 }
 
 export function validateFraming(raw: unknown): ClipFraming {
-  const value = record(raw, ['mode', 'zoom', 'x', 'y'], 'framing');
+  const value = record(raw, ['mode', 'zoom', 'x', 'y', 'angle', 'crop'], 'framing');
   const mode = value['mode'];
   if (mode !== 'fit' && mode !== 'fill') reject('framing.mode must be "fit" or "fill"');
+  const angle =
+    value['angle'] === undefined
+      ? 0
+      : Math.round(bounded(value['angle'], -180, 180, 'framing.angle') * 10) / 10;
+  const crop = value['crop'] === undefined ? null : validateCrop(value['crop']);
   return {
     mode,
     zoom: bounded(value['zoom'], FRAMING_ZOOM_MIN, FRAMING_ZOOM_MAX, 'framing.zoom'),
     x: bounded(value['x'], -FRAMING_OFFSET_MAX, FRAMING_OFFSET_MAX, 'framing.x'),
     y: bounded(value['y'], -FRAMING_OFFSET_MAX, FRAMING_OFFSET_MAX, 'framing.y'),
+    ...(angle ? { angle } : {}),
+    ...(crop ? { crop } : {}),
   };
+}
+
+/** A valid crop, or null when it hides nothing. */
+function validateCrop(raw: unknown): ClipCrop | null {
+  const value = record(raw, Object.keys(NO_CROP), 'framing.crop');
+  const side = (key: keyof ClipCrop) =>
+    bounded(value[key], 0, 1 - CROP_KEEP_MIN, `framing.crop.${key}`);
+  const crop = {
+    top: side('top'),
+    right: side('right'),
+    bottom: side('bottom'),
+    left: side('left'),
+  };
+  const most = 1 - CROP_KEEP_MIN + 1e-6;
+  if (crop.left + crop.right > most || crop.top + crop.bottom > most) {
+    reject('framing.crop must leave part of the picture');
+  }
+  return crop.top || crop.right || crop.bottom || crop.left ? crop : null;
 }
 
 /** A valid look, or null when it changes nothing. */
@@ -243,6 +271,50 @@ export function framingRect(
     y: Math.round((stage.height - height) / 2 + y * stage.height),
     width,
     height,
+  };
+}
+
+export interface ShownPicture {
+  /** What the crop leaves, in stage pixels from the picture's own corner; null without a crop. */
+  readonly crop: PixelRect | null;
+  readonly angle: number;
+  /** The upright box around what is shown, in stage pixels. Not rounded. */
+  readonly bounds: PixelRect;
+}
+
+/** What is left of a picture lying at `rect` after its crop and angle. */
+export function shownPicture(framing: ClipFraming | null, rect: PixelRect): ShownPicture {
+  const angle = framing?.angle ?? 0;
+  const sides = framing?.crop;
+  const even = (value: number) => Math.round(value / 2) * 2;
+  const from = (part: number, size: number) => Math.min(size - 2, even(part * size));
+  let crop: PixelRect | null = null;
+  if (sides) {
+    const x = from(sides.left, rect.width);
+    const y = from(sides.top, rect.height);
+    crop = {
+      x,
+      y,
+      width: Math.max(2, rect.width - x - even(sides.right * rect.width)),
+      height: Math.max(2, rect.height - y - even(sides.bottom * rect.height)),
+    };
+  }
+  const { x, y, width, height } = crop ?? { x: 0, y: 0, width: rect.width, height: rect.height };
+  const turn = (angle * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+  const dx = x + width / 2 - rect.width / 2;
+  const dy = y + height / 2 - rect.height / 2;
+  const boundsWidth = Math.abs(width * cos) + Math.abs(height * sin);
+  const boundsHeight = Math.abs(width * sin) + Math.abs(height * cos);
+  return {
+    crop,
+    angle,
+    bounds: {
+      x: rect.x + rect.width / 2 + dx * cos - dy * sin - boundsWidth / 2,
+      y: rect.y + rect.height / 2 + dx * sin + dy * cos - boundsHeight / 2,
+      width: boundsWidth,
+      height: boundsHeight,
+    },
   };
 }
 

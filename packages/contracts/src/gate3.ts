@@ -44,13 +44,26 @@ export type AddableTrackKind = 'video' | 'audio' | 'overlay' | 'captions';
 /**
  * How a visual clip sits in the stage. `fit` shows the whole picture, `fill` covers the stage and
  * crops what falls outside. `zoom` multiplies that size; `x`/`y` move the picture's centre, as a
- * fraction of the stage's width and height.
+ * fraction of the stage's width and height. `crop` hides edges and leaves the rest where it is.
+ * `angle` turns the picture clockwise around the centre it has without the crop, in degrees.
  */
 export interface ClipFraming {
   readonly mode: 'fit' | 'fill';
   readonly zoom: number;
   readonly x: number;
   readonly y: number;
+  /** Absent when the picture is upright. */
+  readonly angle?: number | undefined;
+  /** Absent when nothing is cropped. */
+  readonly crop?: ClipCrop | undefined;
+}
+
+/** Parts hidden at each edge, as fractions of the picture as it is shown before `angle`. */
+export interface ClipCrop {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
 }
 
 /**

@@ -15,7 +15,7 @@ import {
   planTurn,
 } from './look-planning.js';
 import { ClipInspector } from './ClipInspector.js';
-import { FadeSection, LookSection } from './LookSections.js';
+import { FadeSection, TurnButtons } from './LookSections.js';
 import { ShortcutsDialog } from './ShortcutsDialog.js';
 import { framedPictureStyle } from './picture-layout.js';
 import {
@@ -254,11 +254,10 @@ describe('Inspector sections', () => {
     const clip = film.clip('p1');
     render(
       <>
-        <LookSection clip={clip} disabled={false} onSend={onSend} onDraft={vi.fn()} />
+        <TurnButtons clip={clip} disabled={false} onSend={onSend} />
         <FadeSection clips={[clip]} disabled={false} onSend={onSend} />
       </>,
     );
-    expect(screen.getByRole('button', { name: 'Reset' })).toHaveProperty('disabled', true);
     fireEvent.click(screen.getByRole('button', { name: 'Rotate 90° clockwise' }));
     const field = screen.getByRole('textbox', { name: 'Fade in, seconds' });
     fireEvent.change(field, { target: { value: '1.5' } });
@@ -283,12 +282,20 @@ describe('Inspector sections', () => {
       );
     show('s1');
     expect(screen.getByText('Fades')).toBeDefined();
-    expect(screen.queryByText('Framing')).toBeNull();
-    expect(screen.queryByText('Look')).toBeNull();
+    expect(screen.queryByText('Position and size')).toBeNull();
+    expect(screen.queryByText('Color')).toBeNull();
     expect(screen.queryByText('Covered areas')).toBeNull();
     cleanup();
     show('p1');
-    for (const title of ['Framing', 'Look', 'Fades', 'Covered areas']) {
+    for (const title of [
+      'Position and size',
+      'Fades',
+      'Crop and fill',
+      'Appearance',
+      'Color',
+      'Covered areas',
+      'Timing',
+    ]) {
       expect(screen.getByText(title)).toBeDefined();
     }
   });

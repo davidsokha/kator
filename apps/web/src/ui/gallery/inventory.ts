@@ -385,6 +385,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Non-primary overlay visual loops and extra audio followers for playback.',
   },
   {
+    name: 'PreviewHover',
+    displayName: 'PreviewHover',
+    source: 'apps/web/src/editor/PreviewHover.tsx',
+    group: 'preview',
+    summary: 'Outline of the clip under the pointer in the preview.',
+  },
+  {
     name: 'PictureMasks',
     displayName: 'PictureMasks',
     source: 'apps/web/src/editor/PictureMasks.tsx',
@@ -470,11 +477,25 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Every editor shortcut, by task.',
   },
   {
+    name: 'PictureSections',
+    displayName: 'PictureSections',
+    source: 'apps/web/src/editor/PictureSections.tsx',
+    group: 'timeline',
+    summary: 'Position, size, angle, crop and fill of the selected picture.',
+  },
+  {
+    name: 'TimingSection',
+    displayName: 'TimingSection',
+    source: 'apps/web/src/editor/TimingSection.tsx',
+    group: 'timeline',
+    summary: 'Start, source part, speed and length of the selected clip.',
+  },
+  {
     name: 'LookSections',
     displayName: 'LookSections',
     source: 'apps/web/src/editor/LookSections.tsx',
     group: 'timeline',
-    summary: 'Turning, opacity, colour and fades of the selected clip.',
+    summary: 'Turn buttons, opacity, colour and fades of the selected clip.',
   },
   {
     name: 'TimelineMarkers',

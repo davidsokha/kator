@@ -402,18 +402,51 @@
 }
 
 .kator-align-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--kator-space-1) var(--kator-space-3);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--kator-space-2);
 }
 
 .kator-align-controls__row {
-  display: flex;
-  gap: var(--kator-space-1);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/* Three buttons read as one bar, like the number fields below them. */
+.kator-align-controls__row > .kator-btn {
+  width: 100%;
+  border-radius: 0;
+}
+
+.kator-align-controls__row > .kator-btn:first-child {
+  border-start-start-radius: var(--kator-radius-md);
+  border-end-start-radius: var(--kator-radius-md);
+}
+
+.kator-align-controls__row > .kator-btn:last-child {
+  border-start-end-radius: var(--kator-radius-md);
+  border-end-end-radius: var(--kator-radius-md);
+}
+
+/* The part of the source a clip plays, within the whole source. */
+.kator-source-part {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--kator-radius-sm);
+  background-color: var(--kator-surface-control);
+}
+
+.kator-source-part > span {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  background-color: var(--kator-accent);
 }
 
 .kator-look-turns {
   display: flex;
+  justify-content: flex-end;
   gap: var(--kator-space-1);
 }
 

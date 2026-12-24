@@ -755,3 +755,14 @@ Requested by the owner. This adds `setMarkers` and `removeMarker` to the editing
 - **Still storage.** Pictures are kept by content hash in Kator's runtime folder. They are project media, not a cache, and must not be cleaned up while a project uses them.
 - **Picture color.** Export now writes pictures with the footage's color matrix. Before, pictures in HD exports used the SD matrix and came out with slightly wrong colors, which would have made a freeze frame flash. Output is tagged only when the footage is. HDR frames get no special handling.
 - **Agents.** The proposal schema does not offer markers or freeze frames.
+
+### Inspector layout, crop and angle (2026-12-24)
+
+Requested by the owner, with another editor's Inspector as the reference for structure. Kator's own controls and tokens are used.
+
+- **Sections.** Position and size, Fades, Crop and fill, Appearance, Color, Covered areas, Timing, Sound. Position and size are pixels of the frame; width and height keep the picture's proportions.
+- **Crop and angle.** Optional parts of framing, so projects without them do not change. The export turns the picture on a clear background, and tests compare rendered pixels for videos and pictures. Kator versions without them refuse a film that uses them.
+- **Handles.** In the preview, corners zoom, side bars crop and a knob turns the picture, settling at quarter turns or in 15° steps with Shift. A label under the picture shows its size. Each drag is one edit, and Escape cancels it. Hovering outlines the clip a click would select, and dragging that clip selects and moves it in one step. A press on the selected picture always belongs to it, even under another clip. Titles, subtitles and locked clips are only selected.
+- **Source part.** **From** under Timing shows another part of the source in the same place and for the same length. It uses `trim` on the clip and everything linked to it.
+- **Agents.** The proposal schema offers neither crop nor angle. An agent's framing change replaces the whole setting and removes them; proposal review shows that.
+- **Not included.** Keyframes, stretching out of proportion, rounded corners, blend modes and reversed clips.

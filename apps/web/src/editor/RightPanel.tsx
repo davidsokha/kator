@@ -213,6 +213,7 @@ const InspectorBody = memo(function InspectorBody({
       project.fpsDenominator,
       'round',
     );
+    const editable = onSubmitEdit && onDraft && !clip.template && !clip.caption;
     return (
       <div className="kator-inspector-stack">
         <div className="kator-inspector-header">
@@ -234,7 +235,7 @@ const InspectorBody = memo(function InspectorBody({
           </div>
         </div>
 
-        {onSubmitEdit && onDraft && !clip.template && !clip.caption ? (
+        {editable ? (
           <ClipInspector
             key={clip.id}
             project={project}
@@ -246,16 +247,18 @@ const InspectorBody = memo(function InspectorBody({
           />
         ) : null}
 
-        <InspectorSection title={t('right.timing')}>
-          <dl className="kator-kv-list">
-            <dt>{t('right.start')}</dt>
-            <dd className="kator-num">{formatTimecode(clip.startTime)}</dd>
-            <dt>{t('right.end')}</dt>
-            <dd className="kator-num">{formatTimecode(clipEndTime)}</dd>
-            <dt>{t('right.duration')}</dt>
-            <dd className="kator-num">{t('right.secondsShort', { value: clipDurationSec })}</dd>
-          </dl>
-        </InspectorSection>
+        {editable ? null : (
+          <InspectorSection title={t('right.timing')}>
+            <dl className="kator-kv-list">
+              <dt>{t('right.start')}</dt>
+              <dd className="kator-num">{formatTimecode(clip.startTime)}</dd>
+              <dt>{t('right.end')}</dt>
+              <dd className="kator-num">{formatTimecode(clipEndTime)}</dd>
+              <dt>{t('right.duration')}</dt>
+              <dd className="kator-num">{t('right.secondsShort', { value: clipDurationSec })}</dd>
+            </dl>
+          </InspectorSection>
+        )}
 
         {clip.template && onSubmitEdit ? (
           <InspectorSection title={t('right.titleSection')}>

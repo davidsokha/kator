@@ -154,7 +154,8 @@ function css([r, g, b]: readonly [number, number, number], change: Partial<ClipL
   });
 }
 
-describe('export of look and fades', () => {
+// Each test renders and decodes several films.
+describe('export of look and fades', { timeout: 20_000 }, () => {
   it('fades a picture in and out evenly', async () => {
     const light = brightness(await render(film(clip('white', fades({ inMs: 1000, outMs: 500 })))));
     expect(light).toHaveLength(60);
@@ -225,6 +226,92 @@ describe('export of look and fades', () => {
       'white',
       'black',
     ]);
+  });
+
+  describe('crop and angle', () => {
+    const framing = (change: object) =>
+      attr('framing', { mode: 'fit', zoom: 1, x: 0, y: 0, ...change });
+    const crop = (change: object) => ({ top: 0, right: 0, bottom: 0, left: 0, ...change });
+    const both = async (
+      attrs: string,
+      below: string,
+      at: readonly (readonly [number, number])[],
+    ) => {
+      const seen = async (top: string) => {
+        const out = await render(film(clip(below), { v2: top }));
+        return at.map(([x, y]) => named(pixel(out, x, y))).join(' ');
+      };
+      const video = await seen(clip('quarters', attrs));
+      expect(await seen(clip('still', attrs, 'img'))).toBe(video);
+      return video;
+    };
+
+    it('hides edges, keeps the rest in place and shows what is below', async () => {
+      const attrs = framing({ crop: crop({ left: 0.25, bottom: 0.25 }) });
+      const at = [
+        [0.2, 0.25],
+        [0.3, 0.25],
+        [0.7, 0.25],
+        [0.3, 0.7],
+        [0.3, 0.8],
+      ] as const;
+      expect(await both(attrs, 'black', at)).toBe('black red green blue black');
+    });
+
+    it('crops the picture as it is shown after a quarter turn', async () => {
+      // Turned clockwise, 40 × 72 in the middle: blue, red, white, green. The top half is hidden.
+      const attrs = `${framing({ crop: crop({ top: 0.5 }) })} ${look({ rotate: 90 })}`;
+      const at = [
+        [0.42, 0.25],
+        [0.58, 0.25],
+        [0.42, 0.75],
+        [0.58, 0.75],
+      ] as const;
+      expect(await both(attrs, 'black', at)).toBe('black black white green');
+    });
+
+    it('turns clockwise around the middle and stays clear outside', async () => {
+      // A half-size picture of 64 × 36, turned upright: 36 × 64.
+      const at = [
+        [0.42, 0.25],
+        [0.58, 0.25],
+        [0.42, 0.75],
+        [0.58, 0.75],
+        [0.3, 0.5],
+      ] as const;
+      const seen = await both(framing({ zoom: 0.5, angle: 90 }), 'black', at);
+      expect(seen).toBe('blue red white green black');
+    });
+
+    it('turns the other way, and blends only where the picture is', async () => {
+      const at = [
+        [0.42, 0.25],
+        [0.58, 0.25],
+        [0.42, 0.75],
+        [0.58, 0.75],
+        [0.3, 0.5],
+      ] as const;
+      const back = await both(framing({ zoom: 0.5, angle: -90 }), 'black', at);
+      expect(back).toBe('green white red blue black');
+      // At 45° the corners of its box show the white below.
+      const corner = await render(
+        film(clip('white'), { v2: clip('black', framing({ zoom: 0.5, angle: 45 })) }),
+      );
+      expect(named(pixel(corner, 0.5, 0.5))).toBe('black');
+      expect(named(pixel(corner, 0.27, 0.1))).toBe('white');
+    });
+
+    it('turns a cropped picture around the middle it had whole', async () => {
+      // The right half of 64 × 36 ends up below the middle.
+      const attrs = framing({ zoom: 0.5, angle: 90, crop: crop({ left: 0.5 }) });
+      const at = [
+        [0.42, 0.25],
+        [0.58, 0.25],
+        [0.42, 0.7],
+        [0.58, 0.7],
+      ] as const;
+      expect(await both(attrs, 'black', at)).toBe('black black white green');
+    });
   });
 
   it('fades sound, on its own and from the linked clip of a pair', async () => {

@@ -1,4 +1,4 @@
-import type { ClipFades, ClipLook, ClipMask, EditCommand } from '@kator/contracts';
+import type { ClipCrop, ClipFades, ClipLook, ClipMask, EditCommand } from '@kator/contracts';
 import { DEFAULT_LOOK, FADE_MAX_MS } from '@kator/core';
 import type { ClipClipboard } from './clipboard-planning.js';
 import {
@@ -31,7 +31,7 @@ export function planLook(clipId: string, look: ClipLook | null): EditPlan {
 
 /**
  * Turns or flips the picture as it is shown now. Covered areas are places on the shown picture, so
- * they go along and keep hiding the same part of the footage.
+ * they go along and keep hiding the same part of the footage. So does a crop.
  */
 export function planTurn(clip: TimelineClipView, turn: 'clockwise' | 'flipX' | 'flipY'): EditPlan {
   const look = clip.look ?? DEFAULT_LOOK;
@@ -41,6 +41,7 @@ export function planTurn(clip: TimelineClipView, turn: 'clockwise' | 'flipX' | '
     turn === 'clockwise'
       ? { ...look, rotate: ((look.rotate + step) % 360) as ClipLook['rotate'] }
       : { ...look, [turn]: !look[turn] };
+  const crop = clip.framing?.crop;
   const masks = (clip.masks ?? []).map((mask): ClipMask => {
     if (turn === 'flipX') return { ...mask, x: round(1 - mask.x - mask.width) };
     if (turn === 'flipY') return { ...mask, y: round(1 - mask.y - mask.height) };
@@ -55,7 +56,22 @@ export function planTurn(clip: TimelineClipView, turn: 'clockwise' | 'flipX' | '
   return clipSettingPlan(turn === 'clockwise' ? 'Rotate picture' : 'Flip picture', [
     { kind: 'setClipLook', clipId: clip.id, look: isDefaultLook(next) ? null : next },
     ...(masks.length ? [{ kind: 'setMasks' as const, clipId: clip.id, masks }] : []),
+    ...(crop
+      ? [
+          {
+            kind: 'setFraming' as const,
+            clipId: clip.id,
+            framing: { ...clip.framing!, crop: turnCrop(crop, turn) },
+          },
+        ]
+      : []),
   ]);
+}
+
+function turnCrop(crop: ClipCrop, turn: 'clockwise' | 'flipX' | 'flipY'): ClipCrop {
+  if (turn === 'flipX') return { ...crop, left: crop.right, right: crop.left };
+  if (turn === 'flipY') return { ...crop, top: crop.bottom, bottom: crop.top };
+  return { top: crop.left, right: crop.top, bottom: crop.right, left: crop.bottom };
 }
 
 /** Changes one or both fades of each clip, and leaves the other as that clip has it. */

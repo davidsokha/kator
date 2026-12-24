@@ -1,5 +1,12 @@
 import type { CSSProperties } from 'react';
-import { framingRect, lookColor, maskBlurSigma, turnedSize, type PixelRect } from '@kator/core';
+import {
+  framingRect,
+  lookColor,
+  maskBlurSigma,
+  shownPicture,
+  turnedSize,
+  type PixelRect,
+} from '@kator/core';
 import type { MediaItemView, StageSize, TimelineClipView } from './workspace-store.js';
 
 /** The picture's size in pixels, or null when it is not known (older fixtures). */
@@ -24,8 +31,11 @@ export function isPlaced(clip: TimelineClipView): boolean {
 /** The turn and colours of a clip's picture, by the same rule export uses. */
 export function lookStyle(clip: TimelineClipView): CSSProperties {
   const { look } = clip;
-  if (!look) return {};
+  const angle = clip.framing?.angle;
+  const spin = angle ? [`rotate(${String(angle)}deg)`] : [];
+  if (!look) return angle ? { transform: spin[0]! } : {};
   const transform = [
+    ...spin,
     ...(look.flipX ? ['scaleX(-1)'] : []),
     ...(look.flipY ? ['scaleY(-1)'] : []),
     ...(look.rotate ? [`rotate(${String(look.rotate)}deg)`] : []),
@@ -97,13 +107,68 @@ export function framedPictureStyle(
         objectFit: 'fill',
         maxWidth: 'none',
         ...rectStyle(box, stage),
+        ...cropStyle(clip, rect!),
         ...lookStyle(clip),
       }
     : lookStyle(clip);
+}
+
+/** The edges a crop hides, on the element as recorded: before its flips and quarter turns. */
+function cropStyle(clip: TimelineClipView, rect: PixelRect): CSSProperties {
+  const { crop } = shownPicture(clip.framing ?? null, rect);
+  if (!crop) return {};
+  let top = crop.y / rect.height;
+  let right = 1 - (crop.x + crop.width) / rect.width;
+  let bottom = 1 - (crop.y + crop.height) / rect.height;
+  let left = crop.x / rect.width;
+  if (clip.look?.flipX) [left, right] = [right, left];
+  if (clip.look?.flipY) [top, bottom] = [bottom, top];
+  for (let turned = clip.look?.rotate ?? 0; turned > 0; turned -= 90) {
+    [top, right, bottom, left] = [right, bottom, left, top];
+  }
+  return {
+    clipPath: `inset(${[top, right, bottom, left].map((part) => pct(part, 1)).join(' ')})`,
+  };
+}
+
+/** Whether a stage point is on what the crop and angle leave of a picture. */
+export function isOnPicture(
+  clip: TimelineClipView,
+  rect: PixelRect,
+  point: { readonly x: number; readonly y: number },
+): boolean {
+  const { crop, angle } = shownPicture(clip.framing ?? null, rect);
+  const from = turnVector(
+    { x: point.x - rect.x - rect.width / 2, y: point.y - rect.y - rect.height / 2 },
+    -angle,
+  );
+  const x = from.x + rect.width / 2;
+  const y = from.y + rect.height / 2;
+  const box = crop ?? { x: 0, y: 0, width: rect.width, height: rect.height };
+  return x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+}
+
+/** Turns a vector clockwise, in degrees. */
+export function turnVector(
+  { x, y }: { readonly x: number; readonly y: number },
+  degrees: number,
+): { readonly x: number; readonly y: number } {
+  if (!degrees) return { x, y };
+  const turn = (degrees * Math.PI) / 180;
+  return {
+    x: x * Math.cos(turn) - y * Math.sin(turn),
+    y: x * Math.sin(turn) + y * Math.cos(turn),
+  };
 }
 
 /** Blur radius of a covered area in stage-width units, so it scales with the monitor. */
 export function maskBlur(rect: PixelRect, source: StageSize, stage: StageSize): string {
   const stagePx = maskBlurSigma(source) * (rect.width / source.width);
   return `blur(${String((stagePx / stage.width) * 100)}cqw)`;
+}
+
+/** One full turn has many names; the saved one is from -180 to 180. */
+export function tidyAngle(degrees: number): number {
+  const rest = ((degrees % 360) + 360) % 360;
+  return Math.round((rest > 180 ? rest - 360 : rest) * 10) / 10;
 }
