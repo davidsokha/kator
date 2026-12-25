@@ -56,7 +56,7 @@ Open the printed address.
 
 ## Commands
 
-Use a project from a terminal or a script without opening the editor. The installer doesn't add these commands to Windows yet, so run them from source: after `pnpm build`, `kator` below stands for `node apps/server/dist/kator.js`.
+Use a project from a terminal or a script without opening the editor. On the last page of the Windows installer, leave **Add the kator command to terminals** selected, then open a new terminal. The installed `kator` without a command opens the app. From source, after `pnpm build`, `kator` below stands for `node apps/server/dist/kator.js`.
 
 | Command | What it does |
 | --- | --- |
@@ -69,6 +69,7 @@ Use a project from a terminal or a script without opening the editor. The instal
 - **Open projects:** a command uses the Kator that has the project open. Only one Kator can have a project open at a time.
 - **Proposed edits:** an export leaves out edits you haven't accepted, and says so. No command accepts them.
 - **Scripts:** add `--json` to print one JSON object to stdout. Messages go to stderr. The exit code is 0 for success, 1 for failure (also when a file could not be imported), 2 for wrong usage and 130 when interrupted.
+- **Installed app and source:** they keep separate settings and recent projects, and don't notice when the other has a project open.
 - **Folder names:** `kator export` is always the command. For a project folder with that name, use `kator ./export`.
 
 ## Development checks
