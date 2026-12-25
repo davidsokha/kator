@@ -124,6 +124,18 @@ export function resolveBrowsable(target: string, roots: readonly string[]): stri
   return real;
 }
 
+/** A file whose path the person typed in a `kator` command. Links are resolved; any folder works. */
+export function resolveTypedFile(target: string): string {
+  if (!path.isAbsolute(target) || target.includes('\0')) {
+    throw new ServerOperationError('PERMISSION_DENIED', 'The file needs a full path', 403);
+  }
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    throw new ServerOperationError('MISSING_ASSET', `There is no file at ${target}`, 404);
+  }
+}
+
 export interface FolderEntry {
   readonly name: string;
   readonly path: string;
@@ -223,6 +235,18 @@ export interface OpenedLibraryProject {
   readonly lock: ProjectLock;
   readonly metadata: ProjectMetadata;
   readonly runtimeDir: string;
+}
+
+/** The projects folder, with finished videos beside the projects, where a person can find them. */
+export function defaultProjectLibrary(stateDir: string): ProjectLibrary {
+  const projectsDir = path.resolve(
+    process.env['KATOR_PROJECTS_DIR']?.trim() || path.join(os.homedir(), 'Kator Projects'),
+  );
+  return new ProjectLibrary({
+    stateDir,
+    projectsDir,
+    exportsDir: path.join(projectsDir, 'Exports'),
+  });
 }
 
 export class ProjectLibrary {

@@ -54,6 +54,23 @@ pnpm start
 
 Open the printed address.
 
+## Commands
+
+Use a project from a terminal or a script without opening the editor. The installer doesn't add these commands to Windows yet, so run them from source: after `pnpm build`, `kator` below stands for `node apps/server/dist/kator.js`.
+
+| Command | What it does |
+| --- | --- |
+| `kator export <project-folder>` | Exports an MP4 to `Kator Projects/Exports` and prints its path. `--output <file.mp4>` chooses the file, `--overwrite` replaces it if it exists, and `--range 0:05-0:20` exports one part. |
+| `kator import <project-folder> <file>...` | Adds media to the project. Files are linked, never copied or changed. |
+| `kator info <project-folder>` | Shows the revision, length, size, tracks, missing media and edits waiting for review. |
+| `kator list` | Shows recent projects. |
+| `kator --version` | Shows the version. |
+
+- **Open projects:** a command uses the Kator that has the project open. Only one Kator can have a project open at a time.
+- **Proposed edits:** an export leaves out edits you haven't accepted, and says so. No command accepts them.
+- **Scripts:** add `--json` to print one JSON object to stdout. Messages go to stderr. The exit code is 0 for success, 1 for failure (also when a file could not be imported), 2 for wrong usage and 130 when interrupted.
+- **Folder names:** `kator export` is always the command. For a project folder with that name, use `kator ./export`.
+
 ## Development checks
 
 Run focused tests and the affected package’s typecheck. See [Contributing](CONTRIBUTING.md), [browser checks](apps/web/e2e/README.md), [desktop builds](apps/desktop/README.md) and [launch status](docs/launch-checklist.md).

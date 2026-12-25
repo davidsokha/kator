@@ -850,6 +850,19 @@ export function App() {
   }, [client, projectSnap, sessionSnap?.session.sessionId, sessionSnap?.session.status]);
 
   /** `background` leaves the shown error alone, for a refresh the person did not ask for. */
+  // A `kator` command in a terminal can add media while this window is in the background.
+  const refreshOnReturn = useRef(() => {});
+  refreshOnReturn.current = () => {
+    if (projectSnap && !mutationInFlightRef.current) {
+      void handleRefreshProject({ background: true });
+    }
+  };
+  useEffect(() => {
+    const refresh = () => refreshOnReturn.current();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, []);
+
   async function handleRefreshProject(options?: { readonly background: boolean }) {
     if (!client || !projectId.trim()) return;
     if (!options?.background) setRpcError(null);

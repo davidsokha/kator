@@ -1,6 +1,6 @@
+import './quiet-sqlite.js';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -18,7 +18,8 @@ import {
 } from './index.js';
 import { setMediaCacheProfile } from './media-proxy.js';
 import { readPreviewStorage } from './preview-storage.js';
-import { ProjectLibrary } from './project-library.js';
+import { defaultProjectLibrary } from './project-library.js';
+import { COMMAND_USAGE, commandNamed, runCommand } from './commands.js';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
 import { LocalTaskSupervisor } from './local-tasks.js';
 import type { ProjectManager } from './project/project-manager.js';
@@ -30,20 +31,23 @@ import {
   resolveStateDir,
   writeConnectionFile,
 } from './project-launch.js';
-import { assertRuntimeReady, isPackagedRuntime } from './runtime-tools.js';
+import { appVersion, assertRuntimeReady, isPackagedRuntime } from './runtime-tools.js';
 import { resolveWebAssetsRoot } from './web-assets.js';
 
 const USAGE = `Usage:
   kator                                           Start and open the editor to create or open a project
   kator <project-folder> --media <media-folder>   Create a project from the media in a folder
   kator <project-folder>                          Open an existing project
-
+${COMMAND_USAGE}
 Options:
   --media <folder>             Media to import into a new project. Files are linked, never copied or changed.
   --editor                     Accepted for compatibility. The editor is always served by Kator.
   --port <number>              Server and editor port (default 4173)
   --web-port <number>          Deprecated compatibility option; the editor shares --port
   --no-connection-bootstrap    Serve the editor without the unauthenticated HTTP connection bootstrap
+  --version                    Show the Kator version
+
+A command name always means the command. For a project folder named "export", use "kator ./export".
 `;
 
 /** A restart can begin while the previous server is still closing the project. */
@@ -59,6 +63,10 @@ function parsePort(value: string | undefined, fallback: number): number {
 }
 
 async function main(): Promise<void> {
+  const command = commandNamed(process.argv[2]);
+  if (command) {
+    process.exit(await runCommand(command, process.argv.slice(3)));
+  }
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -69,8 +77,13 @@ async function main(): Promise<void> {
       'desktop-control': { type: 'boolean' },
       editor: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
+      version: { type: 'boolean' },
     },
   });
+  if (values.version) {
+    process.stdout.write(`${appVersion()}\n`);
+    return;
+  }
   if (values.help || positionals.length > 1) {
     process.stdout.write(USAGE);
     process.exit(values.help ? 0 : 2);
@@ -99,15 +112,7 @@ async function main(): Promise<void> {
   let providers = launcherProviderOptions();
   let providerCatalog = await loadProviderCatalog(providers.policy);
 
-  const projectsDir = path.resolve(
-    process.env['KATOR_PROJECTS_DIR']?.trim() || path.join(os.homedir(), 'Kator Projects'),
-  );
-  // Beside the projects, where a person can find finished videos, not inside Kator's own state.
-  const library = new ProjectLibrary({
-    stateDir,
-    projectsDir,
-    exportsDir: path.join(projectsDir, 'Exports'),
-  });
+  const library = defaultProjectLibrary(stateDir);
   void library.refreshDrives();
 
   let manager: ProjectManager | undefined;
@@ -316,5 +321,6 @@ async function main(): Promise<void> {
 
 main().catch((err: unknown) => {
   process.stderr.write(`kator: ${err instanceof Error ? err.message : String(err)}\n`);
-  process.exit(1);
+  const usage = String((err as { code?: unknown } | null)?.code).startsWith('ERR_PARSE_ARGS');
+  process.exit(usage ? 2 : 1);
 });
