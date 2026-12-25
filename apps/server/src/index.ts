@@ -50,6 +50,7 @@ import { commandMayCall } from './command-access.js';
 import { readHardware } from './hardware.js';
 import type { ProviderAccountManager } from './agent/provider-accounts.js';
 import type { LiveProviderKind } from './agent/provider-descriptors.js';
+import { parseChatHandoff } from './agent/chat-handoff.js';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError, sha256Hex } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
@@ -2078,6 +2079,7 @@ async function handleProjectApiRequest(
         ? { reasoningEffort: body['reasoningEffort'] }
         : {}),
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
+      handoff: parseChatHandoff(body['handoff']),
       consentGranted: body['consentGranted'] === true,
       ...(typeof body['sessionId'] === 'string' ? { sessionId: body['sessionId'] } : {}),
       ...(typeof body['uiClientId'] === 'string' ? { uiClientId: body['uiClientId'] } : {}),

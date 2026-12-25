@@ -77,6 +77,7 @@ export * from './local-models.js';
 export * from './uploads.js';
 export * from './provider-accounts.js';
 export * from './translation-provider.js';
+export * from './chat-handoff.js';
 export * from './dubbing.js';
 
 export {

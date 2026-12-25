@@ -754,6 +754,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.turnFailed': 'វេនភ្នាក់ងារបានបរាជ័យ។',
   'agent.sessionCancelled': 'បានបោះបង់សម័យ។',
   'agent.turnWithoutReply': 'ភ្នាក់ងារបានបញ្ចប់ដោយមិនបានសរសេរចម្លើយ។',
+  'agent.historyShared': 'បានចែករំលែកសារមុនៗជាមួយ {provider}',
+  'agent.historySharedPart': 'បានចែករំលែកសារមុនៗ {included} ក្នុងចំណោម {total} ជាមួយ {provider}',
   'agent.previewMediaUnavailable': 'មិនអាចមើលមេឌៀជាមុនបានទេ៖ {error}',
   'agent.workedWithDuration': 'បានធ្វើការ {duration} · {steps}',
   'agent.workedNoDuration': 'បានធ្វើការ · {steps}',
