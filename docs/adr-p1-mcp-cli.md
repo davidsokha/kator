@@ -1,6 +1,6 @@
 # ADR-P1-MCP — Public MCP server and `kator` commands
 
-- **Status:** Accepted by the owner (2026-12-25). Part B and the shared groundwork are implemented; Part A (`kator mcp`) is not. See [Delivery sequence](#delivery-sequence).
+- **Status:** Accepted by the owner (2026-12-25). Part B, the shared groundwork and `kator mcp` are implemented. Outside edits do not follow the edit mode yet, and no real agent has been tested. See [Delivery sequence](#delivery-sequence).
 - **Scope:** Post-Phase 0 / parallel experimental track. Does **not** alter Gate 6 acceptance criteria or the four-package workspace boundary; `@kator/mcp` stays a future extraction.
 - **Related:** D07, D08, D10, D15, D16, D20 and D32 in [08 — Roadmap and decisions](08-roadmap-decisions.md), [05 — Security and reliability](05-security-reliability.md), [ADR-D01](adr-d01-native-desktop.md), [ADR-P1-ACP](adr-p1-acp-providers.md), [PRIVACY.md](../PRIVACY.md).
 
@@ -52,6 +52,8 @@ No outside agent has been connected to Kator.
 4. **Same edit mode.** The user's existing choice applies. With **Propose edits**, the edit waits in Kator. With **Auto edit** or **Full access**, a clean edit is applied and can be undone. Warnings and conflicts still wait for the user. Auto edit currently follows a completed Kator request, so it needs work to accept an edit that arrives from outside. The history shows which agent made each edit.
 
 5. **It opens Kator when needed.** If Kator is not running, `kator mcp` starts it. The agent works on the open project, or on the folder given as `kator mcp <folder>`.
+
+   **Clarified 2026-12-25:** Kator starts when the agent first uses a tool, not when the agent itself starts, because agents start all their MCP servers at once. If another project is open, Kator does not switch; the agent is told to ask the user. A copy run from source has no window to open, so there the agent is told the same.
 
 6. **Few limits.** Several agents can connect, with no cap on calls or waiting proposals. The existing 32 KiB text result and 1 MiB message limits stay, because they protect the agent's context and Kator's memory. Media work uses the existing job queue.
 
@@ -123,7 +125,7 @@ Each step is a separate pull request.
 
 1. **Groundwork** (done, #210)**:** project lock, discovery record and the subcommand rule. Tests: a second server is refused; a stale lock is recovered; a live lock is never taken.
 2. **Commands** (done, #209; the installer option in #212)**:** `--version`, `info`, `list`, `export` and `import`. Tests: app open and closed; missing media; existing file; full disk; interruption; a folder named `export`; `--json` output free of other text.
-3. **`kator mcp`:** access key, all tools, **Connect an agent** and **Disconnect**. Tests with a fake client: the key is refused outside the MCP tools; a disconnected agent is refused; stale and locked edits are refused; originals keep their fingerprints; no full path appears in a result.
+3. **`kator mcp`** (done)**:** access key, all tools, **Connect an agent** and **Disconnect**. Tests with a fake client: the key is refused outside the MCP tools; a disconnected agent is refused; stale and locked edits are refused; originals keep their fingerprints; no full path appears in a result.
 4. **Edit mode for outside edits.** Tests: each mode, warnings and conflicts, undo, two agents at once, and no editor window open, when the edit waits.
 5. **One real client:** connect Claude Code on Windows with synthetic footage and the owner's budget. Record the exact version and result. Name no client as supported before this.
 

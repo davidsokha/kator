@@ -10,6 +10,7 @@ import {
   type EditCommand,
   type EditRequest,
   type LocalTaskKind,
+  type OutsideAgentsResponse,
   type ProviderKind,
   type MediaAssetRecord,
   type OcrReadiness,
@@ -46,7 +47,9 @@ import {
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
-import { commandMayCall } from './command-access.js';
+import { OutsideAgents } from './agent/outside-agents.js';
+import { mcpCommandLine } from './mcp-launch.js';
+import { agentMayCall, commandMayCall } from './command-access.js';
 import { describeProject } from './project-info.js';
 import { readHardware } from './hardware.js';
 import type { ProviderAccountManager } from './agent/provider-accounts.js';
@@ -252,6 +255,8 @@ export interface ServerRuntimeConfig {
   readonly nativeGrantSecret?: string | undefined;
   /** Key for `kator` commands; it reaches only the routes in command-access.ts. */
   readonly commandKey?: string | undefined;
+  /** Key for `kator mcp`; it reaches only the agent routes in command-access.ts. */
+  readonly mcpKey?: string | undefined;
 }
 
 export interface LocalServerHandle {
@@ -383,6 +388,38 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 
 // One grant signing key per runtime, created on first use and never persisted.
 const mediaSigners = new WeakMap<ServerProjectRuntime, MediaGrantSigner>();
+const outsideAgents = new WeakMap<ServerProjectRuntime, OutsideAgents>();
+
+function outsideAgentsFor(runtime: ServerProjectRuntime): OutsideAgents {
+  let agents = outsideAgents.get(runtime);
+  if (!agents) {
+    agents = new OutsideAgents(runtime.sessionManager);
+    outsideAgents.set(runtime, agents);
+  }
+  return agents;
+}
+
+/** The editor's view of the agents connected through `kator mcp`. */
+async function handleOutsideAgentsRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  runtime: ServerProjectRuntime | undefined,
+): Promise<void> {
+  const agents = runtime ? outsideAgentsFor(runtime) : undefined;
+  const disconnect = /^\/api\/agents\/([A-Za-z0-9-]{1,64})\/disconnect$/.exec(url.pathname);
+  if (disconnect?.[1] && req.method === 'POST') {
+    agents?.disconnect(disconnect[1]);
+  } else if (url.pathname !== '/api/agents' || req.method !== 'GET') {
+    writeJson(res, 404, { error: 'NOT_FOUND' });
+    return;
+  }
+  writeJson(res, 200, {
+    command: mcpCommandLine(),
+    agents: agents?.list() ?? [],
+    changes: agents?.changes ?? 0,
+  } satisfies OutsideAgentsResponse);
+}
 const mediaExportManagers = new WeakMap<ServerProjectRuntime, MediaExportManager>();
 
 function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
@@ -1532,6 +1569,34 @@ async function handleProjectApiRequest(
       unreconciledJournals: projectManager.store.getOpenRecoveryJournals(metadata.projectId),
       exportDirectory: exportDirectoryFor(runtime, switcher?.library),
     });
+    return;
+  }
+
+  if (subPath === '/agents' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    // It left before it was connected, and its close event has already passed.
+    if (res.destroyed) return;
+    const agents = outsideAgentsFor(runtime);
+    // The answer stays open for as long as the agent is connected, so an agent that stops or
+    // crashes is noticed at once and needs no heartbeat.
+    const agentId = agents.connect(body['name'], (reason) => {
+      res.end(`${JSON.stringify({ ended: reason })}\n`);
+    });
+    res.once('close', () => agents.leave(agentId));
+    res.writeHead(200, {
+      'content-type': 'application/x-ndjson; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    res.write(`${JSON.stringify({ agentId })}\n`);
+    return;
+  }
+
+  const agentTool = /^\/agents\/([^/]+)\/tools\/([a-z_]+)$/.exec(subPath);
+  if (agentTool?.[1] && agentTool[2] && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const outcome = await outsideAgentsFor(runtime).call(agentTool[1], agentTool[2], body);
+    writeJson(res, 200, outcome);
     return;
   }
 
@@ -2825,7 +2890,13 @@ export function handleLocalRequest(
   const fromCommand =
     config.commandKey !== undefined &&
     verifyCapabilityToken(req.headers.authorization, config.commandKey);
-  if (!fromCommand && !verifyCapabilityToken(req.headers.authorization, config.capabilityToken)) {
+  const fromAgent =
+    config.mcpKey !== undefined && verifyCapabilityToken(req.headers.authorization, config.mcpKey);
+  if (
+    !fromCommand &&
+    !fromAgent &&
+    !verifyCapabilityToken(req.headers.authorization, config.capabilityToken)
+  ) {
     writeJson(res, 401, { error: 'UNAUTHORIZED' });
     return;
   }
@@ -2846,7 +2917,10 @@ export function handleLocalRequest(
     return;
   }
 
-  if (fromCommand && !commandMayCall(req.method, url.pathname)) {
+  if (
+    (fromCommand && !commandMayCall(req.method, url.pathname)) ||
+    (fromAgent && !agentMayCall(req.method, url.pathname))
+  ) {
     writeJson(res, 403, { error: 'PERMISSION_DENIED' });
     return;
   }
@@ -2858,6 +2932,13 @@ export function handleLocalRequest(
 
   if (url.pathname === '/api/activity' && req.method === 'GET') {
     writeJson(res, 200, { active: runningActivity(runtime, localModels, localTasks) });
+    return;
+  }
+
+  if (url.pathname === '/api/agents' || url.pathname.startsWith('/api/agents/')) {
+    void handleOutsideAgentsRequest(req, res, url, runtime).catch(() =>
+      writeJson(res, 500, { error: 'INTERNAL_ERROR' }),
+    );
     return;
   }
 
@@ -3704,6 +3785,7 @@ function handleLocalTasksRequest(
 
 /** Stops a project's background work. Its manager is closed by whoever opened it. */
 async function stopRuntime(runtime: ServerProjectRuntime): Promise<void> {
+  outsideAgentsFor(runtime).close();
   await cancelProjectMediaJobsAndWait(runtime.projectManager);
   await mediaExportManagers.get(runtime)?.cancelAllAndWait();
   await audioExtractionStores.get(runtime)?.cancelAll();

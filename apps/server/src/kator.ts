@@ -19,6 +19,8 @@ import {
 import { setMediaCacheProfile } from './media-proxy.js';
 import { readPreviewStorage } from './preview-storage.js';
 import { defaultProjectLibrary } from './project-library.js';
+import { runMcpCommand } from './mcp-command.js';
+import { OPEN_PROJECT_ENV } from './mcp-launch.js';
 import { COMMAND_USAGE, commandNamed, runCommand } from './commands.js';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
 import { LocalTaskSupervisor } from './local-tasks.js';
@@ -30,6 +32,7 @@ import {
   openExistingProject,
   resolveStateDir,
   writeConnectionFile,
+  type OpenedProject,
 } from './project-launch.js';
 import { appVersion, assertRuntimeReady, isPackagedRuntime } from './runtime-tools.js';
 import { resolveWebAssetsRoot } from './web-assets.js';
@@ -63,6 +66,9 @@ function parsePort(value: string | undefined, fallback: number): number {
 }
 
 async function main(): Promise<void> {
+  if (process.argv[2] === 'mcp') {
+    process.exit(await runMcpCommand(process.argv.slice(3)));
+  }
   const command = commandNamed(process.argv[2]);
   if (command) {
     process.exit(await runCommand(command, process.argv.slice(3)));
@@ -103,7 +109,7 @@ async function main(): Promise<void> {
   const status = (text: string) => {
     (desktopControl ? process.stderr : process.stdout).write(text);
   };
-  const projectDir = positionals[0] ? path.resolve(positionals[0]) : null;
+  let projectDir = positionals[0] ? path.resolve(positionals[0]) : null;
   if (!projectDir && values.media) throw new Error('--media needs a project folder to create.');
   const port = parsePort(values.port, 4173);
   // Deprecated: the packaged editor is same-origin, but the Vite dev server and the browser
@@ -132,6 +138,17 @@ async function main(): Promise<void> {
   let runtimeDir = stateDir;
   let projectId = '';
   let lock: ProjectLock | undefined;
+  let askedFor: OpenedProject | undefined;
+  const asked = desktopControl ? process.env[OPEN_PROJECT_ENV] : undefined;
+  if (!projectDir && asked && isExistingProject(asked)) {
+    try {
+      askedFor = openExistingProject({ projectDir: asked, stateDir, lockWaitMs: LOCK_WAIT_MS });
+      projectDir = asked;
+    } catch {
+      // The app must still start; it then shows its home screen.
+      status('The project asked for could not be opened.\n');
+    }
+  }
   if (!projectDir) {
     fs.mkdirSync(stateDir, { recursive: true });
   } else if (isExistingProject(projectDir)) {
@@ -140,7 +157,8 @@ async function main(): Promise<void> {
         'This folder already holds a project. Open it without --media and use Import in the editor.',
       );
     }
-    const opened = openExistingProject({ projectDir, stateDir, lockWaitMs: LOCK_WAIT_MS });
+    const opened =
+      askedFor ?? openExistingProject({ projectDir, stateDir, lockWaitMs: LOCK_WAIT_MS });
     ({ manager, runtimeDir, lock } = opened);
     projectId = opened.metadata.projectId;
     const { available, missing, changed } = opened.originals;
@@ -195,6 +213,7 @@ async function main(): Promise<void> {
     });
   const token = createLoopbackCapabilityToken();
   const commandKey = createLoopbackCapabilityToken();
+  const mcpKey = createLoopbackCapabilityToken();
   let connectionFile = '';
   let serverUrl = '';
   const nativeGrantSecret = desktopControl ? randomBytes(32).toString('base64url') : undefined;
@@ -208,6 +227,7 @@ async function main(): Promise<void> {
     ),
     ...(nativeGrantSecret ? { nativeGrantSecret } : {}),
     commandKey,
+    mcpKey,
   };
   const localModels = new LocalModelManager({ modelsDir: path.join(stateDir, 'models') });
   const providerAccounts = new ProviderAccountManager({
@@ -241,7 +261,12 @@ async function main(): Promise<void> {
       createSessionManager,
       providerAccounts,
       onProjectOpened: (opened) => {
-        opened.lock.publish({ serverUrl, projectId: opened.metadata.projectId, commandKey });
+        opened.lock.publish({
+          serverUrl,
+          projectId: opened.metadata.projectId,
+          commandKey,
+          mcpKey,
+        });
         if (desktopControl) return;
         connectionFile = writeConnectionFile(runtimeDir, {
           serverUrl,
@@ -252,7 +277,7 @@ async function main(): Promise<void> {
     },
   );
   serverUrl = handle.url;
-  lock?.publish({ serverUrl, projectId, commandKey });
+  lock?.publish({ serverUrl, projectId, commandKey, mcpKey });
   if (desktopControl) {
     process.stdout.write(
       `KATOR_DESKTOP_READY ${JSON.stringify({

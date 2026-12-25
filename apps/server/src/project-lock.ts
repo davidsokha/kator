@@ -18,6 +18,8 @@ export interface OpenProjectRecord {
   readonly projectId: string;
   /** Works only for the routes in command-access.ts; never the editor's token. */
   readonly commandKey: string;
+  /** For `kator mcp`; works only for the agent routes. Absent when this Kator has none. */
+  readonly mcpKey?: string;
 }
 
 export class ProjectInUseError extends ServerOperationError {
@@ -96,12 +98,58 @@ export class ProjectLock {
   }
 }
 
+function isHeld(lock: string): boolean {
+  let db: SqliteTypes.DatabaseSync | undefined;
+  try {
+    db = new sqlite.DatabaseSync(lock, { readOnly: true });
+    db.exec('PRAGMA busy_timeout = 0');
+    db.prepare('SELECT count(*) FROM sqlite_schema').get();
+    return false;
+  } catch (err) {
+    return (err as { errcode?: unknown }).errcode === SQLITE_BUSY;
+  } finally {
+    db?.close();
+  }
+}
+
+/** The project opened last among those that are open now. */
+export function latestOpenProject(stateDir: string): OpenProjectRecord | null {
+  const folder = path.join(stateDir, 'open-projects');
+  let names: string[];
+  try {
+    names = fs.readdirSync(folder).filter((name) => /^[0-9a-f]{24}\.json$/.test(name));
+  } catch {
+    return null;
+  }
+  const newestFirst = names
+    .map((name) => {
+      const file = path.join(folder, name);
+      return { file, at: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0 };
+    })
+    .sort((a, b) => b.at - a.at);
+  for (const { file } of newestFirst) {
+    // A crash leaves the record behind, but never the lock.
+    if (!isHeld(file.replace(/json$/, 'sqlite'))) continue;
+    const record = parseRecord(file);
+    if (record) return record;
+  }
+  return null;
+}
+
 /** The record of whoever has the project open. Null when there is none, or not yet. */
 export function readOpenProject(stateDir: string, projectDir: string): OpenProjectRecord | null {
+  let record: string;
   try {
-    const parsed = JSON.parse(
-      fs.readFileSync(lockPaths(stateDir, projectDir).record, 'utf8'),
-    ) as Partial<OpenProjectRecord>;
+    record = lockPaths(stateDir, projectDir).record;
+  } catch {
+    return null;
+  }
+  return parseRecord(record);
+}
+
+function parseRecord(file: string): OpenProjectRecord | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<OpenProjectRecord>;
     return parsed.version === 1 &&
       typeof parsed.serverUrl === 'string' &&
       /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(parsed.serverUrl) &&

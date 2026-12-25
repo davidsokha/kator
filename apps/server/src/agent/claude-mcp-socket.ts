@@ -53,6 +53,7 @@ export async function handleMcpMessage(
   message: unknown,
   tools: readonly KatorMcpTool[],
   call: KatorMcpCall,
+  server: { readonly version: string; readonly instructions?: string } = { version: '0.1.0' },
 ): Promise<JsonRpc | null> {
   if (!isRecord(message) || message['jsonrpc'] !== '2.0') {
     return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } };
@@ -72,7 +73,8 @@ export async function handleMcpMessage(
         protocolVersion:
           typeof params['protocolVersion'] === 'string' ? params['protocolVersion'] : '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'kator', version: '0.1.0' },
+        serverInfo: { name: 'kator', version: server.version },
+        ...(server.instructions ? { instructions: server.instructions } : {}),
       },
     };
   }
@@ -125,6 +127,40 @@ export async function handleMcpMessage(
   return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } };
 }
 
+export const MCP_PARSE_ERROR = {
+  jsonrpc: '2.0',
+  id: null,
+  error: { code: -32700, message: 'Parse error' },
+} as const;
+
+/** Splits a stream into messages. Each one is bounded, whether or not it ends in a newline. */
+export function mcpLineReader(
+  onLine: (line: string) => void,
+  onTooLong: () => void,
+): (chunk: string) => void {
+  let buffered = '';
+  let stopped = false;
+  const tooLong = (text: string) => {
+    if (Buffer.byteLength(text) <= MAX_MCP_LINE_BYTES) return false;
+    stopped = true;
+    onTooLong();
+    return true;
+  };
+  return (chunk) => {
+    if (stopped) return;
+    buffered += chunk;
+    let newline = buffered.indexOf('\n');
+    while (newline >= 0) {
+      const line = buffered.slice(0, newline).replace(/\r$/, '');
+      buffered = buffered.slice(newline + 1);
+      if (tooLong(line)) return;
+      if (line.trim()) onLine(line);
+      newline = buffered.indexOf('\n');
+    }
+    tooLong(buffered);
+  };
+}
+
 /** Serves MCP over a Unix socket. The caller owns the socket directory. */
 export async function startKatorMcpSocket(
   socketPath: string,
@@ -141,7 +177,6 @@ export async function startKatorMcpSocket(
     connection.on('error', () => {});
     // Replies keep request order so a slow tool cannot reorder responses.
     let chain = Promise.resolve();
-    let buffered = '';
     const handleLine = (line: string) => {
       chain = chain
         .then(async () => {
@@ -149,13 +184,7 @@ export async function startKatorMcpSocket(
           try {
             parsed = JSON.parse(line);
           } catch {
-            connection.write(
-              JSON.stringify({
-                jsonrpc: '2.0',
-                id: null,
-                error: { code: -32700, message: 'Parse error' },
-              }) + '\n',
-            );
+            connection.write(JSON.stringify(MCP_PARSE_ERROR) + '\n');
             return;
           }
           const reply = await handleMcpMessage(parsed, tools, call);
@@ -167,22 +196,9 @@ export async function startKatorMcpSocket(
         });
     };
     connection.setEncoding('utf8');
+    const read = mcpLineReader(handleLine, () => connection.destroy());
     connection.on('data', (chunk: string) => {
-      if (connection.destroyed) return;
-      buffered += chunk;
-      let newline = buffered.indexOf('\n');
-      while (newline >= 0) {
-        const line = buffered.slice(0, newline).replace(/\r$/, '');
-        buffered = buffered.slice(newline + 1);
-        // Every message is bounded, whether or not it is newline-terminated.
-        if (Buffer.byteLength(line) > MAX_MCP_LINE_BYTES) {
-          connection.destroy();
-          return;
-        }
-        if (line.trim()) handleLine(line);
-        newline = buffered.indexOf('\n');
-      }
-      if (Buffer.byteLength(buffered) > MAX_MCP_LINE_BYTES) connection.destroy();
+      if (!connection.destroyed) read(chunk);
     });
   });
   server.listen(socketPath);

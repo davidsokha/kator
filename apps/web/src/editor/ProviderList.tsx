@@ -640,7 +640,7 @@ function SignInPanel({
   );
 }
 
-function CopyButton({
+export function CopyButton({
   text,
   label,
   variant = 'ghost',

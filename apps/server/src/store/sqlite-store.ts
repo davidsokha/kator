@@ -79,6 +79,7 @@ interface RawProposalRow {
   created_at: string;
   updated_at: string;
   rejection_reason: string | null;
+  agent_name: string | null;
 }
 
 interface RawCheckpointRow {
@@ -236,6 +237,12 @@ export class KatorSqliteStore {
     }
     if (!colNames.has('reasoning_effort')) {
       this.db.exec('ALTER TABLE sessions ADD COLUMN reasoning_effort TEXT;');
+    }
+    const proposalCols = this.db.prepare('PRAGMA table_info(proposals)').all() as Array<{
+      name?: string;
+    }>;
+    if (!proposalCols.some((c) => c.name === 'agent_name')) {
+      this.db.exec('ALTER TABLE proposals ADD COLUMN agent_name TEXT;');
     }
   }
 
@@ -461,6 +468,13 @@ export class KatorSqliteStore {
       );
   }
 
+  /** Records which outside agent staged a proposal, for the history. */
+  setProposalAgent(proposalId: string, agentName: string): void {
+    this.db
+      .prepare('UPDATE proposals SET agent_name = ? WHERE proposal_id = ?')
+      .run(agentName, proposalId);
+  }
+
   private mapProposal(r: RawProposalRow): ProposalRecord {
     return {
       proposalId: r.proposal_id,
@@ -476,6 +490,7 @@ export class KatorSqliteStore {
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       ...(r.rejection_reason ? { rejectionReason: r.rejection_reason } : {}),
+      ...(r.agent_name ? { agentName: r.agent_name } : {}),
     };
   }
 

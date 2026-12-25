@@ -35,7 +35,8 @@ Commands:
   kator import <project-folder> <file>...         Add media to a project. Files are linked, never copied.
   kator info <project-folder>                     Show what is in a project
   kator list                                      Show recent projects
-  Add --json to any command for output that a script can read.
+  kator mcp [<project-folder>]                    Connect an AI agent, from the agent's MCP settings
+  Add --json to any command except mcp for output that a script can read.
 `;
 
 export function commandNamed(value: string | undefined): CommandName | undefined {
@@ -50,7 +51,7 @@ const POLL_MS = 200;
 /** As in the editor: quieter overshoots are rarely audible. */
 const TOO_LOUD_DB = 1;
 
-class CommandError extends Error {
+export class CommandError extends Error {
   readonly code: string;
   readonly exitCode: number;
 
@@ -66,8 +67,11 @@ const interrupted = () => new CommandError('INTERRUPTED', 'Interrupted.', EXIT.i
 
 /** The server stopped answering, as opposed to answering with a refusal. */
 class UnreachableError extends CommandError {
-  constructor() {
-    super('KATOR_CLOSED', 'Kator closed before the command finished.');
+  constructor(refused = false) {
+    super(
+      refused ? 'KATOR_UNREACHABLE' : 'KATOR_CLOSED',
+      'Kator closed before the command finished.',
+    );
   }
 }
 
@@ -138,7 +142,7 @@ function explain(code: string, message: string | undefined): string {
 }
 
 /** The project's routes on whichever server has it open. */
-class ProjectClient {
+export class ProjectClient {
   constructor(
     private readonly serverUrl: string,
     private readonly key: string,
@@ -148,7 +152,10 @@ class ProjectClient {
   /** Not `fetch`: that gives up after five minutes, and importing large files can take longer. */
   call<T>(method: 'GET' | 'POST', route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      const lost = () => reject(signal?.aborted ? interrupted() : new UnreachableError());
+      const lost = (err?: NodeJS.ErrnoException) =>
+        reject(
+          signal?.aborted ? interrupted() : new UnreachableError(err?.code === 'ECONNREFUSED'),
+        );
       const req = http.request(
         `${this.serverUrl}/api/projects/${encodeURIComponent(this.projectId)}${route}`,
         {

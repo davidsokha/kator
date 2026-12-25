@@ -57,11 +57,14 @@ export function describeCheckpointTime(
 
 export function CheckpointList({
   checkpoints,
+  agentNames,
   activeRevision,
   disabled,
   onRestore,
 }: {
   readonly checkpoints: readonly CheckpointRecord[];
+  /** The outside agent that made an edit, by the ID of its proposal. */
+  readonly agentNames?: ReadonlyMap<string, string> | undefined;
   readonly activeRevision: string;
   readonly disabled: boolean;
   readonly onRestore: (revisionId: string) => void;
@@ -80,6 +83,7 @@ export function CheckpointList({
         {visible.map((cp) => {
           const isCurrent = cp.revisionId === activeRevision;
           const label = describeCheckpoint(cp, locale);
+          const agentName = agentNames?.get(cp.sourceId);
           const time = describeCheckpointTime(cp.createdAt, now, locale);
           return (
             <li
@@ -93,6 +97,7 @@ export function CheckpointList({
                 </span>
                 <span className="kator-checkpoints__meta">
                   {cp.revisionId}
+                  {agentName ? ` · ${agentName}` : ''}
                   {time ? ` · ${time}` : ''}
                 </span>
               </div>

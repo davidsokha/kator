@@ -238,6 +238,16 @@ export class UiClientHub {
     this.settle(commandId, normalizeResult(raw));
   }
 
+  /** The window of a project that was active last, for agents that no window started. */
+  latest(projectId: string): string | undefined {
+    let latest: Registration | undefined;
+    for (const registration of this.clients.values()) {
+      if (registration.projectId !== projectId || !this.isFresh(registration)) continue;
+      if (!latest || registration.lastSeenMs > latest.lastSeenMs) latest = registration;
+    }
+    return latest?.clientId;
+  }
+
   /** True when a window is registered for the project and polled recently. */
   isConnected(target: UiCommandTarget): boolean {
     return this.liveRegistration(target) !== null;
