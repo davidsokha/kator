@@ -83,7 +83,11 @@ Use Kator from an agent you already have, such as a coding agent in a terminal. 
 - **Which project:** the open one. `kator mcp <project-folder>` works on that project only. The installed app starts when an agent first needs it. From source, start Kator yourself.
 - **Disconnect:** the connected agent is named above the chat, with a **Disconnect** button. It stays away until it is restarted. To remove it for good, delete the command from its MCP settings.
 
-Tested with a scripted client only. No agent product is listed as supported yet.
+**Supported agent:** Claude Code on Windows, tested with version 2.1.358 ([evidence](docs/evidence/mcp-claude-code-windows.md)). Other agents that use MCP may work but are untested. To connect Claude Code to the installed app, run this in PowerShell:
+
+```powershell
+claude mcp add --scope user kator -- "$env:LOCALAPPDATA\Kator\runtime\bin\kator.cmd" mcp
+```
 
 ## Development checks
 
