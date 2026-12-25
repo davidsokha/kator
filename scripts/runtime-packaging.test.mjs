@@ -99,6 +99,13 @@ test('the installer layout moves tools into content-named folders and keeps them
   }
   assert.equal(fs.existsSync(path.join(root, 'first', 'node', 'node.exe')), true);
 
+  const launcher = fs.readFileSync(path.join(runtimeRoot, 'bin', 'kator.cmd'), 'utf8');
+  assert.match(launcher, new RegExp(`kator-components\\\\${first.components.node}\\\\node\\.exe`));
+  const { identifier } = JSON.parse(
+    fs.readFileSync(new URL('../apps/desktop/src-tauri/tauri.conf.json', import.meta.url), 'utf8'),
+  );
+  assert.ok(launcher.includes(`%LOCALAPPDATA%\\${identifier}"`), 'the state folder of the app');
+
   const appOnly = stage('second', { ...files, 'apps/server/dist/kator.js': 'v2' });
   assert.deepEqual(appOnly.components, first.components);
   const newTool = stage('third', { ...files, 'ffmpeg/bin/ffmpeg.exe': 'newer' });

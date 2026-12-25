@@ -84,6 +84,17 @@ async function main(): Promise<void> {
     process.stdout.write(`${appVersion()}\n`);
     return;
   }
+  if (process.env['KATOR_INSTALLED_COMMAND'] === '1') {
+    // The app owns this state folder; a second full server would clear its running tasks.
+    process.stdout.write(COMMAND_USAGE.trimStart());
+    if (values.help) return;
+    throw Object.assign(
+      new Error('Open projects in the Kator app. Here, use one of the commands.'),
+      {
+        code: 'ERR_PARSE_ARGS_INSTALLED',
+      },
+    );
+  }
   if (values.help || positionals.length > 1) {
     process.stdout.write(USAGE);
     process.exit(values.help ? 0 : 2);

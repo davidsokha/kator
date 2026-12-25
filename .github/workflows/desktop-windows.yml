@@ -18,6 +18,7 @@ on:
       - 'apps/web/vite.config.*'
       - 'packages/*/package.json'
       - 'packages/*/tsconfig*.json'
+      - 'apps/server/src/commands.ts'
       - 'scripts/*runtime*.mjs'
       - 'scripts/verify-desktop.mjs'
       - 'scripts/stage-installer.mjs'
@@ -111,6 +112,54 @@ jobs:
           if ('vulkan' -notin $manifest.voxpocketRuntime.variants) { throw 'Missing VoxPocket Vulkan runtime' }
           Get-Item "$dest/kator-components/$($manifest.components.'workers/voxpocket')/pipe-v1" -ErrorAction Stop
           node scripts/verify-runtime.mjs $runtime
+      - name: Verify the kator command on the disposable Windows runner
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'KatorPreview'
+          $bin = Join-Path $dest 'runtime\bin'
+          $version = (Get-Content "$dest/runtime/runtime-manifest.json" -Raw | ConvertFrom-Json).appVersion
+          function UserPath { (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
+          function CommandPath($action) {
+            $step = Start-Process "$dest/kator-desktop.exe" "--command-path $action" -Wait -PassThru
+            if ($step.ExitCode -ne 0) { throw "--command-path $action failed" }
+          }
+          if ((UserPath) -like "*$bin*") { throw 'A silent install changed PATH' }
+          # Longer than the 1024 characters NSIS can hold, with a variable that must stay unexpanded.
+          $before = '%USERPROFILE%\tools;' + ((1..60 | ForEach-Object { "C:\some folder\number $_" }) -join ';')
+          Set-ItemProperty 'HKCU:\Environment' Path $before -Type ExpandString
+          CommandPath add
+          CommandPath add
+          if ((UserPath) -cne "$before;$bin") { throw "Unexpected PATH after adding: $(UserPath)" }
+          CommandPath remove
+          if ((UserPath) -cne $before) { throw "Unexpected PATH after removing: $(UserPath)" }
+
+          CommandPath add
+          $env:Path = "$bin;$env:Path"
+          if ((kator --version) -ne $version) { throw 'kator --version is wrong' }
+          if (-not (kator list --json | ConvertFrom-Json).ok) { throw 'kator list failed' }
+          kator export 2>$null
+          if ($LASTEXITCODE -ne 2) { throw "Wrong usage returned $LASTEXITCODE" }
+          $media = Join-Path $env:RUNNER_TEMP 'command media'
+          $project = Join-Path $env:RUNNER_TEMP 'command project'
+          $node = Get-Item "$dest/kator-components/node-*/node.exe"
+          $ffmpeg = Get-ChildItem "$dest/kator-components/ffmpeg-*" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          New-Item -ItemType Directory $media | Out-Null
+          & $ffmpeg -v error -f lavfi -i 'testsrc2=s=320x180:r=30:d=2' -pix_fmt yuv420p "$media/clip.mp4"
+          # Opens the project as the app would, in the app's state folder, then uses it from outside.
+          $env:KATOR_STATE_DIR = Join-Path $env:LOCALAPPDATA 'app.kator.desktop'
+          $server = Start-Process $node "`"$dest\runtime\apps\server\dist\kator.js`" `"$project`" --media `"$media`" --port 0" -PassThru -WindowStyle Hidden
+          $env:KATOR_STATE_DIR = $null
+          for ($i = 0; $i -lt 60 -and -not (Test-Path "$project/project.json"); $i++) { Start-Sleep -Milliseconds 500 }
+          $info = kator info $project --json | ConvertFrom-Json
+          if ($info.durationSeconds -ne 2) { throw 'kator info failed with the project open' }
+          Stop-Process $server -Force
+          $output = Join-Path $env:RUNNER_TEMP 'command (1).mp4'
+          $result = kator export $project --output $output --json | ConvertFrom-Json
+          if (-not $result.ok -or -not (Test-Path $output)) { throw "kator export failed: $($result.error.message)" }
+
+          Start-Process "$dest/uninstall.exe" '/S' -Wait
+          for ($i = 0; $i -lt 60 -and (UserPath) -cne $before; $i++) { Start-Sleep -Milliseconds 500 }
+          if ((UserPath) -cne $before) { throw "Uninstalling left PATH as: $(UserPath)" }
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:

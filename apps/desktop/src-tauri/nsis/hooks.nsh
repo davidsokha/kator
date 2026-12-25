@@ -52,6 +52,41 @@
   ${EndIf}
 !macroend
 
+; A checkbox on the last page puts the `kator` command (runtime/bin) on the user's PATH. The app does
+; the edit, because NSIS cuts off long values. Updates and silent installs leave PATH as it is.
+!ifndef KATOR_UPDATE_ONLY
+  !include nsDialogs.nsh
+  Var KatorCommandCheckbox
+
+  !macro NSIS_HOOK_PREFINISHPAGE
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW KatorFinishShow
+    !define MUI_PAGE_CUSTOMFUNCTION_LEAVE KatorFinishLeave
+  !macroend
+
+  ; Below the template's own checkboxes, which are at 90u and 110u.
+  Function KatorFinishShow
+    ${NSD_CreateCheckbox} 120u 130u 195u 10u "Add the &kator command to terminals"
+    Pop $KatorCommandCheckbox
+    SetCtlColors $KatorCommandCheckbox "000000" "FFFFFF"
+    ${NSD_Check} $KatorCommandCheckbox
+  FunctionEnd
+
+  Function KatorFinishLeave
+    Push $0
+    ${NSD_GetState} $KatorCommandCheckbox $0
+    ${If} $0 = ${BST_CHECKED}
+      nsExec::Exec '"$INSTDIR\kator-desktop.exe" --command-path add'
+    ${Else}
+      nsExec::Exec '"$INSTDIR\kator-desktop.exe" --command-path remove'
+    ${EndIf}
+    Pop $0
+    ${If} $0 != 0
+      MessageBox MB_ICONINFORMATION "Kator is installed, but its terminal command could not be changed."
+    ${EndIf}
+    Pop $0
+  FunctionEnd
+!endif
+
 !macro NSIS_HOOK_PREINSTALL
   !ifdef KATOR_UPDATE_ONLY
     !insertmacro KATOR_REQUIRE_COMPONENTS
@@ -114,6 +149,8 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
+    nsExec::Exec '"$INSTDIR\kator-desktop.exe" --command-path remove'
+    Pop $0
     !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS}"
     !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_PREVIOUS}"
     !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_NEW}"

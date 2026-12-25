@@ -51,6 +51,28 @@ export function resolveRuntimePath(runtimeRoot, manifest, relativePath) {
   return path.join(root, requested.slice(match.length));
 }
 
+/**
+ * `kator` for terminals, in the folder that the installer can add to PATH. It uses the app's state
+ * folder (Tauri's local data folder), so commands find a project that is open in the app. Without
+ * a command it opens the app: a second full server there would clear the app's running tasks.
+ */
+export function commandLauncher(nodeFolder) {
+  if (!COMPONENT_FOLDER.test(nodeFolder))
+    throw new Error(`Invalid component folder: ${nodeFolder}`);
+  return [
+    '@echo off',
+    'setlocal',
+    'if "%~1"=="" (',
+    '  start "" "%~dp0..\\..\\kator-desktop.exe"',
+    '  exit /b 0',
+    ')',
+    'if not defined KATOR_STATE_DIR set "KATOR_STATE_DIR=%LOCALAPPDATA%\\app.kator.desktop"',
+    'set "KATOR_INSTALLED_COMMAND=1"',
+    `"%~dp0..\\..\\${COMPONENTS_DIR}\\${nodeFolder}\\node.exe" "%~dp0..\\apps\\server\\dist\\kator.js" %*`,
+    '',
+  ].join('\r\n');
+}
+
 /** Copies a staged single-folder runtime into `outDir/runtime` and `outDir/kator-components`. */
 export function splitRuntime(sourceRoot, outDir) {
   const manifest = JSON.parse(
@@ -67,6 +89,11 @@ export function splitRuntime(sourceRoot, outDir) {
     fs.mkdirSync(path.join(outDir, COMPONENTS_DIR), { recursive: true });
     fs.renameSync(staged, path.join(outDir, COMPONENTS_DIR, folder));
     components[runtimePath] = folder;
+  }
+  // Updates replace the app folder, so the launcher always names the tools it was built with.
+  if (components.node) {
+    fs.mkdirSync(path.join(runtimeRoot, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(runtimeRoot, 'bin', 'kator.cmd'), commandLauncher(components.node));
   }
   fs.writeFileSync(
     path.join(runtimeRoot, 'runtime-manifest.json'),
