@@ -41,6 +41,24 @@ function rejectionCode(fn: () => unknown): string | null {
 }
 
 describe('UiClientHub', () => {
+  it('gives a longer deadline only to a window that collected the command', async () => {
+    const h = hub({ commandTimeoutMs: 40 });
+    const target = { projectId: PROJECT, clientId: WIN_A };
+    const notice = { tool: 'proposal_staged', proposalId: 'prop-1' } as const;
+    h.register(target);
+    expect(await h.dispatch(target, notice, 60_000)).toMatchObject({ ok: false });
+
+    const slow = h.dispatch(target, notice, 60_000);
+    const [envelope] = await h.poll(target);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    h.submitResult(target, envelope!.commandId, { ok: true, state: {} });
+    expect(await slow).toMatchObject({ ok: true });
+
+    const never = h.dispatch(target, notice, 80);
+    await h.poll(target);
+    expect(await never).toMatchObject({ ok: false });
+  });
+
   it('delivers a command only to its window and returns that window’s answer', async () => {
     const h = hub();
     h.register({ projectId: PROJECT, clientId: WIN_A });

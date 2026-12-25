@@ -81,6 +81,9 @@ interface ToolCaller {
   readonly provider?: ProviderKind;
 }
 
+/** How long an outside agent's edit may take in the editor window, its checks included. */
+const APPLY_WAIT_MS = 20_000;
+
 export interface OutsideAgentCaller {
   readonly agentId: string;
   readonly name: string;
@@ -804,6 +807,7 @@ export class SessionManager {
       this.bindUiClient(agent.agentId, projectId, this.uiClients.latest(projectId));
     }
     let refused: DiagnosticEntry | undefined;
+    let reviewable: string | undefined;
     const callTool = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
       const result = await this.runTool(caller, name, input, true, false);
       if (name === 'get_project_summary' && input['cursor'] === undefined) {
@@ -816,6 +820,7 @@ export class SessionManager {
             : (result as { proposal: ProposalRecord }).proposal;
         this.projectManager.store.setProposalAgent(staged.proposalId, agent.name);
         if (staged.status === 'invalid') refused = staged.diff.diagnostics[0];
+        if (staged.status === 'reviewable') reviewable = staged.proposalId;
       }
       return result;
     };
@@ -832,12 +837,58 @@ export class SessionManager {
       toolName,
       args,
     );
-    return refused
-      ? {
-          isError: true,
-          text: `Kator refused this edit (${refused.code}): ${refused.message.slice(0, 300)}`,
-        }
-      : outcome;
+    if (refused) {
+      return {
+        isError: true,
+        text: `Kator refused this edit (${refused.code}): ${refused.message.slice(0, 300)}`,
+      };
+    }
+    if (!reviewable || outcome.isError) return outcome;
+    return {
+      ...outcome,
+      text: JSON.stringify({
+        ...(JSON.parse(outcome.text) as object),
+        ...(await this.offerOutsideEdit(projectId, reviewable)),
+      }),
+    };
+  }
+
+  /**
+   * Lets the editor window handle a staged edit by the user's edit mode, and says what became of
+   * it. The window decides, but the stored proposal is what counts. Without a window it waits.
+   */
+  private async offerOutsideEdit(
+    projectId: string,
+    proposalId: string,
+  ): Promise<{ readonly status: string; readonly note: string }> {
+    const clientId = this.uiClients.latest(projectId);
+    if (clientId) {
+      await this.uiClients.dispatch(
+        { projectId, clientId },
+        { tool: 'proposal_staged', proposalId },
+        APPLY_WAIT_MS,
+      );
+    }
+    const proposal = this.projectManager.store.getProposal(proposalId);
+    const { activeRevision } = this.projectManager.readState().metadata;
+    const status = proposal?.status ?? 'stale';
+    if (status === 'applied') {
+      return {
+        status,
+        note: `Applied by the user's edit mode. The project is now at ${activeRevision}. Read it with get_project_summary before the next edit.`,
+      };
+    }
+    if (status === 'rejected') return { status, note: 'The user rejected this edit.' };
+    if (status !== 'reviewable' || proposal?.baseRevision !== activeRevision) {
+      return {
+        status: 'stale',
+        note: 'Not applied: the project changed first. Read it with get_project_summary and propose again.',
+      };
+    }
+    return {
+      status,
+      note: 'Not applied yet. It waits in Kator until the user reviews it, and goes out of date if the project changes first.',
+    };
   }
 
   /** Forgets the editor window of an outside agent that left. */

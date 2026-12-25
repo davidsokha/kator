@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { EditRequest, ProjectMetadata, ProviderKind } from '@kator/contracts';
+import type { EditRequest, ProjectMetadata, ProposalRecord, ProviderKind } from '@kator/contracts';
 import {
   createRationalTime,
   parseFilmComposition,
@@ -60,6 +60,10 @@ class FakeServer {
   /** Bodies of new and resumed sessions. When `answersAgent`, each settles at once. */
   readonly turns: (Record<string, unknown> & { readonly resumed: boolean })[] = [];
   answersAgent = false;
+  /** Edits of outside agents, and the notices the open window has not collected yet. */
+  readonly proposals: ProposalRecord[] = [];
+  readonly notices: string[] = [];
+  readonly answered: string[] = [];
   private session: SessionSnapshotResponse | null = null;
   readonly restores: { target: string; expectedRevision: string }[] = [];
   private readonly checkpoints = new Map([[this.rev, this.html]]);
@@ -75,7 +79,7 @@ class FakeServer {
       metadata: metadata(this.rev),
       document: parseFilmComposition(this.html, TB),
       checkpoints: [],
-      proposals: [],
+      proposals: [...this.proposals],
       sessions: [],
       availableProviders: this.availableProviders,
       ...(this.providerCatalog ? { providerCatalog: this.providerCatalog } : {}),
@@ -94,6 +98,62 @@ class FakeServer {
       await answer();
       await new Promise((r) => setTimeout(r, 0));
     });
+  }
+
+  /** An outside agent stages an edit that removes clip-02. */
+  stage(proposalId: string, severity?: 'info' | 'warning') {
+    this.proposals.push({
+      proposalId,
+      projectId: 'proj-1',
+      sessionId: null,
+      agentName: 'Outside Agent',
+      baseRevision: this.rev,
+      proposalHash: `hash-${proposalId}`,
+      status: 'reviewable',
+      summary: 'Remove a clip',
+      commands: [],
+      diff: {
+        beforeDuration: f(180),
+        afterDuration: f(60),
+        deltaSeconds: -4,
+        diagnostics: severity ? [{ severity, code: 'TEST', message: 'Look' }] : [],
+      },
+    } as unknown as ProposalRecord);
+    this.notices.push(proposalId);
+  }
+
+  private answerProposal(proposalId: string, approve: boolean): unknown {
+    const index = this.proposals.findIndex((p) => p.proposalId === proposalId);
+    const proposal = this.proposals[index]!;
+    if (!approve) {
+      return {
+        proposal,
+        comparison: {
+          proposalId,
+          currentRevision: this.rev,
+          baseRevision: proposal.baseRevision,
+          stale: proposal.baseRevision !== this.rev,
+          lockConflicts: [],
+          validationErrors: [],
+          addedClips: [],
+          removedClips: [],
+          movedClips: [],
+          trimmedClips: [],
+          templateChanges: [],
+          trackChanges: [],
+          overrideChanges: [],
+          settingChanges: [],
+          captionChanges: [],
+          trackListChanges: [],
+          stageChange: null,
+        },
+      };
+    }
+    this.proposals[index] = { ...proposal, status: 'applied' };
+    this.html = this.html.replace(/<video id="clip-02"[^>]*><\/video>/, '');
+    this.revision += 1;
+    this.checkpoints.set(this.rev, this.html);
+    return this.snapshot();
   }
 
   get pending() {
@@ -159,6 +219,27 @@ class FakeServer {
       return json({ serverUrl: 'http://127.0.0.1:4173', projectId: 'proj-1', token: 't' });
     }
     if (url.endsWith('/media-grants')) return json({ grants: [] });
+    if (/\/ui-clients$/.test(url)) return json({});
+    const poll = /\/ui-clients\/([^/]+)\/commands$/.exec(url);
+    if (poll) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return json({
+        commands: this.notices.splice(0).map((proposalId) => ({
+          commandId: `uic-${proposalId}`,
+          clientId: poll[1],
+          projectId: 'proj-1',
+          command: { tool: 'proposal_staged', proposalId },
+          expiresAt: new Date(Date.now() + 5_000).toISOString(),
+        })),
+      });
+    }
+    const answer = /\/commands\/uic-([^/]+)\/result$/.exec(url);
+    if (answer?.[1]) {
+      this.answered.push(answer[1]);
+      return json({});
+    }
+    const decision = /\/proposals\/([^/]+)\/(review|approve)$/.exec(url);
+    if (decision?.[1]) return json(this.answerProposal(decision[1], decision[2] === 'approve'));
     if (/\/api\/projects\/[^/]+\/sessions$/.test(url) && init?.method === 'POST') {
       this.prompts.push((JSON.parse(String(init.body)) as { prompt: string }).prompt);
       if (this.answersAgent) return json(this.runTurn(init.body, null).session);
@@ -342,6 +423,71 @@ describe('changes made by a kator command', () => {
     await server.release();
     expect(server.received[0]?.baseRevision).toBe('rev-0002');
     expect(leftOf('clip-01')).toBe(moved);
+  });
+});
+
+describe('edits of an outside agent', () => {
+  afterEach(() => localStorage.clear());
+  async function stageIn(mode: 'propose' | 'auto' | 'full', severity?: 'info' | 'warning') {
+    localStorage.setItem('kator.agent.editMode', mode);
+    await openProjectAndSelect('clip-01');
+    server.stage('prop-1', severity);
+    await waitFor(() => expect(server.answered).toEqual(['prop-1']));
+  }
+
+  it.each([
+    ['propose', undefined, false],
+    ['auto', undefined, true],
+    ['auto', 'info', false],
+    ['auto', 'warning', false],
+    ['full', undefined, true],
+    ['full', 'info', true],
+    ['full', 'warning', false],
+  ] as const)('in %s mode with %s: applied is %s', async (mode, severity, applied) => {
+    await stageIn(mode, severity);
+    expect(server.rev).toBe(applied ? 'rev-0002' : 'rev-0001');
+    if (applied) await waitFor(() => expect(clip('clip-02')).toBeNull());
+    else expect(clip('clip-02')).not.toBeNull();
+  });
+
+  it('can be undone', async () => {
+    await stageIn('auto');
+    await waitFor(() => expect(clip('clip-02')).toBeNull());
+    press('z', { ctrlKey: true });
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    expect(server.restores).toEqual([{ target: 'rev-0001', expectedRevision: 'rev-0002' }]);
+  });
+
+  it('applies the first of two edits made at once and leaves the other', async () => {
+    localStorage.setItem('kator.agent.editMode', 'auto');
+    await openProjectAndSelect('clip-01');
+    server.stage('prop-1');
+    server.stage('prop-2');
+    await waitFor(() => expect(server.answered).toEqual(['prop-1', 'prop-2']));
+    expect(server.proposals.map((p) => p.status)).toEqual(['applied', 'reviewable']);
+    expect(server.rev).toBe('rev-0002');
+  });
+
+  it('leaves edits that waited before the window opened or the mode changed', async () => {
+    server.stage('prop-1');
+    server.notices.length = 0;
+    localStorage.setItem('kator.agent.editMode', 'full');
+    await openProjectAndSelect('clip-01');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(server.rev).toBe('rev-0001');
+  });
+
+  it('puts an edit of the user that is being saved first', async () => {
+    localStorage.setItem('kator.agent.editMode', 'auto');
+    await openProjectAndSelect('clip-01');
+    press('.');
+    await waitFor(() => expect(server.pending).toBe(1));
+    server.stage('prop-1');
+    await waitFor(() => expect(server.answered).toEqual(['prop-1']));
+    await server.release();
+    expect(server.rev).toBe('rev-0002');
+    expect(server.proposals[0]?.status).toBe('reviewable');
+    expect(clip('clip-02')).not.toBeNull();
   });
 });
 

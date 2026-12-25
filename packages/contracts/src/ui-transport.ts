@@ -34,12 +34,22 @@ export const UI_AGENT_TOOL_NAMES = {
 
 export type UiAgentToolName = keyof typeof UI_AGENT_TOOL_NAMES;
 
+/**
+ * Tells a window that an outside agent staged an edit (ADR-P1-MCP). Kator's server sends it; no
+ * agent can. It carries no authority: the window applies the user's edit mode and, where that
+ * allows it, accepts the edit through the same checked route as the Accept button.
+ */
+export interface ProposalStagedNotice {
+  readonly tool: 'proposal_staged';
+  readonly proposalId: string;
+}
+
 /** One command addressed by the server to exactly one registered window. */
 export interface UiCommandEnvelope {
   readonly commandId: string;
   readonly clientId: string;
   readonly projectId: string;
-  readonly command: UiCommand;
+  readonly command: UiCommand | ProposalStagedNotice;
   /** ISO time after which the window must not run the command. */
   readonly expiresAt: string;
 }

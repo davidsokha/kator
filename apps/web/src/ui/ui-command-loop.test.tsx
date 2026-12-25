@@ -174,6 +174,35 @@ describe('startUiCommandLoop', () => {
     expect(seek).toHaveBeenCalledTimes(1);
   });
 
+  it('hands over staged edits one at a time, and only well-formed ones', async () => {
+    const server = fakeTransport();
+    const { registry } = bridgeWithSpies();
+    const running: Array<() => void> = [];
+    const onProposalStaged = vi.fn(() => new Promise<void>((resolve) => running.push(resolve)));
+    stops.push(
+      startUiCommandLoop({
+        transport: server.transport,
+        registry,
+        projectId: PROJECT,
+        clientId: CLIENT,
+        onProposalStaged,
+      }),
+    );
+    server.push(
+      envelope('uic-1', { tool: 'proposal_staged', proposalId: 'prop-1', mode: 'full' }),
+      envelope('uic-2', { tool: 'proposal_staged', proposalId: 'prop-2' }),
+      envelope('uic-3', { tool: 'proposal_staged', proposalId: 'prop-3' }),
+    );
+    await waitFor(() => expect(running).toHaveLength(1));
+    expect(onProposalStaged.mock.calls).toEqual([['prop-2']]);
+    expect(server.results.map((r) => r.result.ok)).toEqual([false]);
+    running[0]!();
+    await waitFor(() => expect(running).toHaveLength(2));
+    expect(server.results).toHaveLength(2);
+    running[1]!();
+    await waitFor(() => expect(server.results).toHaveLength(3));
+  });
+
   it('registers again when the server no longer knows the window', async () => {
     const server = fakeTransport();
     const { registry } = bridgeWithSpies();

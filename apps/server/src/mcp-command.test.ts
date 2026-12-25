@@ -360,6 +360,81 @@ it('moves the view of the window that was active last', async () => {
   expect((await seeking).isError).toBe(false);
 });
 
+/** An editor window that accepts staged edits the way Auto edit does, or leaves them. */
+function openWindow(kator: Kator, applies: boolean) {
+  const target = { projectId: kator.projectId, clientId: 'window-active-now-0001' };
+  const { uiClients } = kator.sessions;
+  uiClients.register(target);
+  const notices: string[] = [];
+  void (async () => {
+    for (;;) {
+      const commands = await Promise.resolve()
+        .then(() => uiClients.poll(target))
+        .catch(() => null);
+      if (!commands) return;
+      for (const { commandId, command } of commands) {
+        if (command.tool !== 'proposal_staged') continue;
+        notices.push(command.proposalId);
+        if (applies) {
+          await kator.request(
+            'POST',
+            `/api/projects/${kator.projectId}/proposals/${command.proposalId}/approve`,
+            EDITOR_TOKEN,
+            {},
+          );
+        }
+        uiClients.submitResult(target, commandId, { ok: true, state: {} });
+      }
+    }
+  })();
+  return notices;
+}
+
+it('tells the agent whether its edit was applied, waits or came too late', async () => {
+  const kator = await openInKator();
+  const first = connectAgent('First Agent');
+  const second = connectAgent('Second Agent');
+  const clipId = await readClipId(first);
+  await readClipId(second);
+
+  // No editor window: it waits, and nothing holds the agent up.
+  const waiting = await first.call('propose_revision', volume(clipId, 10));
+  expect(waiting.text).toContain('"status":"reviewable"');
+  expect(waiting.text).toContain('Not applied yet');
+
+  const notices = openWindow(kator, true);
+  const both = await Promise.all([
+    first.call('propose_revision', volume(clipId, 20)),
+    second.call('propose_revision', volume(clipId, 30)),
+  ]);
+  const texts = both.map((reply) => reply.text).sort();
+  expect(texts.filter((text) => text.includes('"status":"applied"'))).toHaveLength(1);
+  expect(texts.join()).toContain('now at rev-0002');
+  // Staged on the same revision, or refused because the other was already applied.
+  expect(texts.filter((text) => /"status":"stale"|STALE_REVISION/.test(text))).toHaveLength(1);
+  // The edit that waited before the window opened is never offered to it.
+  expect(notices).not.toContain((JSON.parse(waiting.text) as { proposalId: string }).proposalId);
+
+  // The agent has to read what its edit changed before the next one.
+  expect((await first.call('propose_revision', volume(clipId, 40))).text).toContain(
+    'STALE_REVISION',
+  );
+  await readClipId(first);
+  expect((await first.call('propose_revision', volume(clipId, 40))).text).toContain(
+    'now at rev-0003',
+  );
+});
+
+it('leaves the edit waiting when the window does not apply it', async () => {
+  const kator = await openInKator();
+  const notices = openWindow(kator, false);
+  const agent = connectAgent('Fake Agent');
+  const clipId = await readClipId(agent);
+  const staged = await agent.call('propose_revision', volume(clipId, 10));
+  expect(notices).toHaveLength(1);
+  expect(staged.text).toContain('Not applied yet');
+});
+
 it('starts Kator once, waits for the project, and follows it when Kator is reopened', async () => {
   let kator: Kator | undefined;
   const startKator = vi.fn(() => {

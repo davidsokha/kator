@@ -2,6 +2,7 @@ import {
   eligibleDiagnostics,
   mayStage,
   automaticProposal,
+  outsideProposal,
   type EditMode,
   type AuthorizedTurn,
 } from './editor/auto-edit.js';
@@ -509,7 +510,7 @@ export function App() {
     };
   }, [client, chatProjectId]);
 
-  const refreshProjectRef = useRef<typeof handleRefreshProject>(async () => {});
+  const refreshProjectRef = useRef<typeof handleRefreshProject>(() => Promise.resolve(undefined));
   refreshProjectRef.current = handleRefreshProject;
   const providerAccountsApi = useMemo<ProviderAccountsApi | undefined>(
     () =>
@@ -660,6 +661,7 @@ export function App() {
     window.addEventListener('pageshow', onPageShow);
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
+  const applyOutsideEdit = useRef<(proposalId: string) => Promise<void>>(() => Promise.resolve());
   useEffect(() => {
     if (!client || !uiProjectId) return undefined;
     const stop = startUiCommandLoop({
@@ -667,6 +669,7 @@ export function App() {
       registry: uiBridgeRegistry,
       projectId: uiProjectId,
       clientId: uiClientId,
+      onProposalStaged: (proposalId) => applyOutsideEdit.current(proposalId),
     });
     window.addEventListener('pagehide', stop);
     return () => {
@@ -881,8 +884,11 @@ export function App() {
     refreshOnReturn.current(),
   );
 
-  async function handleRefreshProject(options?: { readonly background: boolean }) {
-    if (!client || !projectId.trim()) return;
+  /** Returns the snapshot it put on screen, or nothing when it was refused or out of date. */
+  async function handleRefreshProject(options?: {
+    readonly background: boolean;
+  }): Promise<ProjectSnapshotResponse | undefined> {
+    if (!client || !projectId.trim()) return undefined;
     if (!options?.background) setRpcError(null);
     const startedAt = snapVersionRef.current;
     const owner = chatHistoryOwnerRef.current;
@@ -895,7 +901,7 @@ export function App() {
         editQueueRef.current.length > 0 ||
         owner !== chatHistoryOwnerRef.current
       )
-        return;
+        return undefined;
       // Keep the current project objects when the refresh brings the same project, so the
       // timeline and preview are not rebuilt for an identical state.
       setProjectSnap((prev) =>
@@ -905,8 +911,10 @@ export function App() {
           ? { ...snap, metadata: prev.metadata, document: prev.document }
           : snap,
       );
+      return snap;
     } catch (err) {
       if (!options?.background) setRpcError(err instanceof Error ? err.message : String(err));
+      return undefined;
     }
   }
 
@@ -1779,19 +1787,20 @@ export function App() {
     proposal: ProposalRecord,
     rejection?: string,
     permission?: EditConsent,
+    snap = projectSnap,
   ) {
     if (
       !client ||
-      !projectSnap ||
+      !snap ||
       decisionInFlight.current ||
-      proposal.projectId !== projectSnap.metadata.projectId
+      proposal.projectId !== snap.metadata.projectId
     )
       return;
-    const { projectId, activeRevision } = projectSnap.metadata;
+    const { projectId, activeRevision } = snap.metadata;
     const { proposalId } = proposal;
     if (
       rejection === undefined &&
-      (!canApproveProposal(proposal, activeRevision, projectSnap.unreconciledJournals.length > 0)
+      (!canApproveProposal(proposal, activeRevision, snap.unreconciledJournals.length > 0)
         .allowed ||
         mutationInFlightRef.current ||
         editQueueRef.current.length)
@@ -1847,6 +1856,18 @@ export function App() {
       setDeciding(null);
     }
   }
+
+  // Only edits staged while this window is open arrive here, so one that already waits stays so.
+  applyOutsideEdit.current = async (proposalId) => {
+    const permission = consent.current;
+    // An edit of the user's own that is being saved comes first; the agent's is then out of date.
+    if (!permission || mutationInFlightRef.current || editQueueRef.current.length > 0) return;
+    const snap = await handleRefreshProject({ background: true });
+    const proposal = snap && outsideProposal(snap.proposals, proposalId, permission.mode);
+    if (proposal && permission === consent.current) {
+      await decideProposal(proposal, undefined, permission, snap);
+    }
+  };
 
   useEffect(() => {
     if (!automatic) return;

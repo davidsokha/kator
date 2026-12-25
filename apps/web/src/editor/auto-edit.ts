@@ -41,6 +41,21 @@ export function mayStage(
   );
 }
 
+/** The edit an outside agent just staged, if the edit mode lets Kator apply it unasked. */
+export function outsideProposal(
+  proposals: readonly ProposalRecord[],
+  proposalId: string,
+  mode: EditMode,
+): ProposalRecord | undefined {
+  return proposals.find(
+    (p) =>
+      p.proposalId === proposalId &&
+      p.agentName !== undefined &&
+      p.status === 'reviewable' &&
+      eligibleDiagnostics(p, mode),
+  );
+}
+
 // Never infer consent from a restored conversation or from the latest project proposal.
 export function automaticProposal(
   turn: AuthorizedTurn,
