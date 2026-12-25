@@ -19,13 +19,16 @@ Kator executes media parsers, external agent processes and potentially agent-gen
 When packaging Tauri under [ADR-D01](adr-d01-native-desktop.md), restrict capabilities, validate invoking window/origin and IPC inputs, limit navigation, use restrictive CSP, and expose no unrestricted shell, filesystem or sidecar invocation to content. Render custom compositions in a separate unprivileged worker with restricted file and network access; do not rely solely on Tauri or WebView2 settings to contain arbitrary provider shell execution. Use trusted pinned WebView2/Node/FFmpeg and other binary distributions; patch and audit dependencies. If isolation fails, disable raw code execution and advanced file-edit tools until fixed.
 Phase 0 should not bind to public interfaces. Remote/Tailscale capability is deferred; tailnet access by itself is not application authorization. No public share links or account federation yet.
 
-### Project lock and command key
+### Project lock, command key and agent key
 
 - **One server per project.** A server or `kator` command holds an operating-system file lock (`open-projects/` in the state folder) while a project is open. A second one is refused with `PROJECT_IN_USE`. The system drops the lock when the process ends, also after a crash, so no process ID is trusted and no stale lock needs clearing. Releases before this one do not take the lock.
 - **Finding an open project.** The holder writes its loopback address and a separate command key beside the lock, readable only by the user. Clients accept only loopback addresses. The file is removed when the project closes, and by the next holder after a crash.
 - **What the command key can do.** It reaches only the routes in `apps/server/src/command-access.ts`: project information, media import and export. It cannot edit, approve proposals, restore checkpoints, browse folders or use provider accounts. New routes are closed to it by default.
 - **Typed paths.** Import and output paths from a command are not limited to browsable folders, because the person typed them. The editor's token keeps the browse limits. `--overwrite` never replaces an original of the project.
-- **Limit.** Any program running as the same user can read these files, as it can read the project itself. The key prevents mistakes; it is not a sandbox.
+- **What the agent key can do.** `kator mcp` has a third key. It reaches only two routes: connect, and call one of the tools in `KATOR_NATIVE_TOOLS` through the same router as Kator's own agent. An agent holding it cannot accept its own proposal, export, import, or see or disconnect other agents.
+- **Agent connections.** Connecting opens a response that stays open for as long as the agent runs, so Kator notices at once when it ends. **Disconnect** ends it and refuses that connection from then on. A restarted agent can connect again, because the user configured it. An edit is checked against the revision the agent last read with `get_project_summary`; without such a read, it is refused.
+- **Agent limits.** There is no limit on calls, agents or waiting proposals. A text result stays under 32 KiB and a message under 1 MiB.
+- **Limit.** Any program running as the same user can read these files, as it can read the project itself. The keys prevent mistakes; they are not a sandbox.
 
 ## Lint layers
 

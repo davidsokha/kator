@@ -3699,6 +3699,29 @@
   overflow: hidden;
 }
 
+.kator-connected-agents {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+  padding: var(--kator-space-2) var(--kator-space-3);
+}
+
+.kator-connected-agents__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+}
+
+.kator-connected-agents__name {
+  overflow: hidden;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Playback: one row. Time on the left, playback in the middle, view options on the right. */
 .kator-preview-controls {
   position: relative;

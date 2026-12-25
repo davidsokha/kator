@@ -18,6 +18,7 @@ import {
   InfoIcon,
   KeyboardIcon,
   LightThemeIcon,
+  LinkIcon,
   SlidersIcon,
   SystemThemeIcon,
   TerminalIcon,
@@ -37,6 +38,7 @@ import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
 import { HardwareSettings, type HardwareApi } from './HardwareSettings.js';
 import { LocalModelsSettings, useLocalModelsPreload } from './LocalModelsSettings.js';
 import type { LocalAiApi } from './local-models-store.js';
+import { ConnectAgentSettings, type OutsideAgentsState } from './OutsideAgents.js';
 import { PreviewStorageSettings, type PreviewStorageApi } from './PreviewStorageSettings.js';
 import { ShortcutsSettings } from './ShortcutsSettings.js';
 import { UpdateSettings } from './UpdateSettings.js';
@@ -51,7 +53,7 @@ import {
 export type { HardwareApi, LocalAiApi, UploadsApi };
 
 export type SettingsSectionId =
-  'general' | 'edit-mode' | 'agents' | 'local-ai' | 'hardware' | 'shortcuts' | 'about';
+  'general' | 'edit-mode' | 'agents' | 'connect' | 'local-ai' | 'hardware' | 'shortcuts' | 'about';
 
 /** Server-backed model management actions surfaced in Settings → Local AI. */
 type SettingsGroup = 'Preferences' | 'Agents' | 'Resources';
@@ -122,6 +124,14 @@ const SETTINGS_SECTIONS: readonly {
     terms: 'agent access approval propose edits auto edit full access permissions កែសម្រួល ស្វ័យប្រវត្តិ',
   },
   {
+    id: 'connect',
+    label: 'Connect an agent',
+    labelKey: 'settings.section.connect',
+    group: 'Agents',
+    terms:
+      'mcp server command external outside agent claude code codex cursor disconnect connected ភ្ជាប់ ភ្នាក់ងារ ផ្ដាច់',
+  },
+  {
     id: 'about',
     label: 'About',
     labelKey: 'settings.section.about',
@@ -165,6 +175,7 @@ export interface AgentSettingsConfig {
 export type PreviewProxyMode = 'proxy' | 'original';
 
 export interface SettingsDialogProps {
+  readonly outsideAgents?: OutsideAgentsState | undefined;
   readonly open: boolean;
   readonly initialSection?: SettingsSectionId | undefined;
   readonly onClose: () => void;
@@ -204,6 +215,7 @@ export function SettingsDialog({
   hardwareApi,
   previewStorageApi,
   desktopUpdate,
+  outsideAgents,
 }: SettingsDialogProps) {
   const { t, locale, preference: contextLocalePreference, setPreference } = useI18n();
   const localePreference = localePreferenceProp ?? contextLocalePreference;
@@ -252,7 +264,9 @@ export function SettingsDialog({
               ? localAiApi
               : id === 'hardware'
                 ? hardwareApi
-                : agentSettings,
+                : id === 'connect'
+                  ? outsideAgents
+                  : agentSettings,
         )) &&
       words.every((word) => `${id} ${label} ${t(labelKey)} ${terms}`.toLowerCase().includes(word)),
   );
@@ -384,6 +398,8 @@ export function SettingsDialog({
                             <GraphicsCardIcon size={16} />
                           ) : section.id === 'shortcuts' ? (
                             <KeyboardIcon size={16} />
+                          ) : section.id === 'connect' ? (
+                            <LinkIcon size={16} />
                           ) : section.id === 'about' ? (
                             <InfoIcon size={16} />
                           ) : (
@@ -647,6 +663,10 @@ export function SettingsDialog({
                   </div>
                 )}
               </section>
+            ) : null}
+
+            {displayedSection === 'connect' && outsideAgents ? (
+              <ConnectAgentSettings state={outsideAgents} />
             ) : null}
 
             {displayedSection === 'about' ? (

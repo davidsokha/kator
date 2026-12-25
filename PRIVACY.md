@@ -46,6 +46,14 @@ The installed Windows app contacts GitHub about updates only when the user selec
 
 Translating captions or a dub sends the subtitle text to the provider you chose: Codex, Claude or OpenCode. OpenCode passes it to the service its selected model belongs to, which Kator names before you send. OpenCode says some of its free models may use the text for training. Audio and video are not sent.
 
+## Agents you connect
+
+You can connect an AI agent you already use by adding `kator mcp` to its settings. Adding it is your consent: Kator does not ask again for each project or tool. While connected, the agent can read project and file names, titles, captions, transcripts and still pictures from the video of the open project. It may send them to its own provider, under that provider's terms. Kator does not know which provider that is. Kator sends the agent no original media files and no full file paths.
+
+If the agent translates captions, Kator sends their text to the translation provider signed in to Kator, as described under [Translation](#translation).
+
+Kator shows the name of each connected agent, with **Disconnect**, and keeps the name with the edits it proposed in the project's local history. Diagnostics count the agent's tool calls but never include its name. An agent with its own shell runs under your account and can read your files without Kator; Kator does not contain it.
+
 ## Optional model downloads
 
 Local AI names the hosts before a download starts. Starting it requests only the selected package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. The NVIDIA acceleration package also requests NVIDIA's cuBLAS files from developer.download.nvidia.com. These hosts receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.

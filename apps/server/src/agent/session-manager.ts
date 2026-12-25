@@ -10,6 +10,7 @@ import {
   type AgentSessionRecord,
   type ChatHandoff,
   type DiagnosticAllowedToolName,
+  type DiagnosticEntry,
   type KatorErrorCode,
   type PermissionRequestRecord,
   type ProposalRecord,
@@ -29,6 +30,7 @@ import {
   type ProviderRuntimePolicy,
   type ProviderTurnContext,
 } from './provider-adapter.js';
+import { callNativeKatorTool, type NativeToolOutcome } from './cli-runner.js';
 import { withChatHandoff } from './chat-handoff.js';
 import type { AgentMediaToolsHost } from './agent-media-tools.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
@@ -72,6 +74,23 @@ const TRANSLATION_FALLBACK_MODELS: Record<TranslationProviderKind, string> = {
   claude: 'claude-sonnet-4-6',
   opencode: getLiveProviderDescriptor('opencode').defaultModel,
 };
+
+interface ToolCaller {
+  readonly sessionId: string;
+  /** Absent for an outside agent, whose name never reaches diagnostics. */
+  readonly provider?: ProviderKind;
+}
+
+export interface OutsideAgentCaller {
+  readonly agentId: string;
+  readonly name: string;
+  /** The revision this agent last read. */
+  readRevision?: string;
+}
+
+function diagnosticToolName(name: string | undefined): DiagnosticAllowedToolName | undefined {
+  return DIAGNOSTIC_ALLOWED_TOOL_NAMES.find((allowed) => allowed === name);
+}
 
 export class SessionManager {
   private readonly adapters = new Map<ProviderKind, ProviderAdapter>();
@@ -637,6 +656,195 @@ export class SessionManager {
     });
   }
 
+  /** Runs one tool through the router, and records its events and diagnostics. */
+  private async runTool(
+    caller: ToolCaller,
+    toolName: string,
+    args: Record<string, unknown>,
+    permissionApproved: boolean,
+    recordToolMetric: boolean,
+  ): Promise<unknown> {
+    const by = caller.provider ? { provider: caller.provider } : {};
+    this.emit(caller.sessionId, 'tool.called', { toolName });
+    const toolStartPerf = performance.now();
+    const diagToolName = diagnosticToolName(toolName);
+    let out;
+    try {
+      out = await this.toolRouter.execute({
+        sessionId: caller.sessionId,
+        toolName,
+        args,
+        permissionApproved: permissionApproved,
+      });
+    } catch (toolErr) {
+      const errorCode: KatorErrorCode =
+        toolErr instanceof ServerOperationError ? toolErr.code : 'UNSUPPORTED_MUTATION';
+      if (recordToolMetric) {
+        this.diagnostics.record({
+          type: 'tool.failed',
+          ...by,
+          ...(diagToolName ? { toolName: diagToolName } : {}),
+          outcome: 'failure',
+          errorCode,
+          durationMs: Math.max(0, Math.round(performance.now() - toolStartPerf)),
+        });
+      }
+      if (toolName === 'assemble_rough_cut') {
+        this.diagnostics.record({
+          type: 'rough_cut.assembled',
+          ...by,
+          outcome: 'failure',
+          errorCode,
+        });
+      }
+      try {
+        this.onToolExecution?.({ toolName, args, ok: false });
+      } catch {
+        // Observer errors never interrupt tool execution.
+      }
+      throw toolErr;
+    }
+
+    if (recordToolMetric) {
+      const uiRejected =
+        toolName.startsWith('ui_') &&
+        out.result &&
+        typeof out.result === 'object' &&
+        (out.result as { ok?: unknown }).ok !== true;
+      this.diagnostics.record({
+        type: uiRejected ? 'tool.failed' : 'tool.completed',
+        ...by,
+        ...(diagToolName ? { toolName: diagToolName } : {}),
+        outcome: uiRejected ? 'failure' : 'success',
+        ...(uiRejected ? { errorCode: 'UI_COMMAND_REJECTED' } : {}),
+        durationMs: Math.max(0, Math.round(performance.now() - toolStartPerf)),
+      });
+    }
+
+    if (toolName === 'get_contact_sheet' && out.result && typeof out.result === 'object') {
+      const image = (out.result as { image?: { base64?: unknown } }).image;
+      const base64 = typeof image?.base64 === 'string' ? image.base64 : null;
+      if (base64) {
+        this.diagnostics.record({
+          type: 'contact_sheet.served',
+          ...by,
+          contactSheetCount: 1,
+          contactSheetBytes: Buffer.byteLength(base64, 'base64'),
+        });
+      }
+    }
+    if (toolName === 'assemble_rough_cut' && out.result && typeof out.result === 'object') {
+      const repair = (out.result as { repair?: { attempted?: boolean; applied?: boolean } }).repair;
+      const attempted = Boolean(repair?.attempted);
+      const applied = Boolean(repair?.applied);
+      this.diagnostics.record({
+        type: 'rough_cut.assembled',
+        ...by,
+        outcome: 'staged',
+        repairAttempted: attempted,
+        repairSucceeded: applied,
+        repairCount: applied ? 1 : 0,
+      });
+    }
+    if (out.stagedProposal) {
+      this.emit(caller.sessionId, 'proposal.staged', {
+        proposalId: out.stagedProposal.proposalId,
+        status: out.stagedProposal.status,
+        baseRevision: out.stagedProposal.baseRevision,
+      });
+    }
+    try {
+      this.onToolExecution?.({ toolName, args, ok: true, result: out.result });
+    } catch {
+      // Observer errors never interrupt tool execution.
+    }
+    return out.result;
+  }
+
+  private recordToolAttempt(
+    caller: ToolCaller,
+    entry: Parameters<NonNullable<ProviderTurnContext['recordToolAttempt']>>[0],
+  ): void {
+    const toolName = diagnosticToolName(entry.toolName);
+    this.diagnostics.record({
+      type: entry.ok ? 'tool.completed' : 'tool.failed',
+      ...(caller.provider ? { provider: caller.provider } : {}),
+      ...(toolName ? { toolName } : {}),
+      outcome: entry.ok ? 'success' : 'failure',
+      ...(entry.errorCode ? { errorCode: entry.errorCode } : {}),
+      durationMs: Math.max(0, Math.round(entry.durationMs)),
+    });
+  }
+
+  /**
+   * One tool call of an agent connected through `kator mcp`. It gets the same tools as Kator's own
+   * agent. Adding `kator mcp` was the permission, and a call belongs to no turn, so there is no
+   * prompt and no limit on calls or waiting proposals.
+   */
+  async callOutsideTool(
+    agent: OutsideAgentCaller,
+    toolName: string,
+    args: Readonly<Record<string, unknown>>,
+  ): Promise<NativeToolOutcome> {
+    const caller: ToolCaller = { sessionId: agent.agentId };
+    // Edits are checked against the project the agent last read, not the one it happens to hit.
+    const named = toolName === 'assemble_rough_cut' ? args['baseRevision'] : undefined;
+    const baseRevision = typeof named === 'string' ? named : agent.readRevision;
+    if (!baseRevision && (toolName === 'propose_revision' || toolName === 'assemble_rough_cut')) {
+      this.recordToolAttempt(caller, {
+        toolName,
+        ok: false,
+        errorCode: 'STALE_REVISION',
+        durationMs: 0,
+      });
+      return { isError: true, text: 'Read the project with get_project_summary before editing it' };
+    }
+    const projectId = this.projectManager.readState().metadata.projectId;
+    if (toolName.startsWith('ui_')) {
+      this.bindUiClient(agent.agentId, projectId, this.uiClients.latest(projectId));
+    }
+    let refused: DiagnosticEntry | undefined;
+    const callTool = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
+      const result = await this.runTool(caller, name, input, true, false);
+      if (name === 'get_project_summary' && input['cursor'] === undefined) {
+        agent.readRevision = (result as { activeRevision: string }).activeRevision;
+      }
+      if (name === 'propose_revision' || name === 'assemble_rough_cut') {
+        const staged =
+          name === 'propose_revision'
+            ? (result as ProposalRecord)
+            : (result as { proposal: ProposalRecord }).proposal;
+        this.projectManager.store.setProposalAgent(staged.proposalId, agent.name);
+        if (staged.status === 'invalid') refused = staged.diff.diagnostics[0];
+      }
+      return result;
+    };
+    const outcome = await callNativeKatorTool(
+      {
+        provider: 'agent',
+        sessionId: agent.agentId,
+        baseRevision: baseRevision ?? '',
+        callTool,
+        requestPermission: () => Promise.resolve(true),
+        recordToolAttempt: (entry) => this.recordToolAttempt(caller, entry),
+      },
+      { toolCalls: 0 },
+      toolName,
+      args,
+    );
+    return refused
+      ? {
+          isError: true,
+          text: `Kator refused this edit (${refused.code}): ${refused.message.slice(0, 300)}`,
+        }
+      : outcome;
+  }
+
+  /** Forgets the editor window of an outside agent that left. */
+  releaseOutsideAgent(agentId: string): void {
+    this.uiBindings.delete(agentId);
+  }
+
   private async executeTurn(
     adapter: ProviderAdapter,
     session: AgentSessionRecord,
@@ -648,111 +856,13 @@ export class SessionManager {
     const approvedPermissions = new Set<string>();
     const turnStartPerf = performance.now();
     const isResumedTurn = Boolean(resumeProviderSessionRef);
-    const allowedToolSet = new Set<string>(DIAGNOSTIC_ALLOWED_TOOL_NAMES);
     const elapsedMs = (): number => Math.max(0, Math.round(performance.now() - turnStartPerf));
-    const executeRouterTool = async (
+    const executeRouterTool = (
       toolName: string,
       args: Record<string, unknown>,
       recordToolMetric: boolean,
-    ): Promise<unknown> => {
-      this.emit(session.sessionId, 'tool.called', { toolName });
-      const toolStartPerf = performance.now();
-      const diagToolName = allowedToolSet.has(toolName)
-        ? (toolName as DiagnosticAllowedToolName)
-        : undefined;
-      let out;
-      try {
-        out = await this.toolRouter.execute({
-          sessionId: session.sessionId,
-          toolName,
-          args,
-          permissionApproved: approvedPermissions.has(toolName),
-        });
-      } catch (toolErr) {
-        const errorCode: KatorErrorCode =
-          toolErr instanceof ServerOperationError ? toolErr.code : 'UNSUPPORTED_MUTATION';
-        if (recordToolMetric) {
-          this.diagnostics.record({
-            type: 'tool.failed',
-            provider: session.provider,
-            ...(diagToolName ? { toolName: diagToolName } : {}),
-            outcome: 'failure',
-            errorCode,
-            durationMs: Math.max(0, Math.round(performance.now() - toolStartPerf)),
-          });
-        }
-        if (toolName === 'assemble_rough_cut') {
-          this.diagnostics.record({
-            type: 'rough_cut.assembled',
-            provider: session.provider,
-            outcome: 'failure',
-            errorCode,
-          });
-        }
-        try {
-          this.onToolExecution?.({ toolName, args, ok: false });
-        } catch {
-          // Observer errors never interrupt tool execution.
-        }
-        throw toolErr;
-      }
-
-      if (recordToolMetric) {
-        const uiRejected =
-          toolName.startsWith('ui_') &&
-          out.result &&
-          typeof out.result === 'object' &&
-          (out.result as { ok?: unknown }).ok !== true;
-        this.diagnostics.record({
-          type: uiRejected ? 'tool.failed' : 'tool.completed',
-          provider: session.provider,
-          ...(diagToolName ? { toolName: diagToolName } : {}),
-          outcome: uiRejected ? 'failure' : 'success',
-          ...(uiRejected ? { errorCode: 'UI_COMMAND_REJECTED' } : {}),
-          durationMs: Math.max(0, Math.round(performance.now() - toolStartPerf)),
-        });
-      }
-
-      if (toolName === 'get_contact_sheet' && out.result && typeof out.result === 'object') {
-        const image = (out.result as { image?: { base64?: unknown } }).image;
-        const base64 = typeof image?.base64 === 'string' ? image.base64 : null;
-        if (base64) {
-          this.diagnostics.record({
-            type: 'contact_sheet.served',
-            provider: session.provider,
-            contactSheetCount: 1,
-            contactSheetBytes: Buffer.byteLength(base64, 'base64'),
-          });
-        }
-      }
-      if (toolName === 'assemble_rough_cut' && out.result && typeof out.result === 'object') {
-        const repair = (out.result as { repair?: { attempted?: boolean; applied?: boolean } })
-          .repair;
-        const attempted = Boolean(repair?.attempted);
-        const applied = Boolean(repair?.applied);
-        this.diagnostics.record({
-          type: 'rough_cut.assembled',
-          provider: session.provider,
-          outcome: 'staged',
-          repairAttempted: attempted,
-          repairSucceeded: applied,
-          repairCount: applied ? 1 : 0,
-        });
-      }
-      if (out.stagedProposal) {
-        this.emit(session.sessionId, 'proposal.staged', {
-          proposalId: out.stagedProposal.proposalId,
-          status: out.stagedProposal.status,
-          baseRevision: out.stagedProposal.baseRevision,
-        });
-      }
-      try {
-        this.onToolExecution?.({ toolName, args, ok: true, result: out.result });
-      } catch {
-        // Observer errors never interrupt tool execution.
-      }
-      return out.result;
-    };
+    ): Promise<unknown> =>
+      this.runTool(session, toolName, args, approvedPermissions.has(toolName), recordToolMetric);
     try {
       const providerContext: ProviderTurnContext = {
         sessionId: session.sessionId,
@@ -777,20 +887,7 @@ export class SessionManager {
           pids.delete(pid);
         },
         emitEvent: (type, payload) => this.emit(session.sessionId, type, payload),
-        recordToolAttempt: (entry) => {
-          const diagToolName =
-            entry.toolName && allowedToolSet.has(entry.toolName)
-              ? (entry.toolName as DiagnosticAllowedToolName)
-              : undefined;
-          this.diagnostics.record({
-            type: entry.ok ? 'tool.completed' : 'tool.failed',
-            provider: session.provider,
-            ...(diagToolName ? { toolName: diagToolName } : {}),
-            outcome: entry.ok ? 'success' : 'failure',
-            ...(entry.errorCode ? { errorCode: entry.errorCode } : {}),
-            durationMs: Math.max(0, Math.round(entry.durationMs)),
-          });
-        },
+        recordToolAttempt: (entry) => this.recordToolAttempt(session, entry),
         callTool: (toolName, args) => executeRouterTool(toolName, args, true),
         callToolRaw: (toolName, args) => executeRouterTool(toolName, args, false),
         requestPermission: async (toolName, summary, scope) => {

@@ -37,7 +37,7 @@ describe('saved data format', () => {
           "checkpoints: checkpoint_id revision_id parent_revision_id git_commit_sha author_kind source_id summary created_at",
           "idempotency_keys: project_id request_id payload_hash response_json created_at",
           "permissions: permission_id session_id project_id tool_name summary scope status resolved_by created_at resolved_at",
-          "proposals: proposal_id session_id project_id request_id base_revision proposal_hash status summary commands_json diff_json created_at updated_at rejection_reason",
+          "proposals: proposal_id session_id project_id request_id base_revision proposal_hash status summary commands_json diff_json created_at updated_at rejection_reason agent_name",
           "recovery_journal: journal_id project_id operation_type request_id from_revision target_revision staging_path backup_path state error_message created_at updated_at",
           "session_events: session_id seq type payload_json timestamp",
           "sessions: session_id project_id provider model reasoning_effort thread_id base_revision status consent_granted provider_resumable provider_session_ref last_seq error_code error_message usage_json created_at updated_at",

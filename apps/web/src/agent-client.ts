@@ -26,6 +26,7 @@ import type {
   OcrSampleResult,
   PermissionRequestRecord,
   ProjectMetadata,
+  OutsideAgentsResponse,
   ProposalRecord,
   ProviderCatalogEntry,
   ProviderKind,
@@ -692,6 +693,14 @@ export class KatorAgentRpcClient {
     body: { readonly code?: string } = {},
   ): Promise<ProviderAccountsResponse> {
     return this.request('POST', `/api/provider-accounts/${provider}/${action}`, body);
+  }
+
+  listOutsideAgents(): Promise<OutsideAgentsResponse> {
+    return this.request('GET', '/api/agents');
+  }
+
+  disconnectOutsideAgent(agentId: string): Promise<OutsideAgentsResponse> {
+    return this.request('POST', `/api/agents/${encodeURIComponent(agentId)}/disconnect`);
   }
 
   listUploads(): Promise<UploadsResponse> {

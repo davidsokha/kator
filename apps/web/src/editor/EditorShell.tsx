@@ -111,6 +111,7 @@ import {
   type PreviewProxyMode,
   type SettingsSectionId,
 } from './SettingsDialog.js';
+import type { OutsideAgentsState } from './OutsideAgents.js';
 import { TimelinePanel, toolPanelButtonId, type ToolPanelId } from './TimelinePanel.js';
 import {
   isPlayPauseKey,
@@ -285,6 +286,7 @@ export interface EditorShellProps {
   /** Incremented after local model install/verify/remove so OCR availability refreshes. */
   readonly localModelRevision?: number | undefined;
   readonly agentSettings?: AgentSettingsConfig | undefined;
+  readonly outsideAgents?: OutsideAgentsState | undefined;
   readonly requestedSettings?:
     { readonly section: SettingsSectionId; readonly seq: number } | undefined;
 }
@@ -889,6 +891,7 @@ export function EditorShell({
   localTasksApi,
   localModelRevision = 0,
   agentSettings,
+  outsideAgents,
   requestedSettings,
 }: EditorShellProps) {
   const project = initialProject;
@@ -3106,6 +3109,7 @@ export function EditorShell({
           onPreviewProxyModeChange={handlePreviewProxyModeChange}
           translationPicker={translationPicker}
           agentSettings={agentSettings}
+          outsideAgents={outsideAgents}
           localAiApi={localAiApi}
           uploadsApi={uploadsApi}
           hardwareApi={hardwareApi}

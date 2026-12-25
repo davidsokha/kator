@@ -49,6 +49,11 @@ import type { ImportOutcome } from './editor/ImportDialog.js';
 import type { PreviewStorageApi } from './editor/PreviewStorageSettings.js';
 import type { LocalTasksApi } from './editor/LocalTasksIndicator.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
+import {
+  ConnectedAgents,
+  useOutsideAgents,
+  type OutsideAgentsApi,
+} from './editor/OutsideAgents.js';
 import { CheckpointList } from './editor/CheckpointList.js';
 import { prepareProviderAccounts, type ProviderAccountsApi } from './editor/ProviderList.js';
 import {
@@ -851,17 +856,30 @@ export function App() {
 
   /** `background` leaves the shown error alone, for a refresh the person did not ask for. */
   // A `kator` command in a terminal can add media while this window is in the background.
-  const refreshOnReturn = useRef(() => {});
+  const refreshOnReturn = useRef<() => boolean>(() => false);
   refreshOnReturn.current = () => {
-    if (projectSnap && !mutationInFlightRef.current) {
-      void handleRefreshProject({ background: true });
-    }
+    if (!projectSnap || mutationInFlightRef.current) return false;
+    void handleRefreshProject({ background: true });
+    return true;
   };
   useEffect(() => {
-    const refresh = () => refreshOnReturn.current();
+    const refresh = () => void refreshOnReturn.current();
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   }, []);
+  const outsideAgentsApi = useMemo<OutsideAgentsApi | undefined>(
+    () =>
+      client
+        ? {
+            list: () => client.listOutsideAgents(),
+            disconnect: (agentId) => client.disconnectOutsideAgent(agentId),
+          }
+        : undefined,
+    [client],
+  );
+  const outsideAgents = useOutsideAgents(outsideAgentsApi, uiProjectId, () =>
+    refreshOnReturn.current(),
+  );
 
   async function handleRefreshProject(options?: { readonly background: boolean }) {
     if (!client || !projectId.trim()) return;
@@ -1927,11 +1945,27 @@ export function App() {
   const [requestedRightTab, setRequestedRightTab] = useState<
     { readonly tab: RightPanelTab; readonly seq: number } | undefined
   >(undefined);
+  const agentNames = useMemo(
+    () => new Map(allProposals.flatMap((p) => (p.agentName ? [[p.proposalId, p.agentName]] : []))),
+    [allProposals],
+  );
+  // An outside agent can propose at any time, also after the chat's own edit was settled.
+  const waitingProposal = allProposals.find(
+    (p) =>
+      p.agentName !== undefined &&
+      p.status === 'reviewable' &&
+      p.baseRevision === projectSnap?.metadata.activeRevision,
+  );
+  const settled = (p: ProposalRecord | undefined) =>
+    waitingProposal && p?.status !== 'reviewable' ? undefined : p;
   const activeProposal =
-    (selectedProposalId
-      ? allProposals.find((p) => p.proposalId === selectedProposalId)
-      : undefined) ??
-    allProposals.find((p) => p.proposalId === sessionSnap?.proposals[0]?.proposalId) ??
+    settled(
+      selectedProposalId
+        ? allProposals.find((p) => p.proposalId === selectedProposalId)
+        : undefined,
+    ) ??
+    settled(allProposals.find((p) => p.proposalId === sessionSnap?.proposals[0]?.proposalId)) ??
+    waitingProposal ??
     projectSnap?.proposals[0] ??
     null;
   const activeRevision = projectSnap?.metadata.activeRevision ?? 'none';
@@ -2175,55 +2209,58 @@ export function App() {
   );
 
   const agentSlot = (
-    <AgentChatPanel
-      key={JSON.stringify([chatProjectId, chatGeneration])}
-      onOpenAgentSettings={openAgentProviders}
-      pendingPermission={pendingPermission}
-      onResolvePermission={(permissionId, approved) =>
-        void handleResolvePermission(permissionId, approved)
-      }
-      providerOptions={providerOptions}
-      allProvidersDisabled={installedProviders.length > 0 && providerOptions.length === 0}
-      provider={provider}
-      model={model}
-      modelOptions={providerModelOptions}
-      reasoningEffort={reasoningEffort}
-      prompt={prompt}
-      selectionContextLabel={selectionContextLabel}
-      mediaOptions={workspaceProject?.media}
-      connected={Boolean(projectSnap)}
-      activeRevision={activeRevision}
-      hasUnreconciled={hasUnreconciled}
-      sessionSnap={sessionSnap}
-      proposals={allProposals}
-      messages={chatMessages}
-      liveEvents={liveTurnEvents}
-      turnStartedAtMs={turnStartedAtMs}
-      rpcError={
-        rpcError ??
-        (mediaGrantError ? t('agent.previewMediaUnavailable', { error: mediaGrantError }) : null)
-      }
-      onProviderChange={handleProviderChange}
-      onModelChange={handleModelChange}
-      onReasoningChange={handleReasoningChange}
-      onPromptChange={setPrompt}
-      onRefreshProject={() => void handleRefreshProject()}
-      onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
-      onCancelSession={handleCancelSession}
-      onNewChat={handleNewChat}
-      onReviewProposal={(proposalId) => {
-        setSelectedProposalId(proposalId);
-        setRequestedRightTab((prev) => ({ tab: 'review', seq: (prev?.seq ?? 0) + 1 }));
-      }}
-      editMode={editMode}
-      onEditModeChange={changeEditMode}
-      decisionBusy={deciding !== null || automatic !== null || pendingEdits > 0}
-      onAcceptProposal={(proposal) => void decideProposal(proposal)}
-      onRejectProposal={(id) => {
-        const proposal = allProposals.find((p) => p.proposalId === id);
-        if (proposal) void decideProposal(proposal, 'Rejected in agent panel');
-      }}
-    />
+    <>
+      <ConnectedAgents state={outsideAgents} />
+      <AgentChatPanel
+        key={JSON.stringify([chatProjectId, chatGeneration])}
+        onOpenAgentSettings={openAgentProviders}
+        pendingPermission={pendingPermission}
+        onResolvePermission={(permissionId, approved) =>
+          void handleResolvePermission(permissionId, approved)
+        }
+        providerOptions={providerOptions}
+        allProvidersDisabled={installedProviders.length > 0 && providerOptions.length === 0}
+        provider={provider}
+        model={model}
+        modelOptions={providerModelOptions}
+        reasoningEffort={reasoningEffort}
+        prompt={prompt}
+        selectionContextLabel={selectionContextLabel}
+        mediaOptions={workspaceProject?.media}
+        connected={Boolean(projectSnap)}
+        activeRevision={activeRevision}
+        hasUnreconciled={hasUnreconciled}
+        sessionSnap={sessionSnap}
+        proposals={allProposals}
+        messages={chatMessages}
+        liveEvents={liveTurnEvents}
+        turnStartedAtMs={turnStartedAtMs}
+        rpcError={
+          rpcError ??
+          (mediaGrantError ? t('agent.previewMediaUnavailable', { error: mediaGrantError }) : null)
+        }
+        onProviderChange={handleProviderChange}
+        onModelChange={handleModelChange}
+        onReasoningChange={handleReasoningChange}
+        onPromptChange={setPrompt}
+        onRefreshProject={() => void handleRefreshProject()}
+        onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
+        onCancelSession={handleCancelSession}
+        onNewChat={handleNewChat}
+        onReviewProposal={(proposalId) => {
+          setSelectedProposalId(proposalId);
+          setRequestedRightTab((prev) => ({ tab: 'review', seq: (prev?.seq ?? 0) + 1 }));
+        }}
+        editMode={editMode}
+        onEditModeChange={changeEditMode}
+        decisionBusy={deciding !== null || automatic !== null || pendingEdits > 0}
+        onAcceptProposal={(proposal) => void decideProposal(proposal)}
+        onRejectProposal={(id) => {
+          const proposal = allProposals.find((p) => p.proposalId === id);
+          if (proposal) void decideProposal(proposal, 'Rejected in agent panel');
+        }}
+      />
+    </>
   );
 
   const reviewSlot = (
@@ -2291,6 +2328,7 @@ export function App() {
       {projectSnap ? (
         <CheckpointList
           checkpoints={projectSnap.checkpoints}
+          agentNames={agentNames}
           activeRevision={projectSnap.metadata.activeRevision}
           disabled={!client || hasUnreconciled || reviewPreviewMode === 'after'}
           onRestore={(revisionId) => void handleRestoreRevision(revisionId)}
@@ -2614,6 +2652,7 @@ export function App() {
       localTasksApi={localTasksApi}
       localModelRevision={localModelRevision}
       agentSettings={agentSettingsConfig}
+      outsideAgents={outsideAgents}
       requestedSettings={requestedSettings}
     />
   );

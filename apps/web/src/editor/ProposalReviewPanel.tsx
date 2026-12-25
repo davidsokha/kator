@@ -196,6 +196,9 @@ export function ProposalReviewPanel({
       <header className="kator-review__header">
         <StatusBadge tone={badge.tone} label={t(badge.labelKey)} />
         <h3 className="kator-review__title">{proposal.summary}</h3>
+        {proposal.agentName ? (
+          <span className="kator-muted">{t('review.fromAgent', { name: proposal.agentName })}</span>
+        ) : null}
       </header>
 
       <dl className="kator-review__stats">

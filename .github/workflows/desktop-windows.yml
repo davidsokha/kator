@@ -19,6 +19,8 @@ on:
       - 'packages/*/package.json'
       - 'packages/*/tsconfig*.json'
       - 'apps/server/src/commands.ts'
+      - 'apps/server/src/mcp-*.ts'
+      - 'scripts/verify-mcp.mjs'
       - 'scripts/*runtime*.mjs'
       - 'scripts/verify-desktop.mjs'
       - 'scripts/stage-installer.mjs'
@@ -156,6 +158,12 @@ jobs:
           $output = Join-Path $env:RUNNER_TEMP 'command (1).mp4'
           $result = kator export $project --output $output --json | ConvertFrom-Json
           if (-not $result.ok -or -not (Test-Path $output)) { throw "kator export failed: $($result.error.message)" }
+
+          # An agent's first tool call opens the app with the project, and the app outlives the agent.
+          node scripts/verify-mcp.mjs $project
+          if ($LASTEXITCODE -ne 0) { throw 'kator mcp failed' }
+          Start-Sleep -Seconds 2
+          Get-Process kator-desktop -ErrorAction Stop | Stop-Process -Force -PassThru | Wait-Process
 
           Start-Process "$dest/uninstall.exe" '/S' -Wait
           for ($i = 0; $i -lt 60 -and (UserPath) -cne $before; $i++) { Start-Sleep -Milliseconds 500 }

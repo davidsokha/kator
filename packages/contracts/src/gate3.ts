@@ -422,6 +422,23 @@ export interface ProposalRecord {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly rejectionReason?: string;
+  /** The outside agent that proposed this through `kator mcp`; absent for Kator's own agent. */
+  readonly agentName?: string;
+}
+
+/** An agent connected through `kator mcp` (ADR-P1-MCP). */
+export interface OutsideAgent {
+  readonly agentId: string;
+  readonly name: string;
+  readonly connectedAt: string;
+}
+
+export interface OutsideAgentsResponse {
+  /** What to add to an agent's MCP settings on this computer. */
+  readonly command: string;
+  readonly agents: readonly OutsideAgent[];
+  /** Goes up when an outside agent changed the project or staged an edit. */
+  readonly changes: number;
 }
 
 export interface AgentUsageMetrics {

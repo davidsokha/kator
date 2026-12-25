@@ -1303,12 +1303,23 @@ export interface NativeTurnState {
   toolCalls: number;
 }
 
+/** What a tool call needs to know about its caller: a provider turn or an outside agent. */
+export type NativeToolContext = Pick<
+  ProviderTurnContext,
+  | 'sessionId'
+  | 'baseRevision'
+  | 'callTool'
+  | 'callToolRaw'
+  | 'requestPermission'
+  | 'recordToolAttempt'
+> & { readonly provider: string };
+
 /**
  * Executes one provider tool call through Kator's permission prompt and scoped router.
  * Returns bounded text for the provider; error details stay server-side.
  */
 export async function callNativeKatorTool(
-  ctx: ProviderTurnContext,
+  ctx: NativeToolContext,
   state: NativeTurnState,
   name: string,
   args: unknown,

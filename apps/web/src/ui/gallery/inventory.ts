@@ -325,6 +325,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Minimize, maximize and close controls for the packaged desktop window.',
   },
   {
+    name: 'OutsideAgents',
+    displayName: 'ConnectAgentSettings / ConnectedAgents',
+    source: 'apps/web/src/editor/OutsideAgents.tsx',
+    group: 'shell',
+    summary: 'Agents connected through kator mcp: setup in Settings, and names above the chat.',
+  },
+  {
     name: 'LocalTasksIndicator',
     displayName: 'LocalTasksIndicator',
     source: 'apps/web/src/editor/LocalTasksIndicator.tsx',

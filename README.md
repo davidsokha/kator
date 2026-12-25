@@ -64,13 +64,26 @@ Use a project from a terminal or a script without opening the editor. On the las
 | `kator import <project-folder> <file>...` | Adds media to the project. Files are linked, never copied or changed. |
 | `kator info <project-folder>` | Shows the revision, length, size, tracks, missing media and edits waiting for review. |
 | `kator list` | Shows recent projects. |
+| `kator mcp [<project-folder>]` | Connects an AI agent. The agent runs this, not you: see [Connect an AI agent](#connect-an-ai-agent). |
 | `kator --version` | Shows the version. |
 
 - **Open projects:** a command uses the Kator that has the project open. Only one Kator can have a project open at a time.
 - **Proposed edits:** an export leaves out edits you haven't accepted, and says so. No command accepts them.
-- **Scripts:** add `--json` to print one JSON object to stdout. Messages go to stderr. The exit code is 0 for success, 1 for failure (also when a file could not be imported), 2 for wrong usage and 130 when interrupted.
+- **Scripts:** add `--json` (not for `mcp`) to print one JSON object to stdout. Messages go to stderr. The exit code is 0 for success, 1 for failure (also when a file could not be imported), 2 for wrong usage and 130 when interrupted.
 - **Installed app and source:** they keep separate settings and recent projects, and don't notice when the other has a project open.
 - **Folder names:** `kator export` is always the command. For a project folder with that name, use `kator ./export`.
+
+## Connect an AI agent
+
+Use Kator from an agent you already have, such as a coding agent in a terminal. Open **Settings → Connect an agent**, copy the command and add it to the agent's MCP settings. That is the only step: there is no setting to turn on and no approval per project.
+
+- **What the agent gets:** the same tools as Kator's own agent. It can read the project, look at pictures from the video, transcribe, translate captions and propose edits. It gets no shell or file access from Kator, and originals are never changed.
+- **What it sees:** project and file names, titles, captions, transcripts and pictures from your video. The agent may send these to its own provider. Captions it translates go to the translation provider signed in to Kator.
+- **Its edits** wait for your review in **Version history**, whichever edit mode you use. The history names the agent that made each edit.
+- **Which project:** the open one. `kator mcp <project-folder>` works on that project only. The installed app starts when an agent first needs it. From source, start Kator yourself.
+- **Disconnect:** the connected agent is named above the chat, with a **Disconnect** button. It stays away until it is restarted. To remove it for good, delete the command from its MCP settings.
+
+Tested with a scripted client only. No agent product is listed as supported yet.
 
 ## Development checks
 

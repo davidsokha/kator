@@ -792,6 +792,7 @@ export const EN_MESSAGES = {
   'agent.tool.open_panel': 'Opened a panel',
 
   // Proposal review & checkpoints
+  'review.fromAgent': 'From {name}',
   'review.emptyTitle': 'No pending proposals',
   'review.emptyDesc':
     'Staged agent proposals will appear here with base revision, clip diffs, and lock conflicts before apply.',
@@ -1568,6 +1569,24 @@ export const EN_MESSAGES = {
   'settings.group.agents': 'Agents',
   'settings.section.server': 'Server',
   'settings.section.providers': 'Providers',
+  'settings.section.connect': 'Connect an agent',
+  'settings.connect.intro':
+    'Use Kator from an AI agent you already have. Add this command to its MCP settings:',
+  'settings.connect.copy': 'Copy command',
+  'settings.connect.readsTitle': 'What the agent can see and do',
+  'settings.connect.reads':
+    'It can read project and file names, titles, captions, transcripts and pictures from your video, and may send them to its own provider. If it translates captions, Kator sends their text to the translation provider you are signed in to.',
+  'settings.connect.edits':
+    'Its edits wait for your review in Version history, whichever edit mode you use.',
+  'settings.connect.connected': 'Connected agents',
+  'settings.connect.none': 'No agent is connected. An agent connects the first time it uses Kator.',
+  'settings.connect.isConnected': '{name} is connected',
+  'settings.connect.since': 'Connected since {time}',
+  'settings.connect.disconnect': 'Disconnect',
+  'settings.connect.disconnectAria': 'Disconnect {name}',
+  'settings.connect.disconnectFailed': 'Could not disconnect the agent. Try again.',
+  'settings.connect.disconnectHint':
+    'A disconnected agent stays away until it is restarted. To remove it for good, delete the command from its MCP settings.',
   'settings.section.about': 'About',
   'settings.about.appGroup': 'App',
   'settings.about.appTitle': 'Kator',

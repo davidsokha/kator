@@ -778,6 +778,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.tool.open_panel': 'បានបើកផ្ទាំងមួយ',
 
   // Proposal review & checkpoints
+  'review.fromAgent': 'ពី {name}',
   'review.emptyTitle': 'គ្មានសំណើកំពុងរង់ចាំ',
   'review.emptyDesc':
     'សំណើកែសម្រួលរបស់ភ្នាក់ងារនឹងបង្ហាញនៅទីនេះ ជាមួយកំណែមូលដ្ឋាន ភាពខុសគ្នានៃឈុត និងជម្លោះចាក់សោមុនពេលអនុវត្ត។',
@@ -1516,6 +1517,24 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.group.agents': 'ភ្នាក់ងារ',
   'settings.section.server': 'ម៉ាស៊ីនមេ',
   'settings.section.providers': 'អ្នកផ្ដល់សេវា',
+  'settings.section.connect': 'ភ្ជាប់ភ្នាក់ងារ',
+  'settings.connect.intro':
+    'ប្រើ Kator ពីភ្នាក់ងារ AI ដែលអ្នកមានស្រាប់។ បន្ថែមពាក្យបញ្ជានេះទៅក្នុងការកំណត់ MCP របស់វា៖',
+  'settings.connect.copy': 'ចម្លងពាក្យបញ្ជា',
+  'settings.connect.readsTitle': 'អ្វីដែលភ្នាក់ងារអាចមើល និងធ្វើបាន',
+  'settings.connect.reads':
+    'វាអាចអានឈ្មោះគម្រោង និងឯកសារ ចំណងជើង អក្សររត់ ប្រតិចារិក និងរូបភាពពីវីដេអូរបស់អ្នក ហើយអាចផ្ញើវាទៅអ្នកផ្ដល់សេវារបស់វា។ ប្រសិនបើវាបកប្រែអក្សររត់ Kator ផ្ញើអត្ថបទនោះទៅអ្នកផ្ដល់សេវាបកប្រែដែលអ្នកបានចូលគណនី។',
+  'settings.connect.edits':
+    'ការកែសម្រួលរបស់វារង់ចាំការពិនិត្យរបស់អ្នកនៅក្នុងប្រវត្តិកំណែ ទោះបីអ្នកប្រើរបៀបកែសម្រួលណាក៏ដោយ។',
+  'settings.connect.connected': 'ភ្នាក់ងារដែលបានភ្ជាប់',
+  'settings.connect.none': 'គ្មានភ្នាក់ងារភ្ជាប់ទេ។ ភ្នាក់ងារភ្ជាប់នៅពេលវាប្រើ Kator លើកដំបូង។',
+  'settings.connect.isConnected': '{name} បានភ្ជាប់',
+  'settings.connect.since': 'បានភ្ជាប់តាំងពី {time}',
+  'settings.connect.disconnect': 'ផ្ដាច់',
+  'settings.connect.disconnectAria': 'ផ្ដាច់ {name}',
+  'settings.connect.disconnectFailed': 'មិនអាចផ្ដាច់ភ្នាក់ងារបានទេ។ សូមព្យាយាមម្ដងទៀត។',
+  'settings.connect.disconnectHint':
+    'ភ្នាក់ងារដែលបានផ្ដាច់មិនភ្ជាប់វិញទេ រហូតដល់វាត្រូវបានចាប់ផ្ដើមឡើងវិញ។ ដើម្បីដកវាចេញជាអចិន្ត្រៃយ៍ សូមលុបពាក្យបញ្ជាចេញពីការកំណត់ MCP របស់វា។',
   'settings.section.about': 'អំពី',
   'settings.about.appGroup': 'កម្មវិធី',
   'settings.about.appTitle': 'Kator',

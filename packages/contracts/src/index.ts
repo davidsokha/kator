@@ -44,6 +44,7 @@ export const KATOR_ERROR_CODES = [
   'MODEL_UNOWNED',
   'MODEL_CANCELLED',
   'PROJECT_IN_USE',
+  'AGENT_DISCONNECTED',
 ] as const;
 
 export type KatorErrorCode = (typeof KATOR_ERROR_CODES)[number];
