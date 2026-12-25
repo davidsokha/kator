@@ -517,7 +517,13 @@ test('agent chat keeps long bilingual replies readable and restores drafts', asy
     localStorage.setItem(
       'kator.chat.history.' + encodeURIComponent(projectId),
       JSON.stringify([
-        { id: 'q', role: 'user', timestamp, text: 'Review captions' },
+        {
+          id: 'q',
+          role: 'user',
+          timestamp,
+          text: 'Review captions',
+          sharedHistory: { included: 4, omitted: 3, provider: 'antigravity' },
+        },
         {
           id: 'r',
           role: 'assistant',
@@ -532,6 +538,9 @@ test('agent chat keeps long bilingual replies readable and restores drafts', asy
   await agent.click();
   const log = page.getByRole('log', { name: 'Agent chat' });
   await expect(log.locator('strong').first()).toHaveText('កាត់ត');
+  await expect(log.locator('.kator-chat-shared')).toHaveText(
+    '4 of 7 earlier messages shared with Antigravity',
+  );
   for (const width of [280, 320, 416]) {
     await page.locator('.kator-workspace-sidebar').evaluate((el, w) => {
       el.style.width = w + 'px';

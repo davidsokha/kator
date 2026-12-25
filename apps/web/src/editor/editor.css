@@ -2151,6 +2151,24 @@
   overflow-wrap: anywhere;
 }
 
+.kator-chat-shared {
+  align-self: flex-end;
+  max-width: 88%;
+  margin: 0;
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-muted);
+  text-align: end;
+}
+
+.kator-chat-shared__provider {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+  color: var(--kator-text-primary);
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
 .kator-chat-reply {
   display: flex;
   flex-direction: column;

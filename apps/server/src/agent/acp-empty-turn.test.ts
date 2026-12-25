@@ -127,6 +127,31 @@ describe.skipIf(process.platform === 'win32')('a provider that ends a turn witho
     expect(prompts()[2]).toMatch(/ended without a reply/);
   });
 
+  it('gets the earlier messages of a chat it has not seen, and the event says how many', async () => {
+    script([{ text: 'Fixed cue 4.' }]);
+    const { sessionId } = sessions.startSession({
+      provider: 'antigravity',
+      model: 'gemini-helium',
+      prompt: 'the subtitle is still bad, fix it',
+      handoff: {
+        messages: [
+          { role: 'user', text: 'fix bad subtitle transcribed' },
+          { role: 'assistant', text: 'Fixed the cues.', tools: ['propose_revision'] },
+        ],
+        omitted: 1,
+      },
+      consentGranted: true,
+    });
+    const detail = await settled(sessionId);
+    expect(prompts()).toHaveLength(1);
+    expect(prompts()[0]).toMatch(
+      /^You are editing a Kator[^]*Earlier messages[^]*Fixed the cues\.[^]*the subtitle is still bad, fix it$/,
+    );
+    expect(detail.events.find(({ type }) => type === 'session.started')?.payload).toMatchObject({
+      handoff: { included: 2, omitted: 1 },
+    });
+  });
+
   it('fails when it stays silent, and the next message starts a new conversation', async () => {
     script([{ text: 'Fixed the cues.' }, {}, { text: ' \n' }]);
     const first = await start('fix bad subtitle transcribed');

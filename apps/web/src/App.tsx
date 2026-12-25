@@ -60,7 +60,9 @@ import {
   saveAgentPreferences,
   saveDisabledProviders,
 } from './editor/agent-preferences.js';
+import { chatHandoffReceipt, selectChatHandoff } from './editor/chat-handoff.js';
 import { clearChatHistory, readChatHistory, saveChatHistory } from './editor/chat-history.js';
+import { PROVIDER_OPTIONS } from './editor/provider-options.js';
 import { groupAssistantDeltas } from './editor/turn-deltas.js';
 import type {
   AgentSettingsConfig,
@@ -111,7 +113,7 @@ import { planFreezeFrame } from './editor/ripple-planning.js';
 import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
 import { HistoryIcon, NewChatIcon } from './ui/icons.js';
 import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
-import { Button, EmptyState, Popover, StatusBadge, type SelectOption } from './ui/primitives.js';
+import { Button, EmptyState, Popover, StatusBadge } from './ui/primitives.js';
 
 /** The part of an accepted edit or restore response the editor shows immediately. */
 function isAcceptedMutation(
@@ -151,14 +153,6 @@ function enrichProjectWithDevMedia(
   }));
   return { ...view, media, clips };
 }
-
-const PROVIDER_OPTIONS: readonly SelectOption<ProviderKind>[] = [
-  { value: 'mock', label: 'Mock (CI)' },
-  { value: 'codex', label: 'Codex' },
-  { value: 'claude', label: 'Claude Code' },
-  { value: 'opencode', label: 'OpenCode' },
-  { value: 'antigravity', label: 'Antigravity' },
-];
 
 /** The model a provider starts with before the person chooses one. Only the mock has a fixed model. */
 function defaultModelForProvider(provider: ProviderKind): string {
@@ -936,10 +930,11 @@ export function App() {
     turnStartedAtRef.current = startedAt;
     setTurnStartedAtMs(startedAt);
 
+    const userMessageId = `msg-user-${String(startedAt)}-${String(chatMessages.length)}`;
     setChatMessages((prev) => [
       ...prev,
       {
-        id: `msg-user-${String(Date.now())}-${String(prev.length)}`,
+        id: userMessageId,
         role: 'user',
         text,
         timestamp: new Date().toISOString(),
@@ -948,9 +943,12 @@ export function App() {
 
     try {
       const targetProjectId = projectId.trim();
+      // A session keeps its provider and model, and an emptied chat starts over.
       const canResume = Boolean(
         sessionSnap &&
+        chatMessages.length > 0 &&
         sessionSnap.session.provider === provider &&
+        sessionSnap.session.model === model &&
         sessionSnap.continuity?.canResumeProvider,
       );
 
@@ -986,6 +984,7 @@ export function App() {
           model,
           ...(reasoningEffort ? { reasoningEffort } : {}),
           prompt: agentPrompt,
+          handoff: selectChatHandoff(chatMessages),
           consentGranted: true,
           uiClientId,
         });
@@ -995,6 +994,15 @@ export function App() {
           chatHistoryOwnerRef.current !== targetProjectId
         )
           return;
+        const receipt = chatHandoffReceipt(detail.events);
+        if (receipt) {
+          const sharedHistory = { ...receipt, provider: detail.session.provider };
+          setChatMessages((prev) =>
+            prev.map((message) =>
+              message.id === userMessageId ? { ...message, sharedHistory } : message,
+            ),
+          );
+        }
         bindTurn(detail);
         setSessionSnap(detail);
         if (detail.session.status !== 'running') {

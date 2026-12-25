@@ -781,6 +781,17 @@ Requested by the owner. **Sounds → Library** holds 20 short sound effects that
 - **Offline.** Nothing is downloaded. The sounds add about 0.4 MB to the app.
 - **Not included.** Dragging a sound to the timeline, automatic placement on cuts, music, and agent access.
 
+### Earlier messages for a new provider session (2026-12-25)
+
+Requested by the owner, after Gemini was asked to fix a subtitle that Claude had edited and saw only the last sentence. It replaces the "not taken: provider handoff budgets" note above and follows how [T3 Code](https://github.com/pingdotgg/t3code/blob/a97b76c0a4176425009f1855ba012bcd7b9473f8/packages/provider-core/src/server/handoffBudget.ts) selects history; no code was copied.
+
+- **When.** A message that starts a new provider session in a chat with earlier messages: after switching provider or model, or when the old session cannot continue. A continued session gets nothing extra. **New chat** starts empty, also after a restart.
+- **What.** The words of both sides, errors, and tool names. Not tool arguments or results, progress notes, or what was selected in the editor. At most 32,000 bytes, about 8,000 tokens of English and fewer characters in Khmer. The latest request, latest reply and first request go first, then newest to oldest. A message is whole or left out.
+- **How.** The app chooses, since only it stores the chat. The server checks the limits, labels the messages as history rather than instructions, and puts them above the new message, one JSON object per line.
+- **Shown.** The chat says "Earlier messages shared with {provider}", or how many of them, from the count the server recorded. The provider may be another company than the one that wrote them.
+- **Model changes.** Choosing another model used to have no effect while a session could continue. It now starts a new session.
+- **Not included.** A summary written by a model, a way to read messages that were left out, and sharing only what a provider missed when switching back.
+
 ### Project cards on the home screen (2026-12-25)
 
 Requested by the owner. Recent projects are cards with a picture from the project, on the home screen and in the Projects dialog.
