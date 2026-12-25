@@ -2,6 +2,7 @@ import { KatorRpcError, readServerJson, serverFetch } from './server-fetch.js';
 import type {
   AgentEventRecord,
   AgentSessionRecord,
+  ChatHandoff,
   AgentUsageMetrics,
   CaptionStyle,
   CheckpointRecord,
@@ -468,6 +469,8 @@ export class KatorAgentRpcClient {
     readonly model: string;
     readonly reasoningEffort?: string;
     readonly prompt: string;
+    /** Earlier messages of this chat, for a provider session that has not seen them. */
+    readonly handoff?: ChatHandoff | null;
     readonly consentGranted: boolean;
     readonly sessionId?: string;
     /** This window; the agent's UI tools reach only it. */
@@ -478,6 +481,7 @@ export class KatorAgentRpcClient {
       model: input.model,
       ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
       prompt: input.prompt,
+      ...(input.handoff ? { handoff: input.handoff } : {}),
       consentGranted: input.consentGranted,
       ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
       ...(input.uiClientId !== undefined ? { uiClientId: input.uiClientId } : {}),

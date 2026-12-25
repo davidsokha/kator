@@ -8,7 +8,7 @@ import {
   validateAndCompileEditBatch,
 } from '@kator/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProjectSnapshotResponse } from '../agent-client.js';
+import type { ProjectSnapshotResponse, SessionSnapshotResponse } from '../agent-client.js';
 import { App } from '../App.js';
 
 const TB = { rateNumerator: 30, rateDenominator: 1 };
@@ -57,6 +57,10 @@ class FakeServer {
   providerCatalog: ProjectSnapshotResponse['providerCatalog'] = [];
   readonly received: EditRequest[] = [];
   readonly prompts: string[] = [];
+  /** Bodies of new and resumed sessions. When `answersAgent`, each settles at once. */
+  readonly turns: (Record<string, unknown> & { readonly resumed: boolean })[] = [];
+  answersAgent = false;
+  private session: SessionSnapshotResponse | null = null;
   readonly restores: { target: string; expectedRevision: string }[] = [];
   private readonly checkpoints = new Map([[this.rev, this.html]]);
   /** Answers a held request; the promise settles once the app has read the reply. */
@@ -96,6 +100,54 @@ class FakeServer {
     return this.held.length;
   }
 
+  private runTurn(raw: unknown, resumed: SessionSnapshotResponse | null) {
+    const body = JSON.parse(String(raw)) as Record<string, unknown> & {
+      handoff?: { messages: unknown[]; omitted: number };
+    };
+    this.turns.push({ ...body, resumed: resumed !== null });
+    const n = this.turns.length;
+    const sessionId = resumed?.session.sessionId ?? `sess-${String(n)}`;
+    const timestamp = '2026-12-25T10:00:00Z';
+    const seq = resumed?.session.lastSeq ?? 0;
+    const event = (offset: number, type: string, payload: object) => ({
+      eventId: `e-${String(n)}-${String(offset)}`,
+      sessionId,
+      seq: seq + offset,
+      type,
+      payload,
+      timestamp,
+    });
+    this.session = {
+      session: {
+        ...resumed?.session,
+        ...(resumed ? {} : { provider: body['provider'], model: body['model'] }),
+        sessionId,
+        projectId: 'proj-1',
+        status: 'completed',
+        lastSeq: seq + 2,
+        usage: { available: false },
+        updatedAt: timestamp,
+      },
+      events: [
+        ...(resumed?.events ?? []),
+        event(1, resumed ? 'session.resumed' : 'session.started', {
+          ...(body.handoff
+            ? {
+                handoff: {
+                  included: body.handoff.messages.length,
+                  omitted: body.handoff.omitted,
+                },
+              }
+            : {}),
+        }),
+        event(2, 'session.completed', { message: `Reply ${String(n)}` }),
+      ],
+      pendingPermissions: [],
+      continuity: { canResumeProvider: true },
+    } as unknown as SessionSnapshotResponse;
+    return this.session;
+  }
+
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const json = (body: unknown, status = 200) =>
@@ -109,8 +161,13 @@ class FakeServer {
     if (url.endsWith('/media-grants')) return json({ grants: [] });
     if (/\/api\/projects\/[^/]+\/sessions$/.test(url) && init?.method === 'POST') {
       this.prompts.push((JSON.parse(String(init.body)) as { prompt: string }).prompt);
+      if (this.answersAgent) return json(this.runTurn(init.body, null).session);
       return json({ error: 'TEST', message: 'captured' }, 500);
     }
+    if (/\/sessions\/[^/]+\/resume$/.test(url)) {
+      return json(this.runTurn(init?.body, this.session).session);
+    }
+    if (/\/sessions\/[^/?]+\?sinceSeq=/.test(url)) return json(this.session);
     if (url.endsWith('/api/projects/proj-1') && (init?.method ?? 'GET') === 'GET') {
       return json(this.snapshot());
     }
@@ -462,5 +519,74 @@ describe('selection sent with an agent message', () => {
     render(<App />);
     await waitFor(() => expect(clip('clip-01')).not.toBeNull());
     expect(await send('make a teaser')).toBe('make a teaser');
+  });
+});
+
+describe('earlier messages when the provider or model changes', () => {
+  const models = ['large', 'small'].map((id) => ({ id, label: id, reasoningEfforts: [] }));
+
+  const sharedLine = (provider: string) =>
+    [...document.querySelectorAll('.kator-chat-shared')].find(
+      (line) => line.textContent === `Earlier messages shared with ${provider}`,
+    );
+
+  async function send(text: string) {
+    const turn = server.turns.length + 1;
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message the agent' }), {
+      target: { value: text },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByText(`Reply ${String(turn)}`);
+    return server.turns[turn - 1]!;
+  }
+
+  it('shares them with each new session and says so, but not when a session continues', async () => {
+    window.localStorage.clear();
+    server.answersAgent = true;
+    server.availableProviders = ['claude', 'codex'];
+    server.providerCatalog = [{ provider: 'codex', models }];
+    render(<App />);
+    await waitFor(() => expect(clip('clip-01')).not.toBeNull());
+    fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+
+    const first = await send('fix the subtitles');
+    expect(first).toMatchObject({ resumed: false, provider: 'codex', model: 'large' });
+    expect(first).not.toHaveProperty('handoff');
+    const second = await send('and the title');
+    expect(second.resumed).toBe(true);
+    expect(screen.queryByText(/earlier messages shared/i)).toBeNull();
+
+    // Another model of the same provider needs a session of its own.
+    fireEvent.click(screen.getByRole('button', { name: /^Model: large/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'small' }));
+    expect(await send('still bad')).toMatchObject({
+      resumed: false,
+      model: 'small',
+      prompt: 'still bad',
+      handoff: {
+        messages: [
+          { role: 'user', text: 'fix the subtitles' },
+          { role: 'assistant', text: 'Reply 1' },
+          { role: 'user', text: 'and the title' },
+          { role: 'assistant', text: 'Reply 2' },
+        ],
+        omitted: 0,
+      },
+    });
+    expect(sharedLine('Codex')).toBeTruthy();
+
+    // The model menu is still open.
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Agent provider' })).getByRole('button', {
+        name: 'Claude Code',
+      }),
+    );
+    const switched = await send('try again');
+    expect(switched).toMatchObject({ resumed: false, provider: 'claude' });
+    expect((switched['handoff'] as { messages: unknown[] }).messages).toHaveLength(6);
+    expect(sharedLine('Claude Code')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(await send('make a teaser')).not.toHaveProperty('handoff');
   });
 });

@@ -3,6 +3,7 @@ import { createAgent } from '@ui-sdk/react/agent';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ProposalRecord } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
+import type { ProviderKind } from '@kator/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionSnapshotResponse } from '../agent-client.js';
 import {
@@ -153,6 +154,27 @@ describe('turn reply', () => {
       ],
     });
     expect(screen.getByText('The agent finished without writing a reply.')).toBeTruthy();
+  });
+
+  it('says which earlier messages a new provider session was given', () => {
+    const message = (provider: ProviderKind, omitted: number) => ({
+      id: provider,
+      role: 'user' as const,
+      text: provider,
+      sharedHistory: { included: 4, omitted, provider },
+      timestamp: '2026-12-25T10:00:00Z',
+    });
+    // Neither provider is available any more; both keep their name and logo.
+    renderPanel({
+      providerOptions: [],
+      messages: [message('claude', 0), message('antigravity', 3)],
+    });
+    const lines = [...document.querySelectorAll('.kator-chat-shared')];
+    expect(lines.map((line) => line.textContent)).toEqual([
+      'Earlier messages shared with Claude Code',
+      '4 of 7 earlier messages shared with Antigravity',
+    ]);
+    expect(lines.every((line) => line.querySelector('svg, img'))).toBe(true);
   });
 
   it('renders a failed turn as an error', () => {
