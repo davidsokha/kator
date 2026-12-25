@@ -8,10 +8,12 @@ import type { MediaKind } from './media-import.js';
 import {
   isExistingProject,
   openExistingProject,
+  openLocked,
   resolveStateDir,
   runtimeDirFor,
 } from './project-launch.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
+import type { ProjectLock } from './project-lock.js';
 import { recordUploadUse } from './upload-usage.js';
 
 /**
@@ -218,6 +220,7 @@ export interface RecentProject {
 
 export interface OpenedLibraryProject {
   readonly manager: ProjectManager;
+  readonly lock: ProjectLock;
   readonly metadata: ProjectMetadata;
   readonly runtimeDir: string;
 }
@@ -451,11 +454,12 @@ export class ProjectLibrary {
       assets: [],
     };
     const runtimeDir = runtimeDirFor(this.#stateDir, metadata.projectId, projectDir);
-    const manager = ProjectManager.initialize({
-      projectDir,
-      runtimeDir,
-      metadata,
-      initialFilmHtml: `<!doctype html>
+    const { manager, lock } = openLocked({ stateDir: this.#stateDir, projectDir }, () => ({
+      manager: ProjectManager.initialize({
+        projectDir,
+        runtimeDir,
+        metadata,
+        initialFilmHtml: `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -469,24 +473,25 @@ export class ProjectLibrary {
 </body>
 </html>
 `,
-    });
+      }),
+    }));
     this.remember(projectDir, name);
-    return { manager, metadata, runtimeDir };
+    return { manager, lock, metadata, runtimeDir };
   }
 
   /** Opens a project folder chosen from the recent list or the browser. */
   open(requested: string): OpenedLibraryProject {
     const projectDir = this.isRecent(requested)
       ? requested
-      : resolveBrowsable(requested, this.#roots);
+      : resolveBrowsable(requested, this.roots);
     if (!isExistingProject(projectDir)) {
       throw new ServerOperationError('MISSING_ASSET', 'No Kator project is in that folder', 404);
     }
-    const { manager, metadata, runtimeDir } = openExistingProject({
+    const { manager, lock, metadata, runtimeDir } = openExistingProject({
       projectDir,
       stateDir: this.#stateDir,
     });
     this.remember(projectDir, metadata.name);
-    return { manager, metadata, runtimeDir };
+    return { manager, lock, metadata, runtimeDir };
   }
 }

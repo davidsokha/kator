@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ProjectMetadata } from '@kator/contracts';
 import { ProjectManager } from './project/project-manager.js';
+import { ProjectLock } from './project-lock.js';
 import {
   buildInitialProject,
   checkOriginals,
@@ -71,8 +72,25 @@ function projectNameFor(projectDir: string): string {
   return base || 'Untitled project';
 }
 
+/** Takes the project's lock, opens it, and gives the lock up when the project is closed. */
+export function openLocked<T extends { readonly manager: ProjectManager }>(
+  input: { readonly stateDir: string; readonly projectDir: string; readonly lockWaitMs?: number },
+  open: () => T,
+): T & { readonly lock: ProjectLock } {
+  const lock = ProjectLock.acquire(input.stateDir, input.projectDir, input.lockWaitMs);
+  try {
+    const opened = open();
+    opened.manager.onClosed(() => lock.release());
+    return { ...opened, lock };
+  } catch (err) {
+    lock.release();
+    throw err;
+  }
+}
+
 export interface CreatedProject {
   readonly manager: ProjectManager;
+  readonly lock: ProjectLock;
   readonly metadata: ProjectMetadata;
   readonly runtimeDir: string;
   readonly skipped: number;
@@ -105,28 +123,33 @@ export function createProjectFromMedia(input: {
   });
   fs.mkdirSync(input.projectDir, { recursive: true });
   const runtimeDir = runtimeDirFor(input.stateDir, projectId, input.projectDir);
-  const manager = ProjectManager.initialize({
-    projectDir: input.projectDir,
-    runtimeDir,
-    metadata,
-    initialFilmHtml: filmHtml,
-  });
-  return { manager, metadata, runtimeDir, skipped: scan.skipped };
+  const { manager, lock } = openLocked(input, () => ({
+    manager: ProjectManager.initialize({
+      projectDir: input.projectDir,
+      runtimeDir,
+      metadata,
+      initialFilmHtml: filmHtml,
+    }),
+  }));
+  return { manager, lock, metadata, runtimeDir, skipped: scan.skipped };
 }
 
 export interface OpenedProject {
   readonly manager: ProjectManager;
+  readonly lock: ProjectLock;
   readonly metadata: ProjectMetadata;
   readonly runtimeDir: string;
   readonly originals: OriginalsReport;
   readonly unreconciled: number;
 }
 
-/** Reopens a project folder. Missing or changed originals are reported, never replaced. */
-export function openExistingProject(input: {
+/** Opens a project folder without reading its originals, which takes long for large media. */
+export function openProjectFolder(input: {
   readonly projectDir: string;
   readonly stateDir: string;
-}): OpenedProject {
+  /** How long to wait for another process that is just closing the project. */
+  readonly lockWaitMs?: number;
+}): Omit<OpenedProject, 'originals'> {
   const projectJson = JSON.parse(
     fs.readFileSync(path.join(input.projectDir, 'project.json'), 'utf8'),
   ) as { projectId?: unknown };
@@ -138,14 +161,20 @@ export function openExistingProject(input: {
   }
   const runtimeDir = runtimeDirFor(input.stateDir, projectJson.projectId, input.projectDir);
   fs.mkdirSync(runtimeDir, { recursive: true });
-  const opened = ProjectManager.open(input.projectDir, runtimeDir);
+  const opened = openLocked(input, () => ProjectManager.open(input.projectDir, runtimeDir));
   return {
     manager: opened.manager,
+    lock: opened.lock,
     metadata: opened.metadata,
     runtimeDir,
-    originals: checkOriginals(opened.metadata.assets),
     unreconciled: opened.unreconciledJournals.length,
   };
+}
+
+/** Reopens a project folder. Missing or changed originals are reported, never replaced. */
+export function openExistingProject(input: Parameters<typeof openProjectFolder>[0]): OpenedProject {
+  const opened = openProjectFolder(input);
+  return { ...opened, originals: checkOriginals(opened.metadata.assets) };
 }
 
 export interface ConnectionInfo {

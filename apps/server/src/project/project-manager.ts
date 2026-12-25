@@ -96,6 +96,9 @@ function runGit(projectDir: string, args: readonly string[]): string {
     cwd: projectDir,
     encoding: 'utf8',
     windowsHide: true,
+    // Kept out of the terminal: Git's line-ending warnings mean nothing to the person. A failed
+    // command still carries them in its error.
+    stdio: ['ignore', 'pipe', 'pipe'],
     env: gitEnvironment(gitBinary),
   }).trim();
 }
@@ -160,6 +163,7 @@ export class ProjectManager {
   readonly runtimeDir: string;
   readonly store: KatorSqliteStore;
   private mutationQueue: Promise<unknown> = Promise.resolve();
+  private readonly closedListeners: (() => void)[] = [];
   private proposalTransitionListener:
     ((outcome: 'staged' | 'applied' | 'rejected' | 'stale') => void) | undefined;
 
@@ -306,8 +310,17 @@ export class ProjectManager {
     };
   }
 
+  /** Runs once the project is closed, such as giving up the lock that kept it to this process. */
+  onClosed(listener: () => void): void {
+    this.closedListeners.push(listener);
+  }
+
   close(): void {
-    this.store.close();
+    try {
+      this.store.close();
+    } finally {
+      for (const listener of this.closedListeners.splice(0)) listener();
+    }
   }
 
   private runSerialized<T>(fn: () => T | Promise<T>): Promise<T> {

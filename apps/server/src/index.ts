@@ -46,6 +46,7 @@ import {
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
+import { commandMayCall } from './command-access.js';
 import { readHardware } from './hardware.js';
 import type { ProviderAccountManager } from './agent/provider-accounts.js';
 import type { LiveProviderKind } from './agent/provider-descriptors.js';
@@ -246,6 +247,8 @@ export interface ServerRuntimeConfig {
   readonly connectionBootstrap?: boolean | undefined;
   /** Secret known only to the native shell for registering explicitly user-selected paths. */
   readonly nativeGrantSecret?: string | undefined;
+  /** Key for `kator` commands; it reaches only the routes in command-access.ts. */
+  readonly commandKey?: string | undefined;
 }
 
 export interface LocalServerHandle {
@@ -2794,7 +2797,10 @@ export function handleLocalRequest(
     return;
   }
 
-  if (!verifyCapabilityToken(req.headers.authorization, config.capabilityToken)) {
+  const fromCommand =
+    config.commandKey !== undefined &&
+    verifyCapabilityToken(req.headers.authorization, config.commandKey);
+  if (!fromCommand && !verifyCapabilityToken(req.headers.authorization, config.capabilityToken)) {
     writeJson(res, 401, { error: 'UNAUTHORIZED' });
     return;
   }
@@ -2812,6 +2818,11 @@ export function handleLocalRequest(
   // Reject absolute-form proxy requests targeting an unexpected origin.
   if (url.origin !== baseOrigin) {
     writeJson(res, 400, { error: 'BAD_REQUEST' });
+    return;
+  }
+
+  if (fromCommand && !commandMayCall(req.method, url.pathname)) {
+    writeJson(res, 403, { error: 'PERMISSION_DENIED' });
     return;
   }
 
