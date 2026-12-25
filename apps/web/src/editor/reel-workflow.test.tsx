@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRationalTime } from '@kator/core';
 import { EditorShell } from './EditorShell.js';
-import { TemplateComposer } from './TemplateComposer.js';
+import { planPlaceSound, type PlannedEdit } from './edit-planning.js';
+import { TemplateComposer, type TemplateComposerProps } from './TemplateComposer.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const REEL_PROJECT: WorkspaceProjectView = {
@@ -82,6 +83,82 @@ describe('Short-Drama to Reel UX workflow', () => {
     expect((submitBtn as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(submitBtn);
     expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a title entrance only when one is chosen', async () => {
+    const plans: PlannedEdit[] = [];
+    const onSubmitEdit = (plan: PlannedEdit) => {
+      plans.push(plan);
+      return Promise.resolve();
+    };
+    const form = (initialMotion?: 'slide_up') => (
+      <TemplateComposer
+        project={REEL_PROJECT}
+        frame={0}
+        initialText="Episode 1"
+        initialMotion={initialMotion}
+        submitLabel="Insert"
+        onSubmitEdit={onSubmitEdit}
+      />
+    );
+    const first = render(form());
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    first.unmount();
+    render(form('slide_up'));
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    const props = plans.map((plan) => {
+      const command = plan.commands.find((item) => item.kind === 'applyTemplate');
+      return command?.kind === 'applyTemplate' ? command.props : null;
+    });
+    expect(props).toEqual([{ text: 'Episode 1' }, { text: 'Episode 1', motion: 'slide_up' }]);
+  });
+
+  it('offers a whoosh for moving titles only, and adds nothing when it fails', async () => {
+    const onSubmitEdit = vi.fn(() => Promise.resolve());
+    const onCancel = vi.fn();
+    const onSubmitWithWhoosh = vi
+      .fn<NonNullable<TemplateComposerProps['onSubmitWithWhoosh']>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(undefined);
+    const form = (initialMotion?: 'slide_left') => (
+      <TemplateComposer
+        key={initialMotion ?? 'fade'}
+        project={REEL_PROJECT}
+        frame={12}
+        initialText="Episode 1"
+        initialMotion={initialMotion}
+        submitLabel="Insert"
+        onSubmitEdit={onSubmitEdit}
+        onSubmitWithWhoosh={onSubmitWithWhoosh}
+        onCancel={onCancel}
+      />
+    );
+    const view = render(form());
+    expect(screen.queryByRole('switch', { name: 'Add a soft whoosh' })).toBeNull();
+    view.rerender(form('slide_left'));
+    fireEvent.click(screen.getByRole('switch', { name: 'Add a soft whoosh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('could not be added');
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+    expect(onSubmitWithWhoosh.mock.lastCall![1]).toBe(12);
+
+    // The title and its sound are one edit, and the sound is quieter.
+    const media = { ...REEL_PROJECT.media[0]!, id: 'snd', kind: 'audio', durationSeconds: 0.4 };
+    const project = {
+      ...REEL_PROJECT,
+      media: [...REEL_PROJECT.media, media],
+    } as WorkspaceProjectView;
+    const plan = planPlaceSound(project, 'snd', 12, {
+      volume: 50,
+      alongside: onSubmitWithWhoosh.mock.lastCall![0],
+    });
+    if (!plan.ok) throw new Error(plan.reason);
+    const kinds = plan.commands.map((command) => command.kind);
+    expect(kinds).toEqual(expect.arrayContaining(['applyTemplate', 'insertClip', 'setClipAudio']));
+    expect(plan.commands.at(-1)).toMatchObject({ kind: 'setClipAudio', volume: 50 });
   });
 
   it('toggles optional safe-zone guide and supports export preflight, progress cancel, and error retry', () => {

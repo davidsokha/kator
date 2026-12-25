@@ -84,7 +84,7 @@ export function buildTemplateRasterJob(
   };
 }
 
-/** Cache fingerprint: template, version, normalized props, stage and font. */
+/** Cache fingerprint: template, version, normalized props, stage and font. Motion moves the PNG. */
 export function templateRasterFingerprint(input: {
   readonly templateId: TemplateId;
   readonly version: number;
@@ -92,6 +92,7 @@ export function templateRasterFingerprint(input: {
   readonly width: number;
   readonly height: number;
 }): string {
+  const { motion: _motion, ...drawn } = input.props;
   return createHash('sha256')
     .update(
       canonicalJson({
@@ -99,7 +100,7 @@ export function templateRasterFingerprint(input: {
         font: TEMPLATE_FONT.sha256,
         templateId: input.templateId,
         version: input.version,
-        props: input.props,
+        props: drawn,
         stage: [input.width, input.height],
       }),
     )

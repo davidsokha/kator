@@ -4,7 +4,9 @@ import type { RationalTime } from '@kator/contracts';
 import {
   createRationalTime,
   parseFilmComposition,
+  templateOffset,
   templateOpacity,
+  templateSlide,
   validateAndCompileEditBatch,
 } from '@kator/core';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -19,6 +21,7 @@ import {
 } from './template-overlay.js';
 import {
   projectSnapshotToWorkspaceView,
+  stageOf,
   type TimelineClipView,
   type WorkspaceProjectView,
 } from './workspace-store.js';
@@ -225,6 +228,25 @@ describe('preview template layer', () => {
     );
     view.rerender(<PreviewMonitor {...props} loadTemplateImage={loader} playhead={t(35)} />);
     expect(templateImgs(view.container)).toEqual([]);
+  });
+
+  it('slides a moving template from the playhead, in stage pixels', async () => {
+    const loader = vi.fn<TemplateImageLoader>(() =>
+      Promise.resolve({ ...loaded(1), motion: 'slide_up' }),
+    );
+    const { view, props } = renderPreview({ loadTemplateImage: loader, playhead: t(12) });
+    await act(async () => {});
+    const stage = stageOf(props.project);
+    const offset = templateOffset(templateSlide('slide_up', 1, stage), 2 / 25).y;
+    expect(offset).toBeGreaterThan(0);
+    const { transform } = templateImgs(view.container)[0]!.style;
+    expect(transform).toMatch(/^translate\(0%, [\d.]+%\)$/);
+    expect(parseFloat(transform.slice('translate(0%, '.length))).toBeCloseTo(
+      (offset / stage.height) * 100,
+      3,
+    );
+    view.rerender(<PreviewMonitor {...props} loadTemplateImage={loader} playhead={t(22)} />);
+    expect(templateImgs(view.container)[0]!.style.transform).toBe('');
   });
 
   it('never shows an image from another revision', async () => {

@@ -90,7 +90,7 @@ import {
 import {
   describeEditError,
   planPlaceImported,
-  planPlaceMedia,
+  planPlaceSound,
   type PlannedEdit,
 } from './editor/edit-planning.js';
 import {
@@ -1195,12 +1195,14 @@ export function App() {
   }
 
   /** Adds a sound effect to the project's media, then places it at `frame` as one undoable edit. */
-  async function handleAddSound(soundId: SoundEffectId, frame: number): Promise<void> {
+  async function handleAddSound(
+    ...[soundId, frame, options]: Parameters<SoundLibraryApi['add']>
+  ): Promise<void> {
     const { view, mediaId } = await addKatorMedia(
       ({ projectId, activeRevision }) => client!.addSoundEffect(projectId, activeRevision, soundId),
       'That sound could not be added.',
     );
-    const plan = planPlaceMedia(view, mediaId, frame);
+    const plan = planPlaceSound(view, mediaId, frame, options);
     if (!plan.ok) throw new Error(plan.reason);
     enqueueEdit(plan.commands, 'edit');
   }
@@ -1776,7 +1778,7 @@ export function App() {
       client && projectSnapId
         ? {
             load: (soundId) => client.fetchSoundEffect(projectSnapId, soundId),
-            add: (soundId, frame) => addSoundRef.current(soundId, frame),
+            add: (...sound) => addSoundRef.current(...sound),
           }
         : undefined,
     [client, projectSnapId],

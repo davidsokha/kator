@@ -51,11 +51,15 @@ async function edit(project: KatorProject, commands: readonly unknown[]): Promis
   expect(await project.postEdit(await project.revision(), commands)).toBe(200);
 }
 
-async function saveForReview(page: Page, name: string): Promise<void> {
+async function saveForReview(
+  page: Page,
+  name: string,
+  area = '.kator-preview-stage',
+): Promise<void> {
   const dir = process.env['KATOR_TEMPLATE_REVIEW_DIR'];
   if (!dir) return;
   fs.mkdirSync(dir, { recursive: true });
-  await page.locator('.kator-preview-stage').screenshot({ path: path.join(dir, `${name}.png`) });
+  await page.locator(area).screenshot({ path: path.join(dir, `${name}.png`) });
 }
 
 test.describe('templates in the preview', () => {
@@ -99,6 +103,80 @@ test.describe('templates in the preview', () => {
 
     await seek(page, 3.5);
     await expect(page.locator('img[data-template-clip]')).toHaveCount(0);
+  });
+
+  test('adds a title that slides up, and keeps the choice for editing', async ({
+    page,
+    project,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openEditor(page);
+    await seek(page, 5);
+    await page.getByRole('button', { name: 'Add title' }).click();
+    await page.getByLabel('Title or subtitle text').fill('Sokha Chan');
+    await page.getByLabel('Secondary subtitle line').fill('Fisher');
+    await page.getByLabel('How the title enters').click();
+    await page.getByRole('option', { name: 'Slide up' }).click();
+    await saveForReview(page, 'composer', 'body');
+    await page.getByRole('button', { name: 'Insert at playhead' }).click();
+
+    // Two frames in it is still below its place; half a second in it has arrived.
+    const img = page.locator('img[data-template-clip]');
+    await expect(img).toHaveCount(1);
+    await page.locator('.kator-timeline-toolbar__summary').click();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    const top = () =>
+      img.evaluate((el) => {
+        const stage = el.closest('.kator-preview-stage')!.getBoundingClientRect();
+        return ((el.getBoundingClientRect().top - stage.top) / stage.height) * 360;
+      });
+    // 18 px on a 640 x 360 stage, at 2/30 s of the 0.4 s slide: 10 px.
+    await expect.poll(async () => Math.round(await top())).toBe(10);
+    await saveForReview(page, 'slide-moving');
+    await seek(page, 5.5);
+    await expect.poll(async () => Math.round(await top())).toBe(0);
+    await saveForReview(page, 'slide-arrived');
+
+    await page.locator('[data-clip-id^="tpl-"]').first().click();
+    await expect(page.getByLabel('How the title enters')).toContainText('Slide up');
+    await saveForReview(page, 'inspector', 'body');
+  });
+
+  test('adds a title from the left with a whoosh, and undoes both together', async ({
+    page,
+    project,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openEditor(page);
+    await seek(page, 5);
+    await page.getByRole('button', { name: 'Add title' }).click();
+    await page.getByLabel('Title or subtitle text').fill('Sokha Chan');
+    await page.getByLabel('How the title enters').click();
+    await page.getByRole('option', { name: 'Slide in from the left' }).click();
+    await page.getByRole('switch', { name: 'Add a soft whoosh' }).click();
+    await saveForReview(page, 'composer-whoosh', 'body');
+    await page.getByRole('button', { name: 'Insert at playhead' }).click();
+
+    const sound = page.getByRole('button', { name: /^whoosh-low on a/ });
+    await expect(sound).toBeVisible();
+    const added = async () =>
+      (await project.snapshot()).document.tracks
+        .flatMap((track) => track.clips)
+        .filter((clip) => clip.id.startsWith('tpl-') || clip.tag === 'audio')
+        .map((clip) => [clip.tag, clip.at.ticks, clip.attrs['data-kator-volume']]);
+    await expect.poll(added).toHaveLength(2);
+    expect(await added()).toEqual(
+      expect.arrayContaining([
+        ['iframe', '150', undefined],
+        ['audio', '150', '50'],
+      ]),
+    );
+    await saveForReview(page, 'whoosh-placed', 'body');
+    await page.locator('.kator-timeline-toolbar__summary').click();
+    await page.keyboard.press('Control+z');
+    await expect(sound).toHaveCount(0);
+    await expect.poll(added).toEqual([]);
   });
 
   test('follows the stage size and hidden tracks', async ({ page, project }) => {

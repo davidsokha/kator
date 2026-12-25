@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from 'react';
-import { rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import { TEMPLATE_MOTIONS, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
 import { useI18n, type MessageKey } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
@@ -250,6 +250,9 @@ const InspectorBody = memo(function InspectorBody({
               initialText={templateText(clip.template.props?.['text'])}
               initialSubtitle={templateText(clip.template.props?.['subtitle'])}
               initialAnchor={templateText(clip.template.props?.['anchor']) || undefined}
+              initialMotion={TEMPLATE_MOTIONS.find(
+                (item) => item === clip.template?.props?.['motion'],
+              )}
               initialDurationSeconds={clipDurationSec}
               submitLabel={t('right.updateTitle')}
               onSubmitEdit={onSubmitEdit}

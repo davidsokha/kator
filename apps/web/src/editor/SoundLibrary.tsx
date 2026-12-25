@@ -8,12 +8,17 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/index.js';
 import { PlayIcon, PlusIcon, StarFilledIcon, StarIcon, StopIcon } from '../ui/icons.js';
 import { EmptyState, IconButton, InlineError } from '../ui/primitives.js';
+import type { planPlaceSound } from './edit-planning.js';
 import { SOUND_FAVORITES_ID, loadFavoriteMediaIds, saveFavoriteMediaIds } from './asset-library.js';
 
 export interface SoundLibraryApi {
   readonly load: (soundId: SoundEffectId) => Promise<Blob>;
-  /** Adds the sound to the project and places it at the frame. */
-  readonly add: (soundId: SoundEffectId, frame: number) => Promise<void>;
+  /** Adds the sound to the project and places it at the frame, in one edit with `alongside`. */
+  readonly add: (
+    soundId: SoundEffectId,
+    frame: number,
+    options?: Parameters<typeof planPlaceSound>[3],
+  ) => Promise<void>;
 }
 
 const GROUP_LABELS = {

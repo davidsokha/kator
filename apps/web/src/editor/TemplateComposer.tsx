@@ -1,9 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import type { TemplateId } from '@kator/contracts';
-import { templateFontCovers } from '@kator/core';
+import { templateFontCovers, templateMotionsFor, type TemplateMotion } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
-import { Button, Input, NumberInput, Select, type SelectOption } from '../ui/primitives.js';
-import { planApplyTemplate, type PlannedEdit } from './edit-planning.js';
+import {
+  Button,
+  Input,
+  NumberInput,
+  Select,
+  SwitchField,
+  type SelectOption,
+} from '../ui/primitives.js';
+import { planApplyTemplate, type EditPlan, type PlannedEdit } from './edit-planning.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const KHMER_SCRIPT_RE = /[\u1780-\u17FF\u19E0-\u19FF]/;
@@ -23,12 +30,17 @@ export interface TemplateComposerProps {
   readonly initialText?: string | undefined;
   readonly initialSubtitle?: string | undefined;
   readonly initialAnchor?: string | undefined;
+  readonly initialMotion?: TemplateMotion | 'fade' | undefined;
   readonly initialDurationSeconds?: number | undefined;
   readonly clipId?: string | undefined;
   readonly trackId?: string | undefined;
   readonly frame: number;
   readonly submitLabel: string;
   readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  /** Adds the title with a soft whoosh, as one edit. Without it the choice is not offered. */
+  readonly onSubmitWithWhoosh?:
+    | ((plan: (project: WorkspaceProjectView) => EditPlan, frame: number) => Promise<void>)
+    | undefined;
   readonly onCancel?: (() => void) | undefined;
   readonly disabled?: boolean | undefined;
 }
@@ -71,12 +83,14 @@ export function TemplateComposer({
   initialText = '',
   initialSubtitle = '',
   initialAnchor = 'bottom_left',
+  initialMotion = 'fade',
   initialDurationSeconds = 3,
   clipId,
   trackId,
   frame,
   submitLabel,
   onSubmitEdit,
+  onSubmitWithWhoosh,
   onCancel,
   disabled = false,
 }: TemplateComposerProps) {
@@ -85,8 +99,14 @@ export function TemplateComposer({
   const [text, setText] = useState(initialText);
   const [subtitle, setSubtitle] = useState(initialSubtitle);
   const [anchor, setAnchor] = useState(initialAnchor);
+  const [motion, setMotion] = useState<TemplateMotion | 'fade'>(initialMotion);
+  const [whoosh, setWhoosh] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [durationSeconds, setDurationSeconds] = useState(initialDurationSeconds);
   const [error, setError] = useState<string | null>(null);
+  const motions = templateMotionsFor(templateId);
+  // A direction the chosen style does not offer falls back to the fade, as the menu shows.
+  const entrance = motion !== 'fade' && motions.includes(motion) ? motion : 'fade';
   const limits = TEXT_LIMITS[templateId];
   const scriptWarning = checkUnsupportedText(text) ?? checkUnsupportedText(subtitle);
   const scriptNotice =
@@ -106,7 +126,7 @@ export function TemplateComposer({
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    const plan = planApplyTemplate(project, {
+    const input = {
       clipId,
       trackId,
       templateId,
@@ -115,12 +135,25 @@ export function TemplateComposer({
       text,
       subtitle,
       anchor: templateId === 'callout' ? anchor : undefined,
-    });
+      motion: entrance === 'fade' ? undefined : entrance,
+    };
+    const plan = planApplyTemplate(project, input);
     if (!plan.ok) {
       setError(plan.reason);
       return;
     }
     setError(null);
+    if (whoosh && entrance !== 'fade' && onSubmitWithWhoosh) {
+      setAdding(true);
+      onSubmitWithWhoosh((current) => planApplyTemplate(current, input), frame).then(
+        () => onCancel?.(),
+        () => {
+          setAdding(false);
+          setError(t('template.whooshFailed'));
+        },
+      );
+      return;
+    }
     void onSubmitEdit(plan).then(() => {
       onCancel?.();
     });
@@ -180,6 +213,30 @@ export function TemplateComposer({
         />
       </label>
 
+      <div className="kator-template-composer__field">
+        <span className="kator-template-composer__label">{t('template.motion')}</span>
+        <Select
+          ariaLabel={t('template.motionAria')}
+          size="sm"
+          value={entrance}
+          options={[
+            { value: 'fade', label: t('template.motion.fade') },
+            ...motions.map((value) => ({ value, label: t(`template.motion.${value}`) })),
+          ]}
+          onChange={setMotion}
+          disabled={disabled}
+        />
+      </div>
+
+      {onSubmitWithWhoosh && entrance !== 'fade' ? (
+        <SwitchField
+          label={t('template.whoosh')}
+          checked={whoosh}
+          disabled={disabled || adding}
+          onChange={setWhoosh}
+        />
+      ) : null}
+
       <div className="kator-template-composer__row">
         {templateId === 'callout' ? (
           <div className="kator-template-composer__field">
@@ -232,7 +289,7 @@ export function TemplateComposer({
           type="submit"
           size="sm"
           variant="primary"
-          disabled={disabled || !text.trim() || scriptWarning !== null}
+          disabled={disabled || adding || !text.trim() || scriptWarning !== null}
         >
           {submitLabel}
         </Button>

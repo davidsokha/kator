@@ -26,11 +26,27 @@ export const TEMPLATE_ANCHORS = [
 ] as const;
 export type TemplateAnchor = (typeof TEMPLATE_ANCHORS)[number];
 
+/** How a template enters, besides the fade every template has. Absent: the fade alone. */
+export const TEMPLATE_MOTIONS = ['slide_up', 'slide_down', 'slide_left', 'slide_right'] as const;
+export type TemplateMotion = (typeof TEMPLATE_MOTIONS)[number];
+
+/**
+ * Motions a template accepts. The full-screen title's band spans the stage, so sliding it sideways
+ * would uncover one edge.
+ */
+export function templateMotionsFor(templateId: TemplateId): readonly TemplateMotion[] {
+  return templateId === 'editorial_title' ? ['slide_up', 'slide_down'] : TEMPLATE_MOTIONS;
+}
+
+/** Longest slide, in seconds, at the start of a template. */
+export const TEMPLATE_SLIDE_SECONDS = 0.4;
+
 export interface TemplateProps {
   readonly text: string;
   readonly subtitle?: string;
   /** Callout only. */
   readonly anchor?: TemplateAnchor;
+  readonly motion?: TemplateMotion;
 }
 
 interface TemplateSchema {
@@ -39,7 +55,7 @@ interface TemplateSchema {
   readonly anchor: boolean;
 }
 
-/** v1 keeps the existing `text` and `subtitle` props; the callout adds an optional `anchor`. */
+/** v1 keeps the existing `text` and `subtitle` props; the callout adds an optional `anchor`. All take `motion`. */
 const SCHEMAS: Readonly<Record<TemplateId, TemplateSchema>> = {
   editorial_title: { textMaxChars: 80, subtitleMaxChars: 120, anchor: false },
   lower_third: { textMaxChars: 60, subtitleMaxChars: 80, anchor: false },
@@ -118,7 +134,7 @@ export function normalizeTemplateProps(
   if (version !== 1) {
     invalid(`Unsupported version ${String(version)} for template "${templateId}"`);
   }
-  const allowed = schema.anchor ? ['text', 'subtitle', 'anchor'] : ['text', 'subtitle'];
+  const allowed = ['text', 'subtitle', ...(schema.anchor ? ['anchor'] : []), 'motion'];
   for (const key of Object.keys(props)) {
     if (!allowed.includes(key)) {
       invalid(
@@ -145,10 +161,16 @@ export function normalizeTemplateProps(
       invalid(`Template prop "anchor" must be one of ${TEMPLATE_ANCHORS.join(', ')}`);
     }
   }
+  const motion = props['motion'];
+  const motions = templateMotionsFor(templateId);
+  if (motion !== undefined && !(motions as readonly unknown[]).includes(motion)) {
+    invalid(`Template "${templateId}" prop "motion" must be one of ${motions.join(', ')}`);
+  }
   return {
     text,
     ...(subtitle !== undefined ? { subtitle } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
+    ...(motion !== undefined ? { motion: motion as TemplateMotion } : {}),
   };
 }
 
@@ -414,6 +436,56 @@ export function templateFadeSeconds(durationSeconds: number): number {
   return Math.min(TEMPLATE_FADE_SECONDS, durationSeconds / 2);
 }
 
+export interface TemplateSlide {
+  /** Where the template starts, in even stage pixels right of (`x`) and below (`y`) its place. */
+  readonly x: number;
+  readonly y: number;
+  readonly seconds: number;
+}
+
+/** Side a motion starts from: right of and below the template's place. */
+const SLIDE_FROM: Readonly<Record<TemplateMotion, readonly [x: number, y: number]>> = {
+  slide_up: [0, 1],
+  slide_down: [0, -1],
+  slide_left: [1, 0],
+  slide_right: [-1, 0],
+};
+
+/** The slide of a template on a stage, or null when it only fades. */
+export function templateSlide(
+  motion: TemplateMotion | undefined,
+  durationSeconds: number,
+  stage: { readonly width: number; readonly height: number },
+): TemplateSlide | null {
+  if (!motion || !(durationSeconds > 0)) return null;
+  const distance = 2 * Math.round(Math.min(stage.width, stage.height) * 0.025);
+  const [x, y] = SLIDE_FROM[motion];
+  return {
+    x: x * distance,
+    y: y * distance,
+    seconds: Math.min(TEMPLATE_SLIDE_SECONDS, durationSeconds / 2),
+  };
+}
+
+/**
+ * Stage pixels a template is drawn away from its place, `localSeconds` into its own duration: it
+ * slows down as it arrives. Always even, because FFmpeg places overlays on 4:2:0 video at even
+ * pixels; export evaluates this same formula for each frame.
+ */
+export function templateOffset(
+  slide: TemplateSlide | null,
+  localSeconds: number,
+): { readonly x: number; readonly y: number } {
+  if (!slide) return { x: 0, y: 0 };
+  const left = Math.min(1, Math.max(0, 1 - localSeconds / slide.seconds));
+  // Rounded by size, so opposite directions mirror each other.
+  const along = (start: number) => {
+    const size = 2 * Math.round((Math.abs(start) / 2) * left ** 3);
+    return start < 0 && size ? -size : size;
+  };
+  return { x: along(slide.x), y: along(slide.y) };
+}
+
 /** Clip attribute recording the template's own duration, so split parts fade as one. */
 export const TEMPLATE_DURATION_ATTR = 'data-kator-template-duration';
 
@@ -476,6 +548,7 @@ export function renderTemplateShot(
   props: TemplateProps,
 ): string {
   const anchor = props.anchor ? ` data-anchor="${props.anchor}"` : '';
+  const motion = props.motion ? ` data-motion="${props.motion}"` : '';
   const subtitle = props.subtitle
     ? `\n    <div id="subtitle" data-frame-id="subtitle">${escapeText(props.subtitle)}</div>`
     : '';
@@ -484,7 +557,7 @@ export function renderTemplateShot(
 <head>
 <meta charset="utf-8">
 </head>
-<body data-template-id="${templateId}" data-template-version="${String(version)}"${anchor}>
+<body data-template-id="${templateId}" data-template-version="${String(version)}"${anchor}${motion}>
   <div id="primary" data-frame-id="primary">
     <div id="headline" data-frame-id="headline">${escapeText(props.text)}</div>${subtitle}
   </div>
@@ -522,6 +595,8 @@ export function parseTemplateShot(html: string): TemplateShot {
   if (text !== undefined) raw['text'] = text;
   if (subtitle !== undefined) raw['subtitle'] = subtitle;
   if (anchor !== undefined) raw['anchor'] = anchor;
+  const motion = attr('data-motion');
+  if (motion !== undefined) raw['motion'] = motion;
   const id = templateId as TemplateId;
   // The first renderer wrote `duration: <seconds>,` into its unused script.
   const legacy = /<script>[\s\S]*?\bduration:\s*([0-9]+(?:\.[0-9]+)?),/.exec(html);

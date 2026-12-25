@@ -1028,6 +1028,7 @@ async function serveTemplatePng(
       'content-length': String(body.length),
       'cache-control': 'no-store',
       'x-kator-template-duration': String(durationSec),
+      ...(shot.props.motion ? { 'x-kator-template-motion': shot.props.motion } : {}),
     });
     res.end(body);
   } finally {
@@ -2305,7 +2306,7 @@ export function handleLocalRequest(
     res.setHeader('access-control-allow-headers', 'authorization, content-type, range');
     res.setHeader(
       'access-control-expose-headers',
-      'content-range, content-length, accept-ranges, x-kator-template-duration',
+      'content-range, content-length, accept-ranges, x-kator-template-duration, x-kator-template-motion',
     );
   }
 
@@ -2318,7 +2319,7 @@ export function handleLocalRequest(
             'access-control-allow-methods': CORS_ALLOWED_METHODS,
             'access-control-allow-headers': 'authorization, content-type, range',
             'access-control-expose-headers':
-              'content-range, content-length, accept-ranges, x-kator-template-duration',
+              'content-range, content-length, accept-ranges, x-kator-template-duration, x-kator-template-motion',
             // Without this the browser repeats the preflight every few seconds, adding a round
             // trip to most editor requests. Origins are still checked on every request.
             'access-control-max-age': '600',

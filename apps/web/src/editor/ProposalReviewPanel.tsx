@@ -105,6 +105,7 @@ function fmtTemplateProps(props?: Readonly<Record<string, SafeScalar>>): string 
   if (typeof props['text'] === 'string') parts.push(`text="${props['text']}"`);
   if (typeof props['subtitle'] === 'string') parts.push(`subtitle="${props['subtitle']}"`);
   if (typeof props['anchor'] === 'string') parts.push(`anchor=${props['anchor']}`);
+  if (typeof props['motion'] === 'string') parts.push(`motion=${props['motion']}`);
   return parts.join(', ');
 }
 

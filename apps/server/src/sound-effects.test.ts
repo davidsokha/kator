@@ -46,7 +46,8 @@ describe('bundled sound effects', () => {
       const probed = await probeFileForImport(await keepSoundEffect(id, runtimeDir));
       expect(rationalTimeToSeconds(probed!.record.duration)).toBeCloseTo(seconds, 1);
     }
-  });
+    // Forty short FFmpeg and ffprobe runs.
+  }, 60_000);
 
   it('are kept once in the project, apart from the app', async () => {
     const runtimeDir = tempRoot();

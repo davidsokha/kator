@@ -757,6 +757,19 @@ Requested by the owner. This adds `setMarkers` and `removeMarker` to the editing
 - **Picture color.** Export now writes pictures with the footage's color matrix. Before, pictures in HD exports used the SD matrix and came out with slightly wrong colors, which would have made a freeze frame flash. Output is tagged only when the footage is. HDR frames get no special handling.
 - **Agents.** The proposal schema does not offer markers or freeze frames.
 
+### Title entrance (2026-12-25)
+
+Requested by the owner. Extends [ADR-G5-03](#adr-g5-03--three-templates-drawn-once-by-ffmpeg-shown-by-preview-and-export), which had left out motion beyond the fades.
+
+- **Setting.** Every template takes an optional `motion` prop: `slide_up`, `slide_down`, `slide_left` or `slide_right`, named for the way it moves. The full-screen title accepts only up and down, because its band spans the stage and moving it sideways would uncover an edge. Without `motion` a title only fades, as before, and its shot file is unchanged.
+- **Movement.** The title starts 5% of the stage's short side away from its place and slows down as it arrives, over 0.4 s or half a shorter title. It leaves with the fade alone.
+- **One formula.** `templateOffset` in Core gives the offset. The preview uses it directly and export evaluates the same expression in FFmpeg's `overlay`. Offsets are even stage pixels, because FFmpeg places overlays on 4:2:0 video at even pixels. A test finds the plate in exported frames, also for a split title and a range that starts mid-slide.
+- **Same picture.** The title's PNG does not depend on the motion, so changing it draws nothing new.
+- **Whoosh.** When adding a moving title, the form offers a soft whoosh, off by default. It is the built-in `whoosh-low` at 50% volume, placed where the title starts as a normal sound clip. The title and the sound are one edit, so one undo removes both from the timeline; the sound stays in the project's media. If the sound cannot be added, the title is not added either and the form says so. The two clips are not linked: moving the title does not move the sound.
+- **Agents** can set `motion`, so that rewording a title does not have to drop it.
+- **Older versions.** A Kator version without this setting shows the title with the fade only, and drops the setting when it updates that title.
+- **Not included.** An exit slide, a speed setting, a choice of whoosh, and adding the whoosh when an existing title is changed or by an agent.
+
 ### Sound effects (2026-12-25)
 
 Requested by the owner. **Sounds → Library** holds 20 short sound effects that come with Kator.

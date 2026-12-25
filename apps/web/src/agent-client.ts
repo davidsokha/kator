@@ -39,7 +39,8 @@ import type {
   TranslationProviderKind,
   SoundEffectId,
 } from '@kator/contracts';
-import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
+import { TEMPLATE_MOTIONS, type ParsedFilmDocument, type ProposalComparison } from '@kator/core';
+import type { TemplateImage } from './editor/template-overlay.js';
 
 export interface ProjectSnapshotResponse {
   readonly metadata: ProjectMetadata;
@@ -389,10 +390,7 @@ export class KatorAgentRpcClient {
     }));
   }
 
-  private async fetchTemplatePng(
-    endpoint: string,
-    signal?: AbortSignal,
-  ): Promise<{ image: Blob; durationSeconds: number }> {
+  private async fetchTemplatePng(endpoint: string, signal?: AbortSignal): Promise<TemplateImage> {
     const res = await serverFetch(endpoint, {
       headers: { authorization: `Bearer ${this.conn.capabilityToken}` },
       ...(signal ? { signal } : {}),
@@ -413,7 +411,10 @@ export class KatorAgentRpcClient {
     if (!(durationSeconds > 0)) {
       throw new KatorRpcError('TEMPLATE_RENDER_FAILED', res.status, 'No template duration');
     }
-    return { image: await res.blob(), durationSeconds };
+    const motion = TEMPLATE_MOTIONS.find(
+      (item) => item === res.headers.get('x-kator-template-motion'),
+    );
+    return { image: await res.blob(), durationSeconds, ...(motion ? { motion } : {}) };
   }
 
   /** A template clip's PNG for the preview, as drawn for `revision` (refused if not active). */
@@ -422,7 +423,7 @@ export class KatorAgentRpcClient {
     clipId: string,
     revision: string,
     signal?: AbortSignal,
-  ): Promise<{ image: Blob; durationSeconds: number }> {
+  ): Promise<TemplateImage> {
     return this.fetchTemplatePng(
       `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/templates/${encodeURIComponent(clipId)}?revision=${encodeURIComponent(revision)}`,
       signal,
@@ -436,7 +437,7 @@ export class KatorAgentRpcClient {
     clipId: string,
     baseRevision: string,
     signal?: AbortSignal,
-  ): Promise<{ image: Blob; durationSeconds: number }> {
+  ): Promise<TemplateImage> {
     return this.fetchTemplatePng(
       `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/templates/${encodeURIComponent(clipId)}?baseRevision=${encodeURIComponent(baseRevision)}`,
       signal,
