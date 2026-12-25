@@ -68,8 +68,7 @@ Before adding `opencode` or `antigravity` to `ProviderKind`, refactor existing b
    - Ensure the Windows AppContainer named-pipe MCP bridge supports reconnects (or per-turn fresh pipes) and grants Node access for the MCP relay to the new providers as well as `claude`.
 3. **Turn Flow:** `initialize` → `session/new` (or `session/resume`) → `session/prompt` → stream normalized Kator UI delta events → exit cleanly.
 4. **Tool & Permission Gating:**
-   - Expose an **Auto-approve tool requests** setting (`autoApprove`, **default: on**) that responds `allow_once` to ACP `session/request_permission` calls without blocking on per-tool prompts.
-   - When **Auto-approve** is turned off (strict mode), auto-approve **only** exact Kator MCP tool names from `ALLOWED_SCOPED_TOOLS` ([tool-router.ts](../apps/server/src/agent/tool-router.ts)) and reject all other permission requests (`reject_once`).
+   - Approve **only** Kator's own MCP tools, by whole name, with the offered `allow_once` option. Refuse every other request with `reject_once`, or `cancelled` when no suitable option is offered. There is no auto-approve setting ([ADR item 7](adr-p1-acp-providers.md#decision)).
    - Never send `allow_always`. All persistent project edits still end in `propose_revision` or `assemble_rough_cut`, producing a `ProposalRecord` for Kator's human Before/After review.
 5. **Resource Bounds & Cancellation:**
    - Enforce `ProviderRuntimePolicy` bounds (`executionTimeoutMs`, `maxStdoutBytes`, `maxStderrBytes`, `maxLineBytes`).
@@ -120,7 +119,7 @@ Follow [BRAND.md](../BRAND.md) and [docs/09-ux-ui-guidelines.md](09-ux-ui-guidel
   - `Installed — ACP Ready` (semantic `success`)
   - `ACP Unsupported` (semantic `warning`)
   - `Auth Required` (semantic `danger`)
-- **Action Controls:** Manual "Test Connection" action, an **Auto-approve tool requests** toggle (enabled by default), and explicit upstream provider/model display. No arbitrary executable path text input in v1.
+- **Action Controls:** Manual "Test Connection" action and explicit upstream provider/model display. No arbitrary executable path text input in v1.
 - **Localized Notices (EN / KM — native Khmer review required for all notices, statuses, and errors):**
   - *Antigravity (EN):* "Kator runs your installed, unmodified `agy` CLI over ACP and never reads or stores your Google credentials."
   - *Antigravity (KM):* "Kator ដំណើរការ CLI `agy` ដើមដែលបានដំឡើងតាមរយៈ ACP ហើយមិនដែលអាន ឬរក្សាទុកព័ត៌មានសម្ងាត់ Google របស់អ្នកឡើយ។"

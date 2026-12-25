@@ -122,16 +122,37 @@ describe('turn reply', () => {
       }),
     ).toEqual({ text: 'Tool "bash" is not allowed', failed: true });
     expect(turnReply({ status: 'failed', completionText: '', notes: ['note'] })).toEqual({
-      text: 'Agent turn failed.',
+      text: '',
       failed: true,
+      notice: 'agent.turnFailed',
     });
     expect(turnReply({ status: 'completed', completionText: '', notes: ['a', 'b'] })).toEqual({
       text: 'b',
       failed: false,
     });
-    expect(turnReply({ status: 'cancelled', completionText: '', notes: [] }).text).toBe(
-      'Session cancelled.',
+    expect(turnReply({ status: 'cancelled', completionText: '', notes: [] }).notice).toBe(
+      'agent.sessionCancelled',
     );
+    expect(turnReply({ status: 'completed', completionText: ' ', notes: [] })).toEqual({
+      text: '',
+      failed: false,
+      notice: 'agent.turnWithoutReply',
+    });
+  });
+
+  it('shows a turn without a reply in the current language', () => {
+    renderPanel({
+      messages: [
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '',
+          notice: 'agent.turnWithoutReply',
+          timestamp: '2026-12-09T10:00:00Z',
+        },
+      ],
+    });
+    expect(screen.getByText('The agent finished without writing a reply.')).toBeTruthy();
   });
 
   it('renders a failed turn as an error', () => {

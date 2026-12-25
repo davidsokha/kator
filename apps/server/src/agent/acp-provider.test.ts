@@ -2,12 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  AcpCliAdapter,
-  assertSafeAcpCwd,
-  evaluateAcpPermissionRequest,
-  runAcpTurn,
-} from './acp-provider.js';
+import { AcpCliAdapter, assertSafeAcpCwd, runAcpTurn } from './acp-provider.js';
+import { evaluateAcpPermissionRequest } from './acp-permissions.js';
 
 const tempDirs: string[] = [];
 
@@ -46,31 +42,64 @@ describe('acp-provider', () => {
     expect(() => assertSafeAcpCwd(sandbox, canonical)).not.toThrow();
   });
 
-  it('auto-approves by default and restricts to exact allowed Kator MCP tools when autoApprove is false', () => {
-    const allowed = new Set(['mcp__kator__propose_revision', 'mcp__kator__get_project_summary']);
+  describe('permission requests', () => {
+    const tools = new Set(['propose_revision', 'get_project_summary']);
+    const options = [
+      { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+      { optionId: 'yes-1', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'no-1', name: 'Deny', kind: 'reject_once' },
+    ];
+    const answer = (toolCall: Record<string, unknown>, known?: Record<string, unknown>) =>
+      evaluateAcpPermissionRequest(
+        { toolCall: { toolCallId: 'c', ...toolCall }, options },
+        tools,
+        known,
+      ).result;
+    // The nested shape is the protocol's; agents reject anything else.
+    const allowed = { outcome: { outcome: 'selected', optionId: 'yes-1' } };
+    const refused = { outcome: { outcome: 'selected', optionId: 'no-1' } };
 
-    // Default (autoApprove = true)
-    expect(evaluateAcpPermissionRequest({ toolCall: { name: 'bash' } }, allowed)).toEqual({
-      outcome: 'selected',
-      optionId: 'allow_once',
+    it.each([
+      { name: 'mcp__kator__propose_revision' },
+      { name: 'kator_propose_revision' },
+      { title: 'kator/propose_revision', kind: 'other' },
+      { title: 'mcp(kator/propose_revision)' },
+      { title: 'propose_revision (kator MCP Server)' },
+      { name: 'call_mcp_tool', rawInput: { ServerName: 'kator', ToolName: 'propose_revision' } },
+    ])('allows a Kator tool once: %j', (toolCall) => {
+      expect(answer(toolCall)).toEqual(allowed);
     });
 
-    // Strict mode (autoApprove = false)
-    expect(
-      evaluateAcpPermissionRequest(
-        { toolCall: { name: 'mcp__kator__propose_revision' } },
-        allowed,
-        false,
-      ),
-    ).toEqual({ outcome: 'selected', optionId: 'allow_once' });
+    it.each([
+      {},
+      { name: 'run_command', title: 'kator/propose_revision' },
+      { title: 'Get-ChildItem -Force -Recurse -Depth 3', kind: 'execute' },
+      { title: 'kator/propose_revision', kind: 'execute' },
+      { title: 'rm -rf ~ # kator/propose_revision' },
+      { name: 'propose_revision' },
+      { name: 'mcp__other__propose_revision' },
+      { name: 'mcp__kator__delete_everything' },
+      { name: 'call_mcp_tool', rawInput: { ServerName: 'other', ToolName: 'propose_revision' } },
+      { name: 'call_mcp_tool', rawInput: { ServerName: 'kator', ToolName: 'other' } },
+      { name: 'call_mcp_tool' },
+    ])('refuses anything else: %j', (toolCall) => {
+      expect(answer(toolCall)).toEqual(refused);
+    });
 
-    expect(
-      evaluateAcpPermissionRequest({ toolCall: { name: 'fs/write_text_file' } }, allowed, false),
-    ).toEqual({ outcome: 'selected', optionId: 'reject_once' });
+    it('uses what was said earlier about a call that is only named by its ID', () => {
+      expect(answer({}, { name: 'mcp__kator__propose_revision' })).toEqual(allowed);
+      expect(answer({ name: null }, { name: 'run_command' })).toEqual(refused);
+    });
 
-    expect(evaluateAcpPermissionRequest({ toolCall: { name: 'bash' } }, allowed, false)).toEqual({
-      outcome: 'selected',
-      optionId: 'reject_once',
+    it('cancels rather than choose an option that lasts or was not offered', () => {
+      const request = (name: string, offered?: unknown) =>
+        evaluateAcpPermissionRequest({ toolCall: { name }, options: offered }, tools);
+      const cancelled = { outcome: { outcome: 'cancelled' } };
+      expect(request('kator/propose_revision', [options[0]])).toMatchObject({
+        approved: false,
+        result: cancelled,
+      });
+      expect(request('run_command').result).toEqual(cancelled);
     });
   });
 
@@ -104,8 +133,9 @@ rl.on('line', (line) => {
     send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'acp-sess-1' } });
   } else if (msg.method === 'session/prompt') {
     promptId = msg.id;
-    send({ jsonrpc: '2.0', id: 'perm-1', method: 'session/request_permission', params: { toolCall: { name: 'mcp__kator__propose_revision' } } });
-    send({ jsonrpc: '2.0', id: 'perm-2', method: 'session/request_permission', params: { toolCall: { name: 'edit_file' } } });
+    send({ jsonrpc: '2.0', id: 'perm-1', method: 'session/request_permission', params: { toolCall: { name: 'mcp__kator__propose_revision' }, options: [{ optionId: 'allow-once', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' }] } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'tool_call', toolCallId: 'call-2', title: 'Edit film.html', name: 'edit_file' } } });
+    send({ jsonrpc: '2.0', id: 'perm-2', method: 'session/request_permission', params: { toolCall: { toolCallId: 'call-2' }, options: [{ optionId: 'allow-once', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' }] } });
     send({ jsonrpc: '2.0', id: 'fs-1', method: 'fs/write_text_file', params: { path: 'film.html', content: 'x' } });
   } else if (msg.id === 'perm-1' || msg.id === 'perm-2') {
     observed.decisions.push({ id: msg.id, result: msg.result });
@@ -132,8 +162,7 @@ rl.on('line', (line) => {
       canonicalProjectDir: canonical,
       prompt: 'Trim clip 1',
       mcpServers: [{ name: 'kator', command: 'node', args: ['mcp.js'] }],
-      allowedMcpTools: new Set(['mcp__kator__propose_revision']),
-      autoApprove: false,
+      katorTools: new Set(['propose_revision']),
       signal: new AbortController().signal,
       emitEvent: (type, payload) => {
         if (type === 'assistant.delta' && typeof payload['text'] === 'string') {
@@ -150,15 +179,15 @@ rl.on('line', (line) => {
       initCaps: Record<string, unknown>;
       cwd: string;
       mcpServers: Array<{ name: string }>;
-      decisions: Array<{ id: string; result: { optionId: string } }>;
+      decisions: Array<{ id: string; result: unknown }>;
       fsError: { code: number };
     };
     expect(observed.initCaps).toEqual({});
     expect(observed.cwd).toBe(sandbox);
     expect(observed.mcpServers.map((s) => s.name)).toEqual(['kator']);
     expect(observed.decisions).toEqual([
-      { id: 'perm-1', result: { outcome: 'selected', optionId: 'allow_once' } },
-      { id: 'perm-2', result: { outcome: 'selected', optionId: 'reject_once' } },
+      { id: 'perm-1', result: { outcome: { outcome: 'selected', optionId: 'allow-once' } } },
+      { id: 'perm-2', result: { outcome: { outcome: 'selected', optionId: 'reject-once' } } },
     ]);
     expect(observed.fsError.code).toBe(-32601);
   });
@@ -193,10 +222,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   if (method === 'session/prompt') {
     promptId = id;
     observed.prompt = params.prompt[0].text;
-    send({ id: 'ask', method: 'session/request_permission', params: { toolCall: { name: 'mcp__kator__propose_revision' } } });
+    send({ id: 'ask', method: 'session/request_permission', params: { toolCall: { name: 'mcp__kator__propose_revision' }, options: [{ optionId: 'allow-once', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' }] } });
   }
   if (id === 'ask') {
-    observed.decision = result.optionId;
+    observed.decision = result.outcome.optionId;
     fs.writeFileSync(${JSON.stringify(observedPath)}, JSON.stringify(observed));
     send({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{}' } } } });
     send({ id: promptId, result: { stopReason: 'end_turn' } });
@@ -238,7 +267,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       expect(observed).toMatchObject({
         mcpServers: [],
         permission: { '*': 'deny' },
-        decision: 'reject_once',
+        decision: 'reject-once',
       });
       expect(observed['prompt']).toMatch(/^Translate timed subtitles only\./);
 
@@ -268,7 +297,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
         canonicalProjectDir: canonical,
         prompt: 'Hi',
         mcpServers: [],
-        allowedMcpTools: new Set(),
+        katorTools: new Set(),
         signal: new AbortController().signal,
         emitEvent: () => {},
       }),
@@ -288,7 +317,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
         canonicalProjectDir: canonical,
         prompt: 'Hi',
         mcpServers: [],
-        allowedMcpTools: new Set(),
+        katorTools: new Set(),
         signal: new AbortController().signal,
         emitEvent: () => {},
         maxLineBytes: 512,
@@ -340,7 +369,7 @@ rl.on('line', (line) => {
         canonicalProjectDir: canonical,
         prompt: 'Wait forever',
         mcpServers: [],
-        allowedMcpTools: new Set(),
+        katorTools: new Set(),
         signal: controller.signal,
         emitEvent: (type) => {
           if (type === 'assistant.delta') {

@@ -1,4 +1,4 @@
-import type { ChatTurnMessage } from './AgentChatPanel.js';
+import { TURN_NOTICES, type ChatTurnMessage } from './AgentChatPanel.js';
 
 const STORAGE_PREFIX = 'kator.chat.history.';
 const MAX_STORED_MESSAGES = 160;
@@ -52,6 +52,7 @@ function parseMessage(raw: unknown): ChatTurnMessage | null {
           (entry): entry is { name: string; seq: number; timestamp: string } => entry !== null,
         )
     : undefined;
+  const notice = TURN_NOTICES.find((key) => key === record['notice']);
   const durationMs =
     typeof record['durationMs'] === 'number' && Number.isFinite(record['durationMs'])
       ? record['durationMs']
@@ -62,6 +63,7 @@ function parseMessage(raw: unknown): ChatTurnMessage | null {
     text: text.slice(0, MAX_MESSAGE_TEXT),
     timestamp,
     ...(record['failed'] === true ? { failed: true } : {}),
+    ...(notice ? { notice } : {}),
     ...(thinkingSteps && thinkingSteps.length > 0 ? { thinkingSteps } : {}),
     ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),

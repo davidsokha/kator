@@ -9,7 +9,16 @@ import type {
   ProposalRecord,
   ProviderKind,
 } from '@kator/contracts';
+import { ServerOperationError } from '../project/project-manager.js';
 import { getLiveProviderDescriptor } from './provider-descriptors.js';
+
+/** The provider's saved conversation no longer works, so the next message must start a new one. */
+export class ProviderSessionLostError extends ServerOperationError {
+  constructor(message: string) {
+    super('PROVIDER_UNAVAILABLE', message, 502);
+    this.name = 'ProviderSessionLostError';
+  }
+}
 
 export type OsSandboxMode = 'required' | 'auto' | 'disabled';
 
@@ -40,8 +49,6 @@ export interface ProviderRuntimePolicy {
   readonly claudeExecutablePath?: string;
   readonly opencodeExecutablePath?: string;
   readonly antigravityExecutablePath?: string;
-  /** Auto-approve ACP tool permission requests (default: true). */
-  readonly acpAutoApprove?: boolean;
   /** Test-only bypass for fake local CLI binaries; never enable in application runtime config. */
   readonly allowHermeticTestExecutables?: boolean;
   /** Optional opt-in permission for the selected provider API key in the isolated subprocess environment. */
