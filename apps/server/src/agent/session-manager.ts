@@ -22,6 +22,7 @@ import { DiagnosticsStore } from '../diagnostics/diagnostics-store.js';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
 import { redactSensitiveText } from '../security.js';
 import {
+  ProviderSessionLostError,
   terminateProcessGroup,
   type ProviderAdapter,
   type ProviderRuntimePolicy,
@@ -946,6 +947,9 @@ export class SessionManager {
             status: 'failed',
             errorCode: code,
             errorMessage: message,
+            ...(err instanceof ProviderSessionLostError
+              ? { providerResumable: false, providerSessionRef: null }
+              : {}),
             updatedAt: new Date().toISOString(),
           });
         }

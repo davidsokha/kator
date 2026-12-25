@@ -5,9 +5,16 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentEventType, AgentUsageMetrics } from '@kator/contracts';
 import { ServerOperationError } from '../project/project-manager.js';
+import { definedFields, evaluateAcpPermissionRequest } from './acp-permissions.js';
 import { KATOR_MCP_RELAY_SOURCE, startKatorMcpSocket } from './claude-mcp-socket.js';
-import { KATOR_NATIVE_TOOLS, TRANSLATION_INSTRUCTIONS, callNativeKatorTool } from './cli-runner.js';
 import {
+  KATOR_NATIVE_INSTRUCTIONS,
+  KATOR_NATIVE_TOOLS,
+  TRANSLATION_INSTRUCTIONS,
+  callNativeKatorTool,
+} from './cli-runner.js';
+import {
+  ProviderSessionLostError,
   terminateProcessGroup,
   type ProviderAdapter,
   type ProviderTurnContext,
@@ -20,6 +27,10 @@ export const DEFAULT_ACP_MAX_STDOUT_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_ACP_MAX_STDERR_BYTES = 64 * 1024;
 export const DEFAULT_ACP_MAX_LINE_BYTES = 256 * 1024;
 export const DEFAULT_ACP_CANCEL_GRACE_MS = 1_000;
+
+/** Asks once more after a turn that ended without a word, which some models do. */
+const EMPTY_TURN_PROMPT =
+  'Your last turn ended without a reply. Continue with my last request now: use the Kator tools if it needs them, then tell me in a short message what you did or what you need from me.';
 
 export interface AcpMcpServerConfig {
   readonly name: string;
@@ -37,6 +48,10 @@ export interface AcpTurnOptions {
   /** Canonical .kator project directory; ACP cwd must never be equal to or inside this path. */
   readonly canonicalProjectDir: string;
   readonly prompt: string;
+  /** Sent once in the same conversation when the turn ends without a reply. */
+  readonly emptyTurnPrompt?: string | undefined;
+  /** Whether the turn produced something to show other than text, such as a staged edit. */
+  readonly hasResult?: (() => boolean) | undefined;
   readonly model?: string | undefined;
   readonly reasoningEffort?: string | undefined;
   readonly providerKind?: 'opencode' | 'antigravity';
@@ -44,10 +59,8 @@ export interface AcpTurnOptions {
   readonly mcpServers: readonly AcpMcpServerConfig[];
   /** Fail rather than answer with another model, which could send the text to another service. */
   readonly requireModel?: boolean | undefined;
-  /** Exact MCP tool names permitted for auto-approval when autoApprove is false. */
-  readonly allowedMcpTools: ReadonlySet<string>;
-  /** Auto-approve ACP tool permission requests (default: true). When false, only allowedMcpTools are approved. */
-  readonly autoApprove?: boolean;
+  /** Kator tools, by their own names, that the agent may use. Every other request is refused. */
+  readonly katorTools: ReadonlySet<string>;
   readonly signal: AbortSignal;
   readonly emitEvent: (type: AgentEventType, payload: Record<string, unknown>) => void;
   readonly timeoutMs?: number;
@@ -146,36 +159,6 @@ export function assertSafeAcpCwd(sandboxCwd: string, canonicalProjectDir: string
   }
 }
 
-/**
- * Decides an ACP `session/request_permission` call.
- * When `autoApprove` is true (default), approves requests with `allow_once`.
- * When `autoApprove` is false, auto-approves ONLY exact Kator MCP tools in `allowedMcpTools`.
- * Never returns `allow_always`.
- */
-export function evaluateAcpPermissionRequest(
-  params: Record<string, unknown> | undefined,
-  allowedMcpTools: ReadonlySet<string>,
-  autoApprove = true,
-): { readonly outcome: 'selected'; readonly optionId: 'allow_once' | 'reject_once' } {
-  if (autoApprove) {
-    return { outcome: 'selected', optionId: 'allow_once' };
-  }
-  const toolCall =
-    params && typeof params['toolCall'] === 'object' && params['toolCall'] !== null
-      ? (params['toolCall'] as Record<string, unknown>)
-      : null;
-  const rawName =
-    (typeof toolCall?.['name'] === 'string' && toolCall['name']) ||
-    (typeof toolCall?.['title'] === 'string' && toolCall['title']) ||
-    (typeof params?.['toolName'] === 'string' && params['toolName']) ||
-    '';
-  const normalized = rawName.trim();
-  if (normalized && allowedMcpTools.has(normalized)) {
-    return { outcome: 'selected', optionId: 'allow_once' };
-  }
-  return { outcome: 'selected', optionId: 'reject_once' };
-}
-
 /** False when the agent refused the model or reports that it kept another one. */
 function acceptedModel(result: unknown, model: string): boolean {
   if (!result || typeof result !== 'object') return false;
@@ -223,6 +206,9 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
   let settled = false;
   let exitCode: number | null = null;
   const textChunks: string[] = [];
+  /** What the agent has said about each tool call; a permission request may carry only its ID. */
+  const toolCalls = new Map<unknown, Record<string, unknown>>();
+  let refusedTool: string | null = null;
 
   const pending = new Map<
     number,
@@ -337,12 +323,15 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
           : undefined;
 
       if (method === 'session/request_permission') {
+        const toolCallId = (params?.['toolCall'] as { toolCallId?: unknown } | null | undefined)
+          ?.toolCallId;
         const decision = evaluateAcpPermissionRequest(
           params,
-          options.allowedMcpTools,
-          options.autoApprove ?? true,
+          options.katorTools,
+          toolCalls.get(toolCallId),
         );
-        sendMessage({ jsonrpc: '2.0', id, result: decision });
+        if (!decision.approved) refusedTool = decision.toolName ?? 'a built-in tool';
+        sendMessage({ jsonrpc: '2.0', id, result: decision.result });
         return;
       }
 
@@ -365,6 +354,17 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
         params?.['update'] && typeof params['update'] === 'object'
           ? (params['update'] as Record<string, unknown>)
           : null;
+      if (
+        update?.['sessionUpdate'] === 'tool_call' ||
+        update?.['sessionUpdate'] === 'tool_call_update'
+      ) {
+        const { name, title, kind, rawInput } = definedFields(update);
+        const id = update['toolCallId'];
+        toolCalls.set(id, {
+          ...toolCalls.get(id),
+          ...definedFields({ name, title, kind, rawInput }),
+        });
+      }
       if (update?.['sessionUpdate'] === 'agent_message_chunk') {
         const content =
           update['content'] && typeof update['content'] === 'object'
@@ -486,6 +486,14 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
         sessionId: options.sessionId,
         cwd: options.sandboxCwd,
         mcpServers: mcpServersPayload,
+      }).catch((err: unknown) => {
+        // An answered refusal, unlike a cancelled turn or a crash, would only repeat.
+        if (err instanceof Error && err.message.startsWith('ACP error')) {
+          throw new ProviderSessionLostError(
+            `The agent could not continue this conversation (${err.message}). Send your message again to start a new one.`,
+          );
+        }
+        throw err;
       })) as Record<string, unknown> | undefined;
       acpSessionId =
         typeof resumed?.['sessionId'] === 'string' ? resumed['sessionId'] : options.sessionId;
@@ -539,10 +547,39 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
     }
 
     // 3. Prompt turn.
-    await sendRequest('session/prompt', {
-      sessionId: acpSessionId,
-      prompt: [{ type: 'text', text: options.prompt }],
-    });
+    const promptTurn = async (text: string): Promise<unknown> => {
+      const response = (await sendRequest('session/prompt', {
+        sessionId: acpSessionId,
+        prompt: [{ type: 'text', text }],
+      })) as Record<string, unknown> | null | undefined;
+      return response?.['stopReason'];
+    };
+    const isEmpty = () => !textChunks.join('').trim() && !options.hasResult?.();
+    let stopReason = await promptTurn(options.prompt);
+    const endedNormally = () => stopReason === 'end_turn' || stopReason === undefined;
+    if (isEmpty() && endedNormally() && options.emptyTurnPrompt) {
+      stopReason = await promptTurn(options.emptyTurnPrompt);
+    }
+    // A turn with nothing to show is a failure, or it would look finished.
+    if (isEmpty()) {
+      const refused = refusedTool
+        ? ` It asked to use ${refusedTool}, but Kator only allows its own editing tools.`
+        : '';
+      if (endedNormally()) {
+        throw new ProviderSessionLostError(
+          `The agent ended its turn without a reply, and nothing was changed.${refused} Send your message again to start a new conversation, or choose another model.`,
+        );
+      }
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        stopReason === 'refusal'
+          ? 'The model declined this request. Nothing was changed.'
+          : stopReason === 'max_tokens' || stopReason === 'max_turn_requests'
+            ? 'The model reached its limit before it could answer. Nothing was changed. Try a smaller request.'
+            : `The agent stopped before it could answer. Nothing was changed.${refused}`,
+        502,
+      );
+    }
 
     settled = true;
     await shutdownChild(false);
@@ -574,8 +611,8 @@ export type AcpProviderKind = 'opencode' | 'antigravity';
 /**
  * ProviderAdapter implementation for user-installed ACP CLIs (`opencode` and `antigravity`).
  * Uses direct supervised local-CLI execution (no outer Windows AppContainer) with isolated
- * scratch `cwd`, empty ACP clientCapabilities, deny-all built-in tool config, and configurable
- * auto-approve (default: true).
+ * scratch `cwd`, empty ACP clientCapabilities, and approval of Kator's own tools only. OpenCode also
+ * gets a deny-all tool config; Antigravity has no such option.
  */
 export class AcpCliAdapter implements ProviderAdapter {
   readonly kind: AcpProviderKind;
@@ -658,7 +695,6 @@ export class AcpCliAdapter implements ProviderAdapter {
       : await startKatorMcpSocket(socketPath, tools, (name, toolArgs) =>
           callNativeKatorTool(ctx, state, name, toolArgs),
         );
-    const allowedMcpTools = new Set(tools.map((tool) => `mcp__kator__${tool.name}`));
 
     try {
       const result = await runAcpTurn({
@@ -667,7 +703,9 @@ export class AcpCliAdapter implements ProviderAdapter {
         env,
         sandboxCwd: workDir,
         canonicalProjectDir: ctx.canonicalProjectDir,
-        prompt: ctx.translationOnly ? `${TRANSLATION_INSTRUCTIONS}\n\n${ctx.prompt}` : ctx.prompt,
+        prompt: `${ctx.translationOnly ? TRANSLATION_INSTRUCTIONS : KATOR_NATIVE_INSTRUCTIONS}\n\n${ctx.prompt}`,
+        emptyTurnPrompt: ctx.translationOnly ? undefined : EMPTY_TURN_PROMPT,
+        hasResult: () => state.stagedProposal !== undefined,
         requireModel: ctx.translationOnly,
         model: ctx.model || undefined,
         reasoningEffort: ctx.reasoningEffort,
@@ -676,8 +714,7 @@ export class AcpCliAdapter implements ProviderAdapter {
         mcpServers: mcp
           ? [{ name: 'kator', command: process.execPath, args: [relayPath, socketPath] }]
           : [],
-        allowedMcpTools,
-        autoApprove: ctx.translationOnly ? false : (ctx.policy.acpAutoApprove ?? true),
+        katorTools: new Set(tools.map((tool) => tool.name)),
         signal: ctx.signal,
         emitEvent: ctx.emitEvent,
         ...(ctx.policy.executionTimeoutMs !== undefined
