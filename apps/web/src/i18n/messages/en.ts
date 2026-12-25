@@ -763,7 +763,7 @@ export const EN_MESSAGES = {
   'agent.stop': 'Stop',
   'agent.turnFailed': 'Agent turn failed.',
   'agent.sessionCancelled': 'Session cancelled.',
-  'agent.turnCompleted': 'Turn completed.',
+  'agent.turnWithoutReply': 'The agent finished without writing a reply.',
   'agent.previewMediaUnavailable': 'Preview media unavailable: {error}',
   'agent.workedWithDuration': 'Worked {duration} · {steps}',
   'agent.workedNoDuration': 'Worked · {steps}',
