@@ -1,6 +1,6 @@
 # ADR-P1-MCP — Public MCP server and `kator` commands
 
-- **Status:** Accepted by the owner (2026-12-25). Not implemented: nothing described under [Decision](#decision) exists yet.
+- **Status:** Accepted by the owner (2026-12-25). Part B and the shared groundwork are implemented; Part A (`kator mcp`) is not. See [Delivery sequence](#delivery-sequence).
 - **Scope:** Post-Phase 0 / parallel experimental track. Does **not** alter Gate 6 acceptance criteria or the four-package workspace boundary; `@kator/mcp` stays a future extraction.
 - **Related:** D07, D08, D10, D15, D16, D20 and D32 in [08 — Roadmap and decisions](08-roadmap-decisions.md), [05 — Security and reliability](05-security-reliability.md), [ADR-D01](adr-d01-native-desktop.md), [ADR-P1-ACP](adr-p1-acp-providers.md), [PRIVACY.md](../PRIVACY.md).
 
@@ -15,7 +15,9 @@ Both are approved and can be built separately.
 
 ## Context
 
-### What exists today
+### What existed at the decision
+
+This describes Kator before the work below started.
 
 - **MCP is internal.** Kator starts an MCP socket for each provider turn and closes it afterwards (`apps/server/src/agent/claude-mcp-socket.ts`). Only the CLI that Kator launched receives its address. An outside agent cannot connect.
 - **The tools are reusable.** `KATOR_NATIVE_TOOLS` has 26 tools. `ScopedProjectToolRouter` allows only listed tools and refuses shell and filesystem names. Each call is bound to a session, a project and a base revision. A turn is limited to 32 calls and one proposal, and text results to 32 KiB.
@@ -68,6 +70,8 @@ No outside agent has been connected to Kator.
 
    `--version` is also added. `kator` and `kator <folder>` keep working as they do now. There is no `kator approve`: a user who does not want to review chooses Auto edit.
 
+   **Amended 2026-12-25:** the installed `kator` opens the app when it has no command, and refuses `kator <folder>`. Starting a second full server on the app's state folder would clear the app's running local AI tasks. Both still work from source.
+
 9. **Output for people and scripts.** Progress and warnings go to stderr. `--json` prints one versioned JSON object to stdout. Exit codes are 0 for success, 1 for failure, 2 for wrong usage and 130 when interrupted. Git's line-ending warnings, which currently appear in the Windows output, are kept out.
 
 10. **Safe export.** The command says when proposals are waiting, because they are not in the export. An existing file is replaced only with `--overwrite`. Interrupting the command removes only its own temporary files.
@@ -76,15 +80,15 @@ No outside agent has been connected to Kator.
 
 ### Shared groundwork
 
-12. **One server per project.** A server takes a lock before it opens a project. A command that finds the project open uses that server. Otherwise it opens the project itself, without a browser, and closes it when done. A lock left by a crashed process is released only after checking that the process is gone.
+12. **One server per project.** A server takes a lock before it opens a project. A command that finds the project open uses that server. Otherwise it opens the project itself, without a browser, and closes it when done. The operating system drops the lock when a process ends, also after a crash, so none is left behind.
 
-13. **Finding a running app.** Browser and desktop mode both record the open project, process and local address in Kator's user-only runtime folder. Clients check that the process is alive before using it.
+13. **Finding a running app.** Browser and desktop mode both record the open project, process and local address in Kator's user-only runtime folder. Clients use the record only while the lock is held, and only for a loopback address.
 
 14. **An access key of its own.** `kator mcp` gets a key that works only for the MCP tools. The user never sees it. It makes **Disconnect** possible, and keeps the edit mode meaningful: with the main token, an agent could approve its own proposal by accident.
 
 15. **No new package or dependency by default.** The code stays in `apps/server`, and the existing JSON-RPC handler is extended first. An MCP SDK needs its own provenance and license check if it proves necessary.
 
-16. **Installed command.** The Windows installer adds `kator` to the user's `PATH`, with a checkbox to leave it out.
+16. **Installed command.** The Windows installer adds `kator` to the user's `PATH`, with a checkbox to leave it out. Silent installs and updates do not change `PATH`.
 
 ## What still protects the project
 
@@ -117,8 +121,8 @@ These rules already apply to every edit and do not add prompts:
 
 Each step is a separate pull request.
 
-1. **Groundwork:** project lock, discovery record and the subcommand rule. Tests: a second server is refused; a stale lock is recovered; a live lock is never taken.
-2. **Commands:** `--version`, `info`, `list`, `export` and `import`. Tests: app open and closed; missing media; existing file; full disk; interruption; a folder named `export`; `--json` output free of other text.
+1. **Groundwork** (done, #210)**:** project lock, discovery record and the subcommand rule. Tests: a second server is refused; a stale lock is recovered; a live lock is never taken.
+2. **Commands** (done, #209; the installer option in #212)**:** `--version`, `info`, `list`, `export` and `import`. Tests: app open and closed; missing media; existing file; full disk; interruption; a folder named `export`; `--json` output free of other text.
 3. **`kator mcp`:** access key, all tools, **Connect an agent** and **Disconnect**. Tests with a fake client: the key is refused outside the MCP tools; a disconnected agent is refused; stale and locked edits are refused; originals keep their fingerprints; no full path appears in a result.
 4. **Edit mode for outside edits.** Tests: each mode, warnings and conflicts, undo, two agents at once, and no editor window open, when the edit waits.
 5. **One real client:** connect Claude Code on Windows with synthetic footage and the owner's budget. Record the exact version and result. Name no client as supported before this.
