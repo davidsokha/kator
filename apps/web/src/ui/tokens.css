@@ -27,8 +27,8 @@
   --kator-chalk: #f0f2e9;
 
   /* Semantic workspace surfaces: true neutral greys, so nothing tints how footage is seen
-     (docs/09-ux-ui-guidelines.md). Lime is kept for the Export action, the preview's
-     bounding box and the brand mark. */
+     (docs/09-ux-ui-guidelines.md). Lime is kept for the Export action, the header's
+     Restart to update button, the preview's bounding box and the brand mark. */
   --kator-preview-surround: #141414;
   /* Monitor backdrop: the same surface as the panels, so the monitor reads as part of the
      workspace; the frame edge line keeps a black frame visible against it. */

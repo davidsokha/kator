@@ -36,7 +36,7 @@ Start with a dark editor. The approved brand colors are working values in the ex
 | Brand graphite | #292D28 |
 | Brand chalk | #F0F2E9 |
 | Primary / selected accent | Neutral near-white #F0F0F0 with dark on-accent text: primary buttons, selection, sliders, playhead and focus (owner decision 2026-12-13, replacing lime) |
-| Export | Lime #D3EF8D with dark text. Lime appears only on the Export action, the bounding box around a picture in the preview (owner decision 2026-12-24) and the brand mark |
+| Export | Lime #D3EF8D with dark text. Lime appears only on the Export action, the header's **Restart to update** button (owner decision 2026-12-25), the bounding box around a picture in the preview (owner decision 2026-12-24) and the brand mark |
 | Preview surround | The panel surface colour (`--kator-surface-elevated`), with no added frame border; the UI never grades footage itself (owner decision 2026-12-09, replacing near-black #141414) |
 | Workspace surfaces | Neutral grey dark layers without a tint, differentiated by luminance |
 | Status | Separate success, warning, danger and info tokens; labels/icons in addition to color |

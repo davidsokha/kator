@@ -85,9 +85,10 @@ export function UpdateButton({ status, onDownload, onInstall, onOpenDetails }: U
   return (
     <>
       <Button
-        variant="secondary"
+        variant={phase === 'ready' ? 'export' : 'secondary'}
         size="sm"
         className="kator-update-button"
+        data-phase={phase}
         aria-disabled={busy || undefined}
         aria-haspopup={failed ? 'dialog' : undefined}
         aria-description={hint}

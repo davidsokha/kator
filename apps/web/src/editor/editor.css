@@ -4252,6 +4252,27 @@
   cursor: default;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  /* A turn now and then invites a restart; only a restart under way spins without a pause. */
+  .kator-update-button[data-phase='ready'] > svg {
+    animation: kator-update-turn 4s var(--kator-ease-standard) infinite;
+  }
+
+  .kator-update-button[data-phase='installing'] > svg {
+    animation: kator-save-spin 800ms linear infinite;
+  }
+}
+
+@keyframes kator-update-turn {
+  0%,
+  75% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
 .kator-update-button__track {
   width: 48px;
   height: 4px;
