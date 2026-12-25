@@ -220,7 +220,7 @@ Keep the canonical composition, server command validation, staged proposals and 
 - Verified on Linux with real Claude Code 2.1.357, Codex 0.180.0 and OpenCode 2.6.7 up to the provider's sign-in page, a refused code and cancellation; completed sign-in uses fake CLIs. Not verified: a completed live sign-in and Windows.
 
 **OpenCode translation (owner request, 2026-12-23):** OpenCode can translate captions and dubs, next to Codex and Claude (`packages/contracts/src/translation-provider.ts`). Antigravity stays excluded ([ADR-P1-ACP](adr-p1-acp-providers.md)).
-- A translation turn gets no Kator tools, and every permission request is refused, whatever the auto-approve setting.
+- A translation turn gets no Kator tools, and every permission request is refused.
 - The turn fails if OpenCode does not accept the chosen model. It used to continue with another one, which could send the text to a service the person did not choose. Agent chat turns still continue.
 - OpenCode passes text to the service its model belongs to, so the notices name that service. They also warn about free models, because OpenCode's documentation says some of them may use the text for training. When no model is chosen, Kator uses OpenCode's own default rather than the first in its list, which is a free one.
 - Verified on Linux with one real request (three made-up lines, English to Khmer, OpenCode 2.6.7, `opencode-go/deepseek-v4.1-flash`): valid result in 10.6 s. Not verified: Windows, long dubs, and other OpenCode models. Khmer quality was not reviewed.
@@ -780,6 +780,15 @@ Requested by the owner. **Sounds → Library** holds 20 short sound effects that
 - **Favorites** are kept locally and are the same in every project.
 - **Offline.** Nothing is downloaded. The sounds add about 0.4 MB to the app.
 - **Not included.** Dragging a sound to the timeline, automatic placement on cuts, music, and agent access.
+
+### Project cards on the home screen (2026-12-25)
+
+Requested by the owner. Recent projects are cards with a picture from the project, on the home screen and in the Projects dialog.
+
+- **Picture.** Half a second into the first visible video or picture clip on the timeline, else the first imported media. It is the original frame: crops, colour, captions and titles are not drawn. It fills a 16:9 card (owner decision); a tall picture is cropped, keeping more of its upper part.
+- **Reading only.** `GET /api/library/cover?path=` answers only for projects in the recent list. It reads `project.json` and `film.html` without opening the project. Pictures are cached in `derived/project-covers` under the local state folder, with the limits of other preview frames, and can be deleted.
+- **Without a picture.** An empty project, missing media or a missing folder shows an icon.
+- **Same names.** The folder path moved to the tooltip; projects that share a name also show their folder name.
 
 ### Beat markers (2026-12-25)
 

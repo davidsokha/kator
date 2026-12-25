@@ -138,3 +138,47 @@ it('says when the recent projects could not be read', () => {
   view.rerender(<ProjectStart library={{ ...library, recentDamaged: true }} {...props} />);
   expect(screen.getByText(/could not read the full list/)).toBeTruthy();
 });
+
+it('shows each recent project as a card with its first picture', async () => {
+  const project = (name: string, folder: string, available = true) => ({
+    name,
+    path: `C:\\Projects\\${folder}`,
+    openedAt: '2026-12-24T00:00:00.000Z',
+    available,
+  });
+  const projects = [
+    project('Room', 'Room'),
+    project('Trip', 'Trip'),
+    project('Trip', 'Trip 2'),
+    project('Gone', 'Gone', false),
+  ];
+  const image = 'data:image/jpeg;base64,AAAA';
+  const loadCover = vi.fn(async (path: string) => {
+    if (path.endsWith('Trip')) throw new Error('unreadable');
+    return { image: path.endsWith('Room') ? image : null };
+  });
+  const onOpen = vi.fn(async () => {});
+  const start = () => (
+    <ProjectStart
+      library={{ projectId: null, projectPath: null, projectsDir: 'C:\\Projects', projects }}
+      listFolder={vi.fn()}
+      loadCover={(path) => loadCover(path)}
+      onCreate={vi.fn()}
+      onCreateWithMedia={vi.fn()}
+      onOpen={onOpen}
+    />
+  );
+  const view = render(start());
+  const room = screen.getByRole('button', { name: /^Room/ });
+  await waitFor(() => expect(room.querySelector('img')?.getAttribute('src')).toBe(image));
+  // No picture, a failed one and a missing folder keep the icon.
+  expect(view.container.querySelectorAll('.kator-start__cover img')).toHaveLength(1);
+  // Projects with the same name are told apart by folder.
+  expect(screen.getByRole('button', { name: /Trip 2/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /^Gone/ }).hasAttribute('disabled')).toBe(true);
+  // A new render does not load again, and a missing folder is never asked for.
+  view.rerender(start());
+  expect(loadCover).toHaveBeenCalledTimes(3);
+  fireEvent.click(room);
+  await waitFor(() => expect(onOpen).toHaveBeenCalledWith('C:\\Projects\\Room'));
+});

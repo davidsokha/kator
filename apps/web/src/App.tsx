@@ -798,15 +798,12 @@ export function App() {
       thinkingSteps.pop();
     }
 
-    const reply = turnReply(
-      {
-        status: detail.session.status,
-        errorMessage: detail.session.errorMessage,
-        completionText,
-        notes: thinkingSteps,
-      },
-      locale,
-    );
+    const reply = turnReply({
+      status: detail.session.status,
+      errorMessage: detail.session.errorMessage,
+      completionText,
+      notes: thinkingSteps,
+    });
 
     setChatMessages((prev) => [
       ...prev,
@@ -815,6 +812,7 @@ export function App() {
         role: 'assistant',
         text: reply.text,
         ...(reply.failed ? { failed: true } : {}),
+        ...(reply.notice ? { notice: reply.notice } : {}),
         ...(thinkingSteps.length > 0 ? { thinkingSteps } : {}),
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
         ...(elapsedMs !== undefined ? { durationMs: elapsedMs } : {}),
@@ -2474,6 +2472,7 @@ export function App() {
           ? {
               library,
               listFolder: (dir, files) => client.listFolder(dir, files),
+              loadCover: (path) => client.getProjectCover(path),
               onCreate: async (input) => {
                 assertCanSwitchProject();
                 await showOpenedProject((await client.createProject(input)).projectId);

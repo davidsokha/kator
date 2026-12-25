@@ -246,6 +246,7 @@ export interface EditorShellProps {
     | {
         readonly library: LibraryResponse | null;
         readonly listFolder: ListFolder;
+        readonly loadCover?: ProjectStartProps['loadCover'];
         readonly onCreate: ProjectStartProps['onCreate'];
         readonly onOpen: ProjectStartProps['onOpen'];
         /** Called when the project list is about to be shown again. */
@@ -2546,6 +2547,7 @@ export function EditorShell({
           <ProjectStart
             library={projects.library}
             listFolder={projects.listFolder}
+            loadCover={projects.loadCover}
             onCreate={async (input) => {
               await projects.onCreate(input);
               setShowHome(false);
@@ -3072,6 +3074,7 @@ export function EditorShell({
           <ProjectStart
             library={projects.library}
             listFolder={projects.listFolder}
+            loadCover={projects.loadCover}
             onCreate={async (input) => {
               await projects.onCreate(input);
               setOpenDialog(null);

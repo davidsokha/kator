@@ -750,7 +750,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.stop': 'បញ្ឈប់',
   'agent.turnFailed': 'វេនភ្នាក់ងារបានបរាជ័យ។',
   'agent.sessionCancelled': 'បានបោះបង់សម័យ។',
-  'agent.turnCompleted': 'វេនបានបញ្ចប់។',
+  'agent.turnWithoutReply': 'ភ្នាក់ងារបានបញ្ចប់ដោយមិនបានសរសេរចម្លើយ។',
   'agent.previewMediaUnavailable': 'មិនអាចមើលមេឌៀជាមុនបានទេ៖ {error}',
   'agent.workedWithDuration': 'បានធ្វើការ {duration} · {steps}',
   'agent.workedNoDuration': 'បានធ្វើការ · {steps}',

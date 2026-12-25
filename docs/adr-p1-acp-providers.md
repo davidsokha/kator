@@ -26,7 +26,7 @@ Following T3 Code's established local-CLI model ([gate-3-evidence.md](gate-3-evi
    - Advertise **no** ACP `fs` or `terminal` client capabilities.
    - Generate isolated provider configuration that denies all built-in file, shell, web, subagent, plugin, hook, and external MCP tools by default. Verify at startup/preflight that built-in tool attempts are refused; refuse to register the provider if any built-in tool succeeds.
    - Pass Kator's scoped MCP server exclusively via `session/new.mcpServers` (never mutate user config with `opencode mcp add` or `agy mcp`). All project mutations must flow through Kator's existing MCP tools (`propose_revision`, `assemble_rough_cut`) into `ProposalRecord` review.
-   - Expose an **Auto-approve tool requests** option (`autoApprove`, **default: enabled**) for ACP sessions so turns run smoothly without per-tool prompts; when disabled (strict mode), auto-approve only exact Kator MCP tools and reject all other permission requests. Never send `allow_always`. All canonical project edits still flow through `ProposalRecord` human review.
+   - Approve only Kator's own MCP tools, one call at a time, and refuse every other permission request, including shell and file tools. There is no auto-approve option (changed 2026-12-25, see item 7). Never select `allow_always`. All canonical project edits still flow through `ProposalRecord` human review.
 
 3. **Direct supervised local-CLI execution & zero credential touching (T3 Code model):**
    - Launch user-installed `opencode` and `agy` directly under the user's own account (no outer Windows AppContainer) inside a kill-on-close Windows Job Object / POSIX process group so cancel/crash leaves zero orphan processes.
@@ -45,6 +45,14 @@ Following T3 Code's established local-CLI model ([gate-3-evidence.md](gate-3-evi
 6. **Platform & CI parity:**
    - Routine Linux and Windows CI tests must run hermetically against a fake ACP agent binary with no network access or live vendor CLIs.
    - Live provider runs remain explicitly consent- and budget-gated.
+
+7. **Permission replies and turns without a reply (2026-12-25):**
+   - An Antigravity turn ended with no text, and Kator showed it as completed. The `agy` log on the owner's Windows PC gives the cause: `agy` asked permission to run a shell command, could not parse Kator's reply (`cannot unmarshal string into Go struct field RequestPermissionResult.outcome`), and cancelled the turn. Kator sent a flat `outcome` and fixed option IDs; [ACP](https://agentclientprotocol.com/protocol/tool-calls.md) nests the outcome and lets the agent choose the IDs.
+   - Kator now sends the ACP form and picks the offered option by its `kind`. If no suitable option is offered, it answers `cancelled`.
+   - Auto-approve was on by default. With a readable reply it would have let `agy`, which runs under the user's account and has no deny-all tool configuration, run any shell command. It is removed. Tools are matched by whole name; an unknown name is refused.
+   - Every ACP turn now carries the Kator instructions that Codex and Claude get. A turn that ends normally with no text and no proposal is asked to continue once. If it stays silent, it fails, and the next message starts a new conversation. The same applies when the provider refuses to resume one.
+   - `refusal`, `max_tokens`, `max_turn_requests` and an unrequested `cancelled` without a reply fail with their own explanation, which names a refused tool, and are not retried.
+   - Not verified: a live `agy` turn with this change, and the names `agy` uses for Kator's tools in permission requests. Refusal also depends on the CLI asking: a built-in tool that `agy` runs without asking is not stopped by Kator.
 
 ## Delivery Sequence
 

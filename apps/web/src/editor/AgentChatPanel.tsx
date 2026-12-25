@@ -66,32 +66,38 @@ export interface ChatTurnMessage {
   readonly timestamp: string;
   /** The turn failed; `text` is the error, shown as one. */
   readonly failed?: boolean;
+  /** Kator's own words for a turn without `text`, kept as a key so they follow the language. */
+  readonly notice?: TurnNotice;
 }
+
+export const TURN_NOTICES = [
+  'agent.turnFailed',
+  'agent.sessionCancelled',
+  'agent.turnWithoutReply',
+] as const;
+export type TurnNotice = (typeof TURN_NOTICES)[number];
 
 /**
  * The reply text for a finished turn. A failed turn always shows its error, never its last
  * progress note, so it cannot be mistaken for a turn that finished.
  */
-export function turnReply(
-  input: {
-    readonly status: string;
-    readonly errorMessage?: string | null | undefined;
-    readonly completionText: string;
-    readonly notes: readonly string[];
-  },
-  locale: SupportedLocale = 'en',
-): { readonly text: string; readonly failed: boolean } {
-  if (input.status === 'failed') {
-    return { text: input.errorMessage || translate(locale, 'agent.turnFailed'), failed: true };
-  }
-  const fallback =
-    input.status === 'cancelled'
-      ? translate(locale, 'agent.sessionCancelled')
-      : translate(locale, 'agent.turnCompleted');
-  return {
-    text: input.completionText || input.notes[input.notes.length - 1] || fallback,
-    failed: false,
-  };
+export function turnReply(input: {
+  readonly status: string;
+  readonly errorMessage?: string | null | undefined;
+  readonly completionText: string;
+  readonly notes: readonly string[];
+}): { readonly text: string; readonly failed: boolean; readonly notice?: TurnNotice } {
+  const failed = input.status === 'failed';
+  const text = failed
+    ? (input.errorMessage ?? '')
+    : input.completionText || input.notes[input.notes.length - 1] || '';
+  if (text.trim()) return { text, failed };
+  const notice = failed
+    ? 'agent.turnFailed'
+    : input.status === 'cancelled'
+      ? 'agent.sessionCancelled'
+      : 'agent.turnWithoutReply';
+  return { text: '', failed, notice };
 }
 
 /** A project media item that can be attached to a message by name and ID. */
@@ -713,6 +719,7 @@ export function AgentChatPanel({
                 const notes = msg.thinkingSteps ?? [];
                 const stepCount = tools.length > 0 ? tools.length : notes.length;
                 const isLast = msg.id === lastAssistantId;
+                const text = msg.notice ? t(msg.notice) : msg.text;
                 const showTrace = stepCount > 0 || (isLast && usageText !== null);
                 return (
                   <div key={msg.id} className="kator-chat-reply">
@@ -725,9 +732,9 @@ export function AgentChatPanel({
                       />
                     ) : null}
                     {msg.failed ? (
-                      <p className="kator-chat-reply__text kator-chat-error">{msg.text}</p>
+                      <p className="kator-chat-reply__text kator-chat-error">{text}</p>
                     ) : (
-                      <ChatMarkdown text={msg.text} />
+                      <ChatMarkdown text={text} />
                     )}
                     {msg.text.trim() ? (
                       <div className="kator-chat-reply__actions">

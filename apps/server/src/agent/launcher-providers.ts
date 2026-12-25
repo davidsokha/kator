@@ -281,7 +281,6 @@ function localProviderOptions(env: NodeJS.ProcessEnv): {
       ...(claudeExecutablePath ? { claudeExecutablePath } : {}),
       ...(opencodeExecutablePath ? { opencodeExecutablePath } : {}),
       ...(antigravityExecutablePath ? { antigravityExecutablePath } : {}),
-      acpAutoApprove: true,
       ...(windowsSandboxExecutable ? { windowsSandboxExecutable } : {}),
     },
   };

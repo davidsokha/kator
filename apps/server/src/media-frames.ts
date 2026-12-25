@@ -9,6 +9,7 @@ import { derivableMediaType, type MediaGrantSigner } from './media-access.js';
 import { resolveRuntimeTool } from './runtime-tools.js';
 import {
   FRAMES_ALGORITHM_VERSION,
+  coverArgs,
   filmstripArgs,
   isValidFilmstripFrameCount,
   thumbnailArgs,
@@ -33,12 +34,15 @@ export const MEDIA_FRAMES_ROUTE =
 export const FRAMES_CACHE_MARKER = '.kator-derived-frames';
 const MARKER_TEXT = 'Kator preview frames. Disposable: Kator regenerates these from originals.\n';
 /** Cache files and their temporaries. Cleanup deletes nothing that does not match. */
-const OWNED_FILE = /^[0-9a-f]{32}-(?:thumb|strip\d{1,2})\.jpg(?:\.[0-9a-f]{16}\.tmp)?$/;
+const OWNED_FILE = /^[0-9a-f]{32}-(?:thumb|cover|strip\d{1,2})\.jpg(?:\.[0-9a-f]{16}\.tmp)?$/;
 
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 export type MediaFrameRequest =
-  { readonly kind: 'thumbnail' } | { readonly kind: 'filmstrip'; readonly frames: number };
+  | { readonly kind: 'thumbnail' }
+  /** A 16:9 picture for a project's card; `seconds` picks the time in a video. */
+  | { readonly kind: 'cover'; readonly seconds: number }
+  | { readonly kind: 'filmstrip'; readonly frames: number };
 
 type AssetRecord = ProjectMetadata['assets'][number];
 
@@ -101,10 +105,13 @@ export class MediaFrameService {
     if (this.#closed) throw new MediaFramesError(503, 'SHUTTING_DOWN');
     const type = derivableMediaType(asset) ?? '';
     const isVideo = type.startsWith('video/');
-    if (!(isVideo || (request.kind === 'thumbnail' && type.startsWith('image/')))) {
+    if (!(isVideo || (request.kind !== 'filmstrip' && type.startsWith('image/')))) {
       throw new MediaFramesError(404, 'NOT_FOUND');
     }
     if (request.kind === 'filmstrip' && !isValidFilmstripFrameCount(request.frames)) {
+      throw new MediaFramesError(400, 'INVALID_FRAMES');
+    }
+    if (request.kind === 'cover' && !(Number.isFinite(request.seconds) && request.seconds >= 0)) {
       throw new MediaFramesError(400, 'INVALID_FRAMES');
     }
     let stat: fs.Stats;
@@ -121,7 +128,12 @@ export class MediaFrameService {
 
     // Keyed by the verified content fingerprint and the algorithm and settings; size and mtime
     // only add a cheap hint that the file changed since import.
-    const variant = request.kind === 'thumbnail' ? 'thumb' : `strip${String(request.frames)}`;
+    const variant =
+      request.kind === 'thumbnail'
+        ? 'thumb'
+        : request.kind === 'cover'
+          ? 'cover'
+          : `strip${String(request.frames)}`;
     const key = createHash('sha256')
       .update(
         [
@@ -131,6 +143,7 @@ export class MediaFrameService {
           String(stat.size),
           String(stat.mtimeMs),
           variant,
+          ...(request.kind === 'cover' ? [request.seconds.toFixed(3)] : []),
         ].join('\0'),
       )
       .digest('hex')
@@ -143,11 +156,13 @@ export class MediaFrameService {
     let pending = this.#inflight.get(fileName);
     if (!pending) {
       const args =
-        request.kind === 'thumbnail'
-          ? thumbnailArgs(asset.locator, isVideo ? Math.min(0.5, durationSeconds / 2) : null)
-          : filmstripArgs(asset.locator, request.frames, durationSeconds);
+        request.kind === 'filmstrip'
+          ? filmstripArgs(asset.locator, request.frames, durationSeconds)
+          : request.kind === 'cover'
+            ? coverArgs(asset.locator, isVideo ? request.seconds : null)
+            : thumbnailArgs(asset.locator, isVideo ? Math.min(0.5, durationSeconds / 2) : null);
       const timeout =
-        request.kind === 'thumbnail' ? this.#thumbnailTimeoutMs : this.#filmstripTimeoutMs;
+        request.kind === 'filmstrip' ? this.#filmstripTimeoutMs : this.#thumbnailTimeoutMs;
       pending = this.#withSlot(() => this.#render(args, timeout))
         .then((jpeg) => {
           this.#writeCache(fileName, jpeg);
