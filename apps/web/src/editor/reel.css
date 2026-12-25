@@ -24,7 +24,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--kator-space-5);
-  width: min(920px, 100%);
+  width: min(1120px, 100%);
   animation: kator-section-in var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
@@ -173,6 +173,7 @@
 
 .kator-start__recent-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--kator-space-2);
@@ -181,6 +182,7 @@
 
 .kator-start__recent-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--kator-space-2);
 }
@@ -348,22 +350,6 @@
   font-size: var(--kator-size-micro);
 }
 
-.kator-start__project-open {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--kator-text-muted);
-  opacity: 0;
-  transition:
-    opacity var(--kator-duration-fast) var(--kator-ease-standard),
-    transform var(--kator-duration-fast) var(--kator-ease-standard);
-}
-
-.kator-start__project:hover:not(:disabled) .kator-start__project-open {
-  opacity: 1;
-  transform: translateX(2px);
-}
-
 @media (max-width: 640px) {
   .kator-start__templates {
     grid-template-columns: minmax(0, 1fr);
@@ -469,9 +455,9 @@
 }
 
 .kator-start__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kator-space-2);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: var(--kator-space-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -479,10 +465,11 @@
 
 .kator-start__project {
   display: flex;
-  align-items: center;
-  gap: var(--kator-space-3);
+  flex-direction: column;
   width: 100%;
-  padding: var(--kator-space-3);
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
   border: none;
   border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-elevated);
@@ -498,68 +485,64 @@
     transform var(--kator-duration-fast) var(--kator-ease-standard);
 }
 
-.kator-start__project:hover {
-  background-color: var(--kator-surface-control);
-}
-
-.kator-start__project:hover .kator-start__project-icon {
+.kator-start__project:hover:not(:disabled) {
   background-color: var(--kator-surface-hover);
-  color: var(--kator-text-primary);
 }
 
-.kator-start__project:active {
+.kator-start__project:active:not(:disabled) {
   transform: scale(0.99);
   transition-duration: 0ms;
 }
 
-.kator-start__project-icon {
+.kator-start__project:disabled {
+  color: var(--kator-text-muted);
+  cursor: not-allowed;
+}
+
+.kator-start__cover {
   display: grid;
   place-items: center;
   flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--kator-radius-md);
-  background-color: var(--kator-surface-subtle);
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background-color: var(--kator-preview-surround);
   color: var(--kator-text-muted);
-  transition:
-    background-color var(--kator-duration-fast) var(--kator-ease-standard),
-    color var(--kator-duration-fast) var(--kator-ease-standard);
+}
+
+.kator-start__cover-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .kator-start__project-info {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  flex: 1 1 auto;
   min-width: 0;
+  padding: var(--kator-space-3);
 }
 
-.kator-start__project-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-
+.kator-start__project-name,
 .kator-start__project-path {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.kator-start__project-name {
+  font-weight: 500;
+}
+
+.kator-start__project-path,
+.kator-start__project-date {
   font-size: var(--kator-size-small);
 }
 
-.kator-start__project-date {
-  flex: none;
-  font-size: var(--kator-size-base);
-}
-
-.kator-start__project:hover:not(:disabled) {
-  background-color: var(--kator-surface-hover);
-}
-
-.kator-start__project:disabled {
-  color: var(--kator-text-muted);
-  cursor: not-allowed;
+/* Room for the larger cards of the home screen; the Projects dialog fits two smaller ones. */
+.kator-start-page .kator-start__list {
+  grid-template-columns: repeat(auto-fill, minmax(min(168px, 45%), 1fr));
 }
 
 @media (max-width: 720px) {

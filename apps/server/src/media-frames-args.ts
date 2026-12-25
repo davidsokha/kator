@@ -38,6 +38,18 @@ export function thumbnailArgs(input: string, seekSeconds: number | null): string
   ];
 }
 
+/**
+ * One 16:9 JPEG for a project's card, filled by the picture. A tall picture keeps more of its upper
+ * part, where faces usually are.
+ */
+export function coverArgs(input: string, seekSeconds: number | null): string[] {
+  const size = `${String((THUMB_HEIGHT * 16) / 9)}:${String(THUMB_HEIGHT)}`;
+  const args = thumbnailArgs(input, seekSeconds);
+  args[args.indexOf('-vf') + 1] =
+    `scale=${size}:force_original_aspect_ratio=increase,crop=${size}:(iw-ow)/2:(ih-oh)/3`;
+  return args;
+}
+
 /** One sprite of `frames` evenly spaced frames side by side; the timeline picks tiles by time. */
 export function filmstripArgs(input: string, frames: number, durationSeconds: number): string[] {
   return [

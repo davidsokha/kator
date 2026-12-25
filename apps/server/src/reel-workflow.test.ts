@@ -404,5 +404,15 @@ describe('short drama to Reel, through the server only', () => {
     );
     expect(snapshot.body.metadata.assets).toHaveLength(2);
     expect((await api('/api/library/open', { path: os.tmpdir() })).status).toBe(403);
+
+    // The home screen's picture of a project that is not the open one.
+    const cover = (target: string) =>
+      api<{ image: string }>(
+        `/api/library/cover?${new URLSearchParams({ path: target }).toString()}`,
+      );
+    const listed = await cover(first.body.projects[0]!.path);
+    expect(listed.body.image).toMatch(/^data:image\/jpeg;base64,/);
+    // Only projects in the recent list are read.
+    expect((await cover(root)).status).toBe(404);
   });
 });

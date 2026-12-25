@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState, type DragEvent, type FormEvent } from 'react';
-import type { LibraryResponse } from '../agent-client.js';
+import type { LibraryProject, LibraryResponse, ProjectCover } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell, onNativeDrop } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
-import { ArrowRightIcon, FilmIcon, FolderOpenIcon, PlusIcon } from '../ui/icons.js';
+import { FilmIcon, FolderOpenIcon, PlusIcon } from '../ui/icons.js';
 import { Button, InlineError, Input, Modal, Notice, SearchField } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 import { UPLOAD_ACCEPT, isImportableName, type InitialMedia } from './media-files.js';
@@ -44,6 +44,8 @@ const TEMPLATES = [
 export interface ProjectStartProps {
   readonly library: LibraryResponse | null;
   readonly listFolder: ListFolder;
+  /** Loads the picture of a recent project; without it, cards show an icon. */
+  readonly loadCover?: ((path: string) => Promise<ProjectCover>) | undefined;
   readonly onCreate: (input: {
     readonly name: string;
     readonly width: number;
@@ -57,10 +59,51 @@ export interface ProjectStartProps {
   readonly onOpen: (path: string) => Promise<void>;
 }
 
+/** The first picture of a project. Decorative: the card has its name. */
+function RecentCover({
+  project,
+  loadCover,
+}: {
+  readonly project: LibraryProject;
+  readonly loadCover: ProjectStartProps['loadCover'];
+}) {
+  const [cover, setCover] = useState<ProjectCover | null>(null);
+  const load = useEffectEvent((path: string) => loadCover?.(path));
+  const { path, available } = project;
+  useEffect(() => {
+    if (!available) return;
+    let current = true;
+    load(path)?.then(
+      (loaded) => {
+        if (current) setCover(loaded);
+      },
+      () => {
+        // The icon stays; the project itself can still be opened.
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [path, available]);
+
+  return (
+    <span className="kator-start__cover" aria-hidden="true">
+      {cover?.image ? (
+        <img className="kator-start__cover-image" src={cover.image} alt="" draggable={false} />
+      ) : (
+        <FilmIcon size={24} />
+      )}
+    </span>
+  );
+}
+
+const folderName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
 /** Creates a project or opens one: shown before any project is open, and from the project menu. */
 export function ProjectStart({
   library,
   listFolder,
+  loadCover,
   onCreate,
   onCreateWithMedia,
   onOpen,
@@ -190,6 +233,7 @@ export function ProjectStart({
           item.name.toLowerCase().includes(query) || item.path.toLowerCase().includes(query),
       )
     : recent;
+  const sameName = (name: string) => recent.filter((item) => item.name === name).length > 1;
   const desktopAvailable = isDesktopShell();
 
   return (
@@ -405,18 +449,17 @@ export function ProjectStart({
                     title={item.path}
                     onClick={() => void run(() => onOpen(item.path))}
                   >
-                    <span className="kator-start__project-icon" aria-hidden="true">
-                      <FilmIcon size={16} />
-                    </span>
+                    <RecentCover project={item} loadCover={loadCover} />
                     <span className="kator-start__project-info">
                       <span className="kator-start__project-name">{item.name}</span>
-                      <span className="kator-start__project-path kator-muted">{item.path}</span>
-                    </span>
-                    <span className="kator-muted kator-start__project-date">
-                      {item.available ? openedLabel(item.openedAt) : t('start.folderNotFound')}
-                    </span>
-                    <span className="kator-start__project-open" aria-hidden="true">
-                      <ArrowRightIcon size={14} />
+                      {sameName(item.name) ? (
+                        <span className="kator-start__project-path kator-muted">
+                          {folderName(item.path)}
+                        </span>
+                      ) : null}
+                      <span className="kator-start__project-date kator-muted">
+                        {item.available ? openedLabel(item.openedAt) : t('start.folderNotFound')}
+                      </span>
                     </span>
                   </button>
                 </li>

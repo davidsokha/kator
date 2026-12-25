@@ -781,6 +781,15 @@ Requested by the owner. **Sounds → Library** holds 20 short sound effects that
 - **Offline.** Nothing is downloaded. The sounds add about 0.4 MB to the app.
 - **Not included.** Dragging a sound to the timeline, automatic placement on cuts, music, and agent access.
 
+### Project cards on the home screen (2026-12-25)
+
+Requested by the owner. Recent projects are cards with a picture from the project, on the home screen and in the Projects dialog.
+
+- **Picture.** Half a second into the first visible video or picture clip on the timeline, else the first imported media. It is the original frame: crops, colour, captions and titles are not drawn. It fills a 16:9 card (owner decision); a tall picture is cropped, keeping more of its upper part.
+- **Reading only.** `GET /api/library/cover?path=` answers only for projects in the recent list. It reads `project.json` and `film.html` without opening the project. Pictures are cached in `derived/project-covers` under the local state folder, with the limits of other preview frames, and can be deleted.
+- **Without a picture.** An empty project, missing media or a missing folder shows an icon.
+- **Same names.** The folder path moved to the tooltip; projects that share a name also show their folder name.
+
 ### Beat markers (2026-12-25)
 
 Requested by the owner. **Add markers on beats** in a clip's menu finds the beat of its sound and adds timeline markers, so dragged clips snap to the music.
