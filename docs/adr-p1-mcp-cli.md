@@ -1,6 +1,6 @@
 # ADR-P1-MCP — Public MCP server and `kator` commands
 
-- **Status:** Accepted by the owner (2026-12-25). Parts A and B are implemented. No real agent has been tested. See [Delivery sequence](#delivery-sequence).
+- **Status:** Accepted by the owner (2026-12-25). Parts A and B are implemented. Claude Code on Windows is tested. See [Delivery sequence](#delivery-sequence).
 - **Scope:** Post-Phase 0 / parallel experimental track. Does **not** alter Gate 6 acceptance criteria or the four-package workspace boundary; `@kator/mcp` stays a future extraction.
 - **Related:** D07, D08, D10, D15, D16, D20 and D32 in [08 — Roadmap and decisions](08-roadmap-decisions.md), [05 — Security and reliability](05-security-reliability.md), [ADR-D01](adr-d01-native-desktop.md), [ADR-P1-ACP](adr-p1-acp-providers.md), [PRIVACY.md](../PRIVACY.md).
 
@@ -129,7 +129,7 @@ Each step is a separate pull request.
 2. **Commands** (done, #209; the installer option in #212)**:** `--version`, `info`, `list`, `export` and `import`. Tests: app open and closed; missing media; existing file; full disk; interruption; a folder named `export`; `--json` output free of other text.
 3. **`kator mcp`** (done)**:** access key, all tools, **Connect an agent** and **Disconnect**. Tests with a fake client: the key is refused outside the MCP tools; a disconnected agent is refused; stale and locked edits are refused; originals keep their fingerprints; no full path appears in a result.
 4. **Edit mode for outside edits** (done)**.** Tests: each mode, warnings and conflicts, undo, two agents at once, and no editor window open, when the edit waits.
-5. **One real client:** connect Claude Code on Windows with synthetic footage and the owner's budget. Record the exact version and result. Name no client as supported before this.
+5. **One real client** (done; [evidence](evidence/mcp-claude-code-windows.md))**:** connect Claude Code on Windows with synthetic footage and the owner's budget. Record the exact version and result. Name no client as supported before this.
 
 PRIVACY.md, the README and [05 — Security and reliability](05-security-reliability.md) change in the same pull request as the behavior they describe. The settings follow the [UX/UI guidelines](09-ux-ui-guidelines.md). Diagnostics record only allowlisted counts and outcomes, never client names, tool arguments or results.
 
