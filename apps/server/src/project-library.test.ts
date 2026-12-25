@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { ProjectLibrary } from './project-library.js';
+import { ProjectLibrary, listFolder, resolveBrowsable, windowsDrives } from './project-library.js';
 
 let root: string;
 let library: ProjectLibrary;
@@ -58,4 +58,43 @@ it('never replaces a list it cannot open, and still opens the project', () => {
   remember('A');
   expect(library.recentDamaged()).toBe(true);
   expect(fs.statSync(listFile()).isDirectory()).toBe(true);
+});
+
+it('finds the other Windows drives and skips one that does not answer', async () => {
+  const isFolder = (drive: string) =>
+    drive === 'Z:\\'
+      ? new Promise<boolean>(() => {})
+      : drive === 'E:\\'
+        ? Promise.resolve(true)
+        : Promise.reject(new Error('ENOENT'));
+  const env = { SystemDrive: 'C:' };
+  expect(await windowsDrives(env, 'win32', isFolder, 20)).toEqual(['E:\\']);
+  // The system drive is reached through the home folder only.
+  expect(await windowsDrives(env, 'win32', () => Promise.resolve(true), 20)).not.toContain('C:\\');
+  expect(await windowsDrives(env, 'linux', isFolder, 20)).toEqual([]);
+  expect(
+    await windowsDrives({ ...env, KATOR_MEDIA_ROOTS: 'D:\\Only' }, 'win32', isFolder, 20),
+  ).toEqual([]);
+});
+
+it('offers a drive plugged in later, and still refuses its hidden folders', async () => {
+  const drive = path.join(root, 'drive');
+  fs.mkdirSync(path.join(drive, '.secret'), { recursive: true });
+  fs.mkdirSync(path.join(drive, '$RECYCLE.BIN'));
+  fs.mkdirSync(path.join(drive, 'Footage'));
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home);
+  let found: string[] = [];
+  const browsing = new ProjectLibrary({
+    stateDir: stateDir(),
+    roots: [home],
+    findDrives: () => Promise.resolve(found),
+  });
+  expect(() => resolveBrowsable(drive, browsing.roots)).toThrow();
+  found = [fs.realpathSync(drive)];
+  await browsing.refreshDrives();
+  const listing = listFolder(drive, browsing.roots);
+  expect(listing.entries.map((entry) => entry.name)).toEqual(['Footage']);
+  expect(listing.roots).toHaveLength(2);
+  expect(() => resolveBrowsable(path.join(drive, '.secret'), browsing.roots)).toThrow();
 });

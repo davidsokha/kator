@@ -351,6 +351,29 @@ describe('checkpoint-backed deletion undo', () => {
     expect(clip('clip-02')).toBeNull();
   });
 
+  it('undoes one edit for every press, also when pressed while one is saving', async () => {
+    await deleteThenEdit('.');
+    const moved = leftOf('clip-01');
+    // The first press reverses the move and is still saving when the second one arrives.
+    press('z', { ctrlKey: true });
+    press('z', { ctrlKey: true });
+    expect(server.restores).toEqual([]);
+    await server.release();
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    expect(server.restores).toEqual([{ target: 'rev-0001', expectedRevision: 'rev-0004' }]);
+    expect(leftOf('clip-01')).not.toBe(moved);
+  });
+
+  it('undoes a deletion pressed before the deletion was saved', async () => {
+    await openProjectAndSelect('clip-02');
+    press('Delete');
+    press('z', { ctrlKey: true });
+    expect(clip('clip-02')).toBeNull();
+    await server.release();
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    expect(server.restores).toEqual([{ target: 'rev-0001', expectedRevision: 'rev-0002' }]);
+  });
+
   it('refuses deletion undo if another writer has advanced the revision', async () => {
     await deleteWhileMoveIsSaving();
     server.revision += 1;

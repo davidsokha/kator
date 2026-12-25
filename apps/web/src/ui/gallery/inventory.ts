@@ -498,6 +498,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Turn buttons, opacity, colour and fades of the selected clip.',
   },
   {
+    name: 'SharedVolumeSection',
+    displayName: 'SharedVolumeSection',
+    source: 'apps/web/src/editor/SharedVolumeSection.tsx',
+    group: 'timeline',
+    summary: 'Turn buttons, opacity, colour and fades of the selected clip.',
+  },
+  {
     name: 'TimelineMarkers',
     displayName: 'TimelineMarkers',
     source: 'apps/web/src/editor/TimelineMarkers.tsx',

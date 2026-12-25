@@ -983,13 +983,20 @@ async function handleTranscripts(
   }
 }
 
-function exportManagerFor(runtime: ServerProjectRuntime): MediaExportManager {
+/** Where a project's exports go unless the person picks a folder. */
+function exportDirectoryFor(runtime: ServerProjectRuntime, library?: ProjectLibrary): string {
+  return library?.exportsDir ?? path.join(runtime.projectManager.runtimeDir, 'exports');
+}
+
+function exportManagerFor(
+  runtime: ServerProjectRuntime,
+  library: ProjectLibrary | undefined,
+): MediaExportManager {
   let manager = mediaExportManagers.get(runtime);
   if (!manager) {
-    const exportDir = path.join(runtime.projectManager.runtimeDir, 'exports');
     manager = new MediaExportManager({
       projectDir: runtime.projectManager.projectDir,
-      exportDir,
+      exportDir: exportDirectoryFor(runtime, library),
       media: proxyManagerFor(runtime, runtime.projectManager.readState().metadata.projectId),
     });
     mediaExportManagers.set(runtime, manager);
@@ -1090,6 +1097,7 @@ async function handleLibraryRequest(
   }
   if (url.pathname === '/api/library/files' && req.method === 'GET') {
     const files = url.searchParams.get('files') === 'subtitle' ? 'subtitle' : 'media';
+    await library.refreshDrives();
     writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots, files));
     return;
   }
@@ -1507,7 +1515,7 @@ async function handleProjectApiRequest(
         ? { providerCatalog: sessionManager.getProviderCatalog() }
         : {}),
       unreconciledJournals: projectManager.store.getOpenRecoveryJournals(metadata.projectId),
-      exportDirectory: path.join(projectManager.runtimeDir, 'exports'),
+      exportDirectory: exportDirectoryFor(runtime, switcher?.library),
     });
     return;
   }
@@ -1637,7 +1645,8 @@ async function handleProjectApiRequest(
     const file = resolveContainedPath(resolveStateDir(), 'tts-outputs/' + id + '.wav');
     if (!fs.existsSync(file) || !fs.lstatSync(file).isFile())
       throw new ServerOperationError('MISSING_ASSET', 'Generate a new take before staging.', 404);
-    const audio = await projectManager.prepareGeneratedAudio(file);
+    const spoken = typeof body['text'] === 'string' ? body['text'] : '';
+    const audio = await projectManager.prepareGeneratedAudio(file, spoken || 'Generated speech');
     const trackId = 'audio-speech';
     const track = projectManager.readState().document.tracks.find((t) => t.id === trackId);
     const at = secondsToRationalTime(
@@ -1920,7 +1929,7 @@ async function handleProjectApiRequest(
     }
     const { filmHtml, metadata: currentMeta } = projectManager.readState();
     try {
-      const manager = exportManagerFor(runtime);
+      const manager = exportManagerFor(runtime, switcher?.library);
       const job = manager.startExport({
         filmHtml,
         metadata: currentMeta,
@@ -1952,7 +1961,7 @@ async function handleProjectApiRequest(
 
   const exportCancelMatch = /^\/export\/([A-Za-z0-9._-]{1,64})\/cancel$/.exec(subPath);
   if (exportCancelMatch?.[1] && req.method === 'POST') {
-    const manager = exportManagerFor(runtime);
+    const manager = exportManagerFor(runtime, switcher?.library);
     const cancelled = manager.cancel(exportCancelMatch[1]);
     const job = manager.getJob(exportCancelMatch[1]);
     if (!job) {
@@ -1965,7 +1974,7 @@ async function handleProjectApiRequest(
 
   const exportStatusMatch = /^\/export\/([A-Za-z0-9._-]{1,64})$/.exec(subPath);
   if (exportStatusMatch?.[1] && req.method === 'GET') {
-    const job = exportManagerFor(runtime).getJob(exportStatusMatch[1]);
+    const job = exportManagerFor(runtime, switcher?.library).getJob(exportStatusMatch[1]);
     if (!job) {
       writeJson(res, 404, { error: 'EXPORT_JOB_NOT_FOUND' });
       return;
@@ -3499,7 +3508,7 @@ export async function stageDubbingSessionProposal(
   dubbingStageCounter += 1;
   const stageSuffix = `${Date.now().toString(36)}-${String(dubbingStageCounter)}`;
   if (mixAudioPath) {
-    const dubAsset = await projectManager.prepareGeneratedAudio(mixAudioPath);
+    const dubAsset = await projectManager.prepareGeneratedAudio(mixAudioPath, 'Khmer dub');
     const refreshed = projectManager.readState();
     const existingDubTrack = refreshed.document.tracks.find((t) => t.id === 'audio-dub-km');
     if (!existingDubTrack) {

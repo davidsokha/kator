@@ -266,6 +266,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'export.exported': 'បាននាំចេញ',
   'export.exportedVideoAria': 'វីដេអូដែលបាននាំចេញ',
   'export.savedAt': 'បានរក្សាទុកនៅ {path} ផងដែរ',
+  'export.tooLoud':
+    'ផ្នែកដែលឮខ្លាំងបំផុតលើសកម្រិត {db} dB ហើយអាចបែកសំឡេង។ សូមបន្ថយកម្រិតសំឡេងឃ្លីបដែលត្រួតគ្នា រួចនាំចេញម្តងទៀត។',
   'export.error.invalidRange': 'សូមសរសេរពេលជានាទី និងវិនាទី ដូចជា 1:24.5។',
   'export.error.endBeforeStart': 'ពេលបញ្ចប់ត្រូវតែនៅក្រោយពេលចាប់ផ្ដើម។',
   'export.error.startAfterTimeline': 'ពេលចាប់ផ្ដើមហួសពីចុងបញ្ចប់នៃបន្ទាត់ពេល។',
@@ -684,6 +686,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'inspector.maskFieldAria': 'តំបន់បិទបាំង {index} {axis} ភាគរយ',
   'inspector.sound': 'សំឡេង',
   'inspector.volume': 'កម្រិតសំឡេង',
+  'inspector.volumeMixed': 'ឃ្លីបទាំងនេះមានកម្រិតសំឡេងខុសគ្នា។ តម្លៃថ្មីនឹងអនុវត្តលើទាំងអស់។',
   'inspector.duckOthers': 'បន្ថយគន្លងផ្សេងទៀតពេលឈុតនេះចាក់',
   'inspector.othersAt': 'គន្លងផ្សេងនៅ',
   'audio.readFailed': 'មិនអាចអានគន្លងសំឡេងនៃឯកសារនេះបានទេ។ សូមពិនិត្យថាឯកសារអាចប្រើបាន។',
@@ -1109,6 +1112,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'timeline.trackDefault.video': 'វីដេអូ',
   'timeline.trackDefault.audio': 'សំឡេង',
   'timeline.trackDefault.overlay': 'ស្រទាប់លើ',
+  'timeline.trackDefault.speech': 'សំឡេងនិយាយដែលបានបង្កើត',
+  'timeline.trackDefault.dub': 'សំឡេងបញ្ចូលភាសាខ្មែរ',
 
   // AgentPanel
   'agentPanel.aria': 'ផ្ទាំងភ្នាក់ងារ',

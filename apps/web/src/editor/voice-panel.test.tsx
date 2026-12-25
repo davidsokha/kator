@@ -72,6 +72,16 @@ describe('VoicePanel', () => {
     expect(api.readiness).toHaveBeenCalledTimes(2);
     expect(api.generate).not.toHaveBeenCalled();
   });
+  it('keeps the draft of each project to that project', async () => {
+    const api = createApi();
+    const box = () => screen.findByLabelText<HTMLTextAreaElement>('Khmer text to synthesize');
+    const view = render(<VoicePanel api={api} projectId="one" />);
+    fireEvent.change(await box(), { target: { value: 'មួយ' } });
+    view.rerender(<VoicePanel api={api} projectId="two" />);
+    expect((await box()).value).toBe('');
+    view.rerender(<VoicePanel api={api} projectId="one" />);
+    expect((await box()).value).toBe('មួយ');
+  });
   it('offers update and retry after failed repair', async () => {
     const api = createApi();
     vi.mocked(api.readiness).mockResolvedValueOnce({
@@ -171,7 +181,7 @@ describe('VoicePanel', () => {
     const add = screen.getByRole('button', { name: 'Add at playhead' });
     expect(add.hasAttribute('data-agent-confirm')).toBe(true);
     fireEvent.click(add);
-    expect(stage).toHaveBeenCalledWith('tts-0123456789abcdef');
+    expect(stage).toHaveBeenCalledWith('tts-0123456789abcdef', 'សួស្តីកម្ពុជា');
     view.unmount();
     // Persisted audio survives tab unmount until replaced or reset
     expect(revokeObjectURL).not.toHaveBeenCalled();

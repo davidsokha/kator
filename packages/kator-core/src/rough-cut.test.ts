@@ -75,7 +75,7 @@ const EXISTING_FILM = `<!doctype html>
 `;
 
 describe('compileAndLintRoughCut', () => {
-  it('assembles sequential segments and allows intentional template overlays on the same track', () => {
+  it('assembles sequential segments and puts template overlays on an overlay track of their own', () => {
     const res = compileAndLintRoughCut({
       html: EMPTY_FILM,
       metadata: META,
@@ -118,9 +118,48 @@ describe('compileAndLintRoughCut', () => {
     expect(res.warnings).toEqual([]);
     const doc = parseFilmComposition(res.compiled.nextHtml, TB);
     const v1 = doc.tracks.find((t) => t.id === 'v1')!;
-    expect(v1.clips.map((c) => c.id)).toEqual(['seg-1', 'seg-2', 'ovl-1']);
+    expect(v1.clips.map((c) => c.id)).toEqual(['seg-1', 'seg-2']);
     expect(v1.clips[1]!.at.ticks).toBe('90');
-    expect(v1.clips[2]!.tag).toBe('iframe');
+    const t1 = doc.tracks.find((t) => t.id === 't1')!;
+    expect(t1.clips.map((c) => [c.id, c.tag])).toEqual([['ovl-1', 'iframe']]);
+
+    // A second rough cut reuses that track where it is free and adds another where it is not.
+    const again = (atSeconds: number, base: string) =>
+      parseFilmComposition(
+        compileAndLintRoughCut({
+          html: base,
+          metadata: META,
+          currentRevision: 'rev-1',
+          plan: {
+            projectId: 'proj-rc',
+            baseRevision: 'rev-1',
+            requestId: `req-again-${String(atSeconds)}`,
+            mode: 'replace_track',
+            segments: [
+              {
+                clipId: 'seg-3',
+                mediaId: 'asset-a',
+                selectedIn: f(0),
+                selectedOut: f(90),
+                sourceKey: 'asset-a:shot-1',
+              },
+            ],
+            overlays: [
+              {
+                clipId: 'ovl-2',
+                templateId: 'callout',
+                props: { text: 'Again' },
+                atSeconds,
+                durationSeconds: 1,
+              },
+            ],
+          },
+        }).compiled.nextHtml,
+        TB,
+      ).tracks.find((t) => t.clips.some((c) => c.id === 'ovl-2'))!.id;
+    expect(again(3, res.compiled.nextHtml)).toBe('t1');
+    expect(again(1, res.compiled.nextHtml)).toBe('t2');
+    expect(again(1, res.compiled.nextHtml.replace('id="t1"', 'id="t1" locked'))).toBe('t2');
   });
 
   it('append mode preserves existing clips and offsets template overlays relative to sequence start', () => {
@@ -156,10 +195,10 @@ describe('compileAndLintRoughCut', () => {
 
     const doc = parseFilmComposition(res.compiled.nextHtml, TB);
     const v1 = doc.tracks.find((t) => t.id === 'v1')!;
-    expect(v1.clips.map((c) => c.id)).toEqual(['clip-01', 'seg-1', 'ovl-1']);
+    expect(v1.clips.map((c) => c.id)).toEqual(['clip-01', 'seg-1']);
     // Existing clip ends at 4s (120 frames); seg-1 starts at 120, overlay at 120 + 30 = 150.
     expect(v1.clips[1]!.at.ticks).toBe('120');
-    expect(v1.clips[2]!.at.ticks).toBe('150');
+    expect(doc.tracks.find((t) => t.id === 't1')!.clips[0]!.at.ticks).toBe('150');
   });
 
   it('replace_track removes existing unlocked clips and refuses locked clips', () => {

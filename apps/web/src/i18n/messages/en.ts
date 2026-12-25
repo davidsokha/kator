@@ -270,6 +270,8 @@ export const EN_MESSAGES = {
   'export.exported': 'Exported',
   'export.exportedVideoAria': 'Exported video',
   'export.savedAt': 'Also saved at {path}',
+  'export.tooLoud':
+    'The loudest part is {db} dB over the limit and may sound distorted. Lower the volume of overlapping clips and export again.',
   'export.error.invalidRange': 'Write times as minutes and seconds, such as 1:24.5.',
   'export.error.endBeforeStart': 'The end must come after the start.',
   'export.error.startAfterTimeline': 'The start is after the end of the timeline.',
@@ -696,6 +698,8 @@ export const EN_MESSAGES = {
   'inspector.maskFieldAria': 'Covered area {index} {axis}, percent',
   'inspector.sound': 'Sound',
   'inspector.volume': 'Volume',
+  'inspector.volumeMixed':
+    'These clips have different volumes. A new value applies to all of them.',
   'inspector.duckOthers': 'Lower other tracks while this plays',
   'inspector.othersAt': 'Others at',
   'audio.readFailed':
@@ -1146,6 +1150,8 @@ export const EN_MESSAGES = {
   'timeline.trackDefault.video': 'Video',
   'timeline.trackDefault.audio': 'Audio',
   'timeline.trackDefault.overlay': 'Overlay',
+  'timeline.trackDefault.speech': 'Generated speech',
+  'timeline.trackDefault.dub': 'Khmer dub',
 
   // AgentPanel
   'agentPanel.aria': 'Agent panel',

@@ -266,6 +266,8 @@ export interface ExportJobResponse {
   readonly outputPaths?: readonly string[];
   readonly partCount?: number;
   readonly currentPart?: number;
+  /** Loudest sample of the finished sound in dBFS; absent when it could not be measured. */
+  readonly peakDb?: number;
   readonly error?: string;
   /** Signed path of the finished file, for playing or downloading it. */
   readonly downloadPath?: string;

@@ -72,10 +72,11 @@ export class DubbingClient {
     baseRevision: string,
     generationId: string,
     atSeconds: number,
+    text: string,
   ) {
     return this.#fetch<{ proposalId: string }>(
       '/api/projects/' + encodeURIComponent(projectId) + '/speech/stage',
-      { method: 'POST', body: JSON.stringify({ generationId, atSeconds, baseRevision }) },
+      { method: 'POST', body: JSON.stringify({ generationId, atSeconds, baseRevision, text }) },
     );
   }
 

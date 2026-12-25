@@ -42,31 +42,39 @@ interface PersistedSpeakState {
   referenceText: string;
   referenceAuthorized: boolean;
   result: TtsGenerationResult | null;
+  /** The words `result` speaks; the text may have been changed since. */
+  spokenText: string;
   audioUrl: string | null;
 }
 
-const persistedSpeak: PersistedSpeakState = {
+const newSpeakState = (): PersistedSpeakState => ({
   text: '',
   selectedVoice: DEFAULT_VOICE_ID,
   referenceAudioPath: '',
   referenceText: '',
   referenceAuthorized: false,
   result: null,
+  spokenText: '',
   audioUrl: null,
-};
+});
+
+/** One draft and take for each project, so a project never shows another one's words. */
+const speakStates = new Map<string, PersistedSpeakState>();
+
+function speakStateOf(projectId: string): PersistedSpeakState {
+  const known = speakStates.get(projectId);
+  if (known) return known;
+  const created = newSpeakState();
+  speakStates.set(projectId, created);
+  return created;
+}
 
 /** Test helper to reset persisted state between isolated unit tests. */
 export function resetPersistedVoicePanelState(): void {
-  if (persistedSpeak.audioUrl) {
-    URL.revokeObjectURL(persistedSpeak.audioUrl);
+  for (const state of speakStates.values()) {
+    if (state.audioUrl) URL.revokeObjectURL(state.audioUrl);
   }
-  persistedSpeak.text = '';
-  persistedSpeak.selectedVoice = DEFAULT_VOICE_ID;
-  persistedSpeak.referenceAudioPath = '';
-  persistedSpeak.referenceText = '';
-  persistedSpeak.referenceAuthorized = false;
-  persistedSpeak.result = null;
-  persistedSpeak.audioUrl = null;
+  speakStates.clear();
 }
 
 export interface VoiceGenerationApi {
@@ -109,12 +117,34 @@ function formatTtsError(error: unknown): string {
   return 'Voice generation failed.';
 }
 
+interface VoicePanelProps {
+  /** Whose draft and take to show. */
+  readonly projectId?: string | undefined;
+  readonly api: VoiceGenerationApi;
+  readonly dubbingClient?: DubbingClient | undefined;
+  readonly onOpenVoices?: (() => void) | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly onRepairEngine?: (() => Promise<void>) | undefined;
+  readonly onOpenModels?: (() => void) | undefined;
+  readonly onOpenUpdates?: (() => void) | undefined;
+  readonly onStageSpeech?:
+    ((generationId: string, spokenText: string) => Promise<void>) | undefined;
+  readonly libraryOpen?: boolean;
+  readonly modelRevision?: number | undefined;
+}
+
 /**
  * Standalone Khmer voice generation (Track B PR 3, ADR-LA-02).
  * Allows users to type or paste Khmer text, choose a built-in, My Voices, or authorized custom WAV
  * voice, generate speech with VoxPocket v6.3 Q8_0 (5-step), preview the WAV, and save WAV.
  */
-export function VoicePanel({
+export function VoicePanel(props: VoicePanelProps) {
+  // Another project starts from its own draft, not from what this one had on screen.
+  return <ProjectVoicePanel key={props.projectId ?? ''} {...props} />;
+}
+
+function ProjectVoicePanel({
+  projectId = '',
   api,
   dubbingClient,
   onOpenVoices,
@@ -125,18 +155,8 @@ export function VoicePanel({
   onRepairEngine,
   onOpenModels,
   onOpenUpdates,
-}: {
-  readonly api: VoiceGenerationApi;
-  readonly dubbingClient?: DubbingClient | undefined;
-  readonly onOpenVoices?: (() => void) | undefined;
-  readonly disabled?: boolean | undefined;
-  readonly onRepairEngine?: (() => Promise<void>) | undefined;
-  readonly onOpenModels?: (() => void) | undefined;
-  readonly onOpenUpdates?: (() => void) | undefined;
-  readonly onStageSpeech?: ((generationId: string) => Promise<void>) | undefined;
-  readonly libraryOpen?: boolean;
-  readonly modelRevision?: number | undefined;
-}) {
+}: VoicePanelProps) {
+  const [persistedSpeak] = useState(() => speakStateOf(projectId));
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [readiness, setReadiness] = useState<TtsReadiness | null>(null);
   const [recheck, setRecheck] = useState(0);
@@ -195,6 +215,7 @@ export function VoicePanel({
     persistedSpeak.result = result;
     persistedSpeak.audioUrl = audioUrl;
   }, [
+    persistedSpeak,
     text,
     selectedVoice,
     referenceAudioPath,
@@ -388,6 +409,7 @@ export function VoicePanel({
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    const spokenText = text.trim();
     setProgress({ stage: 'preparing' });
     setBusy(true);
     try {
@@ -417,6 +439,7 @@ export function VoicePanel({
       }
       persistedSpeak.audioUrl = nextUrl;
       persistedSpeak.result = response.generation;
+      persistedSpeak.spokenText = spokenText;
       setAudioUrl(nextUrl);
       setResult(response.generation);
     } catch (err) {
@@ -683,14 +706,14 @@ export function VoicePanel({
                 variant="secondary"
                 size="sm"
                 disabled={disabled || staging}
-                data-agent-confirm="Stage speech at the playhead for review"
+                data-agent-confirm="Add speech to the timeline at the playhead"
                 onClick={() => {
                   setStaging(true);
                   setError(null);
-                  void onStageSpeech(result.generationId)
+                  void onStageSpeech(result.generationId, persistedSpeak.spokenText)
                     .catch(() =>
                       setError(
-                        'Could not stage speech. Check the playhead position and speech track, then try again.',
+                        'Could not add speech. Check the playhead position and speech track, then try again.',
                       ),
                     )
                     .finally(() => setStaging(false));
@@ -712,7 +735,12 @@ export function VoicePanel({
                   {(result.durationMs / 1000).toFixed(2)}s · {result.sampleRate} Hz ·{' '}
                   {result.channels === 1 ? 'Mono' : `${String(result.channels)}ch`}
                 </span>
-                <audio controls aria-label="Generated Khmer voice preview" src={audioUrl} />
+                <audio
+                  className="kator-voice-take"
+                  controls
+                  aria-label="Generated Khmer voice preview"
+                  src={audioUrl}
+                />
               </div>
             ) : null}
           </>

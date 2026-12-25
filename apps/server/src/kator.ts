@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -94,7 +95,16 @@ async function main(): Promise<void> {
   let providers = launcherProviderOptions();
   let providerCatalog = await loadProviderCatalog(providers.policy);
 
-  const library = new ProjectLibrary({ stateDir });
+  const projectsDir = path.resolve(
+    process.env['KATOR_PROJECTS_DIR']?.trim() || path.join(os.homedir(), 'Kator Projects'),
+  );
+  // Beside the projects, where a person can find finished videos, not inside Kator's own state.
+  const library = new ProjectLibrary({
+    stateDir,
+    projectsDir,
+    exportsDir: path.join(projectsDir, 'Exports'),
+  });
+  void library.refreshDrives();
 
   let manager: ProjectManager | undefined;
   // Without a project the connection file lives beside the project state, readable only by

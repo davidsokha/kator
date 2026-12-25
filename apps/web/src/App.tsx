@@ -279,6 +279,8 @@ export function App() {
   // editor before the request was even sent.
   const mutationInFlightRef = useRef(false);
   const restoreInFlightRef = useRef(false);
+  /** Undo and redo presses waiting for a save or restore to finish, oldest first. */
+  const historyPressesRef = useRef<('undo' | 'redo')[]>([]);
   // Edits shown on screen but not yet confirmed by the server, oldest first.
   const editQueueRef = useRef<QueuedEdit[]>([]);
   const editQueueProcessingRef = useRef(false);
@@ -890,10 +892,20 @@ export function App() {
   function applyAcceptedState(result: unknown): boolean {
     if (!isAcceptedMutation(result)) return false;
     snapVersionRef.current += 1;
+    // At once, not on the next render: a waiting undo runs before that.
+    if (editQueueRef.current.length === 0) {
+      displayRef.current = { metadata: result.metadata, document: result.document };
+    }
     setProjectSnap((prev) =>
       prev ? { ...prev, metadata: result.metadata, document: result.document } : prev,
     );
     return true;
+  }
+
+  /** Lets the next change through, starting with undo and redo presses that had to wait. */
+  function endMutation() {
+    mutationInFlightRef.current = false;
+    runWaitingHistorySteps();
   }
 
   async function handleSendMessage(overridePrompt?: string) {
@@ -1045,6 +1057,7 @@ export function App() {
     if (!client) return;
     const snap = await client.getProjectSnapshot(openedId);
     updateHistory(EMPTY_HISTORY);
+    historyPressesRef.current = [];
     acceptedHistoryState.current = null;
     confirmedRef.current = null;
     snapVersionRef.current += 1;
@@ -1132,7 +1145,7 @@ export function App() {
     } finally {
       window.clearInterval(poll);
       setImportProgress(null);
-      mutationInFlightRef.current = false;
+      endMutation();
     }
     if (placeOnTimeline && view && placeIds.length > 0) {
       const plan = planPlaceImported(view, placeIds);
@@ -1174,7 +1187,7 @@ export function App() {
         });
       }
     } finally {
-      mutationInFlightRef.current = false;
+      endMutation();
     }
     if (!view || !mediaId) throw new Error(failure);
     return { view, mediaId };
@@ -1270,7 +1283,7 @@ export function App() {
     } finally {
       uploadAbortRef.current = null;
       setUploadProgress(null);
-      mutationInFlightRef.current = false;
+      endMutation();
     }
     const view = state
       ? projectSnapshotToWorkspaceView({ metadata: state.metadata, document: state.document })
@@ -1306,7 +1319,7 @@ export function App() {
       );
       if (applyAcceptedState(outcome.result)) recordRestoreStep(activeRevision, outcome.result);
     } finally {
-      mutationInFlightRef.current = false;
+      endMutation();
     }
     await handleRefreshProject();
   }
@@ -1406,7 +1419,7 @@ export function App() {
     } catch (e) {
       setRpcError(e instanceof Error ? e.message : String(e));
     } finally {
-      mutationInFlightRef.current = false;
+      endMutation();
     }
   }
 
@@ -1423,7 +1436,11 @@ export function App() {
     reversing?: QueuedEdit['reversing'],
   ): boolean {
     const shown = displayRef.current;
-    if (!client || !shown || restoreInFlightRef.current) return false;
+    if (!client || !shown) return false;
+    if (restoreInFlightRef.current || (label === 'edit' && historyPressesRef.current.length > 0)) {
+      setEditError('Still undoing or redoing. Try again in a moment.');
+      return false;
+    }
     if (editQueueRef.current.some((job) => !job.reverse)) {
       setEditError('Wait for the previous edit to finish saving before editing again.');
       return false;
@@ -1555,6 +1572,7 @@ export function App() {
             updateHistory({ ...before, [job.label]: before[job.label].slice(0, -1) });
           }
           editQueueRef.current = [];
+          historyPressesRef.current = [];
           setPendingEdits(0);
           showProjectState(confirmed.metadata, confirmed.document);
           setEditError(
@@ -1566,7 +1584,7 @@ export function App() {
       }
     } finally {
       editQueueProcessingRef.current = false;
-      mutationInFlightRef.current = false;
+      endMutation();
     }
     // Checkpoints and proposal status, and the project itself if it moved on.
     await handleRefreshProject();
@@ -1575,10 +1593,31 @@ export function App() {
   /**
    * Undoes or redoes the top history step. A command step is queued like any edit, so it keeps
    * changes made to other clips since (including agent edits). A restore step restores its
-   * checkpoint once no edits are waiting.
+   * checkpoint once no edits are waiting. A press that has to wait is kept and runs in turn, so
+   * pressing undo quickly several times undoes that many edits.
    */
   function handleHistoryStep(direction: 'undo' | 'redo') {
-    const step = historyRef.current[direction].at(-1);
+    if (historyPressesRef.current.length >= MAX_QUEUED_EDITS) return;
+    historyPressesRef.current.push(direction);
+    runWaitingHistorySteps();
+  }
+
+  function runWaitingHistorySteps() {
+    const presses = historyPressesRef.current;
+    while (presses.length > 0) {
+      const step = historyRef.current[presses[0]!].at(-1);
+      // An edit without an inverse gets its history step only once the server has accepted it.
+      const mustWait =
+        restoreInFlightRef.current ||
+        editQueueRef.current.some((job) => !job.reverse) ||
+        editQueueRef.current.length >= MAX_QUEUED_EDITS ||
+        (step?.kind === 'restore' && mutationInFlightRef.current);
+      if (mustWait) return;
+      runHistoryStep(presses.shift()!, step);
+    }
+  }
+
+  function runHistoryStep(direction: 'undo' | 'redo', step: HistoryStep | undefined) {
     if (!step) return;
     if (step.kind === 'commands') {
       enqueueEdit(step.commands, direction, step);
@@ -1591,15 +1630,17 @@ export function App() {
     direction: 'undo' | 'redo',
     step: Extract<HistoryStep, { kind: 'restore' }>,
   ) {
-    if (!client || !projectSnap || mutationInFlightRef.current) return;
-    const { projectId: activeProjectId } = projectSnap.metadata;
+    // The state on screen now: this can run from a save that began before the last render.
+    const shown = displayRef.current;
+    if (!client || !shown || mutationInFlightRef.current) return;
+    const { projectId: activeProjectId } = shown.metadata;
     const other = direction === 'undo' ? 'redo' : 'undo';
     mutationInFlightRef.current = true;
     restoreInFlightRef.current = true;
     setEditError(null);
     setRpcError(null);
     try {
-      const currentRevision = projectSnap.metadata.activeRevision;
+      const currentRevision = shown.metadata.activeRevision;
       const expectedRevision =
         historyStateId(currentRevision) === step.expectedStateId
           ? currentRevision
@@ -1625,6 +1666,7 @@ export function App() {
         applyAcceptedState(result);
       }
     } catch (err) {
+      historyPressesRef.current = [];
       const message = err instanceof Error ? err.message : String(err);
       if (message.startsWith('STALE_REVISION:')) {
         const history = historyRef.current;
@@ -1636,8 +1678,8 @@ export function App() {
         setEditError(describeHistoryError(direction, message));
       }
     } finally {
-      mutationInFlightRef.current = false;
       restoreInFlightRef.current = false;
+      endMutation();
     }
     await handleRefreshProject();
   }
@@ -1654,6 +1696,42 @@ export function App() {
 
   function handleRedo() {
     handleHistoryStep('redo');
+  }
+
+  /**
+   * Adds a take the person chose to add. Their click is the approval, so it goes straight through
+   * the same proposal checks and revision-aware approval instead of asking a second time. If the
+   * project changed meanwhile the proposal stays in Version history. Resolves to whether it is in.
+   */
+  async function addStagedSpeech(proposalId: string): Promise<boolean> {
+    const shown = displayRef.current;
+    if (!client || !shown || mutationInFlightRef.current || editQueueRef.current.length > 0) {
+      return false;
+    }
+    const { projectId: owner, activeRevision } = shown.metadata;
+    mutationInFlightRef.current = true;
+    let added = false;
+    try {
+      const { proposal, comparison } = await client.getProposalReview(owner, proposalId);
+      if (
+        proposal.diff.diagnostics.length === 0 &&
+        canApproveProposal(proposal, activeRevision, false).allowed &&
+        !comparison.stale &&
+        !comparison.lockConflicts.length &&
+        !comparison.validationErrors.length
+      ) {
+        const result = await client.approveProposal(owner, proposalId, activeRevision);
+        if (displayRef.current?.metadata.projectId !== owner) return true;
+        recordRestoreStep(activeRevision, result);
+        added = applyAcceptedState(result);
+      }
+    } catch {
+      // Left waiting in Version history, where the reason shows.
+    } finally {
+      endMutation();
+    }
+    await handleRefreshProject();
+    return added;
   }
 
   const [deciding, setDeciding] = useState<string | null>(null);
@@ -2217,6 +2295,7 @@ export function App() {
             outputPaths: job.outputPaths,
             partCount: job.partCount,
             currentPart: job.currentPart,
+            peakDb: job.peakDb,
             error: job.error,
             fileUrl: job.downloadPath ? client.signedUrl(job.downloadPath) : undefined,
           });
@@ -2272,6 +2351,7 @@ export function App() {
             outputPaths: job.outputPaths,
             partCount: job.partCount,
             currentPart: job.currentPart,
+            peakDb: job.peakDb,
             error: job.error,
             fileUrl: job.downloadPath ? client.signedUrl(job.downloadPath) : undefined,
           });
@@ -2411,6 +2491,7 @@ export function App() {
       agentSlot={agentSlot}
       agentBusy={agentRunning}
       reviewSlot={reviewSlot}
+      onAddSpeech={addStagedSpeech}
       onAudioStaged={(id) => {
         setSelectedProposalId(id);
         void handleRefreshProject();
@@ -2420,7 +2501,8 @@ export function App() {
         projectSnap &&
         !hasUnreconciled &&
         reviewPreviewMode !== 'after' &&
-        history.undo.length > 0,
+        // An edit without an inverse can be undone once it is saved; the press waits for that.
+        (history.undo.length > 0 || editQueueRef.current.some((job) => !job.reverse)),
       )}
       canRedo={Boolean(
         client &&

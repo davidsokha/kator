@@ -37,6 +37,12 @@ const lastFolder: Record<FileBrowserProps['mode'], string | undefined> = {
   folder: undefined,
 };
 
+/** Whether a folder is a root or inside it, for both kinds of path separator. */
+function isInside(folder: string, root: string): boolean {
+  const base = root.replace(/[\\/]+$/, '');
+  return folder.startsWith(base) && /^([\\/]|$)/.test(folder.slice(base.length));
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${String(Math.max(1, Math.round(bytes / 1024)))} KB`;
   const mb = bytes / (1024 * 1024);
@@ -136,7 +142,7 @@ export function FileBrowser({
 
   const currentRoot =
     listing?.roots
-      .filter((root) => listing.path === root.path || listing.path.startsWith(`${root.path}/`))
+      .filter((root) => isInside(listing.path, root.path))
       .sort((a, b) => b.path.length - a.path.length)[0]?.path ?? '';
 
   return (
