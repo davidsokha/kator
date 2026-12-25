@@ -273,6 +273,7 @@ describe('UpdateButton', () => {
     control.focus();
     fireEvent.click(control);
     expect(await button('Downloading 0%')).toBe(control);
+    expect(control.classList.contains('kator-btn--export')).toBe(false);
 
     shell.push({ ...AVAILABLE, phase: 'downloading', receivedBytes: 1_250_000 });
     expect(await button('Downloading 25%')).toBe(control);
@@ -282,6 +283,7 @@ describe('UpdateButton', () => {
 
     shell.push(ready);
     expect(await button('Restart to update')).toBe(control);
+    expect(control.classList.contains('kator-btn--export')).toBe(true);
     expect(document.activeElement).toBe(control);
     expect(control.getAttribute('data-agent-confirm')).toContain('restarts');
     expect(screen.getByRole('status').textContent).toContain('1.1.0');
