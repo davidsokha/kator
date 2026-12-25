@@ -7,7 +7,9 @@ import {
   createRationalTime,
   layoutTemplate,
   normalizeTemplateProps,
+  templateOffset,
   templateOpacity,
+  templateSlide,
 } from '@kator/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionManager } from '../agent/session-manager.js';
@@ -144,6 +146,146 @@ describe.skipIf(!hasFfmpeg())('template export', () => {
     expect(createHash('sha256').update(fs.readFileSync(clip)).digest('hex')).toBe(hashBefore);
     media.cancelAll();
   }, 120_000);
+
+  it('slides a template by the shared offset, also when split or exported from its middle', async () => {
+    const { manager, exporter, media } = await setup();
+    const { metadata } = manager.readState();
+    const props = { ...PROPS, motion: 'slide_up' };
+    const applied = await manager.applyHumanEdit({
+      projectId: metadata.projectId,
+      baseRevision: metadata.activeRevision,
+      requestId: 'tpl-slide-1',
+      actor: 'human',
+      commands: [
+        {
+          kind: 'applyTemplate',
+          clipId: 'lower-01',
+          trackId: 'v1',
+          at: createRationalTime('10', FPS, 1),
+          duration: createRationalTime('25', FPS, 1),
+          templateId: 'lower_third',
+          version: 1,
+          props,
+        },
+        // Four frames in, while it is still moving.
+        {
+          kind: 'split',
+          clipId: 'lower-01',
+          at: createRationalTime('14', FPS, 1),
+          newClipId: 'lower-01-b',
+        },
+      ],
+    });
+    const state = manager.readState();
+    const stage = { width: 640, height: 360 };
+    const normalized = normalizeTemplateProps('lower_third', 1, props);
+    const plate = layoutTemplate('lower_third', normalized, stage).boxes[1]!;
+    const slide = templateSlide(normalized.motion, 1, stage);
+    // First row of the lime role plate, in a column left of its text.
+    const plateTop = (file: string, n: number) => {
+      const rows = execFileSync('ffmpeg', [
+        ...['-v', 'error', '-i', file, '-frames:v', '1', '-f', 'rawvideo', '-vf'],
+        `select=eq(n\\,${String(n)}),format=gray,crop=2:360:${String(plate.x + 4 - (plate.x % 2))}:0`,
+        '-',
+      ]);
+      const luma = Array.from({ length: 360 }, (_, y) => rows[y * 2]!);
+      const bright = Math.max(...luma);
+      return luma.findIndex((value) => value > bright / 2 + 8);
+    };
+    const run = async (range: object) => {
+      const job = exporter.startExport({
+        filmHtml: state.filmHtml,
+        metadata: state.metadata,
+        baseRevision: applied.revisionId,
+        ...range,
+      });
+      const done = await exporter.waitForJob(job.jobId);
+      expect(done?.error).toBeUndefined();
+      return done!.outputPath!;
+    };
+
+    const whole = await run({});
+    const rest = plateTop(whole, 25);
+    expect(Math.abs(rest - plate.y)).toBeLessThanOrEqual(1);
+    // Frame 10 is transparent; from frame 12 the plate is bright enough to find.
+    for (let n = 12; n <= 22; n += 1) {
+      const expected = templateOffset(slide, (n - 10) / FPS).y;
+      expect(Math.abs(plateTop(whole, n) - rest - expected), `frame ${String(n)}`).toBeLessThan(2);
+    }
+    // Exported from frame 13: the first part starts mid-slide, the second follows it.
+    const part = await run({ range: { startSec: 13 / FPS, endSec: 35 / FPS } });
+    for (let n = 13; n <= 20; n += 1) {
+      const expected = templateOffset(slide, (n - 10) / FPS).y;
+      const moved = plateTop(part, n - 13) - rest;
+      expect(Math.abs(moved - expected), `part frame ${String(n)}`).toBeLessThan(2);
+    }
+    media.cancelAll();
+  }, 120_000);
+
+  it.each(['slide_down', 'slide_left', 'slide_right'] as const)(
+    'moves a template by the shared offset: %s',
+    async (motion) => {
+      const { manager, exporter, media } = await setup();
+      const { metadata } = manager.readState();
+      const props = { ...PROPS, motion };
+      const applied = await manager.applyHumanEdit({
+        projectId: metadata.projectId,
+        baseRevision: metadata.activeRevision,
+        requestId: `tpl-${motion}`,
+        actor: 'human',
+        commands: [
+          {
+            kind: 'applyTemplate',
+            clipId: 'lower-01',
+            trackId: 'v1',
+            at: createRationalTime('10', FPS, 1),
+            duration: createRationalTime('25', FPS, 1),
+            templateId: 'lower_third',
+            version: 1,
+            props,
+          },
+        ],
+      });
+      const state = manager.readState();
+      const job = exporter.startExport({
+        filmHtml: state.filmHtml,
+        metadata: state.metadata,
+        baseRevision: applied.revisionId,
+      });
+      const done = await exporter.waitForJob(job.jobId);
+      expect(done?.error).toBeUndefined();
+
+      const stage = { width: 640, height: 360 };
+      const normalized = normalizeTemplateProps('lower_third', 1, props);
+      const plate = layoutTemplate('lower_third', normalized, stage).boxes[1]!;
+      const slide = templateSlide(motion, 1, stage);
+      const vertical = motion === 'slide_down';
+      const side = vertical ? 360 : 640;
+      // A thin strip through the plate clear of its text: its left part, or its bottom rows.
+      const crop = vertical
+        ? `crop=2:360:${String(2 * Math.round(plate.x / 2) + 2)}:0`
+        : `crop=640:2:0:${String(2 * Math.floor((plate.y + plate.h) / 2) - 4)}`;
+      // The strip's last bright pixel is the plate's bottom or right edge.
+      const edge = (n: number) => {
+        const out = execFileSync('ffmpeg', [
+          ...['-v', 'error', '-i', done!.outputPath!, '-frames:v', '1', '-f', 'rawvideo', '-vf'],
+          `select=eq(n\\,${String(n)}),format=gray,${crop}`,
+          '-',
+        ]);
+        const strip = Array.from({ length: side }, (_, i) => out[vertical ? i * 2 : i]!);
+        const bright = Math.max(...strip);
+        return strip.findLastIndex((value) => value > bright / 2 + 8);
+      };
+      const rest = edge(25);
+      for (const n of [12, 13, 14, 16, 18, 20]) {
+        const offset = templateOffset(slide, (n - 10) / FPS);
+        const expected = vertical ? offset.y : offset.x;
+        expect(Math.abs(edge(n) - rest - expected), `frame ${String(n)}`).toBeLessThan(2);
+      }
+      media.cancelAll();
+    },
+    120_000,
+  );
 
   it('fades split parts as one template and skips templates on hidden tracks', async () => {
     const { manager, exporter, media } = await setup();

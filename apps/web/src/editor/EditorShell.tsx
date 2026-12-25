@@ -156,6 +156,7 @@ import {
   type SourceRange,
 } from './edit-planning.js';
 import type { SoundLibraryApi } from './SoundLibrary.js';
+import type { TemplateComposerProps } from './TemplateComposer.js';
 import { BeatMarkersDialog } from './BeatMarkersDialog.js';
 import { markerAt, nextMarkerFrame, planAddMarker } from './marker-planning.js';
 import { chooseFreezeFrame } from './ripple-planning.js';
@@ -1718,6 +1719,16 @@ export function EditorShell({
     },
     [project, soundLibrary],
   );
+  const handleTitleWithWhoosh = useCallback<
+    NonNullable<TemplateComposerProps['onSubmitWithWhoosh']>
+  >(
+    async (alongside, frame) => {
+      setEditNotice(null);
+      // At half volume, so that it stays under speech.
+      await soundLibrary?.add('whoosh-low', frame, { volume: 50, alongside });
+    },
+    [soundLibrary],
+  );
   const handleInsertMediaById = useCallback(
     (mediaId: string, parts: MediaParts = 'both', range?: SourceRange) => {
       if (!project || !canSubmitEdits) return;
@@ -2985,6 +2996,7 @@ export function EditorShell({
                     onSelectClip={handleSelectTimelineClip}
                     onClearSelection={handleClearSelection}
                     onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
+                    onSubmitTitleWithWhoosh={soundLibrary ? handleTitleWithWhoosh : undefined}
                     editingDisabled={!canSubmitEdits}
                     onEditIntent={handleEditIntent}
                     onFindBeats={handleFindBeats}

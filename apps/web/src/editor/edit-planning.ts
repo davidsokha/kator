@@ -1408,6 +1408,34 @@ export function planPlaceMedia(
     : plan;
 }
 
+/**
+ * Places a sound at `volume` percent, as one edit with what it belongs to: `alongside` plans that
+ * on the same project, so one undo removes both.
+ */
+export function planPlaceSound(
+  project: WorkspaceProjectView,
+  mediaId: string,
+  frame: number,
+  options: {
+    readonly volume?: number;
+    readonly alongside?: (project: WorkspaceProjectView) => EditPlan;
+  } = {},
+): EditPlan {
+  const plan = planPlaceMedia(project, mediaId, frame);
+  if (!plan.ok) return plan;
+  const { volume } = options;
+  const commands: EditCommand[] = [...plan.commands];
+  if (volume !== undefined) {
+    for (const command of plan.commands) {
+      if (command.kind !== 'insertClip') continue;
+      commands.push({ kind: 'setClipAudio', clipId: command.clipId, volume, duckOthers: null });
+    }
+  }
+  const main = options.alongside?.(project);
+  if (!main) return { ...plan, commands };
+  return main.ok ? { ...main, commands: [...main.commands, ...commands] } : main;
+}
+
 /** Puts newly imported files on the timeline in order: videos end to end, sound from the start. */
 export function planPlaceImported(
   project: WorkspaceProjectView,
@@ -1710,6 +1738,7 @@ export interface ApplyTemplateInput {
   readonly text: string;
   readonly subtitle?: string | undefined;
   readonly anchor?: string | undefined;
+  readonly motion?: string | undefined;
 }
 
 /** Plans an `applyTemplate` command for titles, lower-thirds/subtitles, and callouts. */
@@ -1738,6 +1767,7 @@ export function planApplyTemplate(
   if (input.templateId === 'callout' && input.anchor) {
     rawProps['anchor'] = input.anchor;
   }
+  if (input.motion) rawProps['motion'] = input.motion;
   try {
     const normalized = normalizeTemplateProps(input.templateId, 1, rawProps);
     layoutTemplate(input.templateId, normalized, stageOf(project));

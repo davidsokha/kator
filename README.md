@@ -23,6 +23,8 @@ In the Inspector, you can also rotate or flip a picture and change its opacity, 
 
 **L** plays, **K** stops and **J** plays backwards without sound; press **L** or **J** again for 2× and 4×. **M** marks the playhead's position; press it again to name the marker, and use **Shift+Up** and **Shift+Down** to jump between markers. Under **Assets → Sounds**, listen to the built-in sound effects and insert one at the playhead. Right-click a music clip and choose **Add markers on beats** to mark every beat, or every 2nd or 4th, so that clips snap to the music. **Shift+F** holds the frame at the playhead for two seconds as a picture clip.
 
+Add a title, lower third or callout with the **T** button in the timeline toolbar. Under **Entrance**, choose **Fade in** or a direction to slide in from, with a soft whoosh if you like. Full-screen titles slide up or down only.
+
 Switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Approve audio in **Version history** (the clock button in the title bar).
 
 In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Review changes** opens the detailed comparison and Before/After preview. **Propose edits** is the default. Choose an edit mode in the model picker or **Settings → Agents → Edit mode**. Kator saves the choice locally for all projects in this app profile. It applies to new requests and stays in effect after you restart. Existing proposals still need your decision.

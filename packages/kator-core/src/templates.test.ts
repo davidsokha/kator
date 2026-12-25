@@ -12,7 +12,9 @@ import {
   renderTemplateShot,
   resolveTemplateDurationSeconds,
   templateDurationSeconds,
+  templateOffset,
   templateOpacity,
+  templateSlide,
   type TemplateLayout,
 } from './templates.js';
 
@@ -313,5 +315,51 @@ ${clips}
     // A new clip id gets its own shot file and leaves the parts alone.
     const separate = run(split, [apply('lt-c')]);
     expect(Object.keys(separate.shotFiles)).toEqual(['shots/lt-c.html']);
+  });
+});
+
+describe('template motion', () => {
+  const stage = { width: 1920, height: 1080 };
+
+  it('rises into place on even pixels, slowing down, and then stays', () => {
+    const slide = templateSlide('slide_up', 2, stage)!;
+    expect(slide).toEqual({ x: 0, y: 54, seconds: 0.4 });
+    const offsets = Array.from({ length: 14 }, (_, n) => templateOffset(slide, n / 30).y);
+    expect(offsets[0]).toBe(54);
+    expect(offsets.every((y) => y % 2 === 0)).toBe(true);
+    const steps = offsets.slice(1).map((y, i) => offsets[i]! - y);
+    expect(steps.every((step, i) => step >= 0 && (i === 0 || step <= steps[i - 1]! + 2))).toBe(
+      true,
+    );
+    expect(offsets.slice(12)).toEqual([0, 0]);
+    // A short template is in place by its middle.
+    expect(templateOffset(templateSlide('slide_up', 0.4, stage), 0.2)).toEqual({ x: 0, y: 0 });
+  });
+
+  it('mirrors opposite directions, and keeps the full-width band from moving sideways', () => {
+    const at = (motion: 'slide_up' | 'slide_down' | 'slide_left' | 'slide_right') =>
+      templateOffset(templateSlide(motion, 2, stage), 0.1);
+    const { y } = at('slide_up');
+    expect(y).toBeGreaterThan(0);
+    expect(at('slide_down')).toEqual({ x: 0, y: -y });
+    expect(at('slide_left')).toEqual({ x: y, y: 0 });
+    expect(at('slide_right')).toEqual({ x: -y, y: 0 });
+    const title = (motion: string) =>
+      normalizeTemplateProps('editorial_title', 1, { text: 'A', motion });
+    expect(title('slide_down').motion).toBe('slide_down');
+    expect(() => title('slide_left')).toThrow(/slide_up, slide_down/);
+  });
+
+  it('is kept in the shot file, and leaves titles without it as they were', () => {
+    const still = normalizeTemplateProps('lower_third', 1, { text: 'A' });
+    expect(still).toEqual({ text: 'A' });
+    expect(templateSlide(still.motion, 2, stage)).toBeNull();
+    expect(templateOffset(null, 0)).toEqual({ x: 0, y: 0 });
+    expect(renderTemplateShot('lower_third', 1, still)).not.toContain('data-motion');
+    const moving = normalizeTemplateProps('lower_third', 1, { text: 'A', motion: 'slide_up' });
+    expect(parseTemplateShot(renderTemplateShot('lower_third', 1, moving)).props).toEqual(moving);
+    expect(() => normalizeTemplateProps('lower_third', 1, { text: 'A', motion: 'spin' })).toThrow(
+      /motion/,
+    );
   });
 });

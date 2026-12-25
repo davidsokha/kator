@@ -170,7 +170,7 @@ export const PROPOSAL_JSON_SCHEMA = {
               props: {
                 type: 'object',
                 description:
-                  'editorial_title: centred title (text up to 80 characters, optional subtitle up to 120). lower_third: name (text up to 60) and optional role (subtitle up to 80), bottom left. callout: label (text up to 60), optional note (subtitle up to 80) and anchor (default top_right). Latin script only; text that does not fit the stage is refused.',
+                  'editorial_title: centred title (text up to 80 characters, optional subtitle up to 120). lower_third: name (text up to 60) and optional role (subtitle up to 80), bottom left. callout: label (text up to 60), optional note (subtitle up to 80) and anchor (default top_right). motion: omit for a fade, or slide_up, slide_down, slide_left or slide_right to also move that way into place (editorial_title: only up or down); keep the current value when changing a title. Latin script only; text that does not fit the stage is refused.',
                 required: ['text'],
                 properties: {
                   text: { type: 'string', minLength: 1, maxLength: 80 },
@@ -178,6 +178,10 @@ export const PROPOSAL_JSON_SCHEMA = {
                   anchor: {
                     type: 'string',
                     enum: ['top_left', 'top_right', 'bottom_left', 'bottom_right', 'center'],
+                  },
+                  motion: {
+                    type: 'string',
+                    enum: ['slide_up', 'slide_down', 'slide_left', 'slide_right'],
                   },
                 },
                 additionalProperties: false,

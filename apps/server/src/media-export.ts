@@ -48,7 +48,9 @@ import {
   type PixelRect,
   type ParsedClip,
   type ParsedTrack,
+  templateSlide,
   type TemplateProps,
+  type TemplateSlide,
   type TemplateShot,
 } from '@kator/core';
 import { resolvePlaybackAudio, type PlaybackAudio } from './audio-selection.js';
@@ -138,6 +140,7 @@ export interface PlannedExportClip {
   /** Templates: the template's own duration and fade, so split parts fade as one. */
   readonly templateDurationSec?: number;
   readonly fadeSec?: number;
+  readonly slide?: TemplateSlide | null;
   /** Where a reframed picture lands; absent for the default centred fit. */
   readonly frame?: PixelRect;
   /** What a crop and an angle leave of it; absent when it is shown whole and upright. */
@@ -991,6 +994,7 @@ export async function buildCompositionRenderPlan(
           hasAudio: false,
           templateDurationSec: timing.templateDurationSec,
           fadeSec: timing.fadeSec,
+          slide: templateSlide(shot.props.motion, timing.templateDurationSec, doc),
         });
         continue;
       }
@@ -1612,8 +1616,14 @@ export function buildCompositionFfmpegArgs(
         filters.push(
           `[${String(clip.inputIdx)}:v]format=rgba,fade=t=in:st=0:d=${fade}:alpha=1,fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atOffsetExpr}[${prepared}]`,
         );
+        // `templateOffset` in core, on this clip's slice of the template's own time.
+        const { slide } = item;
+        const along = (start: number) =>
+          slide && start
+            ? `'${start < 0 ? '-' : ''}2*round(${String(Math.abs(start) / 2)}*pow(clip(1-(t-(${(clip.effectiveAt - clip.localIn).toFixed(9)}))/${slide.seconds.toFixed(9)},0,1),3))'`
+            : '0';
         filters.push(
-          `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+          `[${currentVideoLabel}][${prepared}]overlay=${along(slide?.x ?? 0)}:${along(slide?.y ?? 0)}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
         );
         currentVideoLabel = nextComposite;
         continue;

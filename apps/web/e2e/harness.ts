@@ -45,6 +45,8 @@ export interface ProjectSnapshot {
         readonly at: { ticks: string };
         readonly sourceIn: { ticks: string };
         readonly sourceOut: { ticks: string };
+        readonly tag: string;
+        readonly attrs: Readonly<Record<string, string | true>>;
       }[];
     }[];
   };

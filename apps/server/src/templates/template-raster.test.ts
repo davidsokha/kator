@@ -6,7 +6,11 @@ import type { TemplateId } from '@kator/contracts';
 import { layoutTemplate, normalizeTemplateProps } from '@kator/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MediaProxyManager } from '../media-proxy.js';
-import { buildTemplateRasterJob, readPngHeader } from './template-raster.js';
+import {
+  buildTemplateRasterJob,
+  readPngHeader,
+  templateRasterFingerprint,
+} from './template-raster.js';
 
 function hasFfmpeg(): boolean {
   try {
@@ -59,6 +63,19 @@ describe('template raster job', () => {
     expect(filter.match(/textfile=line\d\.txt:expansion=none/g)).toHaveLength(2);
     expect(filter).toMatch(/fontfile=font\.ttf/);
     expect(job.args.at(-1)).toBe('/out/x.png');
+  });
+
+  it('draws one picture for a title whether or not it moves', () => {
+    const key = (props: Record<string, string>) =>
+      templateRasterFingerprint({
+        templateId: 'lower_third',
+        version: 1,
+        props: normalizeTemplateProps('lower_third', 1, props),
+        width: 640,
+        height: 360,
+      });
+    expect(key({ text: 'A', motion: 'slide_up' })).toBe(key({ text: 'A' }));
+    expect(key({ text: 'B' })).not.toBe(key({ text: 'A' }));
   });
 });
 

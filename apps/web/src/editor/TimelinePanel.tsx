@@ -88,7 +88,7 @@ import {
 import { clipBeatsUrl } from './beat-markers.js';
 import { TimelineMarkers } from './TimelineMarkers.js';
 import { planRippleTrim } from './ripple-planning.js';
-import { TemplateComposer } from './TemplateComposer.js';
+import { TemplateComposer, type TemplateComposerProps } from './TemplateComposer.js';
 import { speakerColors } from './script-lines.js';
 import { planDissolve, planFades } from './look-planning.js';
 import { shouldSuppressShortcut, type EditIntent } from './shortcuts.js';
@@ -150,6 +150,8 @@ export interface TimelinePanelProps {
    * project has been refreshed, so the drag preview can stay in place until then.
    */
   readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  /** Adds a title with a soft whoosh as one edit; the choice is hidden without it. */
+  readonly onSubmitTitleWithWhoosh?: TemplateComposerProps['onSubmitWithWhoosh'];
   /** True while edits cannot be sent (no connection, another edit pending, recovery needed). */
   readonly editingDisabled?: boolean | undefined;
   /** Requests a toolbar edit (split at the playhead). */
@@ -2020,6 +2022,7 @@ export const TimelinePanel = memo(function TimelinePanel({
   onSelectClip,
   onClearSelection,
   onSubmitEdit,
+  onSubmitTitleWithWhoosh,
   editingDisabled = false,
   onEditIntent,
   onFindBeats,
@@ -2432,6 +2435,7 @@ export const TimelinePanel = memo(function TimelinePanel({
                   frame={playheadFrameRef.current}
                   submitLabel={t('timeline.insertAtPlayhead')}
                   onSubmitEdit={onSubmitEdit}
+                  onSubmitWithWhoosh={onSubmitTitleWithWhoosh}
                   onCancel={() => setTitleComposerOpen(false)}
                   disabled={editingDisabled}
                 />

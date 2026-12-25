@@ -1,20 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isPlaced } from './picture-layout.js';
 import type { RationalTime } from '@kator/contracts';
-import { rationalTimeToSeconds, subtractRationalTime, templateOpacity } from '@kator/core';
+import {
+  rationalTimeToSeconds,
+  subtractRationalTime,
+  templateOffset,
+  templateOpacity,
+  templateSlide,
+  type TemplateMotion,
+} from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon } from '../ui/icons.js';
 import { StatusBadge } from '../ui/primitives.js';
 import {
   clipCoversTime,
+  stageOf,
   type TimelineClipView,
   type WorkspaceProjectView,
 } from './workspace-store.js';
 
-/** A template PNG and the template's own duration, both as the server uses them for export. */
+/** A template PNG with the template's own duration and motion, all as the server uses them for export. */
 export interface TemplateImage {
   readonly image: Blob;
   readonly durationSeconds: number;
+  readonly motion?: TemplateMotion;
 }
 
 /**
@@ -112,7 +121,12 @@ export function activeTemplates(
 
 type ImageEntry =
   | { readonly status: 'loading' }
-  | { readonly status: 'ready'; readonly url: string; readonly durationSeconds: number }
+  | {
+      readonly status: 'ready';
+      readonly url: string;
+      readonly durationSeconds: number;
+      readonly motion?: TemplateMotion | undefined;
+    }
   | { readonly status: 'error'; readonly message: string };
 
 function errorCode(err: unknown): string {
@@ -141,7 +155,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * Template layer of the preview monitor: one `<img>` per template on screen, its opacity
- * computed from the playhead on every render (never a CSS transition or timer), so scrubbing
+ * and offset computed from the playhead on every render (never a CSS transition or timer), so scrubbing
  * either way shows what export draws. Images are keyed by clip and revision; an image from
  * another revision is never shown. Loads are prioritized, bounded and retried while the
  * server is busy; nothing waits without a visible state.
@@ -225,6 +239,7 @@ export function TemplateOverlays({
             status: 'ready',
             url: URL.createObjectURL(result.image),
             durationSeconds: result.durationSeconds,
+            motion: result.motion,
           });
           return;
         } catch (err) {
@@ -288,6 +303,11 @@ export function TemplateOverlays({
       failure ??= { label: clip.label, message: entry.message };
       return null;
     }
+    const stage = stageOf(project);
+    const offset = templateOffset(
+      templateSlide(entry.motion, entry.durationSeconds, stage),
+      localSeconds,
+    );
     return (
       <img
         key={clip.id}
@@ -299,6 +319,12 @@ export function TemplateOverlays({
         style={{
           opacity: templateOpacity(localSeconds, entry.durationSeconds),
           zIndex: zIndexByClipId?.get(clip.id),
+          // The image covers the stage, so its own size turns stage pixels into percent.
+          ...(offset.x || offset.y
+            ? {
+                transform: `translate(${String((offset.x / stage.width) * 100)}%, ${String((offset.y / stage.height) * 100)}%)`,
+              }
+            : {}),
         }}
       />
     );
