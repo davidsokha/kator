@@ -19,6 +19,13 @@ Kator executes media parsers, external agent processes and potentially agent-gen
 When packaging Tauri under [ADR-D01](adr-d01-native-desktop.md), restrict capabilities, validate invoking window/origin and IPC inputs, limit navigation, use restrictive CSP, and expose no unrestricted shell, filesystem or sidecar invocation to content. Render custom compositions in a separate unprivileged worker with restricted file and network access; do not rely solely on Tauri or WebView2 settings to contain arbitrary provider shell execution. Use trusted pinned WebView2/Node/FFmpeg and other binary distributions; patch and audit dependencies. If isolation fails, disable raw code execution and advanced file-edit tools until fixed.
 Phase 0 should not bind to public interfaces. Remote/Tailscale capability is deferred; tailnet access by itself is not application authorization. No public share links or account federation yet.
 
+### Project lock and command key
+
+- **One server per project.** A server or `kator` command holds an operating-system file lock (`open-projects/` in the state folder) while a project is open. A second one is refused with `PROJECT_IN_USE`. The system drops the lock when the process ends, also after a crash, so no process ID is trusted and no stale lock needs clearing. Releases before this one do not take the lock.
+- **Finding an open project.** The holder writes its loopback address and a separate command key beside the lock, readable only by the user. Clients accept only loopback addresses. The file is removed when the project closes, and by the next holder after a crash.
+- **What the command key can do.** It reaches only the routes in `apps/server/src/command-access.ts`: project information, media import and export. It cannot edit, approve proposals, restore checkpoints, browse folders or use provider accounts. New routes are closed to it by default.
+- **Limit.** Any program running as the same user can read these files, as it can read the project itself. The key prevents mistakes; it is not a sandbox.
+
 ## Lint layers
 
 | Rule | Layer | Default |

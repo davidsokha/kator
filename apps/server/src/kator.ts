@@ -22,6 +22,7 @@ import { ProjectLibrary } from './project-library.js';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
 import { LocalTaskSupervisor } from './local-tasks.js';
 import type { ProjectManager } from './project/project-manager.js';
+import type { ProjectLock } from './project-lock.js';
 import {
   createProjectFromMedia,
   isExistingProject,
@@ -44,6 +45,9 @@ Options:
   --web-port <number>          Deprecated compatibility option; the editor shares --port
   --no-connection-bootstrap    Serve the editor without the unauthenticated HTTP connection bootstrap
 `;
+
+/** A restart can begin while the previous server is still closing the project. */
+const LOCK_WAIT_MS = 3000;
 
 function parsePort(value: string | undefined, fallback: number): number {
   if (value === undefined) return fallback;
@@ -111,6 +115,7 @@ async function main(): Promise<void> {
   // this user; a project opened later from the editor is written to the same file.
   let runtimeDir = stateDir;
   let projectId = '';
+  let lock: ProjectLock | undefined;
   if (!projectDir) {
     fs.mkdirSync(stateDir, { recursive: true });
   } else if (isExistingProject(projectDir)) {
@@ -119,8 +124,8 @@ async function main(): Promise<void> {
         'This folder already holds a project. Open it without --media and use Import in the editor.',
       );
     }
-    const opened = openExistingProject({ projectDir, stateDir });
-    ({ manager, runtimeDir } = opened);
+    const opened = openExistingProject({ projectDir, stateDir, lockWaitMs: LOCK_WAIT_MS });
+    ({ manager, runtimeDir, lock } = opened);
     projectId = opened.metadata.projectId;
     const { available, missing, changed } = opened.originals;
     status(
@@ -150,7 +155,7 @@ async function main(): Promise<void> {
       mediaDir: path.resolve(values.media),
       stateDir,
     });
-    ({ manager, runtimeDir } = created);
+    ({ manager, runtimeDir, lock } = created);
     projectId = created.metadata.projectId;
     status(
       `Created "${created.metadata.name}" with ${String(created.metadata.assets.length)} linked original(s).\n`,
@@ -173,6 +178,7 @@ async function main(): Promise<void> {
       ...(providers.policy.localProfiles ? { autoApprovePermissions: true } : {}),
     });
   const token = createLoopbackCapabilityToken();
+  const commandKey = createLoopbackCapabilityToken();
   let connectionFile = '';
   let serverUrl = '';
   const nativeGrantSecret = desktopControl ? randomBytes(32).toString('base64url') : undefined;
@@ -185,6 +191,7 @@ async function main(): Promise<void> {
       Boolean(webRoot) && !desktopControl && !values['no-connection-bootstrap'],
     ),
     ...(nativeGrantSecret ? { nativeGrantSecret } : {}),
+    commandKey,
   };
   const localModels = new LocalModelManager({ modelsDir: path.join(stateDir, 'models') });
   const providerAccounts = new ProviderAccountManager({
@@ -218,6 +225,7 @@ async function main(): Promise<void> {
       createSessionManager,
       providerAccounts,
       onProjectOpened: (opened) => {
+        opened.lock.publish({ serverUrl, projectId: opened.metadata.projectId, commandKey });
         if (desktopControl) return;
         connectionFile = writeConnectionFile(runtimeDir, {
           serverUrl,
@@ -228,6 +236,7 @@ async function main(): Promise<void> {
     },
   );
   serverUrl = handle.url;
+  lock?.publish({ serverUrl, projectId, commandKey });
   if (desktopControl) {
     process.stdout.write(
       `KATOR_DESKTOP_READY ${JSON.stringify({

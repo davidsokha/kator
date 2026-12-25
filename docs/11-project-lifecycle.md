@@ -10,6 +10,8 @@ Opening an unknown newer schema must refuse writes with actionable explanation, 
 
 ## 2. Open, import, move and relink
 
+Only one Kator server or command can have a project open at a time; see [project lock and command key](05-security-reliability.md#project-lock-and-command-key).
+
 Import policy explicitly distinguishes linking existing media versus copying to a managed location. Original source files are read-only to editing/analysis. Asset identity uses verified fingerprint and relevant stream metadata; size/mtime are hints only. Missing media remains a visible unresolved reference; offer relink without silently replacing content. A mismatched fingerprint requires explicit replacement approval and revalidation of affected timing, caches and proposals. Respect Unicode paths, Khmer and spaces, case differences, removable drives, symlinks/junctions and containment.
 
 ### Managed browser uploads
