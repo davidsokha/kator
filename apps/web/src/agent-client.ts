@@ -176,6 +176,12 @@ export interface LibraryProject {
   readonly available: boolean;
 }
 
+/** The first picture of a recent project, for its card on the home screen. */
+export interface ProjectCover {
+  /** A 16:9 JPEG data URL, or null when the project has no readable picture. */
+  readonly image: string | null;
+}
+
 export interface LibraryResponse {
   readonly projectId: string | null;
   readonly projectPath: string | null;
@@ -641,6 +647,10 @@ export class KatorAgentRpcClient {
       `/api/local-tasks/${encodeURIComponent(taskId)}/cancel`,
     );
     return out.task;
+  }
+
+  getProjectCover(path: string): Promise<ProjectCover> {
+    return this.request('GET', `/api/library/cover?${new URLSearchParams({ path }).toString()}`);
   }
 
   /** The open project, where new ones go, and the ones opened before. */

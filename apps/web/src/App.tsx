@@ -2474,6 +2474,7 @@ export function App() {
           ? {
               library,
               listFolder: (dir, files) => client.listFolder(dir, files),
+              loadCover: (path) => client.getProjectCover(path),
               onCreate: async (input) => {
                 assertCanSwitchProject();
                 await showOpenedProject((await client.createProject(input)).projectId);

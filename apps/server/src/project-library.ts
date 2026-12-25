@@ -210,6 +210,16 @@ export class ProjectLibrary {
     return this.#projectsDir;
   }
 
+  /** Frames shown for recent projects. Disposable; see media-frames.ts. */
+  get coversDir(): string {
+    return path.join(this.#stateDir, 'derived', 'project-covers');
+  }
+
+  /** Whether a path is in the recent list, so reading that project was already allowed. */
+  isRecent(projectDir: string): boolean {
+    return this.#readRecent().projects.some((entry) => entry.path === projectDir);
+  }
+
   get roots(): readonly string[] {
     return this.#roots;
   }
@@ -411,8 +421,9 @@ export class ProjectLibrary {
 
   /** Opens a project folder chosen from the recent list or the browser. */
   open(requested: string): OpenedLibraryProject {
-    const listed = this.#readRecent().projects.some((entry) => entry.path === requested);
-    const projectDir = listed ? requested : resolveBrowsable(requested, this.#roots);
+    const projectDir = this.isRecent(requested)
+      ? requested
+      : resolveBrowsable(requested, this.#roots);
     if (!isExistingProject(projectDir)) {
       throw new ServerOperationError('MISSING_ASSET', 'No Kator project is in that folder', 404);
     }

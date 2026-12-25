@@ -84,6 +84,7 @@ import {
   transcriptStatus,
   type StoredTranscript,
 } from './subtitle-acquisition.js';
+import { projectCover } from './project-cover.js';
 import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media-frames.js';
 import {
   MEDIA_CONTACT_SHEET_ROUTE,
@@ -503,6 +504,18 @@ function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
     const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
     service = new MediaFrameService({ cacheDir: insideProject ? null : cacheDir });
     mediaFrameServices.set(runtime, service);
+  }
+  return service;
+}
+
+// Pictures of recent projects belong to the library, because those projects are not open.
+const coverFrameServices = new WeakMap<ProjectLibrary, MediaFrameService>();
+
+function coverFramesFor(library: ProjectLibrary): MediaFrameService {
+  let service = coverFrameServices.get(library);
+  if (!service) {
+    service = new MediaFrameService({ cacheDir: library.coversDir });
+    coverFrameServices.set(library, service);
   }
   return service;
 }
@@ -1064,6 +1077,15 @@ async function handleLibraryRequest(
       projects: library.recent(),
       recentDamaged: library.recentDamaged(),
     });
+    return;
+  }
+  if (url.pathname === '/api/library/cover' && req.method === 'GET') {
+    const projectPath = url.searchParams.get('path') ?? '';
+    const cover = library.isRecent(projectPath)
+      ? await projectCover(projectPath, coverFramesFor(library))
+      : null;
+    if (cover) writeJson(res, 200, cover);
+    else writeJson(res, 404, { error: 'NOT_FOUND' });
     return;
   }
   if (url.pathname === '/api/library/files' && req.method === 'GET') {
@@ -4114,6 +4136,10 @@ export async function startLocalServer(
     url: `http://${formattedHost}:${String(actualPort)}`,
     currentRuntime: () => runtime,
     close: async () => {
+      if (libraryOptions) {
+        coverFrameServices.get(libraryOptions.library)?.close();
+        coverFrameServices.delete(libraryOptions.library);
+      }
       if (runtime) await stopRuntime(runtime);
       await localTasks?.close();
       await new Promise<void>((resolve, reject) => {
