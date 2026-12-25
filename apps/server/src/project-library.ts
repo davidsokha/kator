@@ -52,6 +52,43 @@ export function browseRoots(env: NodeJS.ProcessEnv = process.env): string[] {
   ]);
 }
 
+const DRIVE_CHECK_MS = 1500;
+
+/**
+ * Windows drives other than the system drive, which is reached through the home folder: the same
+ * reach as the mounted drives listed above. A disconnected network drive can take many seconds to
+ * answer, so each drive is checked on its own and left out when it is slow.
+ */
+export async function windowsDrives(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  isFolder: (drive: string) => Promise<boolean> = async (drive) =>
+    (await fs.promises.stat(drive)).isDirectory(),
+  limitMs = DRIVE_CHECK_MS,
+): Promise<string[]> {
+  if (platform !== 'win32' || env['KATOR_MEDIA_ROOTS']?.trim()) return [];
+  const system = (env['SystemDrive']?.trim() || 'C:').toUpperCase();
+  const drives = [...'DEFGHIJKLMNOPQRSTUVWXYZABC']
+    .map((letter) => `${letter}:`)
+    .filter((drive) => drive !== system)
+    .map((drive) => `${drive}\\`);
+  const present = await Promise.all(
+    drives.map((drive) => {
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), limitMs);
+      });
+      return Promise.race([isFolder(drive).catch(() => false), late]).finally(() =>
+        clearTimeout(timer),
+      );
+    }),
+  );
+  return drives.filter((_, index) => present[index]);
+}
+
+/** Folders Windows keeps at the top of every drive; they never hold a person's media. */
+const SYSTEM_FOLDERS = new Set(['$recycle.bin', 'system volume information']);
+
 function within(root: string, target: string): boolean {
   const relative = path.relative(root, target);
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
@@ -125,7 +162,7 @@ export function listFolder(
   }
   const entries: FolderEntry[] = [];
   for (const dirent of dirents) {
-    if (dirent.name.startsWith('.')) continue;
+    if (dirent.name.startsWith('.') || SYSTEM_FOLDERS.has(dirent.name.toLowerCase())) continue;
     const full = path.join(dir, dirent.name);
     if (dirent.isDirectory()) {
       entries.push({
@@ -163,7 +200,7 @@ export function listFolder(
   const atRoot = roots.includes(dir);
   return {
     path: dir,
-    name: path.basename(dir),
+    name: path.basename(dir) || dir,
     parent: atRoot ? null : path.dirname(dir),
     entries: entries.slice(0, MAX_LISTED_ENTRIES),
     truncated: entries.length > MAX_LISTED_ENTRIES,
@@ -189,12 +226,18 @@ export class ProjectLibrary {
   readonly #stateDir: string;
   readonly #projectsDir: string;
   readonly #roots: string[];
+  readonly #exportsDir: string | undefined;
+  readonly #findDrives: () => Promise<readonly string[]>;
+  #drives: readonly string[] = [];
 
   constructor(
     options: {
       readonly stateDir?: string;
       readonly projectsDir?: string;
       readonly roots?: readonly string[];
+      /** Where exports go unless the person picks a folder; each project's own state if absent. */
+      readonly exportsDir?: string;
+      readonly findDrives?: () => Promise<readonly string[]>;
     } = {},
   ) {
     this.#stateDir = options.stateDir ?? resolveStateDir();
@@ -204,6 +247,18 @@ export class ProjectLibrary {
         process.env['KATOR_PROJECTS_DIR']?.trim() || path.join(os.homedir(), 'Kator Projects'),
       );
     this.#roots = [...(options.roots ?? browseRoots())];
+    this.#exportsDir = options.exportsDir;
+    this.#findDrives =
+      options.findDrives ?? (options.roots ? () => Promise.resolve([]) : () => windowsDrives());
+  }
+
+  get exportsDir(): string | undefined {
+    return this.#exportsDir;
+  }
+
+  /** Finds drives again, so one plugged in while Kator runs can be browsed. */
+  async refreshDrives(): Promise<void> {
+    this.#drives = await this.#findDrives();
   }
 
   get projectsDir(): string {
@@ -221,7 +276,7 @@ export class ProjectLibrary {
   }
 
   get roots(): readonly string[] {
-    return this.#roots;
+    return [...this.#roots, ...this.#drives.filter((drive) => !this.#roots.includes(drive))];
   }
 
   /**

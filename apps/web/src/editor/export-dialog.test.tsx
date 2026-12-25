@@ -103,3 +103,15 @@ it('names the part being rendered and lists the finished files', () => {
   press('Episode - part 02.mp4');
   expect(screen.getByLabelText('Exported part 2').getAttribute('src')).toMatch(/&part=2$/);
 });
+
+it('warns when the finished sound goes over the limit, and only then', () => {
+  const done = { status: 'completed', progress: 1, outputPath: 'C:\\Videos\\a.mp4' } as const;
+  show({ ...done, peakDb: 1.42 });
+  expect(screen.getByText(/1\.4 dB over the limit/)).toBeTruthy();
+  cleanup();
+  show({ ...done, peakDb: 0.4 });
+  expect(screen.queryByText(/over the limit/)).toBeNull();
+  cleanup();
+  show(done);
+  expect(screen.queryByText(/over the limit/)).toBeNull();
+});

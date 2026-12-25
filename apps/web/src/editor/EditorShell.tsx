@@ -186,6 +186,8 @@ export interface EditorShellProps {
   readonly agentSlot?: ReactNode | undefined;
   /** A turn is running; shown on the Agent button, as the panel may be closed. */
   readonly agentBusy?: boolean | undefined;
+  /** Adds a take the person asked for; false when it has to be reviewed instead. */
+  readonly onAddSpeech?: (proposalId: string) => Promise<boolean>;
   readonly onAudioStaged?: (id: string) => void;
   readonly reviewSlot?: ReactNode | undefined;
   readonly serverStatusLabel?: string | undefined;
@@ -842,6 +844,7 @@ export function EditorShell({
   clientId = 'client-local-1',
   agentSlot,
   agentBusy,
+  onAddSpeech,
   onAudioStaged,
   reviewSlot,
   serverStatusLabel = 'Server: disconnected',
@@ -2869,6 +2872,7 @@ export function EditorShell({
                                 {transcripts?.tts ? (
                                   <div hidden={voiceToolMode !== 'tts'}>
                                     <VoicePanel
+                                      projectId={project?.projectId}
                                       api={transcripts.tts}
                                       onOpenModels={() => {
                                         setSettingsSection('local-ai');
@@ -2893,14 +2897,17 @@ export function EditorShell({
                                       disabled={editingDisabled}
                                       onStageSpeech={
                                         dubbingClient && project
-                                          ? async (generationId) => {
+                                          ? async (generationId, spokenText) => {
                                               const { proposalId } =
                                                 await dubbingClient.stageSpeech(
                                                   project.projectId,
                                                   project.revision,
                                                   generationId,
                                                   playheadSeconds,
+                                                  spokenText,
                                                 );
+                                              if (await onAddSpeech?.(proposalId)) return;
+                                              // Something needs a look first: show it for review.
                                               onAudioStaged?.(proposalId);
                                               dispatch({ type: 'set_right_tab', tab: 'review' });
                                             }

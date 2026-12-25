@@ -2111,6 +2111,11 @@
   margin-block: var(--kator-space-2);
 }
 
+.kator-voice-take {
+  width: 100%;
+  min-width: 0;
+}
+
 .kator-dubbing-meter {
   width: 100%;
   height: 5px;

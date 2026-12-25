@@ -32,10 +32,14 @@ export interface ExportState {
   readonly outputPaths?: readonly string[] | undefined;
   readonly partCount?: number | undefined;
   readonly currentPart?: number | undefined;
+  readonly peakDb?: number | undefined;
   readonly error?: string | undefined;
   /** Signed URL of the finished file. */
   readonly fileUrl?: string | undefined;
 }
+
+/** Peaks a little over 0 dB are common in finished music; from here on the limit is audible. */
+const LOUD_PEAK_DB = 1;
 
 export interface ExportOptions {
   readonly outputFilename?: string | undefined;
@@ -633,6 +637,11 @@ export function ExportDialog({
                 <p className="kator-muted kator-export__path">
                   {t('export.savedAt', { path: exportState.outputPath })}
                 </p>
+              ) : null}
+              {(exportState?.peakDb ?? 0) >= LOUD_PEAK_DB ? (
+                <Notice tone="warning">
+                  {t('export.tooLoud', { db: exportState!.peakDb!.toFixed(1) })}
+                </Notice>
               ) : null}
             </div>
           ) : null}

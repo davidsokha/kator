@@ -1576,6 +1576,22 @@ export function planClipAudio(clipId: string, volume: number, duckOthers: number
   return clipSettingPlan('Change volume', [{ kind: 'setClipAudio', clipId, volume, duckOthers }]);
 }
 
+/** Sets one volume for several clips, keeping whether each lowers the others. */
+export function planClipsVolume(clips: readonly TimelineClipView[], volume: number): EditPlan {
+  if (clips.length > MAX_EDIT_COMMANDS) {
+    return { ok: false, reason: 'That is too many clips to change at once. Select fewer.' };
+  }
+  return clipSettingPlan(
+    'Change volume',
+    clips.map((clip) => ({
+      kind: 'setClipAudio' as const,
+      clipId: clip.id,
+      volume,
+      duckOthers: clip.duckOthers ?? null,
+    })),
+  );
+}
+
 export type CaptionText = Pick<
   CaptionCue,
   'startMs' | 'endMs' | 'text' | 'speaker' | 'originalText' | 'translatedText'

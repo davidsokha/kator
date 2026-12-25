@@ -7,6 +7,7 @@ import type {
   SafeScalar,
   TemplateId,
 } from '@kator/contracts';
+import { isCaptionTrack } from './captions.js';
 import { validateAndCompileEditBatch, type CompiledEditResult } from './commands.js';
 import {
   clipTimelineDuration,
@@ -106,6 +107,31 @@ function resolveTargetTrack(doc: ParsedFilmDocument, requestedTrackId?: string) 
   return primary;
 }
 
+/**
+ * Where the overlays go: the first unlocked overlay track with room for all of them, or a new one.
+ * They never share the footage's track, the same as titles a person adds.
+ */
+function resolveOverlayTrack(
+  doc: ParsedFilmDocument,
+  spans: readonly { readonly start: RationalTime; readonly end: RationalTime }[],
+): { readonly trackId: string; readonly isNew: boolean } {
+  const free = doc.tracks.find(
+    (track) =>
+      !track.locked &&
+      !isCaptionTrack(track) &&
+      inferTrackKind(track.id, track.clips[0]?.tag) === 'overlay' &&
+      !track.clips.some((clip) => {
+        const { start, end } = exactClipSpan(clip);
+        return spans.some((span) => intervalsOverlap(span.start, span.end, start, end));
+      }),
+  );
+  if (free) return { trackId: free.id, isNew: false };
+  const used = new Set(doc.tracks.map((track) => track.id));
+  let number = 1;
+  while (used.has(`t${String(number)}`)) number += 1;
+  return { trackId: `t${String(number)}`, isNew: true };
+}
+
 /** Deterministic local lint over the round-tripped compiled composition using exact rational intervals. */
 export function lintRoughCutComposition(
   document: ParsedFilmDocument,
@@ -154,7 +180,7 @@ export function lintRoughCutComposition(
     }
   }
 
-  // Intentional template overlays (`iframe`) may overlap footage on the same track.
+  // Templates (`iframe`) already on the footage track may overlap it.
   // Only non-template picture clips are checked for sequential footage overlap using exact
   // rational intervals, and only when at least one clip in the pair is a newly assembled segment.
   const pictureClips = targetTrack.clips
@@ -252,7 +278,7 @@ export function lintRoughCutComposition(
     (max, item) => Math.max(max, rationalTimeToSeconds(item.end)),
     0,
   );
-  for (const clip of targetTrack.clips) {
+  for (const clip of document.tracks.flatMap((track) => track.clips)) {
     if (!options.newOverlayClipIds.has(clip.id)) continue;
     const span = exactClipSpan(clip);
     const endSec = rationalTimeToSeconds(span.end);
@@ -442,7 +468,7 @@ export function compileAndLintRoughCut(input: {
     cursor = addRationalTime(cursor, segDurCeil);
   }
 
-  const overlayCommands: Extract<EditCommand, { kind: 'applyTemplate' }>[] = [];
+  const overlayClips: Omit<Extract<EditCommand, { kind: 'applyTemplate' }>, 'trackId'>[] = [];
   for (let i = 0; i < (plan.overlays?.length ?? 0); i += 1) {
     const ovl = plan.overlays![i]!;
     if (
@@ -471,16 +497,28 @@ export function compileAndLintRoughCut(input: {
       timebase.rateDenominator,
       'round',
     );
-    overlayCommands.push({
+    overlayClips.push({
       kind: 'applyTemplate',
       clipId: ovl.clipId,
-      trackId: targetTrack.id,
       at,
       duration,
       templateId: ovl.templateId,
       version: 1,
       props: ovl.props,
     });
+  }
+
+  const overlayCommands: EditCommand[] = [];
+  if (overlayClips.length > 0) {
+    const { trackId, isNew } = resolveOverlayTrack(
+      initialDoc,
+      overlayClips.map((clip) => ({
+        start: clip.at,
+        end: addRationalTime(clip.at, clip.duration),
+      })),
+    );
+    if (isNew) overlayCommands.push({ kind: 'addTrack', trackId, trackKind: 'overlay' });
+    overlayCommands.push(...overlayClips.map((clip) => ({ ...clip, trackId })));
   }
 
   const newSegmentClipIds = new Set(plan.segments.map((s) => s.clipId));

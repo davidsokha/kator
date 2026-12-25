@@ -839,6 +839,18 @@ Requested by the owner. The right panel has no tabs any more. It shows the Inspe
 - **Selecting.** Picking a subtitle still opens Subtitles, and picking another clip from there returns to the Inspector. Transcript, Voice and version history stay open.
 - **Icons only.** These buttons and the timeline's fit button show an icon, with the name as tooltip and accessible name. In a narrow toolbar the zoom slider hides and its two buttons stay.
 
+### Fixes from making the promo video (2026-12-25)
+
+The owner asked for the problems found while making Kator's promo video in Kator to be fixed.
+
+- **Drives.** On Windows the file browser also offers every drive except the system drive, which stays reachable through the home folder only. Drives are looked for again each time a folder is listed, and one that does not answer within 1.5 s is left out. `KATOR_MEDIA_ROOTS` still replaces the whole list, and hidden folders are still refused.
+- **Undo.** An undo or redo pressed while a save or restore runs waits for it and then runs, instead of being dropped. A new edit is refused with a message until waiting presses have run.
+- **Previews.** Amends [ADR-M1-03](#adr-m1-03--long-source-preview-readiness-owner-approved-2026-12-15): a clip that comes back on screen is shown at once while the server is asked again. An evicted preview is rebuilt, found by that answer or by the video's own error. Videos further along the timeline are prepared one at a time while nothing on screen is waiting. This is skipped when the timeline's videos exceed 20 minutes in total, so preparing never evicts what it just made.
+- **Generated speech.** Clicking **Add at playhead** is the approval. The take still becomes a proposal and passes the same checks and revision-aware approval; it is left for review if anything needs a look. Dubs still wait for approval. Recordings Kator makes have an optional `displayName` on the asset, from the words they speak; `schemaVersion` stays 1.
+- **Export folder.** Exports go to `Exports` beside the projects by default, not into Kator's own state. Earlier exports stay where they are.
+- **Loud exports.** The finished file is decoded once to measure its peak. From 1 dB over full scale the export result says so. The sound itself is not changed.
+- **Agents.** Amends [ADR-G5-04](#adr-g5-04--rough-cut-deterministic-lint-and-bounded-repair): `assemble_rough_cut` puts its template overlays on the first unlocked overlay track with room, or on a new one, never on the footage track. Its refusals say what is wrong with the request, as `propose_revision` already did. Instructions ask for titles on an overlay track and for replies without IDs, tool names or corrected attempts.
+
 ## App-wide edit mode (2026-12-24)
 
 Owner-approved amendment to the per-proposal approval UX. Propose edits remains the default with explicit Accept in chat or approval in review. The owner chose optional advance approval for clean edits to avoid a second panel and repeated confirmation during iterative work. Originals and revision history support recovery. Neither replaces validation.

@@ -390,6 +390,10 @@ function splitTrackLabel(
   kind: TimelineTrackView['kind'],
   t: ReturnType<typeof useI18n>['t'],
 ): { code: string; name: string } {
+  // Tracks Kator makes for generated sound: their ids are too long for the header.
+  if (fallbackId === 'audio-speech')
+    return { code: 'TTS', name: t('timeline.trackDefault.speech') };
+  if (fallbackId === 'audio-dub-km') return { code: 'DUB', name: t('timeline.trackDefault.dub') };
   if (kind === 'captions') return { code: 'SUB', name: t('timeline.trackDefault.captions') };
   const parts = label.trim().split(/\s+/);
   if (parts.length >= 2 && parts[0]) {

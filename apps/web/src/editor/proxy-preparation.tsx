@@ -61,13 +61,17 @@ export interface ProxyPreparationView {
   revalidate(url: string | undefined): boolean;
 }
 
+const NONE_AHEAD: readonly (string | undefined)[] = [];
+
 /**
- * Starts and follows the builds for the given proxy URLs. Without an API (a development fixture,
+ * Starts and follows the builds for the given proxy URLs. `ahead` lists previews that will be
+ * needed later: they are built one at a time, only while nothing on screen is waiting. Without an API (a development fixture,
  * a test) every URL counts as ready, which keeps the earlier behavior.
  */
 export function useProxyPreparation(
   urls: readonly (string | undefined)[],
   api: ProxyPreparationApi | undefined,
+  ahead: readonly (string | undefined)[] = NONE_AHEAD,
 ): ProxyPreparationView {
   const [statuses, setStatuses] = useState<ReadonlyMap<string, ProxyPreparationStatus>>(
     () => new Map(),
@@ -75,6 +79,10 @@ export function useProxyPreparation(
   const running = useRef(new Map<string, { stop: boolean }>());
   const stoppedByPerson = useRef(new Set<string>());
   const revalidated = useRef(new Set<string>());
+  /** Ready previews whose clip left the screen, to check again when it comes back. */
+  const unconfirmed = useRef(new Set<string>());
+  /** Clips further along the timeline that were already asked for once. */
+  const askedAhead = useRef(new Set<string>());
   const apiRef = useRef(api);
   apiRef.current = api;
   const lastApi = useRef(api);
@@ -84,6 +92,12 @@ export function useProxyPreparation(
     if (target) targets.set(target.key, target);
   }
   const targetKeys = [...targets.keys()].sort().join(',');
+  const later = new Map<string, ProxyTarget>();
+  for (const url of ahead) {
+    const target = parseProxyUrl(url);
+    if (target && !targets.has(target.key)) later.set(target.key, target);
+  }
+  const laterKeys = [...later.keys()].join(',');
 
   const record = useCallback((key: string, status: ProxyPreparationStatus) => {
     // A build that is actually running again shows the eviction was real: allow another re-check.
@@ -135,22 +149,16 @@ export function useProxyPreparation(
     [record],
   );
 
-  // Ready describes a file the server may evict later, so it is not remembered for a clip that
-  // leaves the screen: coming back asks the server again.
+  // Ready describes a file the server may evict later. A clip that comes back is shown at once and
+  // the server is asked again meanwhile: a preview that is gone comes back as a build, or as a
+  // video error that `revalidate` handles. Waiting for the answer first would blank the picture.
   useEffect(() => {
     const wanted = new Set(targetKeys.split(','));
     for (const key of revalidated.current) if (!wanted.has(key)) revalidated.current.delete(key);
-    setStatuses((prev) => {
-      let next: Map<string, ProxyPreparationStatus> | undefined;
-      for (const [key, status] of prev) {
-        if (status.state === 'ready' && !wanted.has(key)) {
-          next ??= new Map(prev);
-          next.delete(key);
-        }
-      }
-      return next ?? prev;
-    });
-  }, [targetKeys]);
+    for (const [key, status] of statuses) {
+      if (status.state === 'ready' && !wanted.has(key)) unconfirmed.current.add(key);
+    }
+  }, [targetKeys, statuses]);
 
   // Another API means other previews on the server (another project or preview storage), so what
   // was known no longer holds. Before the effect below, which then asks for them again.
@@ -160,6 +168,8 @@ export function useProxyPreparation(
     for (const handle of running.current.values()) handle.stop = true;
     running.current.clear();
     revalidated.current.clear();
+    unconfirmed.current.clear();
+    askedAhead.current.clear();
     setStatuses(new Map());
   }, [api]);
 
@@ -167,6 +177,10 @@ export function useProxyPreparation(
     if (!api) return;
     for (const target of targets.values()) {
       const known = statuses.get(target.key);
+      if (known?.state === 'ready' && unconfirmed.current.delete(target.key)) {
+        follow(target, 'prepare');
+        continue;
+      }
       if (known?.state === 'ready' || stoppedByPerson.current.has(target.key)) continue;
       if (known && TERMINAL.has(known.state)) continue;
       follow(target, 'prepare');
@@ -174,6 +188,47 @@ export function useProxyPreparation(
     // `statuses` is read to avoid restarting a finished build; `targetKeys` drives the effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, targetKeys, statuses, follow]);
+
+  // One preview at a time, and only once everything on screen is settled, so work for later never
+  // holds up the clip being watched. Each is asked for once: a preview the server evicted to make
+  // room must not start the round again. A failure is left for when the clip is on screen.
+  const waiting = [...targets.keys()].some((key) => {
+    const state = statuses.get(key)?.state;
+    return state === undefined || !TERMINAL.has(state);
+  });
+  const [aheadRound, setAheadRound] = useState(0);
+  useEffect(() => {
+    if (!api || waiting) return undefined;
+    const next = [...later.values()].find(
+      (target) => !askedAhead.current.has(target.key) && !statuses.has(target.key),
+    );
+    if (!next) return undefined;
+    let stopped = false;
+    void (async () => {
+      try {
+        let status = await api.prepare(next.assetId);
+        while (!stopped && !TERMINAL.has(status.state)) {
+          await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+          if (stopped) return;
+          status = await api.status(next.assetId);
+        }
+        if (stopped) return;
+        if (status.state === 'ready' && (status.audio ?? next.audio) === next.audio) {
+          record(next.key, status);
+        }
+      } catch {
+        // Asked again, with its error shown, when the clip is on screen.
+      }
+      if (stopped) return;
+      askedAhead.current.add(next.key);
+      setAheadRound((round) => round + 1);
+    })();
+    return () => {
+      stopped = true;
+    };
+    // `statuses` only skips previews already known; following it would restart the wait.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, laterKeys, waiting, aheadRound, record]);
 
   useEffect(
     () => () => {
