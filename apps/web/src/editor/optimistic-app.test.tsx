@@ -323,6 +323,28 @@ describe('edits show before the server answers', () => {
   });
 });
 
+describe('changes made by a kator command', () => {
+  it('shows them when the window is used again, without disturbing an edit being saved', async () => {
+    await openProjectAndSelect('clip-01');
+    const start = leftOf('clip-01');
+    server.html = server.html.replace('id="clip-02"', 'id="clip-03"');
+    server.revision += 1;
+    fireEvent.focus(window);
+    await waitFor(() => expect(clip('clip-03')).not.toBeNull());
+
+    press('.');
+    const moved = leftOf('clip-01');
+    expect(moved).not.toBe(start);
+    await waitFor(() => expect(server.pending).toBe(1));
+    fireEvent.focus(window);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(leftOf('clip-01')).toBe(moved);
+    await server.release();
+    expect(server.received[0]?.baseRevision).toBe('rev-0002');
+    expect(leftOf('clip-01')).toBe(moved);
+  });
+});
+
 describe('checkpoint-backed deletion undo', () => {
   async function deleteWhileMoveIsSaving() {
     await openProjectAndSelect('clip-01');

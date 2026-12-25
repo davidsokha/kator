@@ -24,6 +24,7 @@ Phase 0 should not bind to public interfaces. Remote/Tailscale capability is def
 - **One server per project.** A server or `kator` command holds an operating-system file lock (`open-projects/` in the state folder) while a project is open. A second one is refused with `PROJECT_IN_USE`. The system drops the lock when the process ends, also after a crash, so no process ID is trusted and no stale lock needs clearing. Releases before this one do not take the lock.
 - **Finding an open project.** The holder writes its loopback address and a separate command key beside the lock, readable only by the user. Clients accept only loopback addresses. The file is removed when the project closes, and by the next holder after a crash.
 - **What the command key can do.** It reaches only the routes in `apps/server/src/command-access.ts`: project information, media import and export. It cannot edit, approve proposals, restore checkpoints, browse folders or use provider accounts. New routes are closed to it by default.
+- **Typed paths.** Import and output paths from a command are not limited to browsable folders, because the person typed them. The editor's token keeps the browse limits. `--overwrite` never replaces an original of the project.
 - **Limit.** Any program running as the same user can read these files, as it can read the project itself. The key prevents mistakes; it is not a sandbox.
 
 ## Lint layers

@@ -215,6 +215,25 @@ export function isPackagedRuntime(
   return fs.existsSync(path.join(runtimeRoot, 'runtime-manifest.json'));
 }
 
+/** The version of the app this runtime belongs to, such as `0.1.0-alpha.8`. */
+export function appVersion(runtimeRoot: string = resolveRuntimeRoot()): string {
+  const sources = [
+    ['runtime-manifest.json', 'appVersion'],
+    ['apps/desktop/src-tauri/tauri.conf.json', 'version'],
+  ] as const;
+  for (const [file, field] of sources) {
+    try {
+      const value = (
+        JSON.parse(fs.readFileSync(path.join(runtimeRoot, file), 'utf8')) as Record<string, unknown>
+      )[field];
+      if (typeof value === 'string') return value;
+    } catch {
+      // A source checkout has no manifest, and an installed runtime has no desktop sources.
+    }
+  }
+  return 'unknown';
+}
+
 /** Candidate locations for a bundled tool, in priority order. */
 export function runtimeToolCandidates(
   runtimeRoot: string,

@@ -47,6 +47,7 @@ import {
 import type { PlaybackAudio } from './playback-audio.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
 import { commandMayCall } from './command-access.js';
+import { describeProject } from './project-info.js';
 import { readHardware } from './hardware.js';
 import type { ProviderAccountManager } from './agent/provider-accounts.js';
 import type { LiveProviderKind } from './agent/provider-descriptors.js';
@@ -115,6 +116,7 @@ import {
   browseRoots,
   listFolder,
   resolveBrowsable,
+  resolveTypedFile,
   type OpenedLibraryProject,
   type ProjectLibrary,
 } from './project-library.js';
@@ -1162,7 +1164,7 @@ async function handleMediaImport(
   req: IncomingMessage,
   res: ServerResponse,
   projectManager: ProjectManager,
-  roots: readonly string[],
+  roots: readonly string[] | 'any',
 ): Promise<void> {
   const body = await readJsonBody(req);
   const paths = body['paths'];
@@ -1187,8 +1189,11 @@ async function handleMediaImport(
   if (importProgress.has(projectManager)) {
     throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
   }
-  const files = [...new Set(paths)].map((item) => resolveBrowsable(item, roots));
-  await importFiles(res, projectManager, files, requestId);
+  const files = [...new Set(paths)].map((item) =>
+    roots === 'any' ? resolveTypedFile(item) : resolveBrowsable(item, roots),
+  );
+  const basenames = files.map((file) => path.basename(file));
+  await importFiles(res, projectManager, files, requestId, basenames, false, roots === 'any');
 }
 
 /** Probes and registers chosen files on the revision-checked import path. */
@@ -1200,17 +1205,21 @@ async function importFiles(
   displayNames: readonly string[] = files.map((file) => path.basename(file)),
   /** Registers the files under their display names. */
   renamed = false,
+  /** Imports nothing when the caller disconnects first, such as an interrupted command. */
+  stopWhenGone = false,
 ): Promise<void> {
   const probed: ProbedFile[] = [];
   const unreadable: string[] = [];
   try {
     for (const [index, file] of files.entries()) {
+      if (stopWhenGone && res.destroyed) return;
       const name = displayNames[index] ?? path.basename(file);
       importProgress.set(projectManager, { done: index, total: files.length, name });
       const result = await probeFileForImport(file);
       if (result) probed.push(renamed ? { ...result, name } : result);
       else unreadable.push(name);
     }
+    if (stopWhenGone && res.destroyed) return;
     const outcome = await projectManager.importMedia({
       requestId,
       assets: probed,
@@ -1488,6 +1497,8 @@ async function handleProjectApiRequest(
   switcher?: ProjectSwitcher,
   localModels?: LocalModelManager,
   localTasks?: LocalTaskSupervisor,
+  /** From a `kator` command: its paths were typed by the person, so they need no browse grant. */
+  fromCommand = false,
 ): Promise<void> {
   const { projectManager, sessionManager } = runtime;
   const { metadata } = projectManager.readState();
@@ -1524,6 +1535,11 @@ async function handleProjectApiRequest(
     return;
   }
 
+  if (subPath === '/info' && req.method === 'GET') {
+    writeJson(res, 200, describeProject(projectManager));
+    return;
+  }
+
   if (subPath === '/media-grants' && req.method === 'POST') {
     // Preview URLs for every registered asset; each grant covers one asset, read-only.
     // `available` says whether the original is on disk now, so the editor can mark missing
@@ -1544,7 +1560,7 @@ async function handleProjectApiRequest(
   }
 
   if (subPath === '/media' && req.method === 'POST' && switcher) {
-    await handleMediaImport(req, res, projectManager, switcher.library.roots);
+    await handleMediaImport(req, res, projectManager, fromCommand ? 'any' : switcher.library.roots);
     return;
   }
 
@@ -1876,8 +1892,13 @@ async function handleProjectApiRequest(
     const body = await readJsonBody(req);
     const baseRevision =
       typeof body['baseRevision'] === 'string' ? body['baseRevision'].trim() : '';
-    const outputFilename =
-      typeof body['outputFilename'] === 'string' ? body['outputFilename'] : undefined;
+    const outputFile =
+      fromCommand && typeof body['outputFile'] === 'string' ? body['outputFile'] : undefined;
+    const outputFilename = outputFile
+      ? path.basename(outputFile)
+      : typeof body['outputFilename'] === 'string'
+        ? body['outputFilename']
+        : undefined;
     const rawOutputDirectory = body['outputDirectory'];
     let outputDirectory: string | undefined;
     if (rawOutputDirectory !== undefined && rawOutputDirectory !== null) {
@@ -1900,6 +1921,7 @@ async function handleProjectApiRequest(
         return;
       }
     }
+    if (outputFile !== undefined) outputDirectory = path.dirname(outputFile);
     const rawRange = body['range'];
     let range: ExportRange | undefined;
     if (rawRange !== undefined && rawRange !== null) {
@@ -1940,10 +1962,11 @@ async function handleProjectApiRequest(
         baseRevision,
         // A split export finds free names for its own numbered files.
         outputFilename:
-          outputFilename && splitSec === undefined
+          outputFilename && splitSec === undefined && !outputFile
             ? manager.availableName(outputFilename, outputDirectory)
             : outputFilename,
         ...(outputDirectory ? { outputDirectory } : {}),
+        ...(outputFile ? { exactFilename: true, overwrite: body['overwrite'] === true } : {}),
         range,
         splitSec,
       });
@@ -3298,7 +3321,16 @@ export function handleLocalRequest(
     void (
       isLibraryRequest
         ? handleLibraryRequest(req, res, url, switcher)
-        : handleProjectApiRequest(req, res, url, runtime!, switcher, localModels, localTasks)
+        : handleProjectApiRequest(
+            req,
+            res,
+            url,
+            runtime!,
+            switcher,
+            localModels,
+            localTasks,
+            fromCommand,
+          )
     ).catch((err: unknown) => {
       if (err instanceof ServerOperationError) {
         writeJson(res, err.statusCode, { error: err.code, message: err.message });
