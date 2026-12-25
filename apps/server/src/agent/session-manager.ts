@@ -8,6 +8,7 @@ import {
   type AgentEventRecord,
   type AgentEventType,
   type AgentSessionRecord,
+  type ChatHandoff,
   type DiagnosticAllowedToolName,
   type KatorErrorCode,
   type PermissionRequestRecord,
@@ -28,6 +29,7 @@ import {
   type ProviderRuntimePolicy,
   type ProviderTurnContext,
 } from './provider-adapter.js';
+import { withChatHandoff } from './chat-handoff.js';
 import type { AgentMediaToolsHost } from './agent-media-tools.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
 import { UiClientHub, type UiCommandTarget } from './ui-client-hub.js';
@@ -407,6 +409,8 @@ export class SessionManager {
     readonly model: string;
     readonly reasoningEffort?: string;
     readonly prompt: string;
+    /** Earlier messages of the same chat, which this new session has not seen. */
+    readonly handoff?: ChatHandoff | null;
     readonly consentGranted: boolean;
     readonly sessionId?: string;
     readonly threadId?: string;
@@ -474,16 +478,22 @@ export class SessionManager {
     }
 
     this.bindUiClient(sessionId, metadata.projectId, input.uiClientId);
+    // The mock provider matches words in the prompt, so it gets the new message only.
+    const handoff = input.provider === 'mock' ? null : (input.handoff ?? null);
     this.emit(sessionId, 'session.started', {
       provider: input.provider,
       model: input.model,
       ...(reasoningEffort ? { reasoningEffort } : {}),
       baseRevision: metadata.activeRevision,
+      ...(handoff
+        ? { handoff: { included: handoff.messages.length, omitted: handoff.omitted } }
+        : {}),
     });
 
     const controller = new AbortController();
     const pids = new Set<number>();
-    const turnPromise = this.executeTurn(adapter, record, input.prompt, controller.signal, pids);
+    const prompt = handoff ? withChatHandoff(handoff, input.prompt) : input.prompt;
+    const turnPromise = this.executeTurn(adapter, record, prompt, controller.signal, pids);
     this.activeTurns.set(sessionId, { controller, pids, promise: turnPromise });
     return this.projectManager.store.getSession(sessionId) ?? record;
   }

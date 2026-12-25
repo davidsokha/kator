@@ -1,3 +1,5 @@
+import type { ProviderKind } from '@kator/contracts';
+import { parseChatHandoffReceipt } from './chat-handoff.js';
 import { TURN_NOTICES, type ChatTurnMessage } from './AgentChatPanel.js';
 
 const STORAGE_PREFIX = 'kator.chat.history.';
@@ -52,6 +54,8 @@ function parseMessage(raw: unknown): ChatTurnMessage | null {
           (entry): entry is { name: string; seq: number; timestamp: string } => entry !== null,
         )
     : undefined;
+  const shared = parseChatHandoffReceipt(record['sharedHistory']);
+  const sharedWith = shared && (record['sharedHistory'] as Record<string, unknown>)['provider'];
   const notice = TURN_NOTICES.find((key) => key === record['notice']);
   const durationMs =
     typeof record['durationMs'] === 'number' && Number.isFinite(record['durationMs'])
@@ -64,6 +68,9 @@ function parseMessage(raw: unknown): ChatTurnMessage | null {
     timestamp,
     ...(record['failed'] === true ? { failed: true } : {}),
     ...(notice ? { notice } : {}),
+    ...(shared && typeof sharedWith === 'string'
+      ? { sharedHistory: { ...shared, provider: sharedWith as ProviderKind } }
+      : {}),
     ...(thinkingSteps && thinkingSteps.length > 0 ? { thinkingSteps } : {}),
     ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),

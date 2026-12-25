@@ -764,6 +764,8 @@ export const EN_MESSAGES = {
   'agent.turnFailed': 'Agent turn failed.',
   'agent.sessionCancelled': 'Session cancelled.',
   'agent.turnWithoutReply': 'The agent finished without writing a reply.',
+  'agent.historyShared': 'Earlier messages shared with {provider}',
+  'agent.historySharedPart': '{included} of {total} earlier messages shared with {provider}',
   'agent.previewMediaUnavailable': 'Preview media unavailable: {error}',
   'agent.workedWithDuration': 'Worked {duration} · {steps}',
   'agent.workedNoDuration': 'Worked · {steps}',

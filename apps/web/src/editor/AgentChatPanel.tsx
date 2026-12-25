@@ -1,8 +1,10 @@
 import { EditModePicker } from './EditModePicker.js';
 import type { EditMode } from './auto-edit.js';
 import { ChatMarkdown } from './ChatMarkdown.js';
+import { providerName } from './provider-options.js';
 import { useChatScroll } from './useChatScroll.js';
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -13,6 +15,7 @@ import {
 import type {
   AgentEventRecord,
   AgentUsageMetrics,
+  ChatHandoffReceipt,
   ProposalRecord,
   ProviderKind,
   ProviderModelOption,
@@ -68,6 +71,12 @@ export interface ChatTurnMessage {
   readonly failed?: boolean;
   /** Kator's own words for a turn without `text`, kept as a key so they follow the language. */
   readonly notice?: TurnNotice;
+  /** This message started a new provider session, which got earlier messages too. */
+  readonly sharedHistory?: SharedChatHistory;
+}
+
+export interface SharedChatHistory extends ChatHandoffReceipt {
+  readonly provider: ProviderKind;
 }
 
 export const TURN_NOTICES = [
@@ -456,6 +465,28 @@ function WorkTrace({
   );
 }
 
+/** Says which provider also got earlier messages, with its logo and name. */
+function SharedHistory({ shared }: { readonly shared: SharedChatHistory }) {
+  const { t } = useI18n();
+  const { included, omitted, provider } = shared;
+  const slot = '{provider}';
+  const [before, after] = (
+    omitted > 0
+      ? t('agent.historySharedPart', { included, total: included + omitted, provider: slot })
+      : t('agent.historyShared', { provider: slot })
+  ).split(slot);
+  return (
+    <p className="kator-chat-shared">
+      {before}
+      <span className="kator-chat-shared__provider">
+        <ProviderIcon provider={provider} size={14} />
+        {providerName(provider)}
+      </span>
+      {after}
+    </p>
+  );
+}
+
 export function AgentChatPanel({
   onOpenAgentSettings,
   pendingPermission,
@@ -704,14 +735,12 @@ export function AgentChatPanel({
               messages.map((msg) => {
                 if (msg.role === 'user') {
                   return (
-                    <div
-                      key={msg.id}
-                      tabIndex={-1}
-                      id={'chat-turn-' + msg.id}
-                      className="kator-chat-bubble"
-                    >
-                      {msg.text}
-                    </div>
+                    <Fragment key={msg.id}>
+                      <div tabIndex={-1} id={'chat-turn-' + msg.id} className="kator-chat-bubble">
+                        {msg.text}
+                      </div>
+                      {msg.sharedHistory ? <SharedHistory shared={msg.sharedHistory} /> : null}
+                    </Fragment>
                   );
                 }
                 const proposal = msg.proposalId ? proposalById.get(msg.proposalId) : undefined;

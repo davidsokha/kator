@@ -15,6 +15,13 @@ const messages: ChatTurnMessage[] = [
     toolCalls: [{ name: 'get_project_summary', seq: 2, timestamp: '2026-12-16T10:00:01Z' }],
     proposalId: 'prop-1',
   },
+  {
+    id: 'u2',
+    role: 'user',
+    text: 'And the outro',
+    timestamp: '2026-12-16T10:01:00Z',
+    sharedHistory: { included: 2, omitted: 0, provider: 'antigravity' },
+  },
 ];
 
 describe('chat history', () => {
