@@ -362,6 +362,8 @@ export interface MediaAssetRecord {
   readonly readOnly: true;
   /** Whether probing found sound in a video. Absent when unknown (assets registered earlier). */
   readonly hasAudio?: boolean;
+  /** What to call a recording Kator made, whose file name is only a hash. Absent otherwise. */
+  readonly displayName?: string;
   /**
    * `matroska` for a `.mkv` original that probing confirmed. Absent for every other asset, which
    * keeps its earlier behavior. A Matroska original is never served to a media element; it is

@@ -271,6 +271,8 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
     });
     const done = await manager.waitForJob(job.jobId);
     expect(done?.status).toBe('completed');
+    // Silence has no peak, so none is reported.
+    expect(done?.peakDb).toBeUndefined();
 
     // Verify decoded audio is silent via FFmpeg volumedetect.
     const vol = spawnSync(
@@ -303,6 +305,8 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
     });
     const hiddenDone = await manager.waitForJob(hiddenJob.jobId);
     expect(hiddenDone?.status).toBe('completed');
+    expect(hiddenDone?.peakDb).toBeGreaterThan(-40);
+    expect(hiddenDone?.peakDb).toBeLessThan(0);
     const hiddenVol = spawnSync(
       'ffmpeg',
       ['-i', hiddenDone!.outputPath!, '-af', 'volumedetect', '-f', 'null', '-'],

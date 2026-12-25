@@ -46,6 +46,8 @@ Each release publishes:
 
 The server resolves bundled paths in `runtime-tools.ts` and `local-tasks.ts`, and the shell resolves Node in `supervisor.rs`. All of them read the component map. When a runtime has no map, they keep today's single-folder layout, which Desktop Dev still uses. Directory junctions would avoid that change, but they complicate path containment checks and make uninstalling riskier, so this design does not use them.
 
+**The `kator` command.** `runtime/bin/kator.cmd` starts the bundled Node with the app's state folder, so commands find a project that is open in the app. Packaging writes it with the exact Node folder, and every update replaces it together with the app. The last page of the full installer has a checkbox, selected by default, that adds `runtime/bin` to the user's `PATH`. `kator-desktop.exe --command-path add|remove` makes the edit, because NSIS cuts off long values. Updates and silent installs leave `PATH` as it is, and uninstalling removes the entry.
+
 ### Update flow
 
 1. Kator checks the feed with Tauri's updater plugin, which offers only newer versions.

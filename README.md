@@ -19,13 +19,15 @@ Double-click media to preview it. Videos are added with linked picture and sound
 
 Press **I** and **O** in the source preview to mark the part to add, then **Shift+I** to add it. Select several clips to move them together. **Ctrl+C**, **Ctrl+X**, **Ctrl+V** and **Ctrl+D** copy, cut, paste and duplicate clips. Turn on **Ripple trim** in the timeline toolbar, or press **Shift+Q** or **Shift+W**, to trim and close the gap. Under **Position and size** in the Inspector, align videos and pictures to the frame, set their place and size in pixels, and turn them to any angle. **Crop and fill** hides edges or crops to common proportions. In the preview, drag a corner to zoom, a side to crop, or the round handle to turn.
 
-In the Inspector, you can also rotate or flip a picture and change its opacity, brightness, contrast and saturation. To fade a picture or sound, drag the dots at the top of a selected clip or use **Fades**. **Dissolve from previous clip** blends two clips that meet; it needs footage that was trimmed off at the cut. Volume goes up to 200%. **Ctrl+Alt+V** gives the selected clips the settings of the copied clip, and the **Up** and **Down** keys jump between cuts. Press **?** or open **Settings → Shortcuts** for every shortcut.
+In the Inspector, you can also rotate or flip a picture and change its opacity, brightness, contrast and saturation. To fade a picture or sound, drag the dots at the top of a selected clip or use **Fades**. **Dissolve from previous clip** blends two clips that meet; it needs footage that was trimmed off at the cut. Volume goes up to 200%; select several clips to set it for all of them. **Ctrl+Alt+V** gives the selected clips the settings of the copied clip, and the **Up** and **Down** keys jump between cuts. Press **?** or open **Settings → Shortcuts** for every shortcut.
 
 **L** plays, **K** stops and **J** plays backwards without sound; press **L** or **J** again for 2× and 4×. **M** marks the playhead's position; press it again to name the marker, and use **Shift+Up** and **Shift+Down** to jump between markers. Under **Assets → Sounds**, listen to the built-in sound effects and insert one at the playhead. Right-click a music clip and choose **Add markers on beats** to mark every beat, or every 2nd or 4th, so that clips snap to the music. **Shift+F** holds the frame at the playhead for two seconds as a picture clip.
 
 Add a title, lower third or callout with the **T** button in the timeline toolbar. Under **Entrance**, choose **Fade in** or a direction to slide in from, with a soft whoosh if you like. Full-screen titles slide up or down only.
 
-Switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Approve audio in **Version history** (the clock button in the title bar).
+Switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Speech you add goes straight onto the timeline, and **Ctrl+Z** takes it off again. Approve a dub in **Version history** (the clock button in the title bar).
+
+**Export** saves an MP4 in `Kator Projects/Exports` in your home folder unless you choose another folder. Kator remembers your choice and tells you when the finished sound is too loud.
 
 In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Review changes** opens the detailed comparison and Before/After preview. **Propose edits** is the default. Choose an edit mode in the model picker or **Settings → Agents → Edit mode**. Kator saves the choice locally for all projects in this app profile. It applies to new requests and stays in effect after you restart. Existing proposals still need your decision.
 
@@ -51,6 +53,24 @@ pnpm start
 ```
 
 Open the printed address.
+
+## Commands
+
+Use a project from a terminal or a script without opening the editor. On the last page of the Windows installer, leave **Add the kator command to terminals** selected, then open a new terminal. The installed `kator` without a command opens the app. From source, after `pnpm build`, `kator` below stands for `node apps/server/dist/kator.js`.
+
+| Command | What it does |
+| --- | --- |
+| `kator export <project-folder>` | Exports an MP4 to `Kator Projects/Exports` and prints its path. `--output <file.mp4>` chooses the file, `--overwrite` replaces it if it exists, and `--range 0:05-0:20` exports one part. |
+| `kator import <project-folder> <file>...` | Adds media to the project. Files are linked, never copied or changed. |
+| `kator info <project-folder>` | Shows the revision, length, size, tracks, missing media and edits waiting for review. |
+| `kator list` | Shows recent projects. |
+| `kator --version` | Shows the version. |
+
+- **Open projects:** a command uses the Kator that has the project open. Only one Kator can have a project open at a time.
+- **Proposed edits:** an export leaves out edits you haven't accepted, and says so. No command accepts them.
+- **Scripts:** add `--json` to print one JSON object to stdout. Messages go to stderr. The exit code is 0 for success, 1 for failure (also when a file could not be imported), 2 for wrong usage and 130 when interrupted.
+- **Installed app and source:** they keep separate settings and recent projects, and don't notice when the other has a project open.
+- **Folder names:** `kator export` is always the command. For a project folder with that name, use `kator ./export`.
 
 ## Development checks
 

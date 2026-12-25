@@ -4,6 +4,7 @@ import type {
   ClipFraming,
   ClipLook,
   ClipMask,
+  MediaAssetRecord,
   ProjectMetadata,
   RationalTime,
   SafeScalar,
@@ -306,7 +307,7 @@ export function projectSnapshotToWorkspaceView(input: {
     const filename = asset.aliasPath.split('/').pop() ?? asset.assetId;
     return {
       id: asset.assetId,
-      name: filename,
+      name: generatedLabel(asset) ?? filename,
       kind: inferMediaKind(asset.codec, asset.aliasPath),
       durationSeconds: rationalTimeToSeconds(asset.duration),
       durationTime: asset.duration,
@@ -354,6 +355,7 @@ export function projectSnapshotToWorkspaceView(input: {
             ? rawLabel
             : (caption?.text.replace(/\n/g, ' ') ??
               (typeof template?.props?.['text'] === 'string' ? template.props['text'] : null) ??
+              generatedLabel(matchedAsset) ??
               fileLabel(matchedAsset?.aliasPath) ??
               clip.id);
         const framing = clipFraming(clip);
@@ -436,6 +438,18 @@ export function projectSnapshotToWorkspaceView(input: {
     originalStage,
     ...(document ? { duckSpans: duckSpans(document) } : {}),
   };
+}
+
+/** Recordings Kator made before they had a name are files named by their hash. */
+const GENERATED_FILE = /^generated-[a-f0-9]{64}\.wav$/;
+
+function generatedLabel(
+  asset: Pick<MediaAssetRecord, 'displayName' | 'aliasPath'> | undefined,
+): string | null {
+  if (!asset) return null;
+  if (asset.displayName) return asset.displayName;
+  const name = asset.aliasPath.split('/').pop() ?? '';
+  return GENERATED_FILE.test(name) ? 'Generated speech' : null;
 }
 
 function fileLabel(aliasPath: string | undefined): string | null {

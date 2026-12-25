@@ -105,6 +105,8 @@ export interface ExportJobState {
   /** A split export's file count and the one being rendered, from 1. */
   readonly partCount?: number | undefined;
   readonly currentPart?: number | undefined;
+  /** Loudest sample of the finished sound in dBFS; above 0 it can distort. Absent if unknown. */
+  readonly peakDb?: number | undefined;
   readonly error?: string | undefined;
   readonly startedAt: string;
   readonly finishedAt?: string | undefined;
@@ -1885,8 +1887,58 @@ function runExportFfmpeg(
   });
 }
 
+/** The overall peak printed by FFmpeg's `astats`; undefined for silence or anything unexpected. */
+export function parseOverallPeakDb(log: string): number | undefined {
+  const value = Number(/Peak level dB:\s*(-?\d+(?:\.\d+)?)/.exec(log)?.[1] ?? Number.NaN);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Measures the loudest sample of a finished file. AAC keeps levels above 0 dBFS, which players cut
+ * off, so a mix that is too loud is only found by decoding it. Never fails an export: a level that
+ * could not be measured is unknown.
+ */
+function measurePeakDb(
+  file: string,
+  ffmpegBin: string,
+  signal: AbortSignal,
+): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    const child = spawn(
+      ffmpegBin,
+      [
+        ...['-hide_banner', '-nostdin', '-nostats', '-i', file, '-map', '0:a:0?', '-vn'],
+        ...['-af', 'astats=measure_perchannel=none:measure_overall=Peak_level'],
+        ...['-f', 'null', '-'],
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'], signal, windowsHide: true },
+    );
+    let log = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      log = (log + chunk.toString('utf8')).slice(-8192);
+    });
+    child.on('error', () => resolve(undefined));
+    child.on('close', (code) => resolve(code === 0 ? parseOverallPeakDb(log) : undefined));
+  });
+}
+
 /** Letters of any script are kept (a Khmer title stays readable); separators never are. */
 const UNSAFE_FILENAME_RE = /[^\p{L}\p{M}\p{N}._ -]/gu;
+
+/** Refuses to replace a folder, or an original of this project under any spelling of its path. */
+function assertReplaceable(target: string, metadata: ProjectMetadata): void {
+  const existing = fs.statSync(target, { throwIfNoEntry: false });
+  if (existing && !existing.isFile()) throw new Error('EXPORT_FILE_EXISTS');
+  for (const { locator } of metadata.assets) {
+    const original = fs.statSync(locator, { throwIfNoEntry: false });
+    if (
+      path.resolve(locator) === target ||
+      (existing && original && original.dev === existing.dev && original.ino === existing.ino)
+    ) {
+      throw new Error('EXPORT_WOULD_REPLACE_ORIGINAL');
+    }
+  }
+}
 
 export class MediaExportManager {
   readonly #exportDir: string;
@@ -1959,6 +2011,10 @@ export class MediaExportManager {
     readonly outputFilename?: string | undefined;
     /** A user-chosen existing folder; the server route authorizes it before calling here. */
     readonly outputDirectory?: string | undefined;
+    /** Uses `outputFilename` as written; without it, unusual characters become `_`. */
+    readonly exactFilename?: boolean | undefined;
+    /** Replaces an existing file of that name once the new one is finished and checked. */
+    readonly overwrite?: boolean | undefined;
     readonly range?: ExportRange | undefined;
     /** Saves consecutive files of this many seconds instead of one file. */
     readonly splitSec?: number | undefined;
@@ -1992,11 +2048,21 @@ export class MediaExportManager {
     const shots = this.#captureTemplateShots(input.filmHtml, input.metadata);
 
     const jobId = `exp-${randomUUID().slice(0, 8)}`;
-    const safeName = (
-      input.outputFilename ?? `kator-export-${input.metadata.activeRevision}-${jobId}.mp4`
-    ).replace(UNSAFE_FILENAME_RE, '_');
+    const requestedName =
+      input.outputFilename ?? `kator-export-${input.metadata.activeRevision}-${jobId}.mp4`;
+    const safeName = input.exactFilename
+      ? path.basename(requestedName)
+      : requestedName.replace(UNSAFE_FILENAME_RE, '_');
+    const overwrite = input.overwrite === true && input.splitSec === undefined;
+    if (overwrite) {
+      assertReplaceable(path.join(exportDir, safeName), input.metadata);
+    }
     // A split export picks free part names once it knows how many files there are.
-    if (input.splitSec === undefined && fs.existsSync(path.join(exportDir, safeName))) {
+    if (
+      !overwrite &&
+      input.splitSec === undefined &&
+      fs.existsSync(path.join(exportDir, safeName))
+    ) {
       throw new Error('EXPORT_FILE_EXISTS');
     }
     const tmpPaths: string[] = [];
@@ -2410,6 +2476,7 @@ export class MediaExportManager {
         }
         deadlineTimer.refresh();
 
+        let peakDb: number | undefined;
         // Post-export original-media SHA-256 verification (and MP4 validation when not already
         // validated by the stream-copy fast path) in parallel.
         await Promise.all([
@@ -2424,6 +2491,12 @@ export class MediaExportManager {
           ...(unchecked
             ? [validateExportedMp4(unchecked.path, unchecked.plan, { signal: controller.signal })]
             : []),
+          (async () => {
+            for (const file of tmpPaths) {
+              const peak = await measurePeakDb(file, this.#ffmpegBin, controller.signal);
+              if (peak !== undefined) peakDb = Math.max(peakDb ?? peak, peak);
+            }
+          })(),
         ]);
         if (controller.signal.aborted) {
           throw new Error('EXPORT_CANCELLED');
@@ -2433,6 +2506,11 @@ export class MediaExportManager {
         const published: string[] = [];
         try {
           for (const [index, finalPath] of finalPaths.entries()) {
+            if (overwrite) {
+              // Also atomic: the old file stays whole until the new one takes its place.
+              fs.renameSync(tmpPaths[index]!, finalPath);
+              continue;
+            }
             fs.linkSync(tmpPaths[index]!, finalPath);
             published.push(finalPath);
           }
@@ -2449,6 +2527,7 @@ export class MediaExportManager {
           progress: 1,
           outputPath: finalPaths[0],
           ...(split ? { outputPaths: finalPaths } : {}),
+          ...(peakDb === undefined ? {} : { peakDb }),
           finishedAt: new Date().toISOString(),
         };
         return record.state;

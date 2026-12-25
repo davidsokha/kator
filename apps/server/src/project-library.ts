@@ -8,10 +8,12 @@ import type { MediaKind } from './media-import.js';
 import {
   isExistingProject,
   openExistingProject,
+  openLocked,
   resolveStateDir,
   runtimeDirFor,
 } from './project-launch.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
+import type { ProjectLock } from './project-lock.js';
 import { recordUploadUse } from './upload-usage.js';
 
 /**
@@ -52,6 +54,43 @@ export function browseRoots(env: NodeJS.ProcessEnv = process.env): string[] {
   ]);
 }
 
+const DRIVE_CHECK_MS = 1500;
+
+/**
+ * Windows drives other than the system drive, which is reached through the home folder: the same
+ * reach as the mounted drives listed above. A disconnected network drive can take many seconds to
+ * answer, so each drive is checked on its own and left out when it is slow.
+ */
+export async function windowsDrives(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  isFolder: (drive: string) => Promise<boolean> = async (drive) =>
+    (await fs.promises.stat(drive)).isDirectory(),
+  limitMs = DRIVE_CHECK_MS,
+): Promise<string[]> {
+  if (platform !== 'win32' || env['KATOR_MEDIA_ROOTS']?.trim()) return [];
+  const system = (env['SystemDrive']?.trim() || 'C:').toUpperCase();
+  const drives = [...'DEFGHIJKLMNOPQRSTUVWXYZABC']
+    .map((letter) => `${letter}:`)
+    .filter((drive) => drive !== system)
+    .map((drive) => `${drive}\\`);
+  const present = await Promise.all(
+    drives.map((drive) => {
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), limitMs);
+      });
+      return Promise.race([isFolder(drive).catch(() => false), late]).finally(() =>
+        clearTimeout(timer),
+      );
+    }),
+  );
+  return drives.filter((_, index) => present[index]);
+}
+
+/** Folders Windows keeps at the top of every drive; they never hold a person's media. */
+const SYSTEM_FOLDERS = new Set(['$recycle.bin', 'system volume information']);
+
 function within(root: string, target: string): boolean {
   const relative = path.relative(root, target);
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
@@ -83,6 +122,18 @@ export function resolveBrowsable(target: string, roots: readonly string[]): stri
     );
   }
   return real;
+}
+
+/** A file whose path the person typed in a `kator` command. Links are resolved; any folder works. */
+export function resolveTypedFile(target: string): string {
+  if (!path.isAbsolute(target) || target.includes('\0')) {
+    throw new ServerOperationError('PERMISSION_DENIED', 'The file needs a full path', 403);
+  }
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    throw new ServerOperationError('MISSING_ASSET', `There is no file at ${target}`, 404);
+  }
 }
 
 export interface FolderEntry {
@@ -125,7 +176,7 @@ export function listFolder(
   }
   const entries: FolderEntry[] = [];
   for (const dirent of dirents) {
-    if (dirent.name.startsWith('.')) continue;
+    if (dirent.name.startsWith('.') || SYSTEM_FOLDERS.has(dirent.name.toLowerCase())) continue;
     const full = path.join(dir, dirent.name);
     if (dirent.isDirectory()) {
       entries.push({
@@ -163,7 +214,7 @@ export function listFolder(
   const atRoot = roots.includes(dir);
   return {
     path: dir,
-    name: path.basename(dir),
+    name: path.basename(dir) || dir,
     parent: atRoot ? null : path.dirname(dir),
     entries: entries.slice(0, MAX_LISTED_ENTRIES),
     truncated: entries.length > MAX_LISTED_ENTRIES,
@@ -181,20 +232,39 @@ export interface RecentProject {
 
 export interface OpenedLibraryProject {
   readonly manager: ProjectManager;
+  readonly lock: ProjectLock;
   readonly metadata: ProjectMetadata;
   readonly runtimeDir: string;
+}
+
+/** The projects folder, with finished videos beside the projects, where a person can find them. */
+export function defaultProjectLibrary(stateDir: string): ProjectLibrary {
+  const projectsDir = path.resolve(
+    process.env['KATOR_PROJECTS_DIR']?.trim() || path.join(os.homedir(), 'Kator Projects'),
+  );
+  return new ProjectLibrary({
+    stateDir,
+    projectsDir,
+    exportsDir: path.join(projectsDir, 'Exports'),
+  });
 }
 
 export class ProjectLibrary {
   readonly #stateDir: string;
   readonly #projectsDir: string;
   readonly #roots: string[];
+  readonly #exportsDir: string | undefined;
+  readonly #findDrives: () => Promise<readonly string[]>;
+  #drives: readonly string[] = [];
 
   constructor(
     options: {
       readonly stateDir?: string;
       readonly projectsDir?: string;
       readonly roots?: readonly string[];
+      /** Where exports go unless the person picks a folder; each project's own state if absent. */
+      readonly exportsDir?: string;
+      readonly findDrives?: () => Promise<readonly string[]>;
     } = {},
   ) {
     this.#stateDir = options.stateDir ?? resolveStateDir();
@@ -204,6 +274,18 @@ export class ProjectLibrary {
         process.env['KATOR_PROJECTS_DIR']?.trim() || path.join(os.homedir(), 'Kator Projects'),
       );
     this.#roots = [...(options.roots ?? browseRoots())];
+    this.#exportsDir = options.exportsDir;
+    this.#findDrives =
+      options.findDrives ?? (options.roots ? () => Promise.resolve([]) : () => windowsDrives());
+  }
+
+  get exportsDir(): string | undefined {
+    return this.#exportsDir;
+  }
+
+  /** Finds drives again, so one plugged in while Kator runs can be browsed. */
+  async refreshDrives(): Promise<void> {
+    this.#drives = await this.#findDrives();
   }
 
   get projectsDir(): string {
@@ -221,7 +303,7 @@ export class ProjectLibrary {
   }
 
   get roots(): readonly string[] {
-    return this.#roots;
+    return [...this.#roots, ...this.#drives.filter((drive) => !this.#roots.includes(drive))];
   }
 
   /**
@@ -396,11 +478,12 @@ export class ProjectLibrary {
       assets: [],
     };
     const runtimeDir = runtimeDirFor(this.#stateDir, metadata.projectId, projectDir);
-    const manager = ProjectManager.initialize({
-      projectDir,
-      runtimeDir,
-      metadata,
-      initialFilmHtml: `<!doctype html>
+    const { manager, lock } = openLocked({ stateDir: this.#stateDir, projectDir }, () => ({
+      manager: ProjectManager.initialize({
+        projectDir,
+        runtimeDir,
+        metadata,
+        initialFilmHtml: `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -414,24 +497,25 @@ export class ProjectLibrary {
 </body>
 </html>
 `,
-    });
+      }),
+    }));
     this.remember(projectDir, name);
-    return { manager, metadata, runtimeDir };
+    return { manager, lock, metadata, runtimeDir };
   }
 
   /** Opens a project folder chosen from the recent list or the browser. */
   open(requested: string): OpenedLibraryProject {
     const projectDir = this.isRecent(requested)
       ? requested
-      : resolveBrowsable(requested, this.#roots);
+      : resolveBrowsable(requested, this.roots);
     if (!isExistingProject(projectDir)) {
       throw new ServerOperationError('MISSING_ASSET', 'No Kator project is in that folder', 404);
     }
-    const { manager, metadata, runtimeDir } = openExistingProject({
+    const { manager, lock, metadata, runtimeDir } = openExistingProject({
       projectDir,
       stateDir: this.#stateDir,
     });
     this.remember(projectDir, metadata.name);
-    return { manager, metadata, runtimeDir };
+    return { manager, lock, metadata, runtimeDir };
   }
 }

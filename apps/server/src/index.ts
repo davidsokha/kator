@@ -46,6 +46,8 @@ import {
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
+import { commandMayCall } from './command-access.js';
+import { describeProject } from './project-info.js';
 import { readHardware } from './hardware.js';
 import type { ProviderAccountManager } from './agent/provider-accounts.js';
 import type { LiveProviderKind } from './agent/provider-descriptors.js';
@@ -114,6 +116,7 @@ import {
   browseRoots,
   listFolder,
   resolveBrowsable,
+  resolveTypedFile,
   type OpenedLibraryProject,
   type ProjectLibrary,
 } from './project-library.js';
@@ -247,6 +250,8 @@ export interface ServerRuntimeConfig {
   readonly connectionBootstrap?: boolean | undefined;
   /** Secret known only to the native shell for registering explicitly user-selected paths. */
   readonly nativeGrantSecret?: string | undefined;
+  /** Key for `kator` commands; it reaches only the routes in command-access.ts. */
+  readonly commandKey?: string | undefined;
 }
 
 export interface LocalServerHandle {
@@ -984,13 +989,20 @@ async function handleTranscripts(
   }
 }
 
-function exportManagerFor(runtime: ServerProjectRuntime): MediaExportManager {
+/** Where a project's exports go unless the person picks a folder. */
+function exportDirectoryFor(runtime: ServerProjectRuntime, library?: ProjectLibrary): string {
+  return library?.exportsDir ?? path.join(runtime.projectManager.runtimeDir, 'exports');
+}
+
+function exportManagerFor(
+  runtime: ServerProjectRuntime,
+  library: ProjectLibrary | undefined,
+): MediaExportManager {
   let manager = mediaExportManagers.get(runtime);
   if (!manager) {
-    const exportDir = path.join(runtime.projectManager.runtimeDir, 'exports');
     manager = new MediaExportManager({
       projectDir: runtime.projectManager.projectDir,
-      exportDir,
+      exportDir: exportDirectoryFor(runtime, library),
       media: proxyManagerFor(runtime, runtime.projectManager.readState().metadata.projectId),
     });
     mediaExportManagers.set(runtime, manager);
@@ -1091,6 +1103,7 @@ async function handleLibraryRequest(
   }
   if (url.pathname === '/api/library/files' && req.method === 'GET') {
     const files = url.searchParams.get('files') === 'subtitle' ? 'subtitle' : 'media';
+    await library.refreshDrives();
     writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots, files));
     return;
   }
@@ -1151,7 +1164,7 @@ async function handleMediaImport(
   req: IncomingMessage,
   res: ServerResponse,
   projectManager: ProjectManager,
-  roots: readonly string[],
+  roots: readonly string[] | 'any',
 ): Promise<void> {
   const body = await readJsonBody(req);
   const paths = body['paths'];
@@ -1176,8 +1189,11 @@ async function handleMediaImport(
   if (importProgress.has(projectManager)) {
     throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
   }
-  const files = [...new Set(paths)].map((item) => resolveBrowsable(item, roots));
-  await importFiles(res, projectManager, files, requestId);
+  const files = [...new Set(paths)].map((item) =>
+    roots === 'any' ? resolveTypedFile(item) : resolveBrowsable(item, roots),
+  );
+  const basenames = files.map((file) => path.basename(file));
+  await importFiles(res, projectManager, files, requestId, basenames, false, roots === 'any');
 }
 
 /** Probes and registers chosen files on the revision-checked import path. */
@@ -1189,17 +1205,21 @@ async function importFiles(
   displayNames: readonly string[] = files.map((file) => path.basename(file)),
   /** Registers the files under their display names. */
   renamed = false,
+  /** Imports nothing when the caller disconnects first, such as an interrupted command. */
+  stopWhenGone = false,
 ): Promise<void> {
   const probed: ProbedFile[] = [];
   const unreadable: string[] = [];
   try {
     for (const [index, file] of files.entries()) {
+      if (stopWhenGone && res.destroyed) return;
       const name = displayNames[index] ?? path.basename(file);
       importProgress.set(projectManager, { done: index, total: files.length, name });
       const result = await probeFileForImport(file);
       if (result) probed.push(renamed ? { ...result, name } : result);
       else unreadable.push(name);
     }
+    if (stopWhenGone && res.destroyed) return;
     const outcome = await projectManager.importMedia({
       requestId,
       assets: probed,
@@ -1477,6 +1497,8 @@ async function handleProjectApiRequest(
   switcher?: ProjectSwitcher,
   localModels?: LocalModelManager,
   localTasks?: LocalTaskSupervisor,
+  /** From a `kator` command: its paths were typed by the person, so they need no browse grant. */
+  fromCommand = false,
 ): Promise<void> {
   const { projectManager, sessionManager } = runtime;
   const { metadata } = projectManager.readState();
@@ -1508,8 +1530,13 @@ async function handleProjectApiRequest(
         ? { providerCatalog: sessionManager.getProviderCatalog() }
         : {}),
       unreconciledJournals: projectManager.store.getOpenRecoveryJournals(metadata.projectId),
-      exportDirectory: path.join(projectManager.runtimeDir, 'exports'),
+      exportDirectory: exportDirectoryFor(runtime, switcher?.library),
     });
+    return;
+  }
+
+  if (subPath === '/info' && req.method === 'GET') {
+    writeJson(res, 200, describeProject(projectManager));
     return;
   }
 
@@ -1533,7 +1560,7 @@ async function handleProjectApiRequest(
   }
 
   if (subPath === '/media' && req.method === 'POST' && switcher) {
-    await handleMediaImport(req, res, projectManager, switcher.library.roots);
+    await handleMediaImport(req, res, projectManager, fromCommand ? 'any' : switcher.library.roots);
     return;
   }
 
@@ -1638,7 +1665,8 @@ async function handleProjectApiRequest(
     const file = resolveContainedPath(resolveStateDir(), 'tts-outputs/' + id + '.wav');
     if (!fs.existsSync(file) || !fs.lstatSync(file).isFile())
       throw new ServerOperationError('MISSING_ASSET', 'Generate a new take before staging.', 404);
-    const audio = await projectManager.prepareGeneratedAudio(file);
+    const spoken = typeof body['text'] === 'string' ? body['text'] : '';
+    const audio = await projectManager.prepareGeneratedAudio(file, spoken || 'Generated speech');
     const trackId = 'audio-speech';
     const track = projectManager.readState().document.tracks.find((t) => t.id === trackId);
     const at = secondsToRationalTime(
@@ -1864,8 +1892,13 @@ async function handleProjectApiRequest(
     const body = await readJsonBody(req);
     const baseRevision =
       typeof body['baseRevision'] === 'string' ? body['baseRevision'].trim() : '';
-    const outputFilename =
-      typeof body['outputFilename'] === 'string' ? body['outputFilename'] : undefined;
+    const outputFile =
+      fromCommand && typeof body['outputFile'] === 'string' ? body['outputFile'] : undefined;
+    const outputFilename = outputFile
+      ? path.basename(outputFile)
+      : typeof body['outputFilename'] === 'string'
+        ? body['outputFilename']
+        : undefined;
     const rawOutputDirectory = body['outputDirectory'];
     let outputDirectory: string | undefined;
     if (rawOutputDirectory !== undefined && rawOutputDirectory !== null) {
@@ -1888,6 +1921,7 @@ async function handleProjectApiRequest(
         return;
       }
     }
+    if (outputFile !== undefined) outputDirectory = path.dirname(outputFile);
     const rawRange = body['range'];
     let range: ExportRange | undefined;
     if (rawRange !== undefined && rawRange !== null) {
@@ -1921,17 +1955,18 @@ async function handleProjectApiRequest(
     }
     const { filmHtml, metadata: currentMeta } = projectManager.readState();
     try {
-      const manager = exportManagerFor(runtime);
+      const manager = exportManagerFor(runtime, switcher?.library);
       const job = manager.startExport({
         filmHtml,
         metadata: currentMeta,
         baseRevision,
         // A split export finds free names for its own numbered files.
         outputFilename:
-          outputFilename && splitSec === undefined
+          outputFilename && splitSec === undefined && !outputFile
             ? manager.availableName(outputFilename, outputDirectory)
             : outputFilename,
         ...(outputDirectory ? { outputDirectory } : {}),
+        ...(outputFile ? { exactFilename: true, overwrite: body['overwrite'] === true } : {}),
         range,
         splitSec,
       });
@@ -1953,7 +1988,7 @@ async function handleProjectApiRequest(
 
   const exportCancelMatch = /^\/export\/([A-Za-z0-9._-]{1,64})\/cancel$/.exec(subPath);
   if (exportCancelMatch?.[1] && req.method === 'POST') {
-    const manager = exportManagerFor(runtime);
+    const manager = exportManagerFor(runtime, switcher?.library);
     const cancelled = manager.cancel(exportCancelMatch[1]);
     const job = manager.getJob(exportCancelMatch[1]);
     if (!job) {
@@ -1966,7 +2001,7 @@ async function handleProjectApiRequest(
 
   const exportStatusMatch = /^\/export\/([A-Za-z0-9._-]{1,64})$/.exec(subPath);
   if (exportStatusMatch?.[1] && req.method === 'GET') {
-    const job = exportManagerFor(runtime).getJob(exportStatusMatch[1]);
+    const job = exportManagerFor(runtime, switcher?.library).getJob(exportStatusMatch[1]);
     if (!job) {
       writeJson(res, 404, { error: 'EXPORT_JOB_NOT_FOUND' });
       return;
@@ -2787,7 +2822,10 @@ export function handleLocalRequest(
     return;
   }
 
-  if (!verifyCapabilityToken(req.headers.authorization, config.capabilityToken)) {
+  const fromCommand =
+    config.commandKey !== undefined &&
+    verifyCapabilityToken(req.headers.authorization, config.commandKey);
+  if (!fromCommand && !verifyCapabilityToken(req.headers.authorization, config.capabilityToken)) {
     writeJson(res, 401, { error: 'UNAUTHORIZED' });
     return;
   }
@@ -2805,6 +2843,11 @@ export function handleLocalRequest(
   // Reject absolute-form proxy requests targeting an unexpected origin.
   if (url.origin !== baseOrigin) {
     writeJson(res, 400, { error: 'BAD_REQUEST' });
+    return;
+  }
+
+  if (fromCommand && !commandMayCall(req.method, url.pathname)) {
+    writeJson(res, 403, { error: 'PERMISSION_DENIED' });
     return;
   }
 
@@ -3278,7 +3321,16 @@ export function handleLocalRequest(
     void (
       isLibraryRequest
         ? handleLibraryRequest(req, res, url, switcher)
-        : handleProjectApiRequest(req, res, url, runtime!, switcher, localModels, localTasks)
+        : handleProjectApiRequest(
+            req,
+            res,
+            url,
+            runtime!,
+            switcher,
+            localModels,
+            localTasks,
+            fromCommand,
+          )
     ).catch((err: unknown) => {
       if (err instanceof ServerOperationError) {
         writeJson(res, err.statusCode, { error: err.code, message: err.message });
@@ -3501,7 +3553,7 @@ export async function stageDubbingSessionProposal(
   dubbingStageCounter += 1;
   const stageSuffix = `${Date.now().toString(36)}-${String(dubbingStageCounter)}`;
   if (mixAudioPath) {
-    const dubAsset = await projectManager.prepareGeneratedAudio(mixAudioPath);
+    const dubAsset = await projectManager.prepareGeneratedAudio(mixAudioPath, 'Khmer dub');
     const refreshed = projectManager.readState();
     const existingDubTrack = refreshed.document.tracks.find((t) => t.id === 'audio-dub-km');
     if (!existingDubTrack) {

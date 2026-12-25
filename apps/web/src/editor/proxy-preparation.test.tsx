@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { createRationalTime } from '@kator/core';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ProxyPreparationStatus } from '../agent-client.js';
@@ -9,6 +9,7 @@ import {
   proxyFailureText,
   proxyPhaseText,
   type ProxyPreparationApi,
+  useProxyPreparation,
 } from './proxy-preparation.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
@@ -372,7 +373,7 @@ describe('preview while a proxy is prepared', () => {
     expect(view.container.querySelector('video')).toBeNull();
   });
 
-  it('asks again when a clip comes back on screen, so an evicted proxy is never taken as ready', async () => {
+  it('shows a clip that comes back at once and asks again, so an evicted proxy is rebuilt', async () => {
     vi.useFakeTimers();
     let current = status('ready', { audio: '2' });
     const api: ProxyPreparationApi = {
@@ -390,12 +391,46 @@ describe('preview while a proxy is prepared', () => {
     await tick(0);
     current = status('generating', { progress: 0.2, audio: '2' });
     view.rerender(<PreviewMonitor {...propsWith(api)} />);
-    // Until the server answers, the clip is not taken as ready: no video request is made.
-    expect(view.container.querySelector('video.kator-preview-video')).toBeNull();
+    // The picture is not blanked while the server answers.
+    expect(view.container.querySelector('video.kator-preview-video')).not.toBeNull();
     await tick(0);
     expect(api.prepare).toHaveBeenCalledTimes(2);
     expect(view.container.querySelector('video.kator-preview-video')).toBeNull();
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('20');
+  });
+
+  it('prepares later previews one at a time, after the one on screen, and asks for each once', async () => {
+    vi.useFakeTimers();
+    const url = (id: string) => `/api/projects/p/media/${id}/proxy?audio=unset`;
+    const states = new Map([
+      ['now', 'generating'],
+      ['b', 'generating'],
+      ['c', 'ready'],
+    ]);
+    const answer = (id: string) =>
+      Promise.resolve(status(states.get(id) as 'ready', { audio: 'unset' }));
+    const api: ProxyPreparationApi = {
+      prepare: vi.fn(answer),
+      status: vi.fn(answer),
+      cancel: vi.fn(),
+    };
+    const asked = () => vi.mocked(api.prepare).mock.calls.map(([id]) => id);
+    const { result } = renderHook(() =>
+      useProxyPreparation([url('now')], api, [url('now'), url('b'), url('c')]),
+    );
+    await tick();
+    expect(asked()).toEqual(['now']);
+    states.set('now', 'ready');
+    await tick();
+    await tick(0);
+    expect(asked()).toEqual(['now', 'b']);
+    states.set('b', 'failed');
+    await tick();
+    await tick();
+    expect(asked()).toEqual(['now', 'b', 'c']);
+    expect(result.current.isReady(url('c'))).toBe(true);
+    // A failure is not shown until the clip is on screen and asks for itself.
+    expect(result.current.statusOf(url('b'))).toBeUndefined();
   });
 
   it('asks again once when the video cannot load a proxy it had as ready', async () => {

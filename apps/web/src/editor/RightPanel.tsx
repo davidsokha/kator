@@ -24,6 +24,7 @@ import type { AudioTrackApi } from './AudioTrackSection.js';
 import { AlignControls } from './AlignControls.js';
 import { alignableClips } from './align-planning.js';
 import { FadeSection } from './LookSections.js';
+import { playsSound, SharedVolumeSection } from './SharedVolumeSection.js';
 import { ClipInspector } from './ClipInspector.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { WorkspaceDraft } from './clip-draft.js';
@@ -126,6 +127,7 @@ const InspectorBody = memo(function InspectorBody({
         0,
       );
       const fading = selectedClips.filter((clip) => !clip.caption && !clip.template);
+      const sounding = selectedClips.filter((clip) => playsSound(project, clip));
       const pictures = alignableClips(project, timelineSelection);
       const trackCount = new Set(selectedClips.map((clip) => clip.trackId)).size;
       return (
@@ -165,6 +167,16 @@ const InspectorBody = memo(function InspectorBody({
             <FadeSection
               clips={fading}
               disabled={Boolean(editingDisabled) || fading.some((clip) => clip.locked)}
+              onSend={(plan) => {
+                if (plan.ok) void onSubmitEdit(plan);
+              }}
+            />
+          ) : null}
+          {onSubmitEdit && sounding.length > 0 ? (
+            <SharedVolumeSection
+              key={sounding.map((clip) => clip.id).join(',')}
+              clips={sounding}
+              disabled={Boolean(editingDisabled) || sounding.some((clip) => clip.locked)}
               onSend={(plan) => {
                 if (plan.ok) void onSubmitEdit(plan);
               }}

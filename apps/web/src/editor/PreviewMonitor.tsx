@@ -321,6 +321,37 @@ function resolveRawClipPreviewUrl(
 }
 
 /**
+ * Most footage, in seconds, to prepare before it is on screen. The standard preview storage is
+ * 512 MiB and a proxy takes about 332 kB for each second of source, so this stays well inside it:
+ * preparing more would push out the previews made just before.
+ */
+const PREPARE_AHEAD_SECONDS = 20 * 60;
+
+/** Previews of the timeline's other videos, in timeline order, that fit in the preview storage. */
+export function previewsToPrepareAhead(
+  project: WorkspaceProjectView | null,
+  lowSpecProfile: boolean,
+  failedProxyUrls: ReadonlySet<string>,
+): string[] {
+  if (!project) return [];
+  const starts = new Map<string, number>();
+  for (const clip of project.clips) {
+    if (clip.missing) continue;
+    const start = rationalTimeToSeconds(clip.startTime);
+    starts.set(clip.mediaId, Math.min(start, starts.get(clip.mediaId) ?? start));
+  }
+  const videos = project.media
+    .filter((media) => media.kind === 'video' && starts.has(media.id))
+    .sort((a, b) => starts.get(a.id)! - starts.get(b.id)!);
+  const seconds = videos.reduce((sum, media) => sum + media.durationSeconds, 0);
+  if (seconds > PREPARE_AHEAD_SECONDS) return [];
+  return videos.flatMap((media) => {
+    const url = resolveRawClipPreviewUrl(media, false, lowSpecProfile, failedProxyUrls).previewUrl;
+    return url ? [url] : [];
+  });
+}
+
+/**
  * The preview URL a clip plays now. A proxy URL is held back until the server reports that proxy
  * ready, so a video element never waits on a build; `pendingProxyUrl` names the one being awaited.
  */
@@ -773,7 +804,11 @@ export function PreviewMonitor({
     ),
   ];
   const proxyUrlsWanted = wantedClips.map((wanted) => wanted?.previewUrl);
-  const proxies = useProxyPreparation(proxyUrlsWanted, proxyPreparation);
+  const proxyUrlsAhead = useMemo(
+    () => previewsToPrepareAhead(project, lowSpecProfile, failedProxyUrls),
+    [project, lowSpecProfile, failedProxyUrls],
+  );
+  const proxies = useProxyPreparation(proxyUrlsWanted, proxyPreparation, proxyUrlsAhead);
   // A non-Matroska proxy the server could not build (for example variable frame rate) falls back
   // to the original, as a failed proxy request always did. A person's own Stop does not.
   const failedProxyKey = wantedClips

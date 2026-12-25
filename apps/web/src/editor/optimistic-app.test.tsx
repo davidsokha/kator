@@ -323,6 +323,28 @@ describe('edits show before the server answers', () => {
   });
 });
 
+describe('changes made by a kator command', () => {
+  it('shows them when the window is used again, without disturbing an edit being saved', async () => {
+    await openProjectAndSelect('clip-01');
+    const start = leftOf('clip-01');
+    server.html = server.html.replace('id="clip-02"', 'id="clip-03"');
+    server.revision += 1;
+    fireEvent.focus(window);
+    await waitFor(() => expect(clip('clip-03')).not.toBeNull());
+
+    press('.');
+    const moved = leftOf('clip-01');
+    expect(moved).not.toBe(start);
+    await waitFor(() => expect(server.pending).toBe(1));
+    fireEvent.focus(window);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(leftOf('clip-01')).toBe(moved);
+    await server.release();
+    expect(server.received[0]?.baseRevision).toBe('rev-0002');
+    expect(leftOf('clip-01')).toBe(moved);
+  });
+});
+
 describe('checkpoint-backed deletion undo', () => {
   async function deleteWhileMoveIsSaving() {
     await openProjectAndSelect('clip-01');
@@ -406,6 +428,29 @@ describe('checkpoint-backed deletion undo', () => {
     await waitFor(() => expect(screen.getByText(/Later edits are protected/)).toBeTruthy());
     expect(server.html).toContain('muted');
     expect(clip('clip-02')).toBeNull();
+  });
+
+  it('undoes one edit for every press, also when pressed while one is saving', async () => {
+    await deleteThenEdit('.');
+    const moved = leftOf('clip-01');
+    // The first press reverses the move and is still saving when the second one arrives.
+    press('z', { ctrlKey: true });
+    press('z', { ctrlKey: true });
+    expect(server.restores).toEqual([]);
+    await server.release();
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    expect(server.restores).toEqual([{ target: 'rev-0001', expectedRevision: 'rev-0004' }]);
+    expect(leftOf('clip-01')).not.toBe(moved);
+  });
+
+  it('undoes a deletion pressed before the deletion was saved', async () => {
+    await openProjectAndSelect('clip-02');
+    press('Delete');
+    press('z', { ctrlKey: true });
+    expect(clip('clip-02')).toBeNull();
+    await server.release();
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    expect(server.restores).toEqual([{ target: 'rev-0001', expectedRevision: 'rev-0002' }]);
   });
 
   it('refuses deletion undo if another writer has advanced the revision', async () => {

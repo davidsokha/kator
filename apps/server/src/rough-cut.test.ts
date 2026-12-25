@@ -165,11 +165,12 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
       rateDenominator: 1,
     });
     const v1 = doc.tracks.find((t) => t.id === 'v1')!;
-    expect(v1.clips.length).toBe(4);
+    expect(v1.clips.length).toBe(3);
     expect(v1.clips[0]!.id).toBe('clip-01');
-    expect(v1.clips[3]!.tag).toBe('iframe');
+    const t1 = doc.tracks.find((t) => t.id === 't1')!;
+    expect(t1.clips.map((c) => c.tag)).toEqual(['iframe']);
     // Overlay atSeconds=0.5 in append mode after 2s existing clip => at = 2.5s = 75 frames.
-    expect(v1.clips[3]!.at.ticks).toBe('75');
+    expect(t1.clips[0]!.at.ticks).toBe('75');
   });
 
   it('refuses invalid inputs, missing originals, locked targets, and stale revisions without persisting any proposal row', async () => {

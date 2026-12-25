@@ -1,3 +1,4 @@
+import './quiet-sqlite.js';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,10 +18,12 @@ import {
 } from './index.js';
 import { setMediaCacheProfile } from './media-proxy.js';
 import { readPreviewStorage } from './preview-storage.js';
-import { ProjectLibrary } from './project-library.js';
+import { defaultProjectLibrary } from './project-library.js';
+import { COMMAND_USAGE, commandNamed, runCommand } from './commands.js';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
 import { LocalTaskSupervisor } from './local-tasks.js';
 import type { ProjectManager } from './project/project-manager.js';
+import type { ProjectLock } from './project-lock.js';
 import {
   createProjectFromMedia,
   isExistingProject,
@@ -28,21 +31,27 @@ import {
   resolveStateDir,
   writeConnectionFile,
 } from './project-launch.js';
-import { assertRuntimeReady, isPackagedRuntime } from './runtime-tools.js';
+import { appVersion, assertRuntimeReady, isPackagedRuntime } from './runtime-tools.js';
 import { resolveWebAssetsRoot } from './web-assets.js';
 
 const USAGE = `Usage:
   kator                                           Start and open the editor to create or open a project
   kator <project-folder> --media <media-folder>   Create a project from the media in a folder
   kator <project-folder>                          Open an existing project
-
+${COMMAND_USAGE}
 Options:
   --media <folder>             Media to import into a new project. Files are linked, never copied or changed.
   --editor                     Accepted for compatibility. The editor is always served by Kator.
   --port <number>              Server and editor port (default 4173)
   --web-port <number>          Deprecated compatibility option; the editor shares --port
   --no-connection-bootstrap    Serve the editor without the unauthenticated HTTP connection bootstrap
+  --version                    Show the Kator version
+
+A command name always means the command. For a project folder named "export", use "kator ./export".
 `;
+
+/** A restart can begin while the previous server is still closing the project. */
+const LOCK_WAIT_MS = 3000;
 
 function parsePort(value: string | undefined, fallback: number): number {
   if (value === undefined) return fallback;
@@ -54,6 +63,10 @@ function parsePort(value: string | undefined, fallback: number): number {
 }
 
 async function main(): Promise<void> {
+  const command = commandNamed(process.argv[2]);
+  if (command) {
+    process.exit(await runCommand(command, process.argv.slice(3)));
+  }
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -64,8 +77,24 @@ async function main(): Promise<void> {
       'desktop-control': { type: 'boolean' },
       editor: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
+      version: { type: 'boolean' },
     },
   });
+  if (values.version) {
+    process.stdout.write(`${appVersion()}\n`);
+    return;
+  }
+  if (process.env['KATOR_INSTALLED_COMMAND'] === '1') {
+    // The app owns this state folder; a second full server would clear its running tasks.
+    process.stdout.write(COMMAND_USAGE.trimStart());
+    if (values.help) return;
+    throw Object.assign(
+      new Error('Open projects in the Kator app. Here, use one of the commands.'),
+      {
+        code: 'ERR_PARSE_ARGS_INSTALLED',
+      },
+    );
+  }
   if (values.help || positionals.length > 1) {
     process.stdout.write(USAGE);
     process.exit(values.help ? 0 : 2);
@@ -94,13 +123,15 @@ async function main(): Promise<void> {
   let providers = launcherProviderOptions();
   let providerCatalog = await loadProviderCatalog(providers.policy);
 
-  const library = new ProjectLibrary({ stateDir });
+  const library = defaultProjectLibrary(stateDir);
+  void library.refreshDrives();
 
   let manager: ProjectManager | undefined;
   // Without a project the connection file lives beside the project state, readable only by
   // this user; a project opened later from the editor is written to the same file.
   let runtimeDir = stateDir;
   let projectId = '';
+  let lock: ProjectLock | undefined;
   if (!projectDir) {
     fs.mkdirSync(stateDir, { recursive: true });
   } else if (isExistingProject(projectDir)) {
@@ -109,8 +140,8 @@ async function main(): Promise<void> {
         'This folder already holds a project. Open it without --media and use Import in the editor.',
       );
     }
-    const opened = openExistingProject({ projectDir, stateDir });
-    ({ manager, runtimeDir } = opened);
+    const opened = openExistingProject({ projectDir, stateDir, lockWaitMs: LOCK_WAIT_MS });
+    ({ manager, runtimeDir, lock } = opened);
     projectId = opened.metadata.projectId;
     const { available, missing, changed } = opened.originals;
     status(
@@ -140,7 +171,7 @@ async function main(): Promise<void> {
       mediaDir: path.resolve(values.media),
       stateDir,
     });
-    ({ manager, runtimeDir } = created);
+    ({ manager, runtimeDir, lock } = created);
     projectId = created.metadata.projectId;
     status(
       `Created "${created.metadata.name}" with ${String(created.metadata.assets.length)} linked original(s).\n`,
@@ -163,6 +194,7 @@ async function main(): Promise<void> {
       ...(providers.policy.localProfiles ? { autoApprovePermissions: true } : {}),
     });
   const token = createLoopbackCapabilityToken();
+  const commandKey = createLoopbackCapabilityToken();
   let connectionFile = '';
   let serverUrl = '';
   const nativeGrantSecret = desktopControl ? randomBytes(32).toString('base64url') : undefined;
@@ -175,6 +207,7 @@ async function main(): Promise<void> {
       Boolean(webRoot) && !desktopControl && !values['no-connection-bootstrap'],
     ),
     ...(nativeGrantSecret ? { nativeGrantSecret } : {}),
+    commandKey,
   };
   const localModels = new LocalModelManager({ modelsDir: path.join(stateDir, 'models') });
   const providerAccounts = new ProviderAccountManager({
@@ -208,6 +241,7 @@ async function main(): Promise<void> {
       createSessionManager,
       providerAccounts,
       onProjectOpened: (opened) => {
+        opened.lock.publish({ serverUrl, projectId: opened.metadata.projectId, commandKey });
         if (desktopControl) return;
         connectionFile = writeConnectionFile(runtimeDir, {
           serverUrl,
@@ -218,6 +252,7 @@ async function main(): Promise<void> {
     },
   );
   serverUrl = handle.url;
+  lock?.publish({ serverUrl, projectId, commandKey });
   if (desktopControl) {
     process.stdout.write(
       `KATOR_DESKTOP_READY ${JSON.stringify({
@@ -297,5 +332,6 @@ async function main(): Promise<void> {
 
 main().catch((err: unknown) => {
   process.stderr.write(`kator: ${err instanceof Error ? err.message : String(err)}\n`);
-  process.exit(1);
+  const usage = String((err as { code?: unknown } | null)?.code).startsWith('ERR_PARSE_ARGS');
+  process.exit(usage ? 2 : 1);
 });

@@ -8,6 +8,7 @@ use tauri::{
     WindowEvent,
 };
 
+mod command_path;
 mod native;
 mod rollback;
 mod supervisor;
@@ -52,11 +53,19 @@ fn focus_main_window(app: &AppHandle) {
 }
 
 /// The full installer runs `--install-tools <archives> <destination>` to unpack the tools it
-/// carries (`nsis/hooks.nsh`). Returns the exit code, or `None` for a normal start.
+/// carries (`nsis/hooks.nsh`). `--command-path add|remove` turns the `kator` command on or off.
+/// Returns the exit code, or `None` for a normal start.
 #[must_use]
 pub fn run_installer_step() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
-    if args.next()? != "--install-tools" {
+    let step = args.next()?;
+    if step == "--command-path" {
+        let action = args.next().unwrap_or_default();
+        return Some(i32::from(
+            command_path::run(&action.to_string_lossy()).is_err(),
+        ));
+    }
+    if step != "--install-tools" {
         return None;
     }
     let (Some(archives), Some(destination), None) = (args.next(), args.next(), args.next()) else {
