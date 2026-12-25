@@ -27,6 +27,7 @@ Phase 0 should not bind to public interfaces. Remote/Tailscale capability is def
 - **Typed paths.** Import and output paths from a command are not limited to browsable folders, because the person typed them. The editor's token keeps the browse limits. `--overwrite` never replaces an original of the project.
 - **What the agent key can do.** `kator mcp` has a third key. It reaches only two routes: connect, and call one of the tools in `KATOR_NATIVE_TOOLS` through the same router as Kator's own agent. An agent holding it cannot accept its own proposal, export, import, or see or disconnect other agents.
 - **Agent connections.** Connecting opens a response that stays open for as long as the agent runs, so Kator notices at once when it ends. **Disconnect** ends it and refuses that connection from then on. A restarted agent can connect again, because the user configured it. An edit is checked against the revision the agent last read with `get_project_summary`; without such a read, it is refused.
+- **Agent edits and the edit mode.** The editor window, not the agent or its key, decides whether a staged edit is applied. It uses the user's edit mode, rechecks the edit and accepts it with the editor's token. Without an open window, the edit waits.
 - **Agent limits.** There is no limit on calls, agents or waiting proposals. A text result stays under 32 KiB and a message under 1 MiB.
 - **Limit.** Any program running as the same user can read these files, as it can read the project itself. The keys prevent mistakes; they are not a sandbox.
 

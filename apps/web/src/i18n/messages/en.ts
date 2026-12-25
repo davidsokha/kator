@@ -1577,7 +1577,7 @@ export const EN_MESSAGES = {
   'settings.connect.reads':
     'It can read project and file names, titles, captions, transcripts and pictures from your video, and may send them to its own provider. If it translates captions, Kator sends their text to the translation provider you are signed in to.',
   'settings.connect.edits':
-    'Its edits wait for your review in Version history, whichever edit mode you use.',
+    'Its edits follow your edit mode. With Propose edits, they wait for your review in Version history. With Auto edit or Full access, Kator applies clean edits, and you can undo them. Edits always wait while no project window is open.',
   'settings.connect.connected': 'Connected agents',
   'settings.connect.none': 'No agent is connected. An agent connects the first time it uses Kator.',
   'settings.connect.isConnected': '{name} is connected',

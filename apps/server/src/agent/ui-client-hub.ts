@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ProposalStagedNotice,
   UI_AGENT_TOOL_NAMES,
   UI_CLIENT_ID_RE,
   UI_PANEL_TABS,
@@ -58,7 +59,7 @@ interface Registration {
 interface PendingCommand {
   readonly envelope: UiCommandEnvelope;
   readonly resolve: (result: UiCommandResult) => void;
-  readonly timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout>;
   delivered: boolean;
 }
 
@@ -180,7 +181,11 @@ export class UiClientHub {
   }
 
   /** Sends one command to one window and waits for its answer or the deadline. */
-  dispatch(target: UiCommandTarget, command: UiCommand): Promise<UiCommandResult> {
+  dispatch(
+    target: UiCommandTarget,
+    command: UiCommand | ProposalStagedNotice,
+    timeoutMs = this.commandTimeoutMs,
+  ): Promise<UiCommandResult> {
     if (this.closed) return Promise.resolve(unavailable('Kator is shutting down.'));
     const registration = this.liveRegistration(target);
     if (!registration) {
@@ -199,13 +204,24 @@ export class UiClientHub {
       clientId: registration.clientId,
       projectId: registration.projectId,
       command,
-      expiresAt: new Date(this.now() + this.commandTimeoutMs).toISOString(),
+      expiresAt: new Date(this.now() + timeoutMs).toISOString(),
     };
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      const expire = () => {
         this.settle(envelope.commandId, unavailable('The editor window did not answer in time.'));
-      }, this.commandTimeoutMs);
-      this.pending.set(envelope.commandId, { envelope, resolve, timer, delivered: false });
+      };
+      // A window that never collects the command is gone; only one that did gets the longer wait.
+      const collectMs = Math.min(timeoutMs, this.commandTimeoutMs);
+      const entry: PendingCommand = {
+        envelope,
+        resolve,
+        delivered: false,
+        timer: setTimeout(() => {
+          if (!entry.delivered || timeoutMs <= collectMs) expire();
+          else entry.timer = setTimeout(expire, timeoutMs - collectMs);
+        }, collectMs),
+      };
+      this.pending.set(envelope.commandId, entry);
       registration.queue.push(envelope);
       if (registration.heldPoll) {
         const held = registration.heldPoll;

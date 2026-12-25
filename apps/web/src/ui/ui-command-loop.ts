@@ -9,8 +9,9 @@ import type { KatorUiBridgeRegistry, KatorUiToolCommand } from './agent-bridge.j
 /**
  * The browser end of the agent UI transport (ADR-G4-02): registers this window,
  * long-polls the server for its commands, runs each through the window's UI bridge and posts
- * the answer back. Commands only move the playhead, change the selection or open a panel tab;
- * nothing here can edit the project.
+ * the answer back. Commands only move the playhead, change the selection or open a panel tab.
+ * The server can also say that an outside agent staged an edit; what happens to it is decided by
+ * `onProposalStaged`, never by the agent.
  */
 
 /** The RPC calls the loop needs; {@link KatorAgentRpcClient} provides them. */
@@ -35,6 +36,8 @@ export interface UiCommandLoopOptions {
   readonly registry: KatorUiBridgeRegistry;
   readonly projectId: string;
   readonly clientId: string;
+  /** Handles an edit an outside agent staged, by the user's edit mode (ADR-P1-MCP). */
+  readonly onProposalStaged?: (proposalId: string) => Promise<void>;
   /** Delay before retrying after a failed request; doubled up to `maxRetryMs`. */
   readonly retryMs?: number;
   readonly maxRetryMs?: number;
@@ -95,6 +98,14 @@ export function parseUiCommand(raw: unknown): UiCommand | null {
   }
 }
 
+/** The proposal of a well-formed notice; `null` for anything else. */
+function parseProposalStaged(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  if (value['tool'] !== 'proposal_staged' || Object.keys(value).length !== 2) return null;
+  return parseId(value['proposalId']) ?? null;
+}
+
 function isUnknownClientError(err: unknown): boolean {
   return (
     typeof err === 'object' &&
@@ -150,11 +161,16 @@ export function startUiCommandLoop(options: UiCommandLoopOptions): () => void {
 
     let result: UiCommandResult;
     const command = parseUiCommand(envelope['command']);
+    const proposalId = parseProposalStaged(envelope['command']);
     if (envelope['clientId'] !== clientId || envelope['projectId'] !== projectId) {
       result = {
         ok: false,
         error: { code: 'UNAVAILABLE', message: 'Command addressed to another window or project.' },
       };
+    } else if (proposalId && options.onProposalStaged) {
+      // One at a time, so the second of two edits meets the project the first one left.
+      await options.onProposalStaged(proposalId).catch(() => {});
+      result = { ok: true, state: {} };
     } else if (!command) {
       result = {
         ok: false,

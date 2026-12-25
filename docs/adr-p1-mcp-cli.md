@@ -1,6 +1,6 @@
 # ADR-P1-MCP — Public MCP server and `kator` commands
 
-- **Status:** Accepted by the owner (2026-12-25). Part B, the shared groundwork and `kator mcp` are implemented. Outside edits do not follow the edit mode yet, and no real agent has been tested. See [Delivery sequence](#delivery-sequence).
+- **Status:** Accepted by the owner (2026-12-25). Parts A and B are implemented. No real agent has been tested. See [Delivery sequence](#delivery-sequence).
 - **Scope:** Post-Phase 0 / parallel experimental track. Does **not** alter Gate 6 acceptance criteria or the four-package workspace boundary; `@kator/mcp` stays a future extraction.
 - **Related:** D07, D08, D10, D15, D16, D20 and D32 in [08 — Roadmap and decisions](08-roadmap-decisions.md), [05 — Security and reliability](05-security-reliability.md), [ADR-D01](adr-d01-native-desktop.md), [ADR-P1-ACP](adr-p1-acp-providers.md), [PRIVACY.md](../PRIVACY.md).
 
@@ -50,6 +50,8 @@ No outside agent has been connected to Kator.
 3. **Same tools.** All 26 tools in `KATOR_NATIVE_TOOLS` are offered through the existing router, including transcription, OCR, the `ui_*` tools and `translate_captions`. The router still has no shell or filesystem tools. `translate_captions` uses a provider signed in to Kator, so the text in item 2 names that too; its provider rules stay as they are.
 
 4. **Same edit mode.** The user's existing choice applies. With **Propose edits**, the edit waits in Kator. With **Auto edit** or **Full access**, a clean edit is applied and can be undone. Warnings and conflicts still wait for the user. Auto edit currently follows a completed Kator request, so it needs work to accept an edit that arrives from outside. The history shows which agent made each edit.
+
+   **Clarified 2026-12-25:** the server tells the project window that was active last when an agent stages an edit. That window applies the edit mode and accepts through the same checked route as **Accept**. The agent is told whether the edit was applied, waits, or came too late because the project changed first. Edits that already wait are never applied later by a mode change or a new window. An edit of the user's own that is being saved comes first.
 
 5. **It opens Kator when needed.** If Kator is not running, `kator mcp` starts it. The agent works on the open project, or on the folder given as `kator mcp <folder>`.
 
@@ -126,7 +128,7 @@ Each step is a separate pull request.
 1. **Groundwork** (done, #210)**:** project lock, discovery record and the subcommand rule. Tests: a second server is refused; a stale lock is recovered; a live lock is never taken.
 2. **Commands** (done, #209; the installer option in #212)**:** `--version`, `info`, `list`, `export` and `import`. Tests: app open and closed; missing media; existing file; full disk; interruption; a folder named `export`; `--json` output free of other text.
 3. **`kator mcp`** (done)**:** access key, all tools, **Connect an agent** and **Disconnect**. Tests with a fake client: the key is refused outside the MCP tools; a disconnected agent is refused; stale and locked edits are refused; originals keep their fingerprints; no full path appears in a result.
-4. **Edit mode for outside edits.** Tests: each mode, warnings and conflicts, undo, two agents at once, and no editor window open, when the edit waits.
+4. **Edit mode for outside edits** (done)**.** Tests: each mode, warnings and conflicts, undo, two agents at once, and no editor window open, when the edit waits.
 5. **One real client:** connect Claude Code on Windows with synthetic footage and the owner's budget. Record the exact version and result. Name no client as supported before this.
 
 PRIVACY.md, the README and [05 — Security and reliability](05-security-reliability.md) change in the same pull request as the behavior they describe. The settings follow the [UX/UI guidelines](09-ux-ui-guidelines.md). Diagnostics record only allowlisted counts and outcomes, never client names, tool arguments or results.

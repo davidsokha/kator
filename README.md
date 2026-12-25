@@ -79,7 +79,7 @@ Use Kator from an agent you already have, such as a coding agent in a terminal. 
 
 - **What the agent gets:** the same tools as Kator's own agent. It can read the project, look at pictures from the video, transcribe, translate captions and propose edits. It gets no shell or file access from Kator, and originals are never changed.
 - **What it sees:** project and file names, titles, captions, transcripts and pictures from your video. The agent may send these to its own provider. Captions it translates go to the translation provider signed in to Kator.
-- **Its edits** wait for your review in **Version history**, whichever edit mode you use. The history names the agent that made each edit.
+- **Its edits** follow your edit mode. With **Propose edits**, they wait for your review in **Version history**. With **Auto edit** or **Full access**, Kator applies clean edits, and you can undo them. Warnings and conflicts wait for you, and so does every edit made while no window of the project is open. The agent is told whether its edit was applied. The history names the agent that made each edit.
 - **Which project:** the open one. `kator mcp <project-folder>` works on that project only. The installed app starts when an agent first needs it. From source, start Kator yourself.
 - **Disconnect:** the connected agent is named above the chat, with a **Disconnect** button. It stays away until it is restarted. To remove it for good, delete the command from its MCP settings.
 
