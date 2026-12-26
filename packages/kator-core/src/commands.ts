@@ -10,6 +10,7 @@ import type {
   TemplateId,
   TimelineMarker,
 } from '@kator/contracts';
+import { assertAgentCommand } from './agent-commands.js';
 import {
   CAPTION_STYLE_ATTR,
   DEFAULT_CAPTION_STYLE,
@@ -678,7 +679,10 @@ export function validateEditRequest(raw: unknown): EditRequest {
       'EditRequest.commands must contain between 1 and 100 commands',
     );
   }
-  const commands = rawCommands.map((item) => validateEditCommand(item));
+  const commands = rawCommands.map((item) => {
+    if (actor === 'agent') assertAgentCommand(item);
+    return validateEditCommand(item);
+  });
   return { projectId, baseRevision, requestId, actor, commands };
 }
 

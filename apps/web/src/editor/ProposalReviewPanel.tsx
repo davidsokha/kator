@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { DiagnosticEntry, ProposalRecord, RationalTime, SafeScalar } from '@kator/contracts';
-import { rationalTimeToSeconds, type ProposalComparison } from '@kator/core';
+import { hasVisibleChanges, rationalTimeToSeconds, type ProposalComparison } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon, ChevronDownIcon } from '../ui/icons.js';
 import { Button, EmptyState, Segmented, StatusBadge } from '../ui/primitives.js';
@@ -177,19 +177,7 @@ export function ProposalReviewPanel({
   const deltaSec = liveComparison?.deltaSeconds ?? proposal.diff.deltaSeconds;
   const { errors, warnings, repairs } = splitDiagnostics(proposal.diff.diagnostics);
 
-  const hasAnyChanges =
-    comparison !== null &&
-    (comparison.addedClips.length > 0 ||
-      comparison.removedClips.length > 0 ||
-      comparison.movedClips.length > 0 ||
-      comparison.trimmedClips.length > 0 ||
-      comparison.templateChanges.length > 0 ||
-      comparison.trackChanges.length > 0 ||
-      comparison.overrideChanges.length > 0 ||
-      comparison.settingChanges.length > 0 ||
-      comparison.captionChanges.length > 0 ||
-      comparison.trackListChanges.length > 0 ||
-      comparison.stageChange !== null);
+  const hasAnyChanges = comparison !== null && hasVisibleChanges(comparison);
 
   return (
     <section className="kator-review" aria-label={t('review.cardAria')}>

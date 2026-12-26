@@ -17,7 +17,7 @@ import type {
   TranslationProviderKind,
   SoundEffectId,
 } from '@kator/contracts';
-import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
+import { hasVisibleChanges, type ParsedFilmDocument, type ProposalComparison } from '@kator/core';
 import {
   KatorAgentRpcClient,
   KatorRpcError,
@@ -1956,7 +1956,10 @@ export function App() {
         if (chatHistoryOwnerRef.current !== projectId) return;
         if (
           permission &&
-          (permission !== consent.current || !eligibleDiagnostics(fresh, permission.mode))
+          (permission !== consent.current ||
+            !eligibleDiagnostics(fresh, permission.mode) ||
+            // What review cannot show, only a person can approve.
+            !hasVisibleChanges(comparison))
         )
           return;
         if (

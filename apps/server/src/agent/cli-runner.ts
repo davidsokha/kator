@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EditCommand, KatorErrorCode, ProposalRecord, ProviderKind } from '@kator/contracts';
-import { CoreValidationError, validateEditCommand } from '@kator/core';
+import {
+  CoreValidationError,
+  assertAgentCommand,
+  validateEditCommand,
+  type AgentCommandKind,
+} from '@kator/core';
 import { ServerOperationError } from '../project/project-manager.js';
 import {
   terminateProcessGroup,
@@ -361,6 +366,12 @@ export const PROPOSAL_JSON_SCHEMA = {
   },
 } as const;
 
+type SchemaCommandKind =
+  (typeof PROPOSAL_JSON_SCHEMA)['properties']['commands']['items']['anyOf'][number]['properties']['kind']['enum'][number];
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+// Does not compile when the schema and Core's COMMAND_ACCESS disagree on what an agent may send.
+true satisfies Same<SchemaCommandKind, AgentCommandKind>;
+
 const FORBIDDEN_CLI_FLAGS = new Set([
   '--dangerously-bypass-approvals-and-sandbox',
   '--dangerously-skip-permissions',
@@ -593,6 +604,7 @@ export function validateProposalPayload(candidate: unknown): {
   const commands: EditCommand[] = [];
   try {
     for (const item of rawCommands) {
+      assertAgentCommand(item);
       commands.push(validateEditCommand(item));
     }
   } catch (err) {

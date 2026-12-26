@@ -813,6 +813,50 @@ describe('native agent captions', () => {
     expect(extra.text).not.toContain('"trim"');
   });
 
+  it.each(['agent chat', 'tool router'])(
+    'refuses commands the schema leaves out: %s',
+    async (by) => {
+      const { pm, router } = createRoughCutFixture();
+      const { activeRevision } = pm.readState().metadata;
+      const payload = {
+        summary: 'Mark a moment',
+        commands: [
+          {
+            kind: 'setMarkers',
+            markers: [
+              {
+                markerId: 'm-1',
+                at: { ticks: '30', rateNumerator: 30, rateDenominator: 1 },
+                name: 'Beat',
+              },
+            ],
+          },
+        ],
+      };
+      if (by === 'agent chat') {
+        const out = await callNativeKatorTool(
+          nativeContext(router, activeRevision),
+          { toolCalls: 0 },
+          'propose_revision',
+          payload,
+        );
+        expect(out.isError).toBe(true);
+        expect(out.text).toContain('setMarkers is not available to agents');
+        expect(out.text).toContain(EDIT_COMMAND_REFERENCE);
+      } else {
+        await expect(
+          router.execute({
+            sessionId: 'sess-1',
+            toolName: 'propose_revision',
+            args: payload,
+            permissionApproved: true,
+          }),
+        ).rejects.toThrow('setMarkers is not available to agents');
+      }
+      expect(pm.store.listProposals('proj-rc')).toHaveLength(0);
+    },
+  );
+
   it('stages a caption track and a subtitle for review without changing the project', async () => {
     const { pm, router } = createRoughCutFixture();
     const before = pm.readState();
