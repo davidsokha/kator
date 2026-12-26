@@ -1,3 +1,5 @@
+export { lintEdit } from './edit-lint.js';
+
 export {
   CoreValidationError,
   addRationalTime,

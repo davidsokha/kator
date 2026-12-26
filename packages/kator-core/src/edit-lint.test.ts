@@ -1,0 +1,115 @@
+import type { ClipFraming, ProjectMetadata } from '@kator/contracts';
+import { describe, expect, it } from 'vitest';
+import { createRationalTime, lintEdit, parseFilmComposition } from './index.js';
+
+const asset = (assetId: string, width: number, height: number) => ({
+  assetId,
+  aliasPath: `assets/originals/${assetId}.mp4`,
+  locator: `/readonly/${assetId}.mp4`,
+  sha256: 'a'.repeat(64),
+  duration: createRationalTime('900', 30, 1),
+  codec: 'h264',
+  width,
+  height,
+  readOnly: true as const,
+});
+const META: ProjectMetadata = {
+  schemaVersion: 1,
+  projectId: 'proj-lint',
+  name: 'Lint',
+  defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+  activeRevision: 'rev-1',
+  locks: [],
+  assets: [asset('wide', 1920, 1080), asset('tall', 1080, 1920)],
+};
+
+const clip = (id: string, at: number, seconds: number, extra = '', media = 'wide') =>
+  `<video id="${id}" src="assets/originals/${media}.mp4#t=0,${String(seconds)}" at="${String(at)}"${extra}></video>`;
+const framed = (framing: ClipFraming) =>
+  ` data-kator-framing="${JSON.stringify(framing).replaceAll('"', '&quot;')}"`;
+const film = (v1: string, rest = '') =>
+  parseFilmComposition(
+    `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head><body><section id="v1">${v1}</section>${rest}</body></html>`,
+    META.defaultTimebase,
+  );
+const lint = (before: ReturnType<typeof film>, after: ReturnType<typeof film>) =>
+  lintEdit(before, after, META).map(({ code, clipId, severity }) => ({ code, clipId, severity }));
+
+describe('gaps an edit leaves', () => {
+  const before = film(clip('a', 0, 4) + clip('b', 4, 4) + clip('c', 9, 2));
+
+  it('names a new gap and not the one that was there', () => {
+    expect(lint(before, before)).toEqual([]);
+    expect(lint(before, film(clip('a', 0, 3) + clip('b', 4, 4) + clip('c', 9, 2)))).toEqual([
+      { code: 'TIMELINE_GAP', clipId: 'b', severity: 'warning' },
+    ]);
+  });
+
+  it('accepts a known gap that moved along with a shorter clip', () => {
+    expect(lint(before, film(clip('a', 0, 3) + clip('b', 3, 4) + clip('c', 8, 2)))).toEqual([]);
+  });
+
+  it('names an empty start, and a gap that got longer', () => {
+    const whole = film(clip('a', 0, 4) + clip('b', 4, 4));
+    expect(lint(whole, film(clip('b', 4, 4)))).toMatchObject([{ clipId: 'b' }]);
+    expect(lint(before, film(clip('a', 0, 4) + clip('b', 4, 4) + clip('c', 12, 2)))).toMatchObject([
+      { code: 'TIMELINE_GAP', clipId: 'c' },
+    ]);
+  });
+
+  it('counts every visible picture track, but not hidden tracks, sound or the end', () => {
+    const whole = film(clip('a', 0, 4) + clip('b', 4, 4));
+    const short = clip('a', 0, 3) + clip('b', 4, 4);
+    const over = clip('o', 2, 3);
+    expect(lint(whole, film(short, `<section id="v2">${over}</section>`))).toEqual([]);
+    expect(lint(whole, film(short, `<section id="v2" hidden>${over}</section>`))).toHaveLength(1);
+    const sound = '<audio id="s" src="assets/originals/wide.mp4#t=0,20" at="0"></audio>';
+    expect(lint(whole, film(short, `<section id="a1">${sound}</section>`))).toHaveLength(1);
+    expect(lint(whole, film(clip('a', 0, 4), `<section id="a1">${sound}</section>`))).toEqual([]);
+  });
+});
+
+describe('pictures that should fill the frame', () => {
+  const plain = film(clip('a', 0, 4));
+  const fill = (part: Partial<ClipFraming> = {}): ClipFraming => ({
+    mode: 'fill',
+    zoom: 1,
+    x: 0,
+    y: 0,
+    ...part,
+  });
+
+  it('names one that is pushed or zoomed away from an edge', () => {
+    expect(lint(plain, film(clip('a', 0, 4, framed(fill()))))).toEqual([]);
+    expect(lint(plain, film(clip('a', 0, 4, framed(fill({ zoom: 1.5, x: 0.2 })))))).toEqual([]);
+    for (const framing of [fill({ x: 0.1 }), fill({ zoom: 0.8 })]) {
+      expect(lint(plain, film(clip('a', 0, 4, framed(framing))))).toEqual([
+        { code: 'FRAME_NOT_FILLED', clipId: 'a', severity: 'warning' },
+      ]);
+    }
+    // A tall picture has room to move up and down, not sideways.
+    expect(lint(plain, film(clip('a', 0, 4, framed(fill({ y: 0.3 })), 'tall')))).toEqual([]);
+  });
+
+  it('leaves layouts alone', () => {
+    const alone = (framing: ClipFraming) => lint(plain, film(clip('a', 0, 4, framed(framing))));
+    expect(alone({ mode: 'fit', zoom: 0.5, x: 0, y: 0 })).toEqual([]);
+    expect(alone(fill({ zoom: 0.3, x: 0.3, y: 0.3 }))).toEqual([]);
+    const half = (x: number) => framed(fill({ x }));
+    expect(
+      lint(
+        plain,
+        film(
+          clip('a', 0, 4, half(-0.5)),
+          `<section id="v2">${clip('b', 0, 4, half(0.5))}</section>`,
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('does not repeat what was already so, also after a cut', () => {
+    const off = framed(fill({ x: 0.1 }));
+    const before = film(clip('a', 0, 4, off));
+    expect(lint(before, film(clip('a', 0, 2, off) + clip('a2', 2, 2, off)))).toEqual([]);
+  });
+});

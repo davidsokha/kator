@@ -10,7 +10,6 @@ import {
   type AgentSessionRecord,
   type ChatHandoff,
   type DiagnosticAllowedToolName,
-  type DiagnosticEntry,
   type KatorErrorCode,
   type PermissionRequestRecord,
   type ProposalRecord,
@@ -828,7 +827,6 @@ export class SessionManager {
     if (toolName.startsWith('ui_')) {
       this.bindUiClient(agent.agentId, projectId, this.uiClients.latest(projectId));
     }
-    let refused: DiagnosticEntry | undefined;
     let reviewable: string | undefined;
     const callTool = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
       const result = await this.runTool(caller, name, input, true, false, signal);
@@ -841,7 +839,6 @@ export class SessionManager {
             ? (result as ProposalRecord)
             : (result as { proposal: ProposalRecord }).proposal;
         this.projectManager.store.setProposalAgent(staged.proposalId, agent.name);
-        if (staged.status === 'invalid') refused = staged.diff.diagnostics[0];
         if (staged.status === 'reviewable') reviewable = staged.proposalId;
       }
       return result;
@@ -859,12 +856,6 @@ export class SessionManager {
       toolName,
       args,
     );
-    if (refused) {
-      return {
-        isError: true,
-        text: `Kator refused this edit (${refused.code}): ${refused.message.slice(0, 300)}`,
-      };
-    }
     if (!reviewable || outcome.isError) return outcome;
     return {
       ...outcome,

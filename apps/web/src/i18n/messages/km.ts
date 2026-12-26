@@ -867,6 +867,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'review.status.applied': 'បានយល់ព្រម',
   'review.status.rejected': 'បានបដិសេធ',
   'review.status.stale': 'ហួសកំណែ',
+  'review.status.superseded': 'បានជំនួស',
   'review.baseRevision': '{proposalId} · មូលដ្ឋាន {revision}',
   'review.before': 'មុន',
   'review.proposed': 'បានស្នើ',

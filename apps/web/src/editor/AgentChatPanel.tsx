@@ -243,6 +243,7 @@ const PROPOSAL_STATUS_KEYS: Record<
   | 'review.status.applied'
   | 'review.status.rejected'
   | 'review.status.stale'
+  | 'review.status.superseded'
 > = {
   draft: 'review.status.draft',
   invalid: 'agent.proposalStatus.invalid',
@@ -250,6 +251,7 @@ const PROPOSAL_STATUS_KEYS: Record<
   applied: 'review.status.applied',
   rejected: 'review.status.rejected',
   stale: 'review.status.stale',
+  superseded: 'review.status.superseded',
 };
 
 function describeLengthChange(deltaSeconds: number, locale: SupportedLocale): string {
@@ -345,7 +347,7 @@ function ProposalCard({
       {t('agent.reviewChanges')}
     </Button>
   );
-  if (status === 'applied' || status === 'rejected') {
+  if (status === 'applied' || status === 'rejected' || status === 'superseded') {
     return (
       <details className="chat-receipt">
         <summary>

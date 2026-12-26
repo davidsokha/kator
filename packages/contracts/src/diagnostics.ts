@@ -26,6 +26,7 @@ export const DIAGNOSTIC_OUTCOMES = [
   'applied',
   'rejected',
   'stale',
+  'superseded',
 ] as const;
 
 export type DiagnosticOutcome = (typeof DIAGNOSTIC_OUTCOMES)[number];

@@ -19,6 +19,7 @@ import {
   CoreValidationError,
   canonicalJson,
   compileAndLintRoughCut,
+  lintEdit,
   inferMediaKind,
   parseFilmComposition,
   validateAndCompileEditBatch,
@@ -165,10 +166,11 @@ export class ProjectManager {
   private mutationQueue: Promise<unknown> = Promise.resolve();
   private readonly closedListeners: (() => void)[] = [];
   private proposalTransitionListener:
-    ((outcome: 'staged' | 'applied' | 'rejected' | 'stale') => void) | undefined;
+    ((outcome: 'staged' | 'applied' | 'rejected' | 'stale' | 'superseded') => void) | undefined;
 
   setProposalTransitionListener(
-    listener: ((outcome: 'staged' | 'applied' | 'rejected' | 'stale') => void) | undefined,
+    listener:
+      ((outcome: 'staged' | 'applied' | 'rejected' | 'stale' | 'superseded') => void) | undefined,
   ): void {
     this.proposalTransitionListener = listener;
   }
@@ -769,6 +771,7 @@ export class ProjectManager {
     readonly commands: readonly EditCommand[];
     readonly compiled: CompiledEditResult;
     readonly now: string;
+    readonly replaces?: string | undefined;
   }): ProposalRecord {
     const proposalHash = sha256Hex(
       canonicalJson({
@@ -793,7 +796,23 @@ export class ProjectManager {
     };
     this.store.saveProposal(record);
     this.proposalTransitionListener?.('staged');
+    if (input.replaces) this.supersede(input.replaces, record);
     return record;
+  }
+
+  /** Only an edit of the same conversation that the user has not decided on can be replaced. */
+  private supersede(proposalId: string, by: ProposalRecord): void {
+    const earlier = this.store.getProposal(proposalId);
+    if (
+      earlier?.status !== 'reviewable' ||
+      earlier.sessionId === null ||
+      earlier.sessionId !== by.sessionId ||
+      earlier.projectId !== by.projectId
+    ) {
+      return;
+    }
+    this.store.saveProposal({ ...earlier, status: 'superseded', updatedAt: by.createdAt });
+    this.proposalTransitionListener?.('superseded');
   }
 
   /** Freeze a generated take outside the mutable worker output directory. */
@@ -852,12 +871,17 @@ export class ProjectManager {
     return existing ? metadata : { ...metadata, assets: [...metadata.assets, audio] };
   }
 
-  /** Stages an agent proposal without mutating canonical film.html or project revision. */
+  /**
+   * Stages an agent proposal without mutating canonical film.html or project revision. An edit of
+   * an agent's session is also linted; its warnings are kept with the proposal. With `replaces`,
+   * that earlier proposal is superseded, or a refused edit throws and leaves it as it was.
+   */
   async stageProposal(input: {
     readonly sessionId: string | null;
     readonly request: EditRequest;
     readonly summary: string;
     readonly generatedAudio?: boolean;
+    readonly replaces?: string | undefined;
   }): Promise<ProposalRecord> {
     return this.runSerialized(async () => {
       const { metadata: base, filmHtml } = this.readState();
@@ -875,6 +899,14 @@ export class ProjectManager {
           currentRevision: metadata.activeRevision,
           request: input.request,
         });
+        const warnings =
+          input.sessionId === null
+            ? []
+            : lintEdit(
+                parseFilmComposition(filmHtml, metadata.defaultTimebase),
+                compiled.document,
+                metadata,
+              );
         return this.saveReviewableProposal({
           proposalId,
           sessionId: input.sessionId,
@@ -882,12 +914,17 @@ export class ProjectManager {
           requestId: input.request.requestId,
           summary: input.summary,
           commands: input.request.commands,
-          compiled,
+          compiled: {
+            ...compiled,
+            diff: { ...compiled.diff, diagnostics: [...compiled.diff.diagnostics, ...warnings] },
+          },
           now,
+          replaces: input.replaces,
         });
       } catch (err) {
         const code = err instanceof CoreValidationError ? err.code : 'UNSUPPORTED_MUTATION';
         const message = err instanceof Error ? err.message : String(err);
+        if (input.replaces) throw new ServerOperationError(code, message, 400);
         const currentDoc = parseFilmComposition(filmHtml, metadata.defaultTimebase);
         const fallbackDur = currentDoc.tracks[0]?.clips[0]?.sourceOut ?? {
           ticks: '0',
@@ -929,6 +966,7 @@ export class ProjectManager {
     readonly sessionId: string | null;
     readonly summary: string;
     readonly plan: AssembleRoughCutPlan;
+    readonly replaces?: string | undefined;
   }): Promise<{
     readonly proposal: ProposalRecord;
     readonly warnings: readonly DiagnosticEntry[];
@@ -971,6 +1009,7 @@ export class ProjectManager {
         commands: assembly.commands,
         compiled: assembly.compiled,
         now,
+        replaces: input.replaces,
       });
       return { proposal, warnings: assembly.warnings, repair: assembly.repair };
     });
@@ -994,6 +1033,13 @@ export class ProjectManager {
         throw new ServerOperationError(
           'UNSUPPORTED_MUTATION',
           `Proposal "${proposalId}" was already rejected`,
+          409,
+        );
+      }
+      if (proposal.status === 'superseded') {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          `Proposal "${proposalId}" was replaced by a later one`,
           409,
         );
       }
@@ -1101,10 +1147,10 @@ export class ProjectManager {
       if (!proposal) {
         throw new ServerOperationError('MISSING_ASSET', `Unknown proposal "${proposalId}"`, 404);
       }
-      if (proposal.status === 'applied') {
+      if (proposal.status === 'applied' || proposal.status === 'superseded') {
         throw new ServerOperationError(
           'UNSUPPORTED_MUTATION',
-          `Cannot reject already applied proposal "${proposalId}"`,
+          `Cannot reject already ${proposal.status} proposal "${proposalId}"`,
           409,
         );
       }

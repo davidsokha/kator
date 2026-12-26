@@ -27,7 +27,9 @@ export interface ProviderCatalogEntry {
 
 export type EditActor = 'human' | 'agent';
 
-export type ProposalStatus = 'draft' | 'invalid' | 'reviewable' | 'applied' | 'rejected' | 'stale';
+/** `superseded`: the agent replaced it with a later proposal before the user decided. */
+export type ProposalStatus =
+  'draft' | 'invalid' | 'reviewable' | 'applied' | 'rejected' | 'stale' | 'superseded';
 
 export type AgentSessionStatus =
   'idle' | 'running' | 'awaiting_permission' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
