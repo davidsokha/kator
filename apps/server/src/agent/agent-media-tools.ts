@@ -3,12 +3,19 @@ import type {
   CaptionCue,
   CaptionStyle,
   MediaAssetRecord,
+  MediaBeats,
   OcrSampleResult,
+  ProjectMetadata,
   SourceTranscript,
   TranscriptCue,
   TranslationProviderKind,
 } from '@kator/contracts';
-import { rationalTimeToSeconds } from '@kator/core';
+import {
+  clipSpeed,
+  clipTimelineDuration,
+  rationalTimeToSeconds,
+  type ParsedClip,
+} from '@kator/core';
 import { ServerOperationError } from '../project/project-manager.js';
 
 /** Cue bytes per reply, keeping room for metadata under the 32 KiB tool-result bound. */
@@ -114,6 +121,7 @@ export interface AgentMediaToolsHost {
     readonly noiseDb?: number | undefined;
     readonly minDurationSec?: number | undefined;
   }): Promise<readonly { readonly startMs: number; readonly endMs: number }[]>;
+  findBeats?(asset: MediaAssetRecord): Promise<MediaBeats>;
   sampleOcr?(input: {
     readonly asset: MediaAssetRecord;
     readonly atMs: number;
@@ -156,6 +164,38 @@ export interface AgentMediaToolsHost {
   }): Promise<SourceTranscript>;
   /** Override wait timeout in tests. */
   readonly jobWaitMs?: number | undefined;
+}
+
+/** Enough for the longest file that can be analysed at a fast tempo, under the reply limit. */
+const MAX_BEATS_PER_REPLY = 3000;
+
+/**
+ * `find_beats`: beats as frames of the timeline inside a clip, or as seconds of a source. Frames
+ * come from here so that an agent has no arithmetic to do for a clip that is trimmed or sped up.
+ */
+export function describeBeats(
+  found: MediaBeats,
+  timebase: ProjectMetadata['defaultTimebase'],
+  clip?: ParsedClip,
+) {
+  const { bpm, certainty } = found;
+  const page = <T>(all: readonly T[]) => all.slice(0, MAX_BEATS_PER_REPLY);
+  const note =
+    certainty === 'clear'
+      ? 'Which beat starts a bar is not known.'
+      : 'The beat is not clear, so these may be wrong. Say so to the user if the edit depends on them.';
+  if (!clip) {
+    return { bpm, certainty, beatSeconds: page(found.beats), note };
+  }
+  const fps = timebase.rateNumerator / timebase.rateDenominator;
+  const at = rationalTimeToSeconds(clip.at);
+  const sourceIn = rationalTimeToSeconds(clip.sourceIn);
+  const start = Math.round(at * fps);
+  const end = start + Math.round(rationalTimeToSeconds(clipTimelineDuration(clip)) * fps);
+  const ticks = found.beats
+    .map((beat) => Math.round((at + (beat - sourceIn) / clipSpeed(clip)) * fps))
+    .filter((frame) => frame >= start && frame < end);
+  return { clipId: clip.id, bpm, certainty, timebase, beatTicks: page([...new Set(ticks)]), note };
 }
 
 export function parseCueCursor(cursor: unknown, total: number, toolName: string): number {

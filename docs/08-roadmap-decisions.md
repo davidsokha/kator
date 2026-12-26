@@ -969,3 +969,13 @@ Owner-approved after the Kator promo, whose agent could edit but had to export t
 - **Originals.** They are only read and must be present, but their fingerprint is not checked again for each look, which would read whole files. Export still checks it.
 - **Bounded.** One request is drawn at a time, with three FFmpeg processes, a 60-second limit and the size limit of a contact sheet. Its temporary folder is always removed.
 - **Not included.** Sound, moving pictures, and pictures for models that cannot see images; those still get the legend.
+
+## Beats and library sounds for agents (2026-12-26)
+
+Owner-approved after the Kator promo, whose agent placed 13 sounds and every cut on the beat by hand. It lifts the hold on sound effects and beats; dubbing stays on hold. It changes "agent access" and "Agents cannot add beat markers" in the [sound effects](#sound-effects-2026-12-25) and [beat markers](#beat-markers-2026-12-25) decisions only as stated here.
+
+- **Beats.** `find_beats` runs the same detector as **Add markers on beats**, on this computer. For a clip it returns timeline frames, counting its trim and speed, so an agent has no arithmetic to do. It also says how clear the beat is. Only numbers go to the provider.
+- **Markers stay manual.** An agent uses the beats for cuts and sounds, not to fill the ruler.
+- **Sounds.** `list_sound_effects` lists the 20 sounds. An agent inserts one by a media ID from that closed list, never by a path.
+- **Joins with the edit.** The sound is added to the project's media when the user approves the edit, in the same revision. A rejected edit leaves the project's media as it was; the copy in Kator's own runtime folder may stay for the next use. A sound the project already has is used again.
+- **Not included.** Automatic sounds on cuts, music, and finding where a bar starts.

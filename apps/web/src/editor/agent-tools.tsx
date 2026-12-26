@@ -26,6 +26,8 @@ const TOOL_ICONS: Record<DiagnosticAllowedToolName, typeof FilmIcon> = {
   get_captions: CaptionsIcon,
   get_transcript: CaptionsIcon,
   detect_silences: AudioWaveformIcon,
+  find_beats: AudioWaveformIcon,
+  list_sound_effects: AudioWaveformIcon,
   sample_ocr: CaptionsIcon,
   extract_subtitles: CaptionsIcon,
   transcribe_asset: MicrophoneIcon,

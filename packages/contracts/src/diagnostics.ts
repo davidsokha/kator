@@ -47,6 +47,8 @@ export const DIAGNOSTIC_ALLOWED_TOOL_NAMES = [
   'get_captions',
   'get_transcript',
   'detect_silences',
+  'find_beats',
+  'list_sound_effects',
   'sample_ocr',
   'extract_subtitles',
   'transcribe_asset',
