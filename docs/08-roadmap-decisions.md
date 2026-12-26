@@ -1013,7 +1013,7 @@ Owner-approved after the Kator promo, whose slow zooms and moves had to be made 
 - **Isolation, required.** Chrome's own sandbox is always on. The page has no internet, no local network, no files, no Kator address and no credentials; images and fonts from the project are placed in the page. Time, memory, length and size are limited, and each clip gets a new profile that is removed afterwards. Where the sandbox cannot start, generated clips are unavailable; Kator never starts Chrome without it.
 - **The browser.** A pinned `chrome-headless-shell`, an optional package under **Settings → Local AI** like the local models. Without it, the agent is told to ask the user to download it: about 115 MB, from Google. Only the 12 files Kator needs are fetched, each checked by size and SHA-256. It is not part of the installer. It comes under the Google Chrome Terms of Service, and Kator does not distribute it.
 - **Review.** A generated clip reaches the project like any other agent edit, as a proposal. Drawing one asks for the same permission as other local jobs of an agent.
-- **Not included.** Transparent clips, sound, libraries such as Three.js, fonts of the project, and a button to make a clip without an agent.
+- **Not included.** Transparent clips, sound, libraries such as Three.js, fonts of the user's own, and a button to make a clip without an agent. The bundled title fonts followed on 2026-12-27: a page that names one of them gets it ([Generated clips](generated-clips.md#what-a-page-can-do)).
 - **Evidence.** A test on 2026-12-26 used Chrome 159.0.8154.112 on Linux with the sandbox on. Requests to a file, a local server, a WebSocket and the internet were all blocked, and the local server saw none. Two separate runs of 30 transparent 1080p frames, with WebGL and CSS animation, were identical. They were drawn at about 7 frames per second. WebRTC over UDP is tested as well; without the launch flags that stop it, the same test does see traffic. The tests, real browser included, also pass on Windows in CI ([#238](https://github.com/davidsokha/kator/pull/238)). macOS is not offered.
 - **Known obstacle.** Ubuntu 23.10 and later block the sandbox of a downloaded Chrome until an administrator adds an AppArmor profile once. Kator says so instead of failing without a reason, and the steps are documented.
 - **Reference.** T3 Code (MIT, commit `91d205e1b99f20fdf48ad1d4ff3447b17bce48a4`) draws agent pages in the same way, but gives them public internet. Any code taken from it needs its notice.
@@ -1059,3 +1059,13 @@ Owner-approved after a test in which an agent made the opening of the promo insi
 - **Agents.** They are told to build from separate clips that the user can change: words as titles, and generated clips only for footage.
 - **Cost.** The ten seconds of the promo test, with two moving, masked titles at a time over most of it, exported at 25 frames per second at 1080p on a 12-core computer. Only the part of the stage that a title passes through is worked out, and only a title that grows by more than a tenth is drawn larger.
 - **Not included.** A crop, flips and colours on titles, and settings of single words or letters.
+
+## Masks that open (2026-12-27)
+
+Owner-approved after the same test. A word filled with footage was to grow until the footage fills the screen. However large a word is, the gaps between and inside its letters stay, so the agent faded in a second copy of the footage over it.
+
+- **What it is.** A mask has one more setting, "Show the rest": how much of what it hides shows after all, from 0 to 100 %. At 100 the whole picture is seen. It takes keyframes like the mask's other settings.
+- **The rule.** What the mask lets through at a point becomes `m + (1 − m) × open`, for soft edges and inverted masks alike. The preview and the export both lay one white sheet over the mask. In the preview, a click on the hidden part picks the clip once more than half of it shows.
+- **Other uses.** A still value of about 30 % leaves the surroundings dim, as a spotlight does.
+- **Agents.** They are told to let one clip grow and open, and not to add a second copy.
+- **Not included.** A flight through one letter. It would need the outlines of the letters, and masks many times larger than the limit of 10.

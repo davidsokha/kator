@@ -234,6 +234,36 @@ describe.skipIf(!hasFfmpeg())('masks in exports', { timeout: 30_000 }, () => {
     expect(Math.abs(measure(inverted[2]!).light - (W * H - 160 * 90))).toBeLessThan(300);
   });
 
+  it('shows the hidden part as far as the mask is open', async () => {
+    const word: ClipShape = { kind: 'text', x: 0.5, y: 0.5, width: 0.8, text: 'KATOR' };
+    const keys: ClipKeyframe[] = [
+      { atMs: 0, shapeWidth: 0.8, shapeOpen: 0, ease: 'linear' },
+      { atMs: 1000, shapeWidth: 3, shapeOpen: 100 },
+    ];
+    const range = { startSec: 0, endSec: 0.2 };
+    const [dim, inverted, soft, grown] = await Promise.all([
+      render({ shape: { ...circle, open: 30 } }, range),
+      render({ shape: { ...circle, open: 30, invert: true } }, range),
+      render({ shape: { ...circle, width: 0, open: 30, feather: 100 } }, range),
+      render({ shape: word, keys }),
+    ]);
+    const at = (frame: Buffer, x: number, y: number) => frame[y * W + x]!;
+    const [inside, outside] = [
+      [0.4 * W, 0.6 * H],
+      [5, 5],
+    ] as const;
+    const near = (value: number, wanted: number) =>
+      expect(Math.abs(value - wanted)).toBeLessThanOrEqual(3);
+    near(at(dim[2]!, ...inside), 255);
+    near(at(dim[2]!, ...outside), 0.3 * 255);
+    near(at(inverted[2]!, ...inside), 0.3 * 255);
+    near(at(inverted[2]!, ...outside), 255);
+    near(at(soft[2]!, ...outside), 0.3 * 255);
+    // A place that stays outside the word, which is gone in the end.
+    for (const frame of [0, 9, 15, 27]) near(at(grown[frame]!, 2, H - 10), (255 * frame) / 30);
+    expect(Math.min(...grown[31]!)).toBeGreaterThanOrEqual(253);
+  });
+
   it('keeps opacity and mask keyframes in time when part of a fading clip is exported', async () => {
     const clip: Clip = {
       shape: circle,

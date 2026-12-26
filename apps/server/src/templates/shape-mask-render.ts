@@ -129,6 +129,19 @@ function drawing(shape: ClipShape, geometry: ShapeGeometry, canvas: Canvas): str
   return [`{\\an7\\pos(0,0)\\p4}m ${at(points[0]!)} l ${points.slice(1).map(at).join(' ')}{\\p0}`];
 }
 
+/** A sheet over the whole canvas that lets what the shape hides through, or nothing. */
+function opening({ open = 0, invert }: ClipShape, canvas: Canvas): string[] {
+  const clear = Math.round(255 * (1 - open / 100));
+  if (clear >= 255) return [];
+  const alpha = clear.toString(16).toUpperCase().padStart(2, '0');
+  const [w, h] = [String(canvas.width), String(canvas.height)];
+  // An inverted mask is negated after it is drawn.
+  const color = invert ? '000000' : 'FFFFFF';
+  return [
+    `{\\an7\\pos(0,0)\\1c&H${color}&\\1a&H${alpha}&\\p1}m 0 0 l ${w} 0 ${w} ${h} 0 ${h}{\\p0}`,
+  ];
+}
+
 export interface ShapeMaskDrawing {
   /** The script the filter reads. */
   readonly ass: string;
@@ -168,19 +181,26 @@ export function drawShapeMask(input: {
   };
 
   /** Runs of frames that look the same. */
-  const runs: { readonly from: number; readonly lines: readonly string[]; readonly key: string }[] =
-    [];
+  const runs: {
+    readonly from: number;
+    readonly lines: readonly (readonly [number, string])[];
+    readonly key: string;
+  }[] = [];
   const count = hasShapeMotion(input.keyframes) ? Math.max(1, input.frames) : 1;
   for (let frame = 0; frame < count; frame += 1) {
     const now = shapeWith(shape, keyframeValuesAt(input.keyframes, input.sourceMsAt(frame)));
-    const lines = drawing(now, shapeGeometry(now, picture), canvas);
-    const key = lines.join('\n');
+    // The sheet is on a layer of its own, above the shape.
+    const lines = [
+      ...drawing(now, shapeGeometry(now, picture), canvas).map((line) => [0, line] as const),
+      ...opening(now, canvas).map((line) => [1, line] as const),
+    ];
+    const key = lines.map(([, line]) => line).join('\n');
     if (runs.at(-1)?.key !== key) runs.push({ from: frame, lines, key });
   }
   const drawn = runs.at(-1)!.from + 1;
   const events = runs.flatMap(({ from, lines }, i) => {
     const time = `${drawTime(from)},${drawTime(runs[i + 1]?.from ?? drawn)}`;
-    return lines.map((line) => `Dialogue: 0,${time},M,,0,0,0,,${line}`);
+    return lines.map(([layer, line]) => `Dialogue: ${String(layer)},${time},M,,0,0,0,,${line}`);
   });
   const fonts =
     shape.kind === 'text' ? [...new Set(Object.values(shapeTextLayout(shape, 1).fonts))] : [];

@@ -47,7 +47,8 @@ export function titleFontSource(layout: FreeTitleLayout): {
   return { sourcePath: titleFontPath(key), fingerprint: TITLE_FONTS[key].sha256 };
 }
 
-function titleFontBytes(key: TitleFontKey): Buffer {
+/** A bundled font, refused unless it is the pinned file. */
+export function titleFontBytes(key: TitleFontKey): Buffer {
   const cached = verified.get(key);
   if (cached) return cached;
   let bytes: Buffer;

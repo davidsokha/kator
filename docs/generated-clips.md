@@ -15,6 +15,7 @@ To change a clip later, ask for the change. The agent reads the page the clip wa
 - One self-contained HTML document of at most 24 KB, drawn at the size of the stage and the frame rate of the project, for 0.1 to 30 seconds. The clip is silent and opaque. Stages above 1920 × 1080 pixels are drawn with that many pixels and enlarged.
 - Time follows the video. CSS and SVG animations, `requestAnimationFrame`, timers, `Date` and `performance.now` all move by one frame at a time, `window.seek(seconds)` is called for each frame if the page defines it, and `Math.random` repeats. The same page gives the same file on the same computer.
 - Pictures of the project (PNG, JPEG or WebP, 8 MB each, 24 MB together) are shown with `kator-media:ASSET_ID`. Kator puts them into the page; they are not sent to the AI provider.
+- The fonts of titles are there by name, in these weights: Inter (400, 600, 800), Noto Serif, Noto Sans Khmer and Noto Serif Khmer (400, 700). Kator gives a page only the ones it names, before its scripts run, so a canvas can use them at once. Any other font is whatever the computer has, and can look different elsewhere. Agents are told to use words here only where they belong to the footage, such as the labels of a chart.
 - WebGL runs on the processor. In a test, a 1080p shader took about 30 seconds for four seconds of video.
 
 ## Files

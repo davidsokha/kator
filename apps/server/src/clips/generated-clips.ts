@@ -10,6 +10,7 @@ import { ServerOperationError } from '../project/project-manager.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { resolveContainedPath } from '../security.js';
 import { CLIP_BROWSER_ID, clipBrowserBinary, clipBrowserPackage } from './clip-browser.js';
+import { pageFontScript } from './clip-fonts.js';
 import { ClipPageError, withClipPage } from './clip-page.js';
 
 /** Folder in the project's own media with each generated clip and the page it was made from. */
@@ -373,7 +374,11 @@ export class GeneratedClipMaker {
       let notes: readonly string[] = [];
       await encodeFrames(target, timebase, size, (write) =>
         withClipPage(
-          { ...{ html: input.html, executable: input.executable, width, height, scale, signal } },
+          {
+            ...{ html: input.html, executable: input.executable, width, height, scale, signal },
+            // Looked for in the page as it was written, not in the data of its pictures.
+            fontScript: pageFontScript(request.html),
+          },
           async (page) => {
             for (let index = 0; index < frames; index += 1) {
               const ms = (index * 1000 * timebase.rateDenominator) / timebase.rateNumerator;

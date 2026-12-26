@@ -663,6 +663,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'mask.equalSides': 'ទទឹង និងកម្ពស់ស្មើគ្នា',
   'mask.round': 'ជ្រុងមូល',
   'mask.feather': 'គែមទន់',
+  'mask.open': 'បង្ហាញផ្នែកដែលនៅសល់',
   'mask.invert': 'លាក់ផ្នែកខាងក្នុងវិញ',
   'transform.shapeTitle': 'អូសដើម្បីផ្លាស់ទីរបាំង',
   'keyframes.add': 'បន្ថែមចំណុចផ្លាស់ប្ដូរ',

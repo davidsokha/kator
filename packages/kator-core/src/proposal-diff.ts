@@ -326,11 +326,12 @@ function describeKeyframes(clip: ParsedClip): string {
     shapeWidth: 'mask width',
     shapeHeight: 'mask height',
     shapeAngle: 'mask angle',
+    shapeOpen: 'mask open',
   } as Partial<Record<KeyframeProperty, string>>;
   const show = (key: KeyframeProperty, value: number) =>
     key === 'angle' || key === 'shapeAngle'
       ? `${String(value)}°`
-      : key === 'opacity' || key === 'volume'
+      : key === 'opacity' || key === 'volume' || key === 'shapeOpen'
         ? `${String(value)}%`
         : percent(value);
   const parts = KEYFRAME_PROPERTIES.flatMap((key) => {
@@ -348,7 +349,7 @@ function describeKeyframes(clip: ParsedClip): string {
 function describeShape(clip: ParsedClip): string {
   const shape = clipShape(clip);
   if (!shape) return 'None';
-  const { kind, text, width, height, x, y, angle, round, feather, invert } = shape;
+  const { kind, text, width, height, x, y, angle, round, feather, invert, open } = shape;
   const equal = height === undefined;
   const parts = [
     kind === 'text'
@@ -367,6 +368,7 @@ function describeShape(clip: ParsedClip): string {
   if (round) parts.push(`round ${String(round)}%`);
   if (feather) parts.push(`soft ${String(feather)}%`);
   if (invert) parts.push('hides the inside');
+  if (open) parts.push(`shows ${String(open)}% of the rest`);
   return parts.join(', ');
 }
 
