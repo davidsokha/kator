@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AcpCliAdapter, assertSafeAcpCwd, runAcpTurn } from './acp-provider.js';
+import { KATOR_NATIVE_TOOLS } from './cli-runner.js';
 import { evaluateAcpPermissionRequest } from './acp-permissions.js';
 
 const tempDirs: string[] = [];
@@ -194,7 +195,7 @@ rl.on('line', (line) => {
 
   // The fake CLI is a script with a shebang, which Windows cannot start directly.
   it.skipIf(process.platform === 'win32')(
-    'translates without tools or approvals, and only with the chosen model',
+    'translates without tools, edits with only its own, and keeps the chosen model',
     async () => {
       const root = makeTempDir('kator-acp-translate-');
       const observedPath = path.join(root, 'observed.json');
@@ -209,7 +210,8 @@ let promptId;
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params, result } = JSON.parse(line);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
-  if (method === 'session/new') {
+  if (method === 'session/new' || method === 'session/resume') {
+    observed.cwd = params.cwd;
     observed.mcpServers = params.mcpServers;
     observed.permission = JSON.parse(fs.readFileSync(process.env.OPENCODE_CONFIG, 'utf8')).permission;
     send({ id, result: { sessionId: 's' } });
@@ -237,9 +239,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       const canonicalProjectDir = path.join(root, 'project.kator');
       fs.mkdirSync(canonicalProjectDir);
       const deltas: unknown[] = [];
-      const translate = (model: string) =>
-        new AcpCliAdapter('opencode').runTurn({
-          translationOnly: true,
+      const context = (model: string, translationOnly: boolean) =>
+        ({
+          translationOnly,
           sessionId: 's',
           projectId: 'p',
           provider: 'opencode',
@@ -259,7 +261,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
             throw new Error('unexpected tool call');
           },
           requestPermission: async () => false,
-        } as Parameters<AcpCliAdapter['runTurn']>[0]);
+        }) as Parameters<AcpCliAdapter['runTurn']>[0];
+      const adapter = new AcpCliAdapter('opencode');
+      const translate = (model: string) => adapter.runTurn(context(model, true));
 
       expect((await translate('go/chosen')).message).toBe('{}');
       expect(deltas).toEqual(['{}']);
@@ -270,6 +274,24 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
         decision: 'reject-once',
       });
       expect(observed['prompt']).toMatch(/^Translate timed subtitles only\./);
+
+      // OpenCode hides denied tools from the model, so an editing turn names Kator's own.
+      await adapter.runTurn(context('go/chosen', false));
+      const editing = JSON.parse(fs.readFileSync(observedPath, 'utf8')) as {
+        cwd: string;
+        permission: Record<string, string>;
+      };
+      expect(editing).toMatchObject({ decision: 'allow-once', mcpServers: [{ name: 'kator' }] });
+      expect(Object.entries(editing.permission)).toEqual([
+        ['*', 'deny'],
+        ...KATOR_NATIVE_TOOLS.map(({ name }) => [`kator_${name}`, 'ask']),
+      ]);
+
+      // It also refuses to continue a conversation from another folder.
+      await adapter.resumeTurn(context('go/chosen', false), 's');
+      const resumed = JSON.parse(fs.readFileSync(observedPath, 'utf8')) as { cwd: string };
+      expect(resumed.cwd).toBe(editing.cwd);
+      expect(fs.readdirSync(editing.cwd)).toEqual([]);
 
       // Neither may fall back to a model the person did not choose.
       fs.rmSync(observedPath);

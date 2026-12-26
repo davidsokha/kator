@@ -608,6 +608,9 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
 
 export type AcpProviderKind = 'opencode' | 'antigravity';
 
+/** OpenCode puts it before the names of the tools. */
+const MCP_SERVER_NAME = 'kator';
+
 /**
  * ProviderAdapter implementation for user-installed ACP CLIs (`opencode` and `antigravity`).
  * Uses direct supervised local-CLI execution (no outer Windows AppContainer) with isolated
@@ -656,7 +659,14 @@ export class AcpCliAdapter implements ProviderAdapter {
 
     fs.mkdirSync(ctx.sandboxRuntimeDir, { recursive: true });
     const turnDir = fs.mkdtempSync(path.join(ctx.sandboxRuntimeDir, `acp-${this.kind}-`));
-    const workDir = path.join(turnDir, 'work');
+    // OpenCode continues a conversation only from the folder it began in. The folder stays empty.
+    const workDir = ctx.translationOnly
+      ? path.join(turnDir, 'work')
+      : path.join(
+          ctx.sandboxRuntimeDir,
+          'provider-state',
+          `${this.kind}-${ctx.sessionId.replace(/[^A-Za-z0-9_-]/g, '')}`,
+        );
     fs.mkdirSync(workDir, { recursive: true });
 
     const env = buildCleanAcpEnv(process.env, turnDir);
@@ -666,12 +676,18 @@ export class AcpCliAdapter implements ProviderAdapter {
         ? ['acp', '--disable-telemetry', '--include-default-customizations=false']
         : ['acp'];
 
+    // A translation only turns text into text, so it gets no tools and may approve none.
+    const tools = ctx.translationOnly ? [] : KATOR_NATIVE_TOOLS;
     if (this.kind === 'opencode') {
       const cfgPath = path.join(turnDir, 'opencode.json');
       fs.writeFileSync(
         cfgPath,
         JSON.stringify({
-          permission: { '*': 'deny' },
+          // OpenCode hides a denied tool from the model, so Kator's own are asked for by name.
+          permission: {
+            '*': 'deny',
+            ...Object.fromEntries(tools.map((tool) => [`${MCP_SERVER_NAME}_${tool.name}`, 'ask'])),
+          },
           autoupdate: false,
           share: 'disabled',
         }),
@@ -688,8 +704,6 @@ export class AcpCliAdapter implements ProviderAdapter {
       process.platform === 'win32'
         ? `\\\\.\\pipe\\kator-acp-mcp-${randomUUID()}`
         : path.join(bridgeDir, 'kator-mcp.sock');
-    // A translation only turns text into text, so it gets no tools and may approve none.
-    const tools = ctx.translationOnly ? [] : KATOR_NATIVE_TOOLS;
     const mcp = ctx.translationOnly
       ? null
       : await startKatorMcpSocket(socketPath, tools, (name, toolArgs) =>
@@ -712,7 +726,7 @@ export class AcpCliAdapter implements ProviderAdapter {
         providerKind: this.kind,
         sessionId,
         mcpServers: mcp
-          ? [{ name: 'kator', command: process.execPath, args: [relayPath, socketPath] }]
+          ? [{ name: MCP_SERVER_NAME, command: process.execPath, args: [relayPath, socketPath] }]
           : [],
         katorTools: new Set(tools.map((tool) => tool.name)),
         signal: ctx.signal,
