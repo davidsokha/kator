@@ -1,3 +1,4 @@
+import { generatedClipHash, keptGeneratedClip } from '../clips/generated-clips.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -885,14 +886,17 @@ export class ProjectManager {
 
   /**
    * The project's media with what an edit brings along: sounds from Kator's own library, named by
-   * a closed list of IDs, and for a server-created audio proposal its recording. Never take a path
+   * a closed list of IDs, clips made for this project, named by their content, and for a server-created audio proposal its recording. Never take a path
    * from a command.
    */
   async proposalMetadata(
     base: ProjectMetadata,
     proposal: Pick<ProposalRecord, 'proposalId' | 'commands'>,
   ) {
-    const metadata = await this.withLibrarySounds(base, proposal.commands);
+    const metadata = await this.withGeneratedClips(
+      await this.withLibrarySounds(base, proposal.commands),
+      proposal.commands,
+    );
     if (!proposal.proposalId.startsWith('prop-audio-')) return metadata;
     const insert = proposal.commands.find((c) => c.kind === 'insertClip');
     const hash = insert && /^generated-([a-f0-9]{64})$/.exec(insert.mediaId)?.[1];
@@ -945,6 +949,36 @@ export class ProjectManager {
         aliasPath = `assets/originals/${soundId} (${String(n)}).wav`;
       }
       assets.push({ ...sound.record, assetId, aliasPath });
+    }
+    return assets.length === metadata.assets.length ? metadata : { ...metadata, assets };
+  }
+
+  /** Adds the clips an agent made with `make_clip`, checked against the hash in their ID. */
+  private async withGeneratedClips(
+    metadata: ProjectMetadata,
+    commands: readonly EditCommand[],
+  ): Promise<ProjectMetadata> {
+    const assets = [...metadata.assets];
+    for (const command of commands) {
+      if (command.kind !== 'insertClip') continue;
+      const { mediaId } = command;
+      const hash = generatedClipHash(mediaId);
+      if (!hash || assets.some((asset) => asset.assetId === mediaId)) continue;
+      const kept = keptGeneratedClip(this.madeMediaDir, hash);
+      const video = kept && (await probeFileForImport(kept.file));
+      if (video?.kind !== 'video' || video.record.sha256 !== hash) {
+        throw new ServerOperationError(
+          'MISSING_ASSET',
+          'The generated clip is missing or changed. Make it again.',
+          409,
+        );
+      }
+      assets.push({
+        ...video.record,
+        ...(kept?.name ? { displayName: kept.name } : {}),
+        assetId: mediaId,
+        aliasPath: `assets/originals/${mediaId}.mp4`,
+      });
     }
     return assets.length === metadata.assets.length ? metadata : { ...metadata, assets };
   }

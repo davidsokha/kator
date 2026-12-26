@@ -241,7 +241,7 @@ export interface ProbedFile {
   readonly record: Omit<AssetRecord, 'assetId' | 'aliasPath'>;
 }
 
-async function sha256FileAsync(filePath: string): Promise<string> {
+export async function sha256FileAsync(filePath: string): Promise<string> {
   const hash = crypto.createHash('sha256');
   for await (const chunk of fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 })) {
     hash.update(chunk as Buffer);

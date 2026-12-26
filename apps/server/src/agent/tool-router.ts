@@ -41,6 +41,7 @@ import {
   resolveShotCandidate,
 } from './media-context.js';
 import { getEditFrames } from './edit-frames.js';
+import { parseClipRequest, readClipPage } from '../clips/generated-clips.js';
 import { listSoundEffects } from '../sound-effects.js';
 import { buildProjectSummary } from './project-summary.js';
 import { isUiAgentToolName, parseUiToolCall } from './ui-client-hub.js';
@@ -67,6 +68,8 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'detect_silences',
   'find_beats',
   'list_sound_effects',
+  'make_clip',
+  'get_clip_page',
   'sample_ocr',
   'extract_subtitles',
   'transcribe_asset',
@@ -473,6 +476,40 @@ export class ScopedProjectToolRouter {
 
     if (normalizedTool === 'list_sound_effects') {
       return { result: listSoundEffects(metadata.defaultTimebase) };
+    }
+
+    if (normalizedTool === 'get_clip_page') {
+      return { result: readClipPage(this.projectManager.madeMediaDir, args['mediaId']) };
+    }
+
+    if (normalizedTool === 'make_clip') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "make_clip" requires explicit session permission grant',
+          403,
+        );
+      }
+      const maker = this.requireMediaToolsHost().generatedClips;
+      if (!maker) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Generated clips are unavailable in this runtime',
+          503,
+        );
+      }
+      if (args['jobId'] !== undefined) {
+        return { result: await maker.resume(args['jobId'], signal) };
+      }
+      return {
+        result: await maker.make({
+          request: parseClipRequest(args),
+          metadata,
+          stage: document,
+          mediaDir: this.projectManager.madeMediaDir,
+          signal,
+        }),
+      };
     }
 
     if (normalizedTool === 'find_beats') {

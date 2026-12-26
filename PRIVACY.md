@@ -56,6 +56,10 @@ If the agent translates captions, Kator sends their text to the translation prov
 
 Kator shows the name of each connected agent, with **Disconnect**, and keeps the name with the edits it proposed in the project's local history. Diagnostics count the agent's tool calls but never include its name. An agent with its own shell runs under your account and can read your files without Kator; Kator does not contain it.
 
+## Generated clips
+
+An agent can write a page that Kator draws into a video clip on your computer. The page is drawn in a sandboxed browser without internet or access to your files. Pictures of the project that the page shows are added by Kator and are not sent to the AI provider. The provider sees the finished clip only if the agent asks for frames of the edit. See [Generated clips](docs/generated-clips.md).
+
 ## Optional model downloads
 
-Local AI names the hosts before a download starts. Starting it requests only the selected package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. The NVIDIA acceleration package also requests NVIDIA's cuBLAS files from developer.download.nvidia.com. These hosts receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.
+Local AI names the hosts before a download starts. Starting it requests only the selected package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. The NVIDIA acceleration package also requests NVIDIA's cuBLAS files from developer.download.nvidia.com. The browser for generated clips comes only from storage.googleapis.com. These hosts receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.

@@ -33,6 +33,10 @@ Kator always lists `krama-km`. It can be installed only where its native worker 
 - The download has two sources. The worker, Visual C++ DLLs and licences come from [Kator on Hugging Face](https://huggingface.co/kator-app/kator-cuda-voice-worker/tree/104af44b767150d64b6b723c7b918ad82e8fc42a). The two cuBLAS DLLs come from NVIDIA's own [CUDA 13.2.1 archive](https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.4.0.1-archive.zip), fetched by pinned byte range, so Kator does not host them. Every file is checked by SHA-256.
 - A new worker build needs a new upload, revision and digests. A new CUDA Toolkit also needs a new archive and byte ranges.
 
+## Browser for generated clips
+
+`clip-browser` is a pinned `chrome-headless-shell`, not a model, and uses the same install, verify and remove path. The server adds it to the inventory on Windows x64 and Linux x64. Each file is fetched by its byte range from Google's published archive at storage.googleapis.com. See [Generated clips](generated-clips.md).
+
 ## Package format and storage
 
 A model package is a folder containing the package's required artifacts at their inventory

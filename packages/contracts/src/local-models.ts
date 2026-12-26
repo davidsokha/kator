@@ -8,6 +8,7 @@ export const LOCAL_MODEL_IDS = [
   'voxcpm2',
   'voxpocket-cuda',
   'krama-km',
+  'clip-browser',
 ] as const;
 
 export type LocalModelId = (typeof LOCAL_MODEL_IDS)[number];

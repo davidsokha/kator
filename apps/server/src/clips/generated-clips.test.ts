@@ -1,0 +1,329 @@
+import { execFileSync } from 'node:child_process';
+import dgram from 'node:dgram';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ProjectMetadata } from '@kator/contracts';
+import { createRationalTime } from '@kator/core';
+import type { AgentMediaToolsHost } from '../agent/agent-media-tools.js';
+import { ScopedProjectToolRouter } from '../agent/tool-router.js';
+import { ProjectManager } from '../index.js';
+import { LocalModelManager } from '../local-models.js';
+import { canDownload } from '../model-download.js';
+import { resolveRuntimeTool } from '../runtime-tools.js';
+import { clipBrowserPackage, clipBrowserSources } from './clip-browser.js';
+import { withClipPage } from './clip-page.js';
+import { GeneratedClipMaker, MAX_CLIP_PAGE_BYTES } from './generated-clips.js';
+
+/**
+ * These need a Chrome that the system lets use its sandbox: one named by KATOR_CLIP_BROWSER, or
+ * Kator's own package, installed for the test as a user would (Windows in CI).
+ */
+const DOWNLOAD = process.env['KATOR_TEST_CLIP_BROWSER'] === 'download';
+const BROWSER = process.env['KATOR_CLIP_BROWSER'];
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const clean of cleanups.splice(0).reverse()) clean();
+});
+
+const f = (frames: number) => createRationalTime(String(frames), 30, 1);
+
+function project(maker?: GeneratedClipMaker, assets: ProjectMetadata['assets'] = []) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-clips-'));
+  cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pm = ProjectManager.initialize({
+    projectDir: path.join(root, 'Clips.kator'),
+    runtimeDir: path.join(root, 'runtime'),
+    metadata: {
+      schemaVersion: 1,
+      projectId: 'proj-clips',
+      name: 'Clips',
+      defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+      activeRevision: 'rev-0001',
+      locks: [],
+      assets,
+    },
+    initialFilmHtml:
+      '<!doctype html><html><head><meta name="viewport" content="width=320, height=180"></head><body>\n<section id="v1"></section>\n</body></html>',
+  });
+  cleanups.push(() => pm.close());
+  if (maker) cleanups.push(() => maker.close());
+  const router = new ScopedProjectToolRouter(pm, undefined, {
+    generatedClips: maker,
+  } as unknown as AgentMediaToolsHost);
+  const run = async (toolName: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+    (await router.execute({ sessionId: 's', toolName, args, permissionApproved: true, signal }))
+      .result as Record<string, unknown>;
+  return { root, pm, router, run };
+}
+
+/** Average colour of a frame of a video. */
+function colourAt(file: string, frame: number, crop = 'iw:ih:0:0'): number[] {
+  const filter = `select=eq(n\\,${String(frame)}),crop=${crop},scale=1:1:flags=area`;
+  return [
+    ...execFileSync(
+      resolveRuntimeTool('ffmpeg'),
+      ['-v', 'error', '-i', file, '-vf', filter, '-frames:v', '1', '-f', 'rawvideo'].concat([
+        '-pix_fmt',
+        'rgb24',
+        'pipe:1',
+      ]),
+      { maxBuffer: 1024 },
+    ),
+  ];
+}
+
+describe('the browser package', () => {
+  it.each(['win32', 'linux'] as const)('is pinned file by file on %s', (platform) => {
+    const pkg = clipBrowserPackage(platform, 'x64')!;
+    const sources = clipBrowserSources(platform, 'x64');
+    expect(canDownload(pkg, { 'clip-browser': sources })).toBe(true);
+    for (const source of Object.values(sources)) {
+      expect(source).toMatchObject({
+        archive: expect.stringMatching(
+          /^https:\/\/storage\.googleapis\.com\/chrome-for-testing-public\//,
+        ) as string,
+      });
+    }
+    expect(pkg.artifacts.every((file) => /^[a-f0-9]{64}$/.test(file.sha256))).toBe(true);
+  });
+
+  it('is not offered where Kator has no pinned browser', () => {
+    expect(clipBrowserPackage('darwin', 'arm64')).toBeNull();
+    expect(clipBrowserPackage('win32', 'arm64')).toBeNull();
+  });
+});
+
+describe('make_clip without a browser', () => {
+  const args = { html: '<p>Hi</p>', name: 'Hi', seconds: 1 };
+
+  it('says what to install, and needs the session permission', async () => {
+    vi.stubEnv('KATOR_CLIP_BROWSER', '');
+    const models = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-models-'));
+    cleanups.push(() => fs.rmSync(models, { recursive: true, force: true }));
+    const { router, run, pm } = project(
+      new GeneratedClipMaker(new LocalModelManager({ modelsDir: models })),
+    );
+    await expect(run('make_clip', args)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+    await expect(
+      router.execute({ sessionId: 's', toolName: 'make_clip', args }),
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    expect(fs.existsSync(path.join(pm.madeMediaDir, 'generated-clips'))).toBe(false);
+  });
+
+  it.each([
+    { ...args, html: '' },
+    { ...args, html: 'x'.repeat(MAX_CLIP_PAGE_BYTES + 1) },
+    { ...args, seconds: 31 },
+    { ...args, seconds: Number.NaN },
+    { ...args, name: ' \n ' },
+  ])('refuses request %#', async (bad) => {
+    const { run } = project(new GeneratedClipMaker(undefined));
+    await expect(run('make_clip', bad)).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION' });
+  });
+
+  it('refuses a clip that was not made here, and one that changed', async () => {
+    const { run, pm } = project();
+    const id = `made-${'a'.repeat(64)}`;
+    const insert = {
+      summary: 'x',
+      commands: [{ kind: 'insertClip', clipId: 'c', mediaId: id, trackId: 'v1' }].map(
+        (command) => ({ ...command, at: f(0), sourceIn: f(0), sourceOut: f(5) }),
+      ),
+    };
+    await expect(run('propose_revision', insert)).rejects.toMatchObject({ code: 'MISSING_ASSET' });
+    const dir = path.join(pm.madeMediaDir, 'generated-clips');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${'a'.repeat(64)}.mp4`), 'not a video');
+    await expect(run('propose_revision', insert)).rejects.toMatchObject({ code: 'MISSING_ASSET' });
+    for (const mediaId of ['made-../../x', 'asset-1', id, 7]) {
+      await expect(run('get_clip_page', { mediaId })).rejects.toMatchObject({
+        code: 'MISSING_ASSET',
+      });
+    }
+  });
+});
+
+describe.skipIf(!BROWSER && !DOWNLOAD)('make_clip in the sandboxed browser', () => {
+  const box = { executable: BROWSER ?? '', width: 320, height: 180, scale: 1 };
+  let models = '';
+
+  beforeAll(async () => {
+    if (BROWSER) return;
+    models = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-clip-models-'));
+    const manager = new LocalModelManager({ modelsDir: models });
+    await manager.installDownload('clip-browser', true);
+    box.executable = (await new GeneratedClipMaker(manager).browser())!;
+    expect(box.executable).toBeTruthy();
+    process.env['KATOR_CLIP_BROWSER'] = box.executable;
+  }, 180_000);
+
+  afterAll(() => {
+    if (!models) return;
+    delete process.env['KATOR_CLIP_BROWSER'];
+    fs.rmSync(models, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  it('draws every frame at its own time and joins the project with the edit', async () => {
+    const picture = path.join(os.tmpdir(), `kator-clip-${String(process.pid)}.png`);
+    cleanups.push(() => fs.rmSync(picture, { force: true }));
+    execFileSync(resolveRuntimeTool('ffmpeg'), [
+      ...['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=16x16', '-frames:v', '1'],
+      picture,
+    ]);
+    const { run, pm } = project(new GeneratedClipMaker(undefined), [
+      {
+        ...{ assetId: 'logo', aliasPath: 'assets/originals/logo.png', locator: picture },
+        ...{ sha256: 'x', duration: f(90), codec: 'png', width: 16, height: 16, readOnly: true },
+      },
+    ]);
+    // Four bands, each brightening with time in its own way, and a project picture.
+    const html = `<!doctype html><style>
+      body{margin:0;background:#000} div{position:absolute;width:64px;height:180px}
+      @keyframes up{from{background:#000}to{background:#fff}}
+      #a{left:0;animation:up 1s linear both} #b{left:64px} #c{left:128px} #d{left:192px}
+      img{position:absolute;left:256px;width:64px;height:180px}</style>
+      <div id=a></div><div id=b></div><div id=c></div><div id=d></div>
+      <img src="kator-media:logo">
+      <script>
+        const grey=(id,t)=>{const v=Math.round(255*Math.min(1,t));document.getElementById(id).style.background='rgb('+v+','+v+','+v+')'};
+        const loop=(ms)=>{grey('b',ms/1000);requestAnimationFrame(loop)};requestAnimationFrame(loop);
+        const from=Date.now();setInterval(()=>grey('c',(Date.now()-from)/1000),10);
+        window.seek=(s)=>grey('d',s);
+      </script>`;
+    const made = await run('make_clip', { html, name: 'Four  greys', seconds: 1 });
+    expect(made).toMatchObject({ status: 'completed', sourceOutTicks: '30', width: 320 });
+    expect(made).not.toHaveProperty('notes');
+    const mediaId = String(made['mediaId']);
+    const file = path.join(pm.madeMediaDir, 'generated-clips', `${mediaId.slice(5)}.mp4`);
+    for (const frame of [0, 6, 15, 24]) {
+      for (const left of [0, 64, 128, 192]) {
+        const [r] = colourAt(file, frame, `40:160:${String(left + 12)}:10`);
+        // CSS colours change in the same steps; timers run every 10 ms.
+        expect(Math.abs(r! - (255 * frame) / 30), `${String(frame)}/${String(left)}`).toBeLessThan(
+          6,
+        );
+      }
+    }
+    const [r, g, b] = colourAt(file, 10, '40:160:268:10');
+    expect(b! > 230 && r! < 20 && g! < 20).toBe(true);
+
+    // The page comes back as written, without the picture's data.
+    expect(await run('get_clip_page', { mediaId })).toEqual({ mediaId, html });
+    // The same page gives the same clip.
+    expect(await run('make_clip', { html, name: 'Again', seconds: 1 })).toMatchObject({ mediaId });
+
+    const proposal = await run('propose_revision', {
+      summary: 'Add it',
+      commands: [
+        {
+          ...{ kind: 'insertClip', clipId: 'greys', mediaId, trackId: 'v1' },
+          ...{ at: f(0), sourceIn: f(0), sourceOut: f(30) },
+        },
+      ],
+    });
+    expect(proposal['status'], JSON.stringify(proposal['diff'])).toBe('reviewable');
+    expect(pm.readState().metadata.assets).toHaveLength(1);
+    await pm.approveProposal(String(proposal['proposalId']), 'rev-0001');
+    expect(pm.readState().metadata.assets[1]).toMatchObject({
+      ...{ assetId: mediaId, locator: file, displayName: 'Again', width: 320, hasAudio: false },
+    });
+  }, 60_000);
+
+  it('gives the page no network, files, windows or environment', async () => {
+    let hits = 0;
+    const server = http.createServer((_req, res) => {
+      hits += 1;
+      res.setHeader('access-control-allow-origin', '*');
+      res.end('x');
+    });
+    server.on('upgrade', (_req, socket) => {
+      hits += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => server.close());
+    const { port } = server.address() as AddressInfo;
+    const local = `127.0.0.1:${String(port)}`;
+    // WebRTC would ask a STUN server over UDP, past any proxy.
+    const udp = dgram.createSocket('udp4', () => (hits += 1));
+    await new Promise<void>((resolve) => udp.bind(port, '127.0.0.1', resolve));
+    cleanups.push(() => udp.close());
+    const html = `<body style="margin:0;background:#0f0"><iframe src="http://${local}/frame"></iframe>
+      <img src="http://${local}/img"><img src="file:///etc/hostname" onload="bad('file')">
+      <link rel=stylesheet href="http://${local}/css"><script src="http://${local}/js"></script><script>
+      const bad=(what)=>{document.body.style.background='#f00';console.error('REACHED '+what)};
+      const urls=['http://${local}/','http://localhost:${local.split(':')[1]}/','https://example.com/','file:///etc/hostname'];
+      window.seek=async()=>{
+        for(const u of urls){try{await fetch(u,{mode:'no-cors'});bad(u)}catch{}}
+        await new Promise((done)=>{const w=new WebSocket('ws://${local}');w.onopen=()=>{bad('ws');done()};w.onerror=done});
+        try{const w=window.open('http://${local}/popup');if(w)w.location='http://${local}/popup2'}catch{}
+        navigator.sendBeacon('http://${local}/beacon','x');
+        try{const p=new RTCPeerConnection({iceServers:[{urls:'stun:${local}'}]});p.createDataChannel('x');await p.setLocalDescription()}catch(e){console.error('no webrtc '+e)}
+      };</script>`;
+    const result = await withClipPage({ ...box, html }, async (page) => {
+      const png = await page.frame(0);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      return { png, messages: page.messages() };
+    });
+    expect(hits).toBe(0);
+    expect(result.messages.join('\n')).not.toContain('REACHED');
+    expect(result.messages.length).toBeGreaterThan(0);
+  }, 30_000);
+
+  it('ends a page that never finishes, and reports one that fails', async () => {
+    const { run } = project(new GeneratedClipMaker(undefined));
+    const broken = '<script>window.seek=()=>{throw new Error("no such thing")}</script>';
+    await expect(run('make_clip', { html: broken, name: 'x', seconds: 1 })).rejects.toThrow(
+      /no such thing/,
+    );
+    expect(
+      await run('make_clip', {
+        ...{ html: '<p>Still</p><script>nope()</script>', name: 'x', seconds: 0.2 },
+      }),
+    ).toMatchObject({
+      notes: ['Nothing moves: every frame is the same', expect.stringContaining('nope') as string],
+    });
+
+    const before = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('kator-clip-'));
+    const stop = new AbortController();
+    const endless = run(
+      'make_clip',
+      { html: '<script>window.seek=()=>{for(;;);}</script>', name: 'x', seconds: 1 },
+      stop.signal,
+    );
+    setTimeout(() => stop.abort(), 1500);
+    await expect(endless).rejects.toMatchObject({ statusCode: 409 });
+    await vi.waitFor(
+      () => {
+        const now = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('kator-clip-'));
+        expect(now.filter((name) => !before.includes(name))).toEqual([]);
+      },
+      { timeout: 5000 },
+    );
+    // The next clip is not held up.
+    expect(await run('make_clip', { html: '<p>ok', name: 'ok', seconds: 0.1 })).toMatchObject({
+      status: 'completed',
+    });
+  }, 40_000);
+
+  it('lets a long clip be waited for in several calls', async () => {
+    const maker = new GeneratedClipMaker(undefined, 50);
+    const { run } = project(maker);
+    const args = { html: '<canvas></canvas>', name: 'Long', seconds: 2 };
+    let reply = await run('make_clip', args);
+    expect(reply).toMatchObject({ status: 'running', jobId: expect.any(String) as string });
+    const { jobId } = reply;
+    for (let left = 400; reply['status'] === 'running' && left > 0; left -= 1) {
+      reply = await run('make_clip', { jobId });
+    }
+    expect(reply).toMatchObject({ status: 'completed', seconds: 2 });
+    await expect(run('make_clip', { jobId: 'unknown' })).rejects.toMatchObject({
+      code: 'MISSING_ASSET',
+    });
+  }, 40_000);
+});

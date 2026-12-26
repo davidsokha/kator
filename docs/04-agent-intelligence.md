@@ -42,6 +42,7 @@ Never send full media by default. Respect external-provider consent and configur
 - **Level 2:** `get_contact_sheet {assetId}` returns one cached JPEG, at most 4×4 tiles of 256×144, and a text legend that maps each cell to its shot id, label, frame time and source range. Sheets are refused unless every tile's frame is verified to be at its stated time.
 - **Finished picture:** `get_edit_frames {atSeconds?, edit?}` returns up to 12 frames of the edit as it would be exported, with a legend ([decision](08-roadmap-decisions.md#agents-see-the-finished-picture-2026-12-26)).
 - **Sound:** `find_beats {clipId | assetId}` returns the beat of music, and `list_sound_effects` the built-in sounds an edit can insert ([decision](08-roadmap-decisions.md#beats-and-library-sounds-for-agents-2026-12-26)).
+- **New footage:** `make_clip {html, name, seconds}` draws a page the agent wrote and returns a media ID to insert; `get_clip_page {mediaId}` reads that page back to change it ([Generated clips](generated-clips.md)).
 - **Not implemented:** transcripts, confidence scores and levels 3–4. Text-only clients use the legend. Transcript acquisition is specified in [media preparation](media-preparation.md) (ADR-M1-01); a `get_transcript` tool needs its own bounded specification, labels content untrusted and requires per-use provider consent for any text sent to a provider.
 - **Not yet verified:** model-level visual understanding. It is a Gate 5 exit check in the final economy evaluation.
 
@@ -105,7 +106,7 @@ Start with three templates: editorial title, lower third, and simple callout (ow
 
 Each template has ID/version, typed props, defaults, allowed ranges, fonts/assets, supported aspect ratios, deterministic `frame(t)` behavior where applicable, and regression fixtures. Test text length, multilingual typography, missing fonts, contrast, safe zones, duration extremes and overflow. Templates must escape text and validate data; props cannot inject arbitrary code. Human locks bind stable element IDs and properties. Pin template versions in the project so later library updates do not silently change earlier edits.
 
-Economy models select templates and parameters. Under ADR-G6-01, Phase 0 renders only the three approved declarative templates; arbitrary procedural HTML/JS/Three.js/GSAP generation is deferred and would require separate review and verified sandboxing. Reserve stronger models for tasks where the benchmark shows benefit, not as a blanket prerequisite.
+Economy models select templates and parameters. Under ADR-G6-01, Phase 0 renders only the three approved declarative templates; arbitrary procedural HTML/JS/Three.js/GSAP is never part of the film itself. [ADR-GC-01](08-roadmap-decisions.md#adr-gc-01--generated-clips-drawn-by-a-sandboxed-browser-owner-approved-2026-12-26) lets a sandboxed browser draw such a page into a video file, with `make_clip`. Reserve stronger models for tasks where the benchmark shows benefit, not as a blanket prerequisite.
 
 ## Model routing and budgets
 
