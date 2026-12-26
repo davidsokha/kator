@@ -1120,7 +1120,7 @@ setInterval(() => {}, 1000);
       const timedDone = await timeoutManager.waitForSessionSettled(timed.sessionId);
       expect(timedDone.status).toBe('failed');
       expect(timedDone.errorCode).toBe('PROVIDER_UNAVAILABLE');
-      expect(timedDone.errorMessage).toContain('timed out');
+      expect(timedDone.errorMessage).toBe('It timed out after 1 second.');
 
       const noisyManager = new SessionManager(pm, {
         adapters: [new ClaudeCliAdapter()],

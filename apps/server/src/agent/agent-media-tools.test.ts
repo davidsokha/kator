@@ -14,6 +14,7 @@ import {
   KATOR_NATIVE_TOOLS,
   PROPOSAL_JSON_SCHEMA,
   callNativeKatorTool,
+  turnTimeoutMessage,
 } from './cli-runner.js';
 import type { ProviderTurnContext } from './provider-adapter.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
@@ -191,9 +192,15 @@ describe('agent media, transcript, and editing tools', () => {
     expect(kinds).toHaveLength(18);
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('get_capabilities');
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('so that no gap is left');
+    expect(KATOR_NATIVE_INSTRUCTIONS).toContain('put the whole edit in one propose_revision');
     // Outside agents have no edit card, so only Kator's own chat is told about it.
     expect(KATOR_NATIVE_INSTRUCTIONS).not.toContain('waits for approval');
     expect(KATOR_CHAT_INSTRUCTIONS).toContain('do not say that it waits for approval');
+  });
+
+  it('says in plain words how long a turn that timed out ran', () => {
+    expect(turnTimeoutMessage(25_000)).toBe('It timed out after 25 seconds.');
+    expect(turnTimeoutMessage(15 * 60_000)).toBe('It timed out after 15 minutes.');
   });
 
   it('exposes discovery tools without permission prompts and strips dialogue text', async () => {

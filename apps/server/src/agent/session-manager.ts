@@ -83,6 +83,8 @@ interface ToolCaller {
 
 /** How long an outside agent's edit may take in the editor window, its checks included. */
 const APPLY_WAIT_MS = 20_000;
+/** A translation uses no tools, so it needs less time than an edit. */
+const TRANSLATION_TIMEOUT_MS = 120_000;
 
 export interface OutsideAgentCaller {
   readonly agentId: string;
@@ -293,7 +295,10 @@ export class SessionManager {
         baseRevision: metadata.activeRevision,
         prompt: input.prompt,
         consentGranted: true,
-        policy: this.policy,
+        policy: {
+          ...this.policy,
+          executionTimeoutMs: this.policy.executionTimeoutMs ?? TRANSLATION_TIMEOUT_MS,
+        },
         sandboxRuntimeDir: this.projectManager.runtimeDir,
         canonicalProjectDir: this.projectManager.projectDir,
         signal: controller.signal,

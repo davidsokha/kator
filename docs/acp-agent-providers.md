@@ -71,7 +71,7 @@ Before adding `opencode` or `antigravity` to `ProviderKind`, refactor existing b
    - Approve **only** Kator's own MCP tools, by whole name, with the offered `allow_once` option. Refuse every other request with `reject_once`, or `cancelled` when no suitable option is offered. There is no auto-approve setting ([ADR item 7](adr-p1-acp-providers.md#decision)).
    - Never send `allow_always`. All persistent project edits still end in `propose_revision` or `assemble_rough_cut`, producing a `ProposalRecord` for Kator's human Before/After review.
 5. **Resource Bounds & Cancellation:**
-   - Enforce `ProviderRuntimePolicy` bounds (`executionTimeoutMs`, `maxStdoutBytes`, `maxStderrBytes`, `maxLineBytes`).
+   - Enforce `ProviderRuntimePolicy` bounds (`executionTimeoutMs`, `maxStdoutBytes`, `maxStderrBytes`, `maxLineBytes`). A turn may run for 15 minutes by default.
    - On cancel or shutdown: send ACP `session/cancel`, wait briefly, close `stdin`, and kill the full process tree (Windows Job Object / POSIX `-pgid`) so zero orphan processes remain.
 6. **Diagnostics & Redaction:**
    - Never pipe raw `stderr` into persistent logs or store/display chain-of-thought. Keep a bounded in-memory `stderr` tail and record only allowlisted error codes per [docs/10-telemetry-diagnostics.md](10-telemetry-diagnostics.md).
