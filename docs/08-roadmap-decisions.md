@@ -909,3 +909,10 @@ Three turns with Codex (codex-cli 0.180.0, GPT-6.3-Astra at low reasoning) and t
 - **Edit commands.** Codex does not see the list of commands in the `propose_revision` schema. It guessed names, was refused 19 times in the first turn, and then rebuilt the whole track with `assemble_rough_cut`. Its tool description now has the commands as text, made from the schema, and a refusal says what was expected. The same request went from 76 to 14 seconds and from 405k to 51k input tokens, most of them cached.
 - **Rough cuts.** Assembling clips again loses their volume, framing and other settings. The instructions now say to change clips on the timeline with `propose_revision` only.
 - **Streaming.** Codex sends its reply word by word.
+
+OpenCode 2.6.7 with `opencode-go/deepseek-v4.1-flash` at low reasoning, and the same request:
+
+- **No tools.** Kator's deny-all setting also hid Kator's own tools from the model, so OpenCode could not edit at all. The model wrote its tool call as text and the chat showed that as the reply. Kator's tools are now set to `ask` by name; each call still passes Kator's own check, and all other tools stay denied.
+- **After.** The right edit on the first try in 14 seconds.
+- **Second message.** Each turn ran in a new empty folder, and OpenCode refuses to continue a conversation from another one, so every second message failed. A conversation now keeps its folder.
+- **Antigravity.** Not tested: `agy` is not installed on this computer.

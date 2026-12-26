@@ -102,7 +102,7 @@ Following T3 Code's local-CLI model ([ADR-P1-ACP](adr-p1-acp-providers.md), [acp
 - **Protocol & Config Containment:**
   - Spawn in an isolated per-session scratch `cwd` (never `.kator` or original media) and pass that same scratch path as ACP `session/new.cwd`.
   - Advertise no ACP `fs` or `terminal` client capabilities.
-  - Pass deny-all built-in tool configuration (`OPENCODE_CONFIG` with `permission: { '*': 'deny' }`, `autoupdate: false`, `share: 'disabled'`; `agy acp --disable-telemetry --include-default-customizations=false`).
+  - Pass deny-all built-in tool configuration (`OPENCODE_CONFIG` with `permission: { '*': 'deny' }` and `ask` for each Kator tool by name, as OpenCode hides denied tools from the model; `autoupdate: false`, `share: 'disabled'`; `agy acp --disable-telemetry --include-default-customizations=false`).
   - Auto-approve only exact Kator MCP tools (`allow_once`) and reject all other permission requests.
 - **Windows Temp Cleanup:** Because Bun-compiled `opencode.exe` extracts a `.bun-*.node` addon into `TEMP` whose handle can linger briefly on exit, Kator uses retry/backoff cleanup (`maxRetries` + `retryDelay`) and startup orphan cleanup.
 - **Transparent UI Disclosure:** Settings clearly notes that user-installed ACP CLIs run under the user's normal account with Kator's tool/config restrictions rather than an OS-level AppContainer filesystem sandbox.
