@@ -903,3 +903,9 @@ Four small turns with Claude Opus 5.5 at medium reasoning, on a project of test 
 - **Replies.** One or two short sentences. In Kator's own chat the agent no longer says that an edit waits for approval: the card shows that, and Auto edit makes it untrue. Outside agents are not told this, as they have no card.
 - **Out-of-date edits.** The card offers **Propose again**, which sends the edit's summary as a new message.
 - **Streaming.** After a tool call with thinking, Claude Code 2.1.358 sends the whole reply at once. The same happens without Kator, so the chat keeps showing Thinking until the text arrives.
+
+Three turns with Codex (codex-cli 0.180.0, GPT-6.3-Astra at low reasoning) and the same request:
+
+- **Edit commands.** Codex does not see the list of commands in the `propose_revision` schema. It guessed names, was refused 19 times in the first turn, and then rebuilt the whole track with `assemble_rough_cut`. Its tool description now has the commands as text, made from the schema, and a refusal says what was expected. The same request went from 76 to 14 seconds and from 405k to 51k input tokens, most of them cached.
+- **Rough cuts.** Assembling clips again loses their volume, framing and other settings. The instructions now say to change clips on the timeline with `propose_revision` only.
+- **Streaming.** Codex sends its reply word by word.

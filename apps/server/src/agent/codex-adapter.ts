@@ -1,5 +1,6 @@
 import { ServerOperationError } from '../project/project-manager.js';
 import {
+  EDIT_COMMAND_REFERENCE,
   KATOR_CHAT_INSTRUCTIONS,
   TRANSLATION_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
@@ -262,7 +263,13 @@ export class CodexCliAdapter implements ProviderAdapter {
                     : KATOR_CHAT_INSTRUCTIONS,
                   dynamicTools: ctx.translationOnly
                     ? []
-                    : KATOR_NATIVE_TOOLS.map((tool) => ({ type: 'function', ...tool })),
+                    : KATOR_NATIVE_TOOLS.map((tool) => ({
+                        type: 'function',
+                        ...tool,
+                        ...(tool.name === 'propose_revision'
+                          ? { description: `${tool.description} ${EDIT_COMMAND_REFERENCE}` }
+                          : {}),
+                      })),
                 },
                 (result) => {
                   const thread = result['thread'] as Record<string, unknown> | undefined;

@@ -436,7 +436,8 @@ suite('proxy preparation with real FFmpeg', () => {
     // Progress comes from FFmpeg and stays inside 0..1; it is never invented.
     expect(progress.length).toBeGreaterThan(0);
     expect(progress.every((value) => value >= 0 && value < 1)).toBe(true);
-    expect(progress.at(-1)!).toBeGreaterThan(progress[0]!);
+    // A fast machine can finish after a single report, so only going back is wrong.
+    expect(progress).toEqual([...progress].sort((a, b) => a - b));
     expect(fs.readdirSync(path.join(root, 'cache')).filter((f) => f.includes('.tmp.'))).toEqual([]);
   }, 120_000);
 
