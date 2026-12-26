@@ -163,19 +163,33 @@ export function writeFreeTitleScratch(dir: string, layout: FreeTitleLayout, ass:
 
 const QUIET = ['-hide_banner', '-v', 'error', '-nostdin', '-y'];
 
-/** Draws `frames` transparent frames of the script: a PNG for one, a lossless movie for more. */
+/**
+ * Draws `frames` transparent frames of the script: a PNG for one, a lossless movie for more.
+ *
+ * The text is drawn over black and over white instead of over nothing, because FFmpeg versions
+ * disagree on half-transparent text there: 8.0 applies its opacity twice, and 9.1 stores colours
+ * differently. How much the background shows through is the difference between the two pictures,
+ * and what is left on black, divided by that opacity, is the text's own colour.
+ */
 export function freeTitleDrawArgs(
   stage: { readonly width: number; readonly height: number },
   frames: number,
   outputPath: string,
 ): string[] {
+  const over = (background: string) =>
+    `color=c=${background}:s=${String(stage.width)}x${String(stage.height)}:r=${String(DRAW_FPS)},format=rgb24,${CAPTION_FILTER},format=gbrp`;
   return [
     ...QUIET,
-    ...['-f', 'lavfi', '-i'],
-    `color=c=black@0:s=${String(stage.width)}x${String(stage.height)}:r=${String(DRAW_FPS)},format=rgba`,
-    // Drawn over transparent black, colours come out darkened by their own transparency.
-    ...['-vf', `${CAPTION_FILTER}:alpha=1,format=gbrap,unpremultiply=inplace=1,format=rgba`],
-    ...['-frames:v', String(frames)],
+    '-filter_complex',
+    [
+      `${over('black')},split[black][ink]`,
+      `${over('white')}[white]`,
+      '[white][black]blend=all_mode=difference,negate,split[opacity][plane]',
+      '[ink][opacity]blend=all_mode=divide,format=gbrap[color]',
+      '[plane]extractplanes=g[alpha]',
+      '[color][alpha]alphamerge,format=rgba[out]',
+    ].join(';'),
+    ...['-map', '[out]', '-frames:v', String(frames)],
     ...(outputPath.endsWith('.png') ? ['-update', '1'] : []),
     ...['-c:v', 'png', '-pix_fmt', 'rgba', outputPath],
   ];
@@ -196,7 +210,8 @@ export function entranceSheetArgs(
       `trim=end_frame=${String(sheet.frames)}`,
       `crop=${String(box.w)}:${String(box.h)}:${String(box.x)}:${String(box.y)}`,
       // Scaled with colour weighted by opacity, so edges do not pick up the black around them.
-      'format=gbrap,premultiply=inplace=1',
+      // 16 bits, or faint letters would be rounded to another colour.
+      'format=gbrap16le,premultiply=inplace=1',
       `scale=${String(cell.w)}:${String(cell.h)}:flags=area`,
       'unpremultiply=inplace=1,format=rgba',
       `tile=${String(sheet.columns)}x${String(sheet.rows)}`,

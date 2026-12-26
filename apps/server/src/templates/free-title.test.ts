@@ -7,6 +7,7 @@ import {
   createRationalTime,
   layoutTemplate,
   normalizeTemplateProps,
+  templateEntrance,
   type TitleEntranceSheet,
 } from '@kator/core';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -100,23 +101,63 @@ describe('free-text drawing', () => {
 
   it('keeps colours true where the text is half transparent', async () => {
     const media = new MediaProxyManager({ cacheDir: tempDir() });
-    const { imagePath } = await media.ensureTemplateRaster(
-      title({ text: 'Kator', color: 'FFE14D' }),
-    );
-    const rgba = execFileSync(
-      'ffmpeg',
-      ['-v', 'error', '-i', imagePath, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'],
-      { maxBuffer: 64 * 1024 * 1024 },
-    );
-    let edges = 0;
-    for (let i = 0; i < rgba.length; i += 4) {
-      if (rgba[i + 3]! < 64 || rgba[i + 3]! > 192) continue;
-      edges += 1;
-      expect(rgba[i]!).toBeGreaterThan(245);
-      expect(Math.abs(rgba[i + 2]! - 0x4d)).toBeLessThan(10);
+    const drawn = title({ text: 'Kator', color: 'FFE14D' });
+    const still = await media.ensureTemplateRaster(drawn);
+    // Large enough that the preview's picture of the entrance is scaled down.
+    const large = {
+      ...title({ text: 'Made in Kator', color: 'FFE14D', size: 20, motion: 'words_fade' }),
+      width: 1920,
+      height: 1080,
+      durationSeconds: 4,
+      fps: 60,
+    };
+    const { cell, box } = templateEntrance(large)!.sheet;
+    expect(cell.w).toBeLessThan(box.w);
+    const sheet = await media.ensureTitleEntranceSheet(large);
+    for (const imagePath of [still.imagePath, sheet!.imagePath]) {
+      const rgba = execFileSync(
+        'ffmpeg',
+        ['-v', 'error', '-i', imagePath, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'],
+        { maxBuffer: 64 * 1024 * 1024 },
+      );
+      let partial = 0;
+      let wrong = 0;
+      let sample = '';
+      for (let i = 0; i < rgba.length; i += 4) {
+        if (rgba[i + 3]! < 64 || rgba[i + 3]! > 192) continue;
+        partial += 1;
+        if (rgba[i]! < 245 || Math.abs(rgba[i + 2]! - 0x4d) > 10) {
+          wrong += 1;
+          sample = rgba.subarray(i, i + 4).join(',');
+        }
+      }
+      expect(partial).toBeGreaterThan(20);
+      expect(wrong, `${String(wrong)} of ${String(partial)}, such as ${sample}`).toBe(0);
     }
-    expect(edges).toBeGreaterThan(20);
-  });
+  }, 30_000);
+
+  it('fades a word to exactly the opacity core asks for', async () => {
+    const media = new MediaProxyManager({ cacheDir: tempDir() });
+    const input = {
+      ...title({ text: 'III', size: 40, weight: 'heavy', motion: 'words_fade' }),
+      durationSeconds: 4,
+      fps: FPS,
+    };
+    const { entrance, layout } = templateEntrance(input)!;
+    const movie = (await media.ensureTitleEntrance(input))!;
+    expect(entrance.frames).toBeGreaterThan(5);
+    for (let frame = 0; frame <= entrance.frames; frame += 1) {
+      const x = layout.box.x;
+      const picture = grey(
+        movie.moviePath,
+        `select=eq(n\\,${String(frame)}),alphaextract,crop=${String(layout.box.w)}:4:${String(x)}:178`,
+      );
+      const opacity = entrance.at(frame)[0]![0]!.opacity;
+      expect(Math.abs(Math.max(...picture) - opacity * 255), `frame ${String(frame)}`).toBeLessThan(
+        3,
+      );
+    }
+  }, 30_000);
 
   it('writes text only where the renderer cannot read it as styling', () => {
     const { props } = title({ text: "a, b: 100% 'x' ;[c]=d" });
