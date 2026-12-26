@@ -38,7 +38,14 @@ beforeAll(() => {
     ]);
     return file;
   };
+  const quiet = path.join(dir, 'quiet.mp4');
+  execFileSync('ffmpeg', [
+    ...['-v', 'error', '-y', '-f', 'lavfi', '-i', SOURCES.black],
+    ...['-f', 'lavfi', '-i', 'anullsrc=r=48000:d=2', '-c:a', 'aac'],
+    ...['-c:v', 'libx264', '-pix_fmt', 'yuv420p', quiet],
+  ]);
   const files = [
+    ['quiet', quiet] as const,
     ...Object.entries(SOURCES).map(([name, source]) => [name, make(name, source)] as const),
     ['quarters', make('quarters', quarters(''))] as const,
   ];
@@ -208,6 +215,57 @@ describe('export of look and fades', { timeout: 20_000 }, () => {
     expect(throughBlack).toHaveLength(120);
     // The last frame before the cut is one step from black.
     near([throughBlack[40]!, throughBlack[52]!, throughBlack[59]!], [255, 136, 17], 12);
+  });
+
+  it.each<[ClipTransition['type'], boolean]>([
+    ['dissolve', false],
+    ['dissolve', true],
+    ['push', false],
+    ['push', true],
+  ])('blends the sound across a %s, with linked sound: %s', async (type, linked) => {
+    const pair = (file: string, start: number) => {
+      const at = (tag: string, attrs: string) =>
+        clip(file, attrs, tag).replace('at="0"', `at="${String(start)}"`);
+      return linked
+        ? {
+            picture: at('video', `data-kator-link="${file}" data-kator-audio="off"`),
+            sound: at('audio', `data-kator-link="${file}"`),
+          }
+        : { picture: at('video', ''), sound: '' };
+    };
+    /** The level of the one tone there is, over the second in which the clips overlap. */
+    const levels = async (first: string, second: string) => {
+      const [a, b] = [pair(first, 0), pair(second, 2)];
+      const { nextHtml } = validateAndCompileEditBatch({
+        html: film(a.picture + b.picture, { a1: a.sound + b.sound }),
+        metadata,
+        currentRevision: 'rev',
+        request: {
+          ...{ projectId: 'p', baseRevision: 'rev', requestId: 'test', actor: 'agent' },
+          commands: [
+            {
+              ...{ kind: 'setTransition', clipId: `video-${second}` },
+              transition: { type, durationMs: 1000 },
+            },
+          ],
+        },
+      });
+      const out = await render(nextHtml);
+      const full = peak(out, first === 'white' ? 0.2 : 2.3, first === 'white' ? 0.8 : 2.7);
+      expect(full).toBeGreaterThan(1000);
+      return [1.2, 1.45, 1.7].map((at) => peak(out, at, at + 0.1) / full);
+    };
+    // The peak of a tenth of a second is at its loudest end.
+    near(
+      (await levels('white', 'quiet')).map((level) => level * 100),
+      [80, 55, 30],
+      8,
+    );
+    near(
+      (await levels('quiet', 'white')).map((level) => level * 100),
+      [30, 55, 80],
+      8,
+    );
   });
 
   it.each<Partial<ClipLook>>([

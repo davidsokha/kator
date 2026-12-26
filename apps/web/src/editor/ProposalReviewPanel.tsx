@@ -47,6 +47,7 @@ const STATUS_BADGE_KEYS: Record<
 
 const SETTING_LABEL_KEYS: Record<
   ProposalComparison['settingChanges'][number]['setting'],
+  | 'review.setting.transition'
   | 'review.setting.framing'
   | 'review.setting.masks'
   | 'review.setting.shape'
@@ -57,6 +58,7 @@ const SETTING_LABEL_KEYS: Record<
   | 'review.setting.fades'
   | 'review.setting.keyframes'
 > = {
+  transition: 'review.setting.transition',
   framing: 'review.setting.framing',
   masks: 'review.setting.masks',
   shape: 'review.setting.shape',

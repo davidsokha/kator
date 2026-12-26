@@ -307,6 +307,33 @@ describe('get_project_summary', () => {
     expect(staged.isError).toBe(false);
   });
 
+  it('takes a transition from an agent and shows it in the form it was sent', async () => {
+    const { pm, router } = fixture();
+    const transition = { type: 'slide', durationMs: 500, from: 'left' };
+    const { summary, commands } = validateProposalPayload({
+      summary: 'Slide in a second clip',
+      commands: [
+        {
+          ...{ kind: 'insertClip', clipId: 'clip-02', mediaId: 'asset-a', trackId: 'v1' },
+          ...{ at: f(120), sourceIn: f(150), sourceOut: f(270) },
+        },
+        { kind: 'setTransition', clipId: 'clip-02', transition },
+      ],
+    });
+    const staged = await router.execute({
+      sessionId: 'sess-1',
+      toolName: 'propose_revision',
+      permissionApproved: true,
+      args: { summary, commands, requestId: 'req-slide' },
+    });
+    await pm.approveProposal(staged.stagedProposal!.proposalId, 'rev-0001');
+    const { clips } = await summaryOf(router);
+    expect(clips.map(({ id, transition: shown }) => [id, shown])).toEqual([
+      ['clip-01', undefined],
+      ['clip-02', transition],
+    ]);
+  });
+
   it('accepts an agent output line that repeats the largest contact sheet', () => {
     expect(DEFAULT_MAX_LINE_BYTES).toBeGreaterThan(2 * Math.ceil((MAX_SHEET_BYTES * 4) / 3));
   });

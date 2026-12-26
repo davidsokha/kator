@@ -17,8 +17,8 @@ import { DEFAULT_FRAMING, FRAMING_ZOOM_MAX, framingRect, shownPicture } from './
 import { SHAPE_POSITION_RANGE, SHAPE_SIZE_MAX, validateShape } from './shape.js';
 
 /**
- * What a transition does to its two pictures besides overlapping and fading them: movement and a
- * mask, both as ordinary keyframes at the end of the first clip and the start of the second. A
+ * What a transition does to its two pictures besides overlapping and fading them: movement, a mask
+ * and the level of their own sound, all as ordinary keyframes at the end of the first clip and the start of the second. A
  * mask is fully open outside the transition, so the picture can still be moved and cut freely.
  */
 export type OverlapType = Exclude<TransitionType, 'fade_black'>;
@@ -45,6 +45,8 @@ export interface PictureEdge extends PictureSettings {
   /** One project frame. */
   readonly frameMs: number;
   readonly framing: ClipFraming | null;
+  /** The level of the clip's own sound, 0-200; null when it plays none. */
+  readonly volume: number | null;
   /** Of the picture as it is shown, once turned; null when it is not known. */
   readonly size: Size | null;
 }
@@ -132,6 +134,10 @@ function ownSteps(edge: PictureEdge): ReadonlyMap<KeyframeProperty, readonly [nu
   for (const property of MOVES) {
     const pair = pairOf(property, edge.startMs, edge.endMs);
     if (pair && Math.abs(Math.abs(pair[1] - pair[0]) - 1) < 0.01) found.set(property, pair);
+  }
+  const volume = pairOf('volume', edge.startMs, edge.endMs);
+  if (volume && volume[edge.edge === 'start' ? 0 : 1] === 0 && volume[0] !== volume[1]) {
+    found.set('volume', volume);
   }
   if (edge.edge === 'end') {
     const zoom = pairOf('zoom', edge.startMs, edge.endMs);
@@ -239,16 +245,19 @@ class EdgeEdit {
     }
   }
 
-  private checkFree(properties: readonly KeyframeProperty[]) {
-    const { edge, startMs, endMs, frameMs, name } = this.edge;
-    const busy = this.edge.keyframes.some(
+  private isBusy(properties: readonly KeyframeProperty[]): boolean {
+    const { edge, startMs, endMs, frameMs } = this.edge;
+    return this.edge.keyframes.some(
       (item) =>
         properties.some((key) => item[key] !== undefined) &&
         (edge === 'start' ? item.atMs < endMs - frameMs / 2 : item.atMs > startMs + frameMs / 2),
     );
-    if (busy) {
+  }
+
+  private checkFree(properties: readonly KeyframeProperty[]) {
+    if (this.isBusy(properties)) {
       throw new Refusal(
-        `"${name}" already has keyframes at this cut. Remove them there, or choose another transition.`,
+        `"${this.edge.name}" already has keyframes at this cut. Remove them there, or choose another transition.`,
       );
     }
   }
@@ -336,6 +345,16 @@ class EdgeEdit {
     this.add(this.edge.endMs, { shapeWidth: width }, null);
   }
 
+  /** Fades the clip's own sound in or out. Where its level already changes, it is left alone. */
+  blendSound() {
+    const { volume, edge, startMs, endMs, keyframes } = this.edge;
+    if (volume === null || this.isBusy(['volume'])) return;
+    const level = keyframeValuesAt(keyframes, edge === 'start' ? endMs : startMs).volume ?? volume;
+    if (!level) return;
+    const [from, to] = edge === 'start' ? [0, level] : [level, 0];
+    this.change({ volume: from }, { volume: to }, 'linear');
+  }
+
   result(): PictureSettings {
     if (this.keyframes.length > MAX_KEYFRAMES) {
       throw new Refusal(`"${this.edge.name}" has no room for more keyframes.`);
@@ -392,12 +411,11 @@ export function applyEffect(
       const { zoom } = before.size ? out.view.framing : (before.framing ?? DEFAULT_FRAMING);
       out.change({ zoom }, { zoom: Math.min(FRAMING_ZOOM_MAX, zoom * ZOOM_GROWTH) }, 'in');
     }
-    return {
-      ok: true,
-      clip: into.result(),
-      before: out.result(),
-      fades: type === 'dissolve' || type === 'zoom',
-    };
+    const fades = type === 'dissolve' || type === 'zoom';
+    // A picture that fades takes its own sound along.
+    if (!fades || !clipOnTop) into.blendSound();
+    if (!fades || clipOnTop) out.blendSound();
+    return { ok: true, clip: into.result(), before: out.result(), fades };
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, reason: error.message };
     throw error;

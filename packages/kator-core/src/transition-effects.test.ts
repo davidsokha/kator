@@ -252,7 +252,8 @@ describe('changing between kinds', () => {
     expect(at(html, 'b')).toEqual({ type: 'wipe', durationMs: 500, from: 'right' });
     html = run(html, [set('b', { type: 'wipe', durationMs: 1500, from: 'top' })]);
     expect(at(html, 'b')).toEqual({ type: 'wipe', durationMs: 1500, from: 'top' });
-    expect(clipKeyframes(parse(html).tracks[1]!.clips[0]!)).toHaveLength(3);
+    // Two for the mask, one more for where it starts, and one for the sound.
+    expect(clipKeyframes(parse(html).tracks[1]!.clips[0]!)).toHaveLength(4);
   });
 
   it('is undone exactly, from the commands the editor sends', () => {

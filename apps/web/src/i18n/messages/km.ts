@@ -639,6 +639,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'inspector.fadeOut': 'ចេញ',
   'inspector.fadeOutAria': 'រលាយបាត់ (ចេញ) គិតជាវិនាទី',
   'timeline.ctx.pasteSettings': 'បិទភ្ជាប់ការកំណត់',
+  'review.setting.transition': 'ការប្ដូរពីឃ្លីបមុន',
   'review.setting.look': 'រូបរាង',
   'review.setting.fades': 'ការលេចឡើង និងរលាយបាត់',
   'review.setting.keyframes': 'ចំណុចផ្លាស់ប្ដូរ',

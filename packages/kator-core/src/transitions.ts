@@ -21,10 +21,10 @@ import {
   type ParsedFilmDocument,
   type TimebaseSpec,
 } from './film.js';
-import { clipLinkId } from './links.js';
+import { clipLinkId, clipPlaysEmbeddedAudio } from './links.js';
 import { clipKeyframes } from './keyframes.js';
 import { inferTrackKind } from './media-kind.js';
-import { FADE_MAX_MS, clipFades, clipFraming, clipLook, turnedSize } from './reel.js';
+import { FADE_MAX_MS, clipFades, clipFraming, clipLook, clipVolume, turnedSize } from './reel.js';
 import { clipShape } from './shape.js';
 import { CoreValidationError, createRationalTime, rationalTimeToSeconds } from './timing.js';
 import {
@@ -104,6 +104,7 @@ export interface TransitionTrack {
   readonly kind: 'video' | 'overlay' | 'audio' | 'captions';
   readonly locked: boolean;
   readonly hidden: boolean;
+  readonly muted: boolean;
 }
 
 /** What planning needs to know of a clip; the editor and Core each have their own record of it. */
@@ -121,6 +122,10 @@ export interface TransitionClip {
   readonly speed: number;
   readonly fades: ClipFades | null;
   readonly linkId: string | null;
+  /** Names the file it plays, to find the sound that belongs to a picture. */
+  readonly source: string;
+  /** The level of a video's own sound, 0-200; null when it plays none. */
+  readonly volume: number | null;
   readonly lockedProperties: readonly string[];
   readonly caption?: CaptionCue | undefined;
   readonly framing: ClipFraming | null;
@@ -172,6 +177,7 @@ export function transitionFilm(
       kind: isCaptionTrack(track) ? 'captions' : inferTrackKind(track.id, track.clips[0]?.tag),
       locked: track.locked,
       hidden: track.attrs['hidden'] !== undefined,
+      muted: track.attrs['muted'] !== undefined,
     })),
     clips: document.tracks.flatMap((track) =>
       track.clips
@@ -199,6 +205,11 @@ export function transitionFilm(
             speed: clip.tag === 'video' || clip.tag === 'audio' ? clipSpeed(clip) : 1,
             fades: clip.tag === 'iframe' ? null : clipFades(clip),
             linkId: clipLinkId(clip),
+            source: clip.sourcePath,
+            volume:
+              clip.tag === 'video' && clipPlaysEmbeddedAudio(clip) && asset?.hasAudio !== false
+                ? clipVolume(clip)
+                : null,
             lockedProperties: metadata.locks
               .filter((lock) => lock.clipId === clip.id)
               .map((lock) => lock.property),
@@ -266,7 +277,7 @@ function edgeOf(
   const startMs = seconds(clip.sourceIn) * 1000;
   return {
     ...{ name: clip.name, edge, frameMs, framing: clip.framing, size: clip.size },
-    ...{ shape: clip.shape, keyframes: clip.keyframes },
+    ...{ shape: clip.shape, keyframes: clip.keyframes, volume: clip.volume },
     startMs: startMs + from * frameMs,
     endMs: startMs + to * frameMs,
   };
@@ -454,6 +465,37 @@ function clipsAfter(
 const isLocked = (clip: TransitionClip, property: string) =>
   clip.lockedProperties.some((item) => item === '*' || item === property);
 
+/**
+ * The linked sound that begins, or ends, with a picture and plays the same footage there. Sound
+ * that was cut at another place on purpose, or is locked, is not touched by a transition.
+ */
+function soundOf(
+  film: TransitionFilm,
+  clip: TransitionClip,
+  edge: 'start' | 'end',
+): TransitionClip | null {
+  const frames = new Frames(film.timebase);
+  const locked = new Set(film.tracks.filter((track) => track.locked).map(({ id }) => id));
+  const near = (a: RationalTime, b: RationalTime) =>
+    Math.abs(seconds(a) - seconds(b)) * frames.perSecond < 0.5 * clip.speed;
+  const end = (item: TransitionClip) => frames.of(item.at) + frames.of(item.duration);
+  return (
+    film.clips.find(
+      (item) =>
+        item.kind === 'sound' &&
+        item.linkId !== null &&
+        item.linkId === clip.linkId &&
+        item.source === clip.source &&
+        item.speed === clip.speed &&
+        !item.lockedProperties.length &&
+        !locked.has(item.trackId) &&
+        (edge === 'start'
+          ? frames.of(item.at) === frames.of(clip.at) && near(item.sourceIn, clip.sourceIn)
+          : end(item) === end(clip) && near(item.sourceOut, clip.sourceOut)),
+    ) ?? null
+  );
+}
+
 interface Placed {
   readonly clip: TransitionClip;
   readonly trackId: string;
@@ -537,10 +579,17 @@ export function planTransition(
     cut.overlap && cut.type
       ? [withoutEffect(clipEdge), withoutEffect(beforeEdge)]
       : [clipEdge, beforeEdge];
+  const outSound = soundOf(film, before, 'end');
+  const inSound = soundOf(film, clip, 'start');
   const plainCut = [
     ...retrim(frames, before, 0, -cut.overlap),
+    ...(outSound ? retrim(frames, outSound, 0, -cut.overlap) : []),
     ...settingsCommands(before, plainBefore),
     ...settingsCommands(clip, plainClip),
+  ];
+  const soundFades = (outMs: number, inMs: number): EditCommand[] => [
+    ...(outSound ? fadeCommand(outSound, { outMs }) : []),
+    ...(inSound ? fadeCommand(inSound, { inMs }) : []),
   ];
   const done = (commands: readonly EditCommand[], shorter = 0): TransitionPlan =>
     commands.length ? { ok: true, commands, shorterMs: frames.ms(shorter) } : refuse('No change.');
@@ -554,6 +603,7 @@ export function planTransition(
       ...plainCut,
       ...(through || (faded && !upperIsClip) ? fadeCommand(before, { outMs: 0 }) : []),
       ...(through || (faded && upperIsClip) ? fadeCommand(clip, { inMs: 0 }) : []),
+      ...soundFades(0, 0),
     ]);
   }
 
@@ -586,6 +636,7 @@ export function planTransition(
       ...plainCut,
       ...fadeCommand(before, { outMs: frames.ms(half) }),
       ...fadeCommand(clip, { inMs: frames.ms(length - half) }),
+      ...soundFades(frames.ms(half), frames.ms(length - half)),
     ]);
   }
 
@@ -612,6 +663,53 @@ export function planTransition(
         item.trackId === trackId && item.clip !== except && item.start < to && item.end > from,
     );
 
+  /**
+   * Where the linked sounds go so that they overlap like their pictures. One that has no room
+   * stays as it is, with its own cut.
+   */
+  const placeSounds = (): {
+    readonly out: TransitionClip | null;
+    readonly in: TransitionClip | null;
+    /** The track the second sound goes to; undefined for a new one. */
+    readonly trackId?: string | undefined;
+  } => {
+    const others = placed.filter(({ clip: item }) => item !== outSound && item !== inSound);
+    const spot = (item: TransitionClip) => placed.find((one) => one.clip === item)!;
+    const clear = (list: readonly Placed[], id: string, from: number, to: number) =>
+      !list.some((item) => item.trackId === id && item.start < to && item.end > from);
+    const longerOut = outSound && {
+      ...spot(outSound),
+      end: spot(outSound).end + tail - cut.overlap,
+    };
+    const outFits =
+      longerOut !== null &&
+      !longerOut.moved &&
+      clear(others, longerOut.trackId, longerOut.start, longerOut.end);
+    if (inSound) {
+      const { end } = spot(inSound);
+      const own = trackOf.get(inSound.trackId)!;
+      const around = outSound ? [...others, outFits ? longerOut : spot(outSound)] : others;
+      const fits = (id: string) => clear(around, id, newStart, end);
+      if (fits(own.id)) return { out: outFits ? outSound : null, in: inSound, trackId: own.id };
+      // Another track only to let the two sounds overlap, and never one that is heard differently.
+      if (outFits) {
+        const other = film.tracks.find(
+          (track) =>
+            track.kind === 'audio' && !track.locked && track.muted === own.muted && fits(track.id),
+        );
+        if (other) return { out: outSound, in: inSound, trackId: other.id };
+        // Room for a new one, and for one that the picture may need.
+        if (!own.muted && film.tracks.length + 2 <= MAX_TRACKS)
+          return { out: outSound, in: inSound };
+      }
+      const alone =
+        outFits &&
+        clear([...others, spot(inSound)], longerOut.trackId, longerOut.start, longerOut.end);
+      return { out: alone ? outSound : null, in: null };
+    }
+    return { out: outFits ? outSound : null, in: null };
+  };
+  const blend = placeSounds();
   const commands: EditCommand[] = [];
   if (missing) {
     const delta = frames.time(-missing);
@@ -620,7 +718,10 @@ export function planTransition(
       .filter((marker) => frames.of(marker.at) >= start)
       .map((marker) => ({ ...marker, at: frames.time(frames.of(marker.at) - missing) }));
     if (markers.length) commands.push({ kind: 'setMarkers', markers });
-    const cleared = clearTracks(frames, placed);
+    const cleared = clearTracks(
+      frames,
+      placed.filter(({ clip: item }) => item !== blend.out && item !== blend.in),
+    );
     if ('reason' in cleared) return refuse(cleared.reason);
     commands.push(...cleared);
   }
@@ -690,5 +791,35 @@ export function planTransition(
     ...fadeCommand(before, { outMs: clipOnTop ? 0 : durationMs }),
     ...fadeCommand(clip, { inMs: clipOnTop ? durationMs : 0 }),
   );
+  if (blend.out) {
+    commands.push(
+      ...retrim(frames, blend.out, 0, tail - cut.overlap),
+      ...fadeCommand(blend.out, { outMs: frames.ms(length) }),
+    );
+  }
+  if (blend.in) {
+    let soundTrack = blend.trackId;
+    if (!soundTrack) {
+      let n = 1;
+      while (trackOf.has(`a${String(n)}`)) n += 1;
+      soundTrack = `a${String(n)}`;
+      commands.push({ kind: 'addTrack', trackId: soundTrack, trackKind: 'audio' });
+    }
+    const { id: soundId, trackId: from } = blend.in;
+    commands.push(
+      ...retrim(frames, blend.in, -head, 0),
+      ...(soundTrack !== from || head
+        ? [
+            {
+              kind: 'move' as const,
+              clipId: soundId,
+              trackId: soundTrack,
+              at: frames.time(newStart),
+            },
+          ]
+        : []),
+      ...fadeCommand(blend.in, { inMs: frames.ms(length) }),
+    );
+  }
   return done(commands, missing);
 }

@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ClipTransition, EditCommand, ProjectMetadata } from '@kator/contracts';
 import {
+  buildProposalComparison,
   clipFades,
+  clipKeyframes,
   clipTimelineDuration,
   createRationalTime,
   fadeGainAt,
+  foldLinkedAudio,
   invertEditCommands,
   parseFilmComposition,
   planTransition,
@@ -141,7 +144,8 @@ describe('a dissolve', () => {
       a: 'v1 0-120',
       b: 'v2 105-225 fades 500/0',
       c: 'v1 225-285',
-      sa: 'a1 0-120',
+      sa: 'a1 0-120 fades 0/500',
+      // It was cut at another place on purpose, so it only moves.
       sb: 'a2 90-225',
       music: 'a3 0-300',
       // Ends where the next sound on its track now begins.
@@ -193,6 +197,113 @@ describe('a dissolve', () => {
   });
 });
 
+describe('sound across a transition', () => {
+  const linked = (id: string, src: string, at: number, from: number, to: number) => {
+    const link = `data-kator-link="k-${id}"`;
+    return {
+      picture: video(id, src, at, from, to, `${link} data-kator-audio="off"`),
+      sound: audio(`s${id}`, src, at, from, to, link),
+    };
+  };
+  const pairs = (...clips: readonly ReturnType<typeof linked>[]) => ({
+    v1: clips.map(({ picture }) => picture).join(''),
+    a1: clips.map(({ sound }) => sound).join(''),
+  });
+  const spare = pairs(linked('a', 'long.mp4', 0, 0, 4), linked('b', 'long.mp4', 4, 10, 14));
+  /** Pictures whose sound still plays along with them as one clip. */
+  const together = (html: string) => [...foldLinkedAudio(parse(html)).keys()].sort();
+
+  it('overlaps linked sounds like their pictures, on two tracks, and fades them', () => {
+    const { nextHtml } = run(film(spare), [set('b', dissolve())]);
+    expect(spans(nextHtml)).toEqual({
+      a: 'v1 0-150',
+      b: 'v2 120-240 fades 1000/0',
+      sa: 'a1 0-150 fades 0/1000',
+      sb: 'a2 120-240 fades 1000/0',
+    });
+    expect(together(nextHtml)).toEqual(['a', 'b']);
+  });
+
+  it('does so when the clips move over each other, and past music', () => {
+    const bare = pairs(linked('a', 'one.mp4', 0, 0, 4), linked('b', 'long.mp4', 4, 0, 4));
+    const html = film({ ...bare, a2: audio('music', 'long.mp4', 0, 0, 10) });
+    const { nextHtml } = run(html, [set('b', { type: 'push', durationMs: 500 })], 'agent');
+    expect(spans(nextHtml)).toEqual({
+      a: 'v1 0-120',
+      b: 'v2 105-225',
+      sa: 'a1 0-120 fades 0/500',
+      sb: 'a3 105-225 fades 500/0',
+      music: 'a2 0-300',
+    });
+    expect(together(nextHtml)).toEqual(['a', 'b']);
+  });
+
+  it('takes from the start of the second clip where only that has footage', () => {
+    const clips = pairs(linked('a', 'one.mp4', 0, 0, 4), linked('b', 'long.mp4', 4, 10, 14));
+    const { nextHtml } = run(film(clips), [set('b', dissolve(500))]);
+    expect(spans(nextHtml)).toMatchObject({
+      b: 'v2 105-240 fades 500/0',
+      sb: 'a2 105-240 fades 500/0',
+    });
+    expect(together(nextHtml)).toEqual(['a', 'b']);
+  });
+
+  it('keeps to two sound tracks for any number of clips', () => {
+    const clips = [0, 1, 2, 3, 4].map((i) => linked(`c${String(i)}`, 'long.mp4', i * 4, 5, 9));
+    const { nextHtml } = run(
+      film(pairs(...clips)),
+      [1, 2, 3, 4].map((i) => set(`c${String(i)}`, dissolve(500))),
+      'agent',
+    );
+    expect(
+      parse(nextHtml)
+        .tracks.map(({ id }) => id)
+        .sort(),
+    ).toEqual(['a1', 'a2', 'v1', 'v2']);
+    expect(together(nextHtml)).toHaveLength(5);
+  });
+
+  it('follows a change of the transition, and is whole again without it', () => {
+    let html = run(film(spare), [set('b', dissolve(1000))]).nextHtml;
+    html = run(html, [set('b', { type: 'wipe', durationMs: 500 })]).nextHtml;
+    expect(spans(html)).toMatchObject({ sa: 'a1 0-135 fades 0/500', sb: 'a2 120-240 fades 500/0' });
+    html = run(html, [set('b', black(1000))]).nextHtml;
+    expect(spans(html)).toMatchObject({ sa: 'a1 0-120 fades 0/500', sb: 'a2 120-240 fades 500/0' });
+    html = run(html, [set('b', null)]).nextHtml;
+    expect(spans(html)).toMatchObject({ sa: 'a1 0-120', sb: 'a2 120-240' });
+    expect(together(html)).toEqual(['a', 'b']);
+  });
+
+  it("fades a clip's own sound with its volume where its picture does not fade", () => {
+    const levels = (html: string) =>
+      Object.fromEntries(
+        parse(html).tracks.flatMap((track) =>
+          track.clips.map((clip) => [
+            clip.id,
+            clipKeyframes(clip).flatMap((item) => (item.volume === undefined ? [] : [item.volume])),
+          ]),
+        ),
+      );
+    const louder: EditCommand = {
+      ...{ kind: 'setClipAudio', clipId: 'b', volume: 60, duckOthers: null },
+    };
+    const slid = run(SPARE, [louder, set('b', { type: 'slide', durationMs: 500 })]).nextHtml;
+    expect(levels(slid)).toEqual({ a: [100, 0], b: [0, 60] });
+    // The upper picture of a dissolve takes its sound along.
+    expect(levels(run(slid, [set('b', dissolve())]).nextHtml)).toEqual({ a: [100, 0], b: [] });
+    expect(levels(run(slid, [set('b', null)]).nextHtml)).toEqual({ a: [], b: [] });
+  });
+
+  it('leaves locked sound and sound without room alone', () => {
+    const locks = [{ clipId: 'sa', property: '*', lockedBy: 'human' }] as never;
+    const { nextHtml } = run(film(spare), [set('b', dissolve())], 'agent', { ...metadata, locks });
+    expect(spans(nextHtml)).toMatchObject({ sa: 'a1 0-120', b: 'v2 120-240 fades 1000/0' });
+    const full = { ...spare, a1: `${spare.a1}${audio('hit', 'one.mp4', 8, 0, 1)}` };
+    const beside = run(film(full), [set('b', dissolve())]).nextHtml;
+    expect(spans(beside)).toMatchObject({ hit: 'a1 240-270', sb: 'a2 120-240 fades 1000/0' });
+  });
+});
+
 describe('a chain of transitions', () => {
   it('uses two tracks for any number of clips, and leaves no dark frame', () => {
     const clips = ['a', 'b', 'c', 'd'].map((id, i) => video(id, 'long.mp4', i * 2, 6, 8));
@@ -222,6 +333,31 @@ describe('a chain of transitions', () => {
       }, 1);
       expect(clear, `frame ${String(frame)}`).toBeCloseTo(0);
     }
+  });
+});
+
+describe('a transition in the review of an edit', () => {
+  it('is named, before the settings it is made of', () => {
+    const review = (html: string, transition: ClipTransition | null) =>
+      buildProposalComparison({
+        baseHtml: html,
+        metadata,
+        currentRevision: 'rev',
+        proposal: {
+          ...{ proposalId: 'prop', sessionId: 's', projectId: 'p', requestId: 'r' },
+          ...{ baseRevision: 'rev', summary: 'x', commands: [set('b', transition)] },
+        } as never,
+      }).comparison.settingChanges.filter(({ setting }) => setting === 'transition');
+    const slide = { type: 'slide', from: 'left', durationMs: 500 } as const;
+    const change = (before: string, after: string) => [
+      { clipId: 'b', setting: 'transition', before, after },
+    ];
+    expect(review(SPARE, slide)).toEqual(change('None', 'Slide from the left, 0.5 s'));
+    const slid = run(SPARE, [set('b', slide)]).nextHtml;
+    expect(review(slid, black(1000))).toEqual(
+      change('Slide from the left, 0.5 s', 'Fade through black, 1 s'),
+    );
+    expect(review(slid, null)).toEqual(change('Slide from the left, 0.5 s', 'None'));
   });
 });
 
