@@ -920,7 +920,7 @@ Antigravity (`agy` 1.6.4 on Windows) with Gemini Helium at medium reasoning, and
 
 - **Edits.** The right edit on the first try in 19 seconds, with no refused edits. A second message in the same chat changed the title in 12 seconds.
 - **Permission.** It asked before each of the 19 Kator tool calls. Every request named `call_mcp_tool` with the server and the tool, which Kator's check already accepts.
-- **Files.** It reads the descriptions of Kator's tools, which it keeps in its own folder, with its built-in `read_file` and does not ask first. Whether it would also read other files without asking is not known: asked to read a test file elsewhere, the model declined.
+- **Files.** It reads the descriptions of Kator's tools, which it keeps in its own folder, with its built-in `read_file` and does not ask first. It does ask before reading a file elsewhere ([tool check](adr-p1-acp-providers.md#decision), item 7).
 
 A whole job, once with each agent: cut a 37-second made-up interview with three coffee clips into a vertical reel of about 15 seconds, without the mistakes, with an opening title and English subtitles.
 
@@ -931,6 +931,9 @@ A whole job, once with each agent: cut a 37-second made-up interview with three 
 - **Long replies.** Claude described a large edit in several paragraphs. The instructions now ask for one or two short sentences whatever the size.
 - **Antigravity.** A similar 41-second interview on Windows. Helium finished in 42 seconds with four of the five good lines, the vertical stage, full-frame coffee clips, a title and subtitles in one edit, at 17.5 seconds. Its second message took 22 seconds.
 - **Export of that second edit.** It failed with `EXPORT_OUTPUT_PLAN_MISMATCH`. Captions end on a millisecond, so one that ends with the video could end just after the last frame, and FFmpeg wrote one frame too many. The planned length is now a whole number of frames. This was not specific to Antigravity.
+- **Limits that would stop larger jobs.** Found by reading the code after these turns, whose test footage was too simple to meet them. A turn ended after 32 tool calls, and then even the finished edit was refused; it is now 200, and staging has 10 to spare. An agent's output was limited to 2 MB, which a long turn over real footage could pass; it is now 64 MB, with 2 MB a line. No real turn has met either limit yet.
+- **Missing edits.** Agents could not change speed, fades, colours, crop or angle, or raise the volume above 100%. They now can, and review shows each one. Linked sound, markers and moving clips in one command stay manual ([what an agent may send](#what-an-agent-may-send-2026-12-26)). The project summary now shows clip settings, which an edit replaces as a whole and agents could not see, along with markers and muted or hidden tracks.
+- **Checked with all four agents on Windows.** One request for double speed, black and white, a fade in, 150% volume and no gaps, then a second message for a crop that keeps the black and white. Claude, Codex, OpenCode and Antigravity each saved the same clip times and settings on the first try, in 14 to 31 seconds a message.
 - **Second message.** Claude and Codex each shortened the accepted reel, changed its title and enlarged its subtitles in about 25 seconds.
 
 ## What an agent may send (2026-12-26)
@@ -938,9 +941,9 @@ A whole job, once with each agent: cut a 37-second made-up interview with three 
 Requested by the owner after a probe found that the proposal schema offered 18 of the 27 edit commands but validation accepted all of them. An agent that guessed `setMarkers`, `setLink` or `setEmbeddedAudio` could stage an edit that review showed as no change, and Auto edit could apply it.
 
 - **One list.** `COMMAND_ACCESS` in Core marks every edit command `agent` or `manual_only`. A new command does not compile until it is listed, and the server does not compile when the schema offers other commands than the list.
-- **One check.** Every request with the actor `agent` passes it: staging, review and approval, for Kator's own agents and for `kator mcp`. It also refuses the fields only the editor sends: `linkId` and `embeddedAudio` when inserting, and crop and angle in framing. A proposal staged by an older version with such a command can no longer be approved.
+- **One check.** Every request with the actor `agent` passes it: staging, review and approval, for Kator's own agents and for `kator mcp`. It also refuses the fields only the editor sends: `linkId` and `embeddedAudio` when inserting. A proposal staged by an older version with such a command can no longer be approved.
 - **Always visible.** A test makes one edit with each agent command and requires that review shows it. Auto edit and Full access leave an edit that review cannot show for the user.
-- **Unchanged.** Which commands agents have. Opening more of them is a separate decision.
+- **Opened the same day.** `setSpeed`, `setClipFades`, `setClipLook`, crop and angle in framing, and volume up to 200%. Opening more is a separate decision.
 - **Shifting linked clips.** Core now also takes linked sound along when an agent shifts a picture, as it does for a move, and refuses the whole edit when that sound or its track is locked. With that in place, agents can send `shiftClips`: one command closes the gap after a cut, where each later clip needed its own `move` out of at most 100 commands.
 
 ## Checking and correcting an agent's edit (2026-12-26)

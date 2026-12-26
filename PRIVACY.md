@@ -14,6 +14,8 @@ Local operational diagnostics and available performance/agent usage statistics a
 
 Local provider authentication does not mean local model inference. When a user chooses a remote AI provider, approved prompts and limited project context may be transmitted to that provider under its own terms and privacy practices. Kator must disclose destination, purpose and categories of context before enabling the transfer, enforce limits and offer a local/manual workflow when consent is declined. When you change provider or model in a chat, its earlier messages are sent to the new one too, within a limit, and the chat says so; **New chat** starts without them. No full original media transfer by default. A provider's own diagnostic or telemetry behavior must be audited and disclosed; unsupported isolation or unexpected outbound behavior is a blocker for integration, not a promise of control over another company's systems.
 
+Antigravity can also search the web by itself, without asking first. A search can contain words from your request or project.
+
 Future update checks, downloads and optional analytics are separate purposes. Disclose their network behavior independently; consent to an AI provider is not consent to analytics, and checking for updates is not consent to upload project data.
 
 ## Diagnostics and sharing

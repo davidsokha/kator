@@ -20,7 +20,7 @@ Both are approved and can be built separately.
 This describes Kator before the work below started.
 
 - **MCP is internal.** Kator starts an MCP socket for each provider turn and closes it afterwards (`apps/server/src/agent/claude-mcp-socket.ts`). Only the CLI that Kator launched receives its address. An outside agent cannot connect.
-- **The tools are reusable.** `KATOR_NATIVE_TOOLS` has 26 tools. `ScopedProjectToolRouter` allows only listed tools and refuses shell and filesystem names. Each call is bound to a session, a project and a base revision. A turn is limited to 32 calls and one proposal, and text results to 32 KiB.
+- **The tools are reusable.** `KATOR_NATIVE_TOOLS` has 26 tools. `ScopedProjectToolRouter` allows only listed tools and refuses shell and filesystem names. Each call is bound to a session, a project and a base revision. A turn is limited to 200 calls (32 until 2026-12-26) and three proposals, each replacing the one before, and text results to 32 KiB.
 - **Kator's own local agent is not prompted per tool.** Local signed-in runs pass `autoApprovePermissions`. The user's edit mode decides what happens to a proposal: **Propose edits** (default) waits, and **Auto edit** applies a single clean edit. That logic runs in the editor window (`apps/web/src/editor/auto-edit.ts`), not the server.
 - **The loopback API has one token.** It authorizes everything, including human edits, `/proposals/:id/approve`, folder browsing and export. An agent given this token can approve its own proposal.
 - **The `kator` command only starts the app.** It opens or creates a project. There are no subcommands and no `--version`. `kator export` is read as a folder name.
