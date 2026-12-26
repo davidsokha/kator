@@ -35,7 +35,7 @@ In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Rev
 - **Auto edit** applies a single clean edit from a completed request.
 - **Full access** also approves staging requests for edits and rough cuts and accepts informational repairs. It grants no extra shell, filesystem or media access.
 
-Warnings and conflicts still require review. Undo restores the preceding revision. Open **Conversation history** to jump to a prompt in the current project chat. Expand a work summary for tool activity or an accepted edit for its revision. **Jump to latest** resumes following replies. **New chat** asks before clearing the conversation and draft.
+Warnings and conflicts still require review. Undo restores the preceding revision. A project can have several chats: **Chats** opens, renames or deletes one, and **New chat** starts another. While the agent works in one chat, the others can only be read. Chats are kept on this computer, not in the project folder. Expand a work summary for tool activity or an accepted edit for its revision. **Jump to latest** resumes following replies.
 
 Speech processing and rendering run locally. Translation sends subtitle text to your provider. Agents can receive approved project context. See [Privacy](PRIVACY.md).
 

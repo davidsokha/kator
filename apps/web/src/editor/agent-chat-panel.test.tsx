@@ -83,7 +83,6 @@ function renderPanel(overrides: Partial<AgentChatPanelProps> = {}) {
     onRefreshProject: vi.fn(),
     onSendMessage: vi.fn(),
     onCancelSession: vi.fn(),
-    onNewChat: vi.fn(),
     onAcceptProposal: vi.fn(),
     onReviewProposal: vi.fn(),
     onRejectProposal: vi.fn(),

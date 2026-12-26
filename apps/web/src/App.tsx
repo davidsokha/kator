@@ -34,6 +34,7 @@ import { readInjectedConnection } from './desktop-connection.js';
 import { useI18n } from './i18n/index.js';
 import {
   AgentChatPanel,
+  type AgentChatPanelProps,
   turnReply,
   type ChatTurnMessage,
   type PendingPermissionRequest,
@@ -68,7 +69,18 @@ import {
 } from './editor/agent-preferences.js';
 import { withAttachedMedia, type ChatMediaRef } from './editor/ChatMedia.js';
 import { chatHandoffReceipt, selectChatHandoff } from './editor/chat-handoff.js';
-import { clearChatHistory, readChatHistory, saveChatHistory } from './editor/chat-history.js';
+import {
+  chatTitle,
+  deleteChat,
+  FIRST_CHAT,
+  readChatHistory,
+  readChats,
+  renameChat,
+  saveChat,
+  saveChatHistory,
+  type SavedChat,
+} from './editor/chat-history.js';
+import { ChatList } from './editor/ChatList.js';
 import { PROVIDER_OPTIONS } from './editor/provider-options.js';
 import { activityNotes, buildTurnActivity, settleTurnActivity } from './editor/turn-activity.js';
 import type {
@@ -334,7 +346,19 @@ export function App() {
   /** Status checks that failed in a row, and the error they put on screen. */
   const pollFailure = useRef<{ count: number; shown: string | null }>({ count: 0, shown: null });
   const chatHistoryOwnerRef = useRef<string | null>(null);
-  const pendingChatHistoryRef = useRef<readonly ChatTurnMessage[] | null>(null);
+  const [chats, setChats] = useState<readonly SavedChat[]>([]);
+  /** The chat that messages are sent from. Null until the project's chats are read. */
+  const [openChat, setOpenChat] = useState<{
+    readonly projectId: string;
+    readonly id: string;
+  } | null>(null);
+  /** Another chat, shown to read while the agent works in the open one. */
+  const [readingChat, setReadingChat] = useState<{
+    readonly id: string;
+    readonly messages: readonly ChatTurnMessage[];
+  } | null>(null);
+  const savedMessagesRef = useRef<readonly ChatTurnMessage[] | null>(null);
+  const [chatSaveFailed, setChatSaveFailed] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -469,59 +493,104 @@ export function App() {
   }, [chatProjectId]);
   const [localModelRevision, setLocalModelRevision] = useState(0);
 
-  // Keep each project's chat bubbles across reloads; the server still owns sessions and events.
-  useEffect(() => {
-    if (!chatProjectId) {
-      chatHistoryOwnerRef.current = null;
-      pendingChatHistoryRef.current = null;
-      setChatMessages([]);
-      setSessionSnap(null);
-      lastProcessedSeqRef.current = 0;
-      return;
-    }
-    if (chatHistoryOwnerRef.current === chatProjectId) return;
-    chatHistoryOwnerRef.current = chatProjectId;
-    const restored = readChatHistory(chatProjectId);
-    pendingChatHistoryRef.current = restored;
-    setChatMessages(restored);
-    setSessionSnap(null);
+  /** Puts a saved chat, or an empty one, in the panel. Only while the agent is idle. */
+  function showChat(ownerId: string, id: string) {
+    const saved = readChats(ownerId).chats;
+    const chat = saved.find((entry) => entry.id === id);
+    const messages = chat ? readChatHistory(ownerId, id) : [];
+    savedMessagesRef.current = messages;
     lastProcessedSeqRef.current = 0;
-  }, [chatProjectId]);
+    authorizedTurn.current = null;
+    setChats(saved);
+    setOpenChat({ projectId: ownerId, id });
+    setReadingChat(null);
+    setChatMessages(messages);
+    setSessionSnap(null);
+    setPrompt(chat?.draft ?? '');
+    setAttachedIds(chat?.draftMedia ?? []);
+    setRpcError(null);
+  }
 
+  // Chats are kept on this computer, by project; the server still owns sessions and events.
   useEffect(() => {
-    if (!chatProjectId || chatHistoryOwnerRef.current !== chatProjectId) return;
-    if (pendingChatHistoryRef.current !== null) {
-      if (chatMessages === pendingChatHistoryRef.current) pendingChatHistoryRef.current = null;
+    chatHistoryOwnerRef.current = chatProjectId;
+    if (!chatProjectId) {
+      resetChatState();
       return;
     }
-    saveChatHistory(chatProjectId, chatMessages);
-  }, [chatProjectId, chatMessages]);
+    if (openChat?.projectId !== chatProjectId) {
+      showChat(chatProjectId, readChats(chatProjectId).activeId ?? FIRST_CHAT);
+    }
+  }, [chatProjectId, openChat]);
 
-  // Reattach the latest server session so a reloaded chat keeps its thread/proposal context.
+  const sessionStatus = sessionSnap?.session.status;
   useEffect(() => {
-    if (!client || !chatProjectId || !projectSnap) return undefined;
-    const latest = [...projectSnap.sessions].sort(
-      (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
-    )[0];
-    if (!latest) return undefined;
+    if (!openChat || openChat.projectId !== chatProjectId) return;
+    const { projectId: ownerId, id } = openChat;
+    const messagesChanged = savedMessagesRef.current !== chatMessages;
+    savedMessagesRef.current = chatMessages;
+    let saved = !messagesChanged || saveChatHistory(ownerId, chatMessages, id);
+    // Between sending and the new session's first answer, the snapshot is of the last turn.
+    const starting = turnStartedAtMs !== null && sessionStatus !== 'running';
+    saved =
+      saveChat(ownerId, id, {
+        messages: chatMessages,
+        // A waiting message is only in memory; after a restart it is a draft again.
+        draft: [queuedMessage?.text ?? '', prompt].filter((part) => part.trim()).join('\n\n'),
+        draftMedia: [
+          ...new Set([...(queuedMessage?.media.map((item) => item.id) ?? []), ...attachedIds]),
+        ],
+        ...(sessionSnap && !starting
+          ? { session: { id: sessionSnap.session.sessionId, seq: lastProcessedSeqRef.current } }
+          : {}),
+      }) && saved;
+    if (messagesChanged) {
+      setChatSaveFailed(!saved);
+      setChats(readChats(ownerId).chats);
+    }
+  }, [
+    chatProjectId,
+    openChat,
+    chatMessages,
+    sessionSnap?.session.sessionId,
+    sessionStatus,
+    turnStartedAtMs,
+    queuedMessage,
+    prompt,
+    attachedIds,
+  ]);
+
+  // Reattach the chat's session, so it can continue and a reply that came meanwhile is shown.
+  useEffect(() => {
+    if (!client || !openChat || !projectSnap || openChat.projectId !== chatProjectId) return;
+    const saved = readChats(openChat.projectId).chats.find(({ id }) => id === openChat.id);
+    // Chats from before sessions were saved with them used the project's latest one.
+    const latest =
+      saved && !saved.session && saved.id === FIRST_CHAT
+        ? [...projectSnap.sessions].sort(
+            (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+          )[0]?.sessionId
+        : undefined;
+    const sessionId = saved?.session?.id ?? latest;
+    if (!sessionId) return;
     let cancelled = false;
     void client
-      .getSessionSnapshot(chatProjectId, latest.sessionId, 0)
+      .getSessionSnapshot(openChat.projectId, sessionId, 0)
       .then((detail) => {
-        if (cancelled) return;
+        // A message sent in the meantime has a session of its own.
+        if (cancelled || turnStartedAtRef.current !== null) return;
+        const answered = savedMessagesRef.current?.at(-1)?.role !== 'user';
+        lastProcessedSeqRef.current =
+          saved?.session && !answered ? saved.session.seq : detail.session.lastSeq;
         setSessionSnap(detail);
-        lastProcessedSeqRef.current = detail.session.lastSeq;
+        if (!answered) appendSettledTurnMessage(detail);
       })
-      .catch(() => {
-        if (!cancelled)
-          setRpcError(
-            'Could not reconnect to the last agent session. Reopen the project to retry.',
-          );
-      });
+      // Without its session the next message starts a new one and shares the earlier messages.
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [client, chatProjectId]);
+  }, [client, chatProjectId, openChat]);
 
   const refreshProjectRef = useRef<typeof handleRefreshProject>(() => Promise.resolve(undefined));
   refreshProjectRef.current = handleRefreshProject;
@@ -1115,7 +1184,12 @@ export function App() {
     }
   }
 
+  /** Empties the panel. The chat itself stays saved. */
   function resetChatState() {
+    setOpenChat(null);
+    setReadingChat(null);
+    setChats([]);
+    setPrompt('');
     setQueuedMessage(null);
     setAttachedIds([]);
     authorizedTurn.current = null;
@@ -1126,15 +1200,6 @@ export function App() {
     turnStartedAtRef.current = null;
     setTurnStartedAtMs(null);
     lastProcessedSeqRef.current = 0;
-  }
-
-  function handleNewChat() {
-    const activeProjectId = projectSnap?.metadata.projectId ?? projectId;
-    if (activeProjectId) {
-      clearChatHistory(activeProjectId);
-      pendingChatHistoryRef.current = null;
-    }
-    resetChatState();
   }
 
   async function refreshLibrary() {
@@ -2221,77 +2286,66 @@ export function App() {
     turnStartedAtMs !== null ||
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
-  const [chatMenu, setChatMenu] = useState<'history' | 'reset' | null>(null);
-  const [chatGeneration, setChatGeneration] = useState(0);
-  useEffect(() => setChatMenu(null), [chatProjectId]);
-  const questions = chatMessages.filter((m) => m.role === 'user');
+  // Only one chat sends at a time: two agents would make each other's proposals out of date.
+  const chatBusy =
+    agentRunning || queuedMessage !== null || automatic !== null || deciding !== null;
+  const shownChatId = readingChat?.id ?? openChat?.id ?? null;
+  const shownMessages = readingChat?.messages ?? chatMessages;
+
+  function openSavedChat(id: string) {
+    if (!openChat) return;
+    if (id === openChat.id) setReadingChat(null);
+    else if (chatBusy) setReadingChat({ id, messages: readChatHistory(openChat.projectId, id) });
+    else showChat(openChat.projectId, id);
+  }
+
+  // The chat being read becomes the open one as soon as the agent is done with the other.
+  useEffect(() => {
+    if (readingChat && openChat && !chatBusy) showChat(openChat.projectId, readingChat.id);
+  }, [readingChat, openChat, chatBusy]);
+
+  const newChatButton = (
+    <Button
+      aria-label={t('agent.newChat')}
+      title={t('agent.newChat')}
+      variant="ghost"
+      size="sm"
+      disabled={
+        !openChat ||
+        chatBusy ||
+        (chatMessages.length === 0 && !prompt.trim() && attachedIds.length === 0)
+      }
+      onClick={() => {
+        if (openChat) showChat(openChat.projectId, `chat-${crypto.randomUUID()}`);
+      }}
+    >
+      <NewChatIcon size={16} />
+    </Button>
+  );
   const agentActions = (
     <>
-      {questions.length > 0 && (
-        <Popover
-          open={chatMenu === 'history'}
-          onOpenChange={(open) => setChatMenu(open ? 'history' : null)}
-          ariaLabel={t('agent.history')}
-          triggerLabel={<HistoryIcon />}
-          triggerAriaLabel={t('agent.history')}
-          triggerTitle={t('agent.history')}
-          triggerVariant="ghost"
-          triggerSize="sm"
-          align="end"
-          width={260}
-        >
-          <div className="chat-history">
-            {questions.map((m, index) => (
-              <Button
-                key={m.id}
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setChatMenu(null);
-                  const target = document.getElementById('chat-turn-' + m.id);
-                  target?.scrollIntoView({ block: 'start' });
-                  requestAnimationFrame(() => target?.focus({ preventScroll: true }));
-                }}
-              >
-                <span>
-                  {index + 1}. {m.text}
-                </span>
-              </Button>
-            ))}
-          </div>
-        </Popover>
-      )}
-      <Popover
-        open={chatMenu === 'reset'}
-        onOpenChange={(open) => setChatMenu(open ? 'reset' : null)}
-        ariaLabel={t('agent.newChat')}
-        triggerLabel={<NewChatIcon size={16} />}
-        triggerAriaLabel={t('agent.newChat')}
-        triggerTitle={t('agent.newChat')}
-        triggerVariant="ghost"
-        triggerSize="sm"
-        align="end"
-        width={240}
-        triggerDisabled={agentRunning || (chatMessages.length === 0 && !sessionSnap && !prompt)}
-      >
-        <p>{t('agent.resetConfirm')}</p>
-        <Button size="sm" variant="ghost" onClick={() => setChatMenu(null)}>
-          {t('common.cancel')}
-        </Button>
-        <Button
-          size="sm"
-          disabled={agentRunning}
-          data-agent-confirm="Clears conversation and draft"
-          onClick={() => {
-            setChatMenu(null);
-            setPrompt('');
-            setChatGeneration((n) => n + 1);
-            handleNewChat();
+      {openChat && chats.length > 0 ? (
+        <ChatList
+          chats={chats}
+          shownId={shownChatId}
+          workingId={chatBusy ? openChat.id : null}
+          onRefresh={() => setChats(readChats(openChat.projectId).chats)}
+          onOpen={openSavedChat}
+          onRename={(id, name) => {
+            renameChat(openChat.projectId, id, name);
+            setChats(readChats(openChat.projectId).chats);
           }}
-        >
-          {t('agent.newChat')}
-        </Button>
-      </Popover>
+          onDelete={(id) => {
+            deleteChat(openChat.projectId, id);
+            if (id === openChat.id) showChat(openChat.projectId, `chat-${crypto.randomUUID()}`);
+            else {
+              if (id === readingChat?.id) setReadingChat(null);
+              setChats(readChats(openChat.projectId).chats);
+            }
+          }}
+        />
+      ) : null}
+      {newChatButton}
     </>
   );
   const [selectionContextLabel, setSelectionContextLabel] = useState<string | null>(null);
@@ -2329,11 +2383,27 @@ export function App() {
     });
   }, [queuedMessage, agentRunning, automatic, deciding, pendingEdits, chatMessages]);
 
+  // A chat shown only to read has no turn, session or waiting message of its own.
+  const reading: Partial<AgentChatPanelProps> = readingChat
+    ? {
+        sessionSnap: null,
+        liveEvents: [],
+        turnStartedAtMs: null,
+        queuedMessage: null,
+        pendingPermission: null,
+        decisionBusy: true,
+        elsewhere: {
+          needsPermission: pendingPermission !== null,
+          onReturn: () => setReadingChat(null),
+        },
+      }
+    : {};
+
   const agentSlot = (
     <>
       <ConnectedAgents state={outsideAgents} />
       <AgentChatPanel
-        key={JSON.stringify([chatProjectId, chatGeneration])}
+        key={JSON.stringify([chatProjectId, shownChatId])}
         onOpenAgentSettings={openAgentProviders}
         pendingPermission={pendingPermission}
         onResolvePermission={(permissionId, approved) =>
@@ -2356,11 +2426,12 @@ export function App() {
         hasUnreconciled={hasUnreconciled}
         sessionSnap={sessionSnap}
         proposals={allProposals}
-        messages={chatMessages}
+        messages={shownMessages}
         liveEvents={liveTurnEvents}
         turnStartedAtMs={turnStartedAtMs}
         rpcError={
           rpcError ??
+          (chatSaveFailed ? t('agent.chats.saveFailed') : null) ??
           (mediaGrantError ? t('agent.previewMediaUnavailable', { error: mediaGrantError }) : null)
         }
         onProviderChange={handleProviderChange}
@@ -2381,7 +2452,6 @@ export function App() {
             });
         }}
         onCancelSession={handleCancelSession}
-        onNewChat={handleNewChat}
         onReviewProposal={(proposalId) => {
           setSelectedProposalId(proposalId);
           setRequestedRightTab((prev) => ({ tab: 'review', seq: (prev?.seq ?? 0) + 1 }));
@@ -2394,6 +2464,7 @@ export function App() {
           const proposal = allProposals.find((p) => p.proposalId === id);
           if (proposal) void decideProposal(proposal, 'Rejected in agent panel');
         }}
+        {...reading}
       />
     </>
   );
@@ -2517,11 +2588,11 @@ export function App() {
     if (pendingEdits > 0 || exportState.status === 'running' || Boolean(exportJobId)) return;
     setExportJobId(null);
     setExportState({ status: 'idle', progress: 0 });
-    handleNewChat();
+    resetChatState();
     setProjectId('');
     setProjectSnap(null);
     void refreshLibrary();
-  }, [pendingEdits, exportState.status, exportJobId, handleNewChat, refreshLibrary]);
+  }, [pendingEdits, exportState.status, exportJobId, refreshLibrary]);
 
   const handleStartExport = useCallback(
     (options: ExportOptions = {}) => {
@@ -2720,10 +2791,9 @@ export function App() {
       connected={Boolean(projectSnap)}
       pendingEdits={pendingEdits}
       conversationTitle={
-        chatMessages
-          .find((m) => m.role === 'user')
-          ?.text.split('\n')[0]
-          ?.slice(0, 80) || t('agent.newChat')
+        chats.find(({ id }) => id === shownChatId)?.name ||
+        chatTitle(shownMessages) ||
+        t('agent.newChat')
       }
       agentActions={agentActions}
       uiBridgeRegistry={uiBridgeRegistry}

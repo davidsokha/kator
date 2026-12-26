@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import type { ChatTurnMessage } from './AgentChatPanel.js';
-import { clearChatHistory, readChatHistory, saveChatHistory } from './chat-history.js';
+import {
+  deleteChat,
+  FIRST_CHAT,
+  readChatHistory,
+  readChats,
+  renameChat,
+  saveChat,
+  saveChatHistory,
+} from './chat-history.js';
 
 const messages: ChatTurnMessage[] = [
   { id: 'u1', role: 'user', text: 'Trim the intro', timestamp: '2026-12-16T10:00:00Z' },
@@ -27,14 +35,16 @@ const messages: ChatTurnMessage[] = [
 ];
 
 describe('chat history', () => {
-  it('round-trips messages per project and clears only that project', () => {
+  it('keeps messages apart by project and chat, and deletes only one chat', () => {
     window.localStorage.clear();
     saveChatHistory('proj-1', messages);
     saveChatHistory('proj-2', [messages[0]!]);
     expect(readChatHistory('proj-1')).toEqual(messages);
     expect(readChatHistory('proj-2')).toHaveLength(1);
-    clearChatHistory('proj-1');
+    saveChatHistory('proj-1', [messages[1]!], 'chat-b');
+    deleteChat('proj-1', FIRST_CHAT);
     expect(readChatHistory('proj-1')).toEqual([]);
+    expect(readChatHistory('proj-1', 'chat-b')).toEqual([messages[1]]);
     expect(readChatHistory('proj-2')).toHaveLength(1);
   });
 
@@ -64,7 +74,7 @@ describe('chat history', () => {
     });
   });
 
-  it('ignores malformed entries and removes empty history', () => {
+  it('ignores malformed entries and never empties a saved chat', () => {
     window.localStorage.clear();
     window.localStorage.setItem(
       'kator.chat.history.proj-1',
@@ -77,7 +87,61 @@ describe('chat history', () => {
       { id: 'u1', role: 'user', text: 'ok', timestamp: 'now' },
     ]);
     saveChatHistory('proj-1', []);
-    expect(window.localStorage.getItem('kator.chat.history.proj-1')).toBeNull();
-    expect(readChatHistory('proj-1')).toEqual([]);
+    expect(readChatHistory('proj-1')).toHaveLength(1);
+  });
+});
+
+describe('the list of chats', () => {
+  const content = { messages, draft: '', draftMedia: [] };
+
+  it('lists the chat a project had before it could have several', () => {
+    window.localStorage.clear();
+    saveChatHistory('p', messages);
+    expect(readChats('p')).toEqual({
+      activeId: FIRST_CHAT,
+      chats: [{ id: FIRST_CHAT, title: 'Trim the intro', updatedAt: '2026-12-16T10:01:00.000Z' }],
+    });
+    saveChat('p', 'b', { ...content, messages: [messages[0]!] });
+    expect(readChats('p').activeId).toBe('b');
+    expect(readChats('p').chats.map(({ id }) => id)).toEqual([FIRST_CHAT, 'b']);
+    deleteChat('p', FIRST_CHAT);
+    expect(readChats('p').chats.map(({ id }) => id)).toEqual(['b']);
+  });
+
+  it('keeps a given name, the session and the draft, and forgets a chat with nothing in it', () => {
+    window.localStorage.clear();
+    const session = { id: 'sess-1', seq: 4 };
+    saveChat('p', 'b', { ...content, session });
+    renameChat('p', 'b', 'Teaser');
+    saveChat('p', 'b', { ...content, draft: 'and then', draftMedia: ['asset-1'] });
+    expect(readChats('p').chats).toEqual([
+      {
+        id: 'b',
+        name: 'Teaser',
+        title: 'Trim the intro',
+        updatedAt: messages[2]!.timestamp,
+        session,
+        draft: 'and then',
+        draftMedia: ['asset-1'],
+      },
+    ]);
+    saveChat('p', 'c', { messages: [], draft: '  ', draftMedia: [] });
+    expect(readChats('p')).toMatchObject({ activeId: 'c', chats: [{ id: 'b' }] });
+  });
+
+  it('says when there is no room, and survives an unreadable list', () => {
+    window.localStorage.clear();
+    const full = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    } as unknown as Storage;
+    expect(saveChatHistory('p', messages, 'b', full)).toBe(false);
+    expect(saveChat('p', 'b', content, full)).toBe(false);
+    window.localStorage.setItem('kator.chat.index.p', '{"chats":[{"id":1},null]}');
+    expect(readChats('p')).toEqual({ activeId: null, chats: [] });
+    window.localStorage.setItem('kator.chat.index.p', 'null');
+    expect(readChats('p').chats).toEqual([]);
   });
 });
