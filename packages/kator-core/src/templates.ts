@@ -1,4 +1,4 @@
-import type { SafeScalar, TemplateId } from '@kator/contracts';
+import type { ClipFraming, SafeScalar, TemplateId } from '@kator/contracts';
 import {
   FREE_TITLE_DEFAULTS,
   TITLE_TEXT_MOTIONS,
@@ -14,6 +14,7 @@ import {
   type TitleEntranceSheet,
   type TitleTextMotion,
 } from './free-title.js';
+import { DEFAULT_FRAMING, type PixelRect } from './reel.js';
 import { TEMPLATE_FONT } from './template-font.js';
 import { CoreValidationError } from './timing.js';
 
@@ -497,6 +498,133 @@ export function templateEntrance(input: {
   const entrance = titleEntrance(layout, motion, input.durationSeconds, input.fps);
   if (entrance.frames < 1) return null;
   return { layout, entrance, sheet: titleEntranceSheet(layout, entrance, input.fps, input) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Placing. A title that is framed, keyframed or masked is a see-through picture as large as the
+// stage, which moves, grows and turns around the title's own middle. Its mask is measured on that
+// picture, before it is moved.
+
+/**
+ * The space a title takes up on the stage where its design puts it. Its middle is the middle of the
+ * capital letters, which is where the design is placed by, so a centred title grows from the centre.
+ */
+export function titleBox({ free, boxes }: TemplateLayout): PixelRect {
+  if (free) {
+    const { x, y, w, h } = free.box;
+    const middle = (free.lines[0]!.baseline + free.lines.at(-1)!.baseline) / 2 - free.size * 0.36;
+    const half = Math.max(middle - y, y + h - middle);
+    return {
+      x: free.align === 'center' ? free.x - w / 2 : x,
+      y: middle - half,
+      width: w,
+      height: 2 * half,
+    };
+  }
+  const x = Math.min(...boxes.map((box) => box.x));
+  const y = Math.min(...boxes.map((box) => box.y));
+  return {
+    x,
+    y,
+    width: Math.max(...boxes.map((box) => box.x + box.w)) - x,
+    height: Math.max(...boxes.map((box) => box.y + box.h)) - y,
+  };
+}
+
+/** Where a framing puts a title's box, before it is turned around its middle. */
+export function placedTitleBox(
+  box: PixelRect,
+  framing: Pick<ClipFraming, 'zoom' | 'x' | 'y'> | null,
+  stage: { readonly width: number; readonly height: number },
+): PixelRect {
+  const { zoom, x, y } = framing ?? DEFAULT_FRAMING;
+  const width = box.width * zoom;
+  const height = box.height * zoom;
+  return {
+    x: box.x + (box.width - width) / 2 + x * stage.width,
+    y: box.y + (box.height - height) / 2 + y * stage.height,
+    width,
+    height,
+  };
+}
+
+/** The part of the stage a title's drawing needs, in even pixels: its box with room around it. */
+export function titleWindow(layout: TemplateLayout): PixelRect {
+  const box = titleBox(layout);
+  // For the shadow, and for widths the renderer sees differently.
+  const pad = layout.free ? layout.free.size : 2;
+  const x = Math.max(0, Math.floor((box.x - pad) / 2) * 2);
+  const y = Math.max(0, Math.floor((box.y - pad) / 2) * 2);
+  const even = (from: number, to: number, limit: number) =>
+    Math.max(2, Math.floor((Math.min(limit, to) - from + 1) / 2) * 2);
+  return {
+    x,
+    y,
+    width: even(x, box.x + box.width + pad, layout.width),
+    height: even(y, box.y + box.height + pad, layout.height),
+  };
+}
+
+const MAX_TITLE_SCALE = 4;
+const MAX_TITLE_PIXELS = 8_000_000;
+
+/**
+ * How many times larger to draw a title that grows to `zoom`, so that its letters stay sharp. A
+ * tenth larger does not show, and twice the size takes four times as long.
+ */
+export function titleDrawScale(window: PixelRect, zoom: number): number {
+  const room = Math.sqrt(MAX_TITLE_PIXELS / (window.width * window.height));
+  return Math.max(1, Math.floor(Math.min(MAX_TITLE_SCALE, Math.ceil(zoom - 0.1), room)));
+}
+
+/** The same drawing, cut to a part of the stage and `scale` times larger. */
+export function titleDetail(
+  layout: TemplateLayout,
+  window: PixelRect,
+  scale: number,
+): TemplateLayout {
+  const { free } = layout;
+  const x = (value: number) => (value - window.x) * scale;
+  const y = (value: number) => (value - window.y) * scale;
+  return {
+    width: window.width * scale,
+    height: window.height * scale,
+    boxes: layout.boxes.map((box) => ({
+      ...box,
+      x: x(box.x),
+      y: y(box.y),
+      w: box.w * scale,
+      h: box.h * scale,
+    })),
+    lines: layout.lines.map((line) => ({
+      ...line,
+      x: x(line.x),
+      baseline: y(line.baseline),
+      size: line.size * scale,
+    })),
+    ...(free
+      ? {
+          free: {
+            ...free,
+            size: free.size * scale,
+            x: x(free.x),
+            spacing: free.spacing * scale,
+            lines: free.lines.map((line) => ({
+              ...line,
+              baseline: y(line.baseline),
+              width: line.width * scale,
+              trailing: line.trailing * scale,
+            })),
+            box: {
+              x: x(free.box.x),
+              y: y(free.box.y),
+              w: free.box.w * scale,
+              h: free.box.h * scale,
+            },
+          },
+        }
+      : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------

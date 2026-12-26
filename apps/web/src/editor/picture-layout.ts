@@ -2,19 +2,92 @@ import type { CSSProperties } from 'react';
 import {
   framingRect,
   hasMotion,
-  lookColor,
   isInShape,
+  isTemplateId,
+  layoutTemplate,
+  lookColor,
   maskBlurSigma,
   maskPixelRect,
+  normalizeTemplateProps,
+  placedTitleBox,
   shownPicture,
+  titleBox,
   turnedSize,
   type PixelRect,
+  type TemplateLayout,
 } from '@kator/core';
 import type { MediaItemView, StageSize, TimelineClipView } from './workspace-store.js';
 
 /** The picture's size in pixels, or null when it is not known (older fixtures). */
 export function pictureSize(media: MediaItemView | undefined): StageSize | null {
   return media?.width && media.height ? { width: media.width, height: media.height } : null;
+}
+
+const titleLayouts = new WeakMap<object, { readonly key: string; layout: TemplateLayout | null }>();
+
+/** Where a title's design puts its boxes and words, or null when it cannot be drawn. */
+export function titleLayout(clip: TimelineClipView, stage: StageSize): TemplateLayout | null {
+  const { template } = clip;
+  if (!template) return null;
+  const key = `${String(stage.width)}x${String(stage.height)}`;
+  const known = titleLayouts.get(template);
+  if (known?.key === key) return known.layout;
+  let layout: TemplateLayout | null = null;
+  try {
+    const { templateId, props = {} } = template;
+    if (isTemplateId(templateId)) {
+      layout = layoutTemplate(templateId, normalizeTemplateProps(templateId, 1, props), stage);
+    }
+  } catch {
+    // Text that does not fit is not drawn either.
+  }
+  titleLayouts.set(template, { key, layout });
+  return layout;
+}
+
+/** The middle a clip's picture has when it is not moved: the stage's, or where a title's design is. */
+export function homeMiddle(
+  clip: TimelineClipView,
+  stage: StageSize,
+): { readonly x: number; readonly y: number } {
+  const layout = titleLayout(clip, stage);
+  if (!layout) return { x: stage.width / 2, y: stage.height / 2 };
+  const box = titleBox(layout);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** Whether a title has settings of its own, which move, mask or fade it as one picture. */
+export function isPlacedTitle(clip: TimelineClipView): boolean {
+  return Boolean(clip.template && (clip.framing || clip.look || clip.shape || clip.keyframes));
+}
+
+/**
+ * How a title is shown by its own settings, for an element that covers the stage, by the rule
+ * export uses. `slide` is what its design moves it by now, in stage pixels.
+ */
+export function placedTitleStyle(
+  clip: TimelineClipView,
+  stage: StageSize,
+  slide: { readonly x: number; readonly y: number },
+): CSSProperties {
+  const { zoom = 1, x = 0, y = 0, angle } = clip.framing ?? {};
+  const middle = homeMiddle(clip, stage);
+  const across = x + slide.x / stage.width;
+  const down = y + slide.y / stage.height;
+  const transform = [
+    ...(across || down ? [`translate(${pct(across, 1)}, ${pct(down, 1)})`] : []),
+    ...(angle ? [`rotate(${String(angle)}deg)`] : []),
+    ...(zoom === 1 ? [] : [`scale(${String(zoom)})`]),
+  ].join(' ');
+  return {
+    ...(transform
+      ? {
+          transform,
+          transformOrigin: `${pct(middle.x, stage.width)} ${pct(middle.y, stage.height)}`,
+        }
+      : {}),
+    ...(clip.shape ? { mask: shapeMaskUrl(clip.id) } : {}),
+  };
 }
 
 /** The size of a clip's picture as it is shown: a quarter turn swaps width and height. */
@@ -54,14 +127,38 @@ export function lookStyle(clip: TimelineClipView): CSSProperties {
   };
 }
 
-/** Where a clip's picture lies on the stage, by the same rule export uses. */
+/** Where a clip's picture, or the space of a title, lies on the stage, as export puts it. */
 export function pictureRect(
   clip: TimelineClipView,
   media: MediaItemView | undefined,
   stage: StageSize,
 ): PixelRect | null {
+  if (clip.template) {
+    const layout = titleLayout(clip, stage);
+    return layout && placedTitleBox(titleBox(layout), clip.framing ?? null, stage);
+  }
   const size = shownSize(clip, media);
   return size ? framingRect(clip.framing ?? null, size, stage, isMoving(clip)) : null;
+}
+
+/**
+ * What a clip's mask is measured on: its picture, or for a title the stage it was designed on, as
+ * large and where the title's settings put it. It turns around the middle of `pictureRect`.
+ */
+export function shapeRect(
+  clip: TimelineClipView,
+  media: MediaItemView | undefined,
+  stage: StageSize,
+): PixelRect | null {
+  if (!clip.template) return pictureRect(clip, media, stage);
+  const { zoom = 1, x = 0, y = 0 } = clip.framing ?? {};
+  const middle = homeMiddle(clip, stage);
+  return {
+    x: middle.x * (1 - zoom) + x * stage.width,
+    y: middle.y * (1 - zoom) + y * stage.height,
+    width: stage.width * zoom,
+    height: stage.height * zoom,
+  };
 }
 
 /** A picture its keyframes move is placed between pixels, so that it does not shake. */
@@ -174,6 +271,8 @@ export function isOnPicture(
   clip: TimelineClipView,
   rect: PixelRect,
   point: { readonly x: number; readonly y: number },
+  /** What its mask is measured on, when that is not the picture itself. */
+  masked = rect,
 ): boolean {
   const { crop, angle } = shownPicture(clip.framing ?? null, rect);
   const from = turnVector(
@@ -188,7 +287,8 @@ export function isOnPicture(
     x < box.x + box.width &&
     y >= box.y &&
     y < box.y + box.height &&
-    (!clip.shape || isInShape(clip.shape, rect, { x, y }))
+    (!clip.shape ||
+      isInShape(clip.shape, masked, { x: x + rect.x - masked.x, y: y + rect.y - masked.y }))
   );
 }
 

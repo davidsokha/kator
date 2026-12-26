@@ -14,7 +14,7 @@ import { planFraming, type EditPlan } from './edit-planning.js';
 import { InspectorSection } from './InspectorSection.js';
 import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
 import { TurnButtons } from './LookSections.js';
-import { pictureRect, shownSize, tidyAngle } from './picture-layout.js';
+import { homeMiddle, pictureRect, shownSize, tidyAngle } from './picture-layout.js';
 import { PICTURE_ZOOM_MAX } from './PreviewTransform.js';
 import {
   stageOf,
@@ -42,7 +42,7 @@ interface SectionProps {
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
 }
 
-/** Where the picture is, how large, and how it is turned. Sizes are pixels of the frame. */
+/** Where the picture or title is, how large, and how it is turned. Sizes are pixels of the frame. */
 export function PositionSection({
   project,
   clip,
@@ -53,7 +53,8 @@ export function PositionSection({
   keyframeTools,
 }: SectionProps & {
   readonly project: WorkspaceProjectView;
-  readonly media: MediaItemView;
+  /** Absent for a title. */
+  readonly media?: MediaItemView | undefined;
   readonly keyframeTools?: KeyframeTools | undefined;
 }) {
   const { t } = useI18n();
@@ -61,11 +62,12 @@ export function PositionSection({
   const stage = stageOf(project);
   const rect = pictureRect(clip, media, stage);
   if (!rect) return null;
+  const home = homeMiddle(clip, stage);
   const commit = (next: ClipFraming) => onSend(planFraming([clip.id], tidyFraming(next)));
   const draft = (next: ClipFraming) => onDraft({ kind: 'clip', clipId: clip.id, framing: next });
   const moved = (axis: 'x' | 'y', corner: number): ClipFraming => {
     const side = axis === 'x' ? 'width' : 'height';
-    const offset = (corner - (stage[side] - rect[side]) / 2) / stage[side];
+    const offset = (corner + rect[side] / 2 - home[axis]) / stage[side];
     return { ...framing, [axis]: round(clamp(offset, -FRAMING_OFFSET_MAX, FRAMING_OFFSET_MAX)) };
   };
   const sized = (side: 'width' | 'height', value: number): ClipFraming => ({
@@ -136,7 +138,7 @@ export function PositionSection({
           onChange={(value) => draft({ ...framing, angle: tidyAngle(value) })}
           onCommit={(value) => commit({ ...framing, angle: tidyAngle(value) })}
         />
-        <TurnButtons clip={clip} disabled={disabled} onSend={onSend} />
+        {clip.template ? null : <TurnButtons clip={clip} disabled={disabled} onSend={onSend} />}
       </div>
       <RangeField
         label={t('inspector.zoom')}

@@ -1,5 +1,6 @@
 import type {
   ClipKeyframe,
+  ClipLook,
   ClipShape,
   EditCommand,
   KeyframeEase,
@@ -398,7 +399,7 @@ export function keyframesUnder(
   clip: TimelineClipView,
   draft: {
     readonly framing?: unknown;
-    readonly look?: unknown;
+    readonly look?: ClipLook | null;
     readonly volume?: unknown;
     readonly shape?: unknown;
   },
@@ -407,7 +408,11 @@ export function keyframesUnder(
   if (!keyframes) return undefined;
   const drop = () => true;
   if (draft.framing !== undefined) keyframes = without(keyframes, 'motion', drop);
-  if (draft.look !== undefined) keyframes = without(keyframes, 'opacity', drop);
+  if (draft.look !== undefined) {
+    // Kept, with the dragged value all along: a title without them would show its own fades.
+    const opacity = draft.look?.opacity ?? DEFAULT_LOOK.opacity;
+    keyframes = keyframes.map((item) => (item.opacity === undefined ? item : { ...item, opacity }));
+  }
   if (draft.shape !== undefined) keyframes = without(keyframes, 'shape', drop);
   if (draft.volume !== undefined) keyframes = without(keyframes, 'volume', drop);
   return keyframes.length ? keyframes : undefined;

@@ -20,7 +20,7 @@ import {
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { MoveIcon, RotateIcon } from '../ui/icons.js';
-import { pictureRect, rectStyle, tidyAngle, turnVector } from './picture-layout.js';
+import { pictureRect, rectStyle, shapeRect, tidyAngle, turnVector } from './picture-layout.js';
 import type { MediaItemView, StageSize, TimelineClipView } from './workspace-store.js';
 
 export interface ClipEditHandlers {
@@ -197,7 +197,8 @@ export function PreviewTransform({
   const cancelRef = useRef<(() => void) | null>(null);
   useEffect(() => () => cancelRef.current?.(), []);
   const rect = pictureRect(clip, media, stage);
-  if (!rect) return null;
+  const masked = shapeRect(clip, media, stage);
+  if (!rect || !masked) return null;
   const framing = clip.framing ?? DEFAULT_FRAMING;
   const masks = clip.masks ?? [];
   const { crop, angle, bounds } = shownPicture(framing, rect);
@@ -352,7 +353,7 @@ export function PreviewTransform({
       {clip.shape ? (
         <ShapeHandles
           shape={clip.shape}
-          picture={rect}
+          picture={masked}
           isActive={active === 'shape'}
           onDrag={(event, along, next) => {
             const box = stageBox();
@@ -367,7 +368,12 @@ export function PreviewTransform({
               angle + along,
             );
           }}
-          style={pictureStyle}
+          style={{
+            ...pictureStyle,
+            ...rectStyle(masked, stage),
+            // It turns with the picture, around the picture's middle.
+            transformOrigin: `${String(((rect.x + rect.width / 2 - masked.x) / masked.width) * 100)}% ${String(((rect.y + rect.height / 2 - masked.y) / masked.height) * 100)}%`,
+          }}
         />
       ) : null}
       <div className="kator-transform__visible" style={pictureStyle}>
@@ -404,7 +410,7 @@ export function PreviewTransform({
               }}
             />
           ))}
-          {SIDES.map((side, index) => (
+          {(clip.template ? [] : SIDES).map((side, index) => (
             <span
               key={side}
               className={`kator-transform__side kator-transform__side--${side}`}
