@@ -916,3 +916,12 @@ OpenCode 2.6.7 with `opencode-go/deepseek-v4.1-flash` at low reasoning, and the 
 - **After.** The right edit on the first try in 14 seconds.
 - **Second message.** Each turn ran in a new empty folder, and OpenCode refuses to continue a conversation from another one, so every second message failed. A conversation now keeps its folder.
 - **Antigravity.** Not tested: `agy` is not installed on this computer.
+
+A whole job, once with each agent: cut a 37-second made-up interview with three coffee clips into a vertical reel of about 15 seconds, without the mistakes, with an opening title and English subtitles.
+
+- **Result.** All three kept the five good lines. Claude finished in 61 seconds, Codex in 45 and OpenCode in 57 (second try), with no refused edits. The exported frames were checked. Claude's first cut ended one line 60 ms early.
+- **Time limit.** Kator stopped every turn after 2 minutes, which ended OpenCode's first try. The limit is now 15 minutes, as the user can stop a turn at any time. Translations keep 2 minutes. The chat says "It timed out after 15 minutes."
+- **Half an edit.** `assemble_rough_cut` uses the only proposal of a turn, so OpenCode's first try had no subtitles, coffee clips or vertical stage. The instructions now say to put such a job in one `propose_revision`.
+- **Uncovered edges.** Codex filled the frame at a zoom of 0.51, so the interview showed above and below the coffee clips. The framing command now says that a zoom below 1 leaves the edges uncovered.
+- **Long replies.** Claude described a large edit in several paragraphs. The instructions now ask for one or two short sentences whatever the size.
+- **Second message.** Claude and Codex each shortened the accepted reel, changed its title and enlarged its subtitles in about 25 seconds.

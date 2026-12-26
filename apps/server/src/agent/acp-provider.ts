@@ -10,8 +10,10 @@ import { KATOR_MCP_RELAY_SOURCE, startKatorMcpSocket } from './claude-mcp-socket
 import {
   KATOR_CHAT_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
+  DEFAULT_TURN_TIMEOUT_MS,
   TRANSLATION_INSTRUCTIONS,
   callNativeKatorTool,
+  turnTimeoutMessage,
 } from './cli-runner.js';
 import {
   ProviderSessionLostError,
@@ -22,7 +24,6 @@ import {
 } from './provider-adapter.js';
 import { getLiveProviderDescriptor } from './provider-descriptors.js';
 
-export const DEFAULT_ACP_TIMEOUT_MS = 120_000;
 export const DEFAULT_ACP_MAX_STDOUT_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_ACP_MAX_STDERR_BYTES = 64 * 1024;
 export const DEFAULT_ACP_MAX_LINE_BYTES = 256 * 1024;
@@ -184,7 +185,7 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
     throw new ServerOperationError('PROVIDER_UNAVAILABLE', 'ACP turn aborted before start', 499);
   }
 
-  const timeoutMs = options.timeoutMs ?? DEFAULT_ACP_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
   const maxStdoutBytes = options.maxStdoutBytes ?? DEFAULT_ACP_MAX_STDOUT_BYTES;
   const maxStderrBytes = options.maxStderrBytes ?? DEFAULT_ACP_MAX_STDERR_BYTES;
   const maxLineBytes = options.maxLineBytes ?? DEFAULT_ACP_MAX_LINE_BYTES;
@@ -456,11 +457,7 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
 
   const timeoutHandle = setTimeout(() => {
     failAllPending(
-      new ServerOperationError(
-        'PROVIDER_UNAVAILABLE',
-        `ACP turn timed out after ${timeoutMs}ms`,
-        504,
-      ),
+      new ServerOperationError('PROVIDER_UNAVAILABLE', turnTimeoutMessage(timeoutMs), 504),
     );
     void shutdownChild(true);
   }, timeoutMs);
