@@ -114,7 +114,7 @@ describe('sound effect routes', () => {
       expect(assets).toHaveLength(1);
       expect(first.importedIds).toEqual([assets[0]!.assetId]);
       expect(assets[0]!.aliasPath).toBe('assets/originals/pop.wav');
-      expect(assets[0]!.locator).toContain(path.join(manager.runtimeDir, 'sound-effects'));
+      expect(assets[0]!.locator).toContain(path.join(manager.madeMediaDir, 'sound-effects'));
 
       const again = (await (await add('pop', activeRevision)).json()) as { existingIds: string[] };
       expect(again.existingIds).toEqual(first.importedIds);

@@ -11,7 +11,7 @@ import { resolveRuntimeTool } from './runtime-tools.js';
 const run = promisify(execFile);
 const TIMEOUT_MS = 60_000;
 
-/** Folder in the project's runtime directory that keeps frames taken for freeze frames. */
+/** Folder in the project's own media that keeps frames taken for freeze frames. */
 export const STILL_FRAMES_DIR = 'still-frames';
 
 /**
@@ -21,11 +21,11 @@ export const STILL_FRAMES_DIR = 'still-frames';
 export async function saveStillFrame(input: {
   readonly asset: ProjectMetadata['assets'][number];
   readonly atSeconds: number;
-  readonly runtimeDir: string;
+  readonly mediaDir: string;
   readonly ffmpegBin?: string;
 }): Promise<string> {
   const { asset } = input;
-  const dir = path.join(input.runtimeDir, STILL_FRAMES_DIR);
+  const dir = path.join(input.mediaDir, STILL_FRAMES_DIR);
   fs.mkdirSync(dir, { recursive: true });
   const work = fs.mkdtempSync(path.join(dir, '.taking-'));
   try {

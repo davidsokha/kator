@@ -39,6 +39,7 @@ import {
   librarySoundId,
   librarySoundMediaId,
 } from '../sound-effects.js';
+import { MADE_MEDIA_DIR, locateMedia, withLocatedMedia } from './locate-media.js';
 import { probeFileForImport, sha256FileContents, type ImportedAsset } from '../media-import.js';
 
 export type CrashFaultStage =
@@ -181,6 +182,8 @@ export class ProjectManager {
     this.proposalTransitionListener = listener;
   }
 
+  private readonly mediaPlaces = new Map<string, string>();
+
   private constructor(projectDir: string, runtimeDir: string, store: KatorSqliteStore) {
     this.projectDir = fs.realpathSync(path.resolve(projectDir));
     this.runtimeDir = path.resolve(runtimeDir);
@@ -318,7 +321,7 @@ export class ProjectManager {
       manager,
       projectDir: manager.projectDir,
       runtimeDir: manager.runtimeDir,
-      metadata: rawMeta,
+      metadata: manager.located(rawMeta),
       document,
       filmHtml,
       unreconciledJournals: store.getOpenRecoveryJournals(rawMeta.projectId),
@@ -347,10 +350,26 @@ export class ProjectManager {
     return next;
   }
 
+  /** Folder for files Kator makes for this project, so that they move with it. */
+  get madeMediaDir(): string {
+    return path.join(this.projectDir, MADE_MEDIA_DIR);
+  }
+
+  /** A new place is remembered while the project is open; the next saved edit records it. */
+  private located(metadata: ProjectMetadata): ProjectMetadata {
+    return withLocatedMedia(metadata, (locator) => {
+      const found = this.mediaPlaces.get(locator) ?? locateMedia(this.projectDir, locator);
+      if (found !== locator) this.mediaPlaces.set(locator, found);
+      return found;
+    });
+  }
+
   readState(): { metadata: ProjectMetadata; filmHtml: string; document: ParsedFilmDocument } {
-    const metadata = JSON.parse(
-      fs.readFileSync(resolveContainedPath(this.projectDir, 'project.json'), 'utf8'),
-    ) as ProjectMetadata;
+    const metadata = this.located(
+      JSON.parse(
+        fs.readFileSync(resolveContainedPath(this.projectDir, 'project.json'), 'utf8'),
+      ) as ProjectMetadata,
+    );
     const filmHtml = fs.readFileSync(resolveContainedPath(this.projectDir, 'film.html'), 'utf8');
     const document = parseFilmComposition(filmHtml, metadata.defaultTimebase);
     return { metadata, filmHtml, document };
@@ -824,7 +843,7 @@ export class ProjectManager {
   /** Freeze a generated take outside the mutable worker output directory. */
   async prepareGeneratedAudio(file: string, name: string) {
     const hash = sha256FileContents(file);
-    const target = resolveContainedPath(this.runtimeDir, 'generated-audio/' + hash + '.wav');
+    const target = this.generatedAudioFile(hash);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     if (!fs.existsSync(target)) fs.copyFileSync(file, target, fs.constants.COPYFILE_EXCL);
     // Kept beside the recording because approval looks it up again from the hash alone.
@@ -833,8 +852,15 @@ export class ProjectManager {
     return this.generatedAudio(hash);
   }
 
+  private generatedAudioFile(hash: string): string {
+    return resolveContainedPath(this.projectDir, `${MADE_MEDIA_DIR}/generated-audio/${hash}.wav`);
+  }
+
   private async generatedAudio(hash: string) {
-    const file = resolveContainedPath(this.runtimeDir, 'generated-audio/' + hash + '.wav');
+    let file = this.generatedAudioFile(hash);
+    // Prepared by a version that kept recordings outside the project folder.
+    if (!fs.existsSync(file))
+      file = resolveContainedPath(this.runtimeDir, 'generated-audio/' + hash + '.wav');
     const audio = await probeFileForImport(file);
     if (!audio || audio.kind !== 'audio' || audio.record.sha256 !== hash) {
       throw new ServerOperationError(
@@ -890,8 +916,11 @@ export class ProjectManager {
     return commands.map((command) => {
       const soundId = command.kind === 'insertClip' ? librarySoundId(command.mediaId) : null;
       if (command.kind !== 'insertClip' || !soundId) return command;
-      const kept = keptSoundEffect(soundId, this.runtimeDir);
-      const known = metadata.assets.find((asset) => asset.locator === kept);
+      // Older versions kept the copy outside the project folder.
+      const copies = [this.madeMediaDir, this.runtimeDir].map((dir) =>
+        keptSoundEffect(soundId, dir),
+      );
+      const known = metadata.assets.find((asset) => copies.includes(asset.locator));
       return known ? { ...command, mediaId: known.assetId } : command;
     });
   }
@@ -906,7 +935,7 @@ export class ProjectManager {
       if (!soundId) continue;
       const assetId = librarySoundMediaId(soundId);
       if (assets.some((asset) => asset.assetId === assetId)) continue;
-      const sound = await probeFileForImport(await keepSoundEffect(soundId, this.runtimeDir));
+      const sound = await probeFileForImport(await keepSoundEffect(soundId, this.madeMediaDir));
       if (sound?.kind !== 'audio') {
         throw new ServerOperationError('MISSING_ASSET', 'The sound could not be prepared', 503);
       }

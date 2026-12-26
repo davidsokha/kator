@@ -64,7 +64,7 @@ describe('saveStillFrame', () => {
     const still = await saveStillFrame({
       asset: await assetOf(file),
       atSeconds,
-      runtimeDir: path.join(root, 'runtime'),
+      mediaDir: path.join(root, 'runtime'),
     });
     const [grey] = mean(still, 'gray');
     expect(Math.round((grey! * 219) / 255 + 16 - 40) / 6).toBeCloseTo(frame, 0);
@@ -76,11 +76,11 @@ describe('saveStillFrame', () => {
     ffmpeg('-display_rotation', '90', '-i', greys('flat.mp4', 10), '-c', 'copy', upright);
     const asset = await assetOf(upright);
     expect([asset.width, asset.height]).toEqual([180, 320]);
-    const runtimeDir = path.join(root, 'phone');
-    const take = () => saveStillFrame({ asset, atSeconds: 0.5, runtimeDir });
+    const mediaDir = path.join(root, 'phone');
+    const take = () => saveStillFrame({ asset, atSeconds: 0.5, mediaDir });
     const still = await take();
     expect(await take()).toBe(still);
-    expect(fs.readdirSync(path.join(runtimeDir, 'still-frames'))).toHaveLength(1);
+    expect(fs.readdirSync(path.join(mediaDir, 'still-frames'))).toHaveLength(1);
     expect((await probeFileForImport(still))?.record).toMatchObject({ width: 180, height: 320 });
   });
 });
@@ -102,7 +102,7 @@ describe('a freeze frame in an export', () => {
     const still = await saveStillFrame({
       asset: video,
       atSeconds: 0.5,
-      runtimeDir: path.join(root, 'colour'),
+      mediaDir: path.join(root, 'colour'),
     });
     // The picture itself has the real colour, which is what the preview shows.
     mean(still, 'rgb24').forEach((value, i) =>

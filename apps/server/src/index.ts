@@ -1471,7 +1471,7 @@ async function handleSoundEffect(
     throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Choose a sound from the library', 400);
   }
   assertReadyToImport(projectManager, body['baseRevision']);
-  const file = await keepSoundEffect(soundId, projectManager.runtimeDir);
+  const file = await keepSoundEffect(soundId, projectManager.madeMediaDir);
   await importFiles(res, projectManager, [file], requestId, [`${soundId}.wav`], true);
 }
 
@@ -1516,7 +1516,7 @@ async function handleStillFrame(
   assertReady();
   let file: string;
   try {
-    file = await saveStillFrame({ asset, atSeconds, runtimeDir: projectManager.runtimeDir });
+    file = await saveStillFrame({ asset, atSeconds, mediaDir: projectManager.madeMediaDir });
   } catch {
     throw new ServerOperationError('MISSING_ASSET', 'That frame could not be read', 422);
   }

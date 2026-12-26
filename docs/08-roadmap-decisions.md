@@ -756,7 +756,7 @@ Requested by the owner. This adds `setMarkers` and `removeMarker` to the editing
 - **J/K/L.** L plays forward and J backward, at 1×, 2× and 4×; K stops. Linking moved from L to Shift+L. Backward playback steps the preview through seeks and has no sound.
 - **Markers.** Saved in `film.html`, so they follow undo, checkpoints and revisions. Whole-film ripple edits move them with the footage. Kator versions without markers can open the film but may drop them when they save an edit.
 - **Freeze frame.** The server takes the frame from the original at full size and registers it as a project picture. The clip and its linked sound are split, everything later moves by two seconds, and the picture keeps the clip's framing, look and covered areas. One undo removes it from the timeline; the picture stays in the project's media. The original is only read.
-- **Still storage.** Pictures are kept by content hash in Kator's runtime folder. They are project media, not a cache, and must not be cleaned up while a project uses them.
+- **Still storage.** Pictures are kept by content hash in Kator's runtime folder (since 2026-12-26, in the project's `media/kator` folder; see [Projects that can be moved](#projects-that-can-be-moved-2026-12-26)). They are project media, not a cache, and must not be cleaned up while a project uses them.
 - **Picture color.** Export now writes pictures with the footage's color matrix. Before, pictures in HD exports used the SD matrix and came out with slightly wrong colors, which would have made a freeze frame flash. Output is tagged only when the footage is. HDR frames get no special handling.
 - **Agents.** The proposal schema does not offer markers or freeze frames.
 
@@ -778,7 +778,7 @@ Requested by the owner. Extends [ADR-G5-03](#adr-g5-03--three-templates-drawn-on
 Requested by the owner. **Sounds → Library** holds 20 short sound effects that come with Kator.
 
 - **Provenance.** All are CC0, checked on each sound's own source page, and listed with maker, source and hash in [PROVENANCE.md](../apps/server/assets/sound-effects/PROVENANCE.md). A test compares the files with that list. Sounds whose licence page could not be checked, and Mixkit sounds, which may not be redistributed, were left out.
-- **Copied, not linked.** Adding a sound writes it as WAV to the project's runtime folder, because projects do not accept Ogg files and MP3 or AAC would add a short delay at the start, and registers the copy as project media, like a freeze frame. An app update can then never change or remove a sound a project uses. These copies are project media, not a cache.
+- **Copied, not linked.** Adding a sound writes it as WAV to the project's runtime folder (since 2026-12-26, the project's `media/kator` folder), because projects do not accept Ogg files and MP3 or AAC would add a short delay at the start, and registers the copy as project media, like a freeze frame. An app update can then never change or remove a sound a project uses. These copies are project media, not a cache.
 - **Placement.** At the playhead, on a free sound track, as one undoable edit. Undo leaves the sound in the project's media.
 - **Favorites** are kept locally and are the same in every project.
 - **Offline.** Nothing is downloaded. The sounds add about 0.4 MB to the app.
@@ -977,5 +977,14 @@ Owner-approved after the Kator promo, whose agent placed 13 sounds and every cut
 - **Beats.** `find_beats` runs the same detector as **Add markers on beats**, on this computer. For a clip it returns timeline frames, counting its trim and speed, so an agent has no arithmetic to do. It also says how clear the beat is. Only numbers go to the provider.
 - **Markers stay manual.** An agent uses the beats for cuts and sounds, not to fill the ruler.
 - **Sounds.** `list_sound_effects` lists the 20 sounds. An agent inserts one by a media ID from that closed list, never by a path.
-- **Joins with the edit.** The sound is added to the project's media when the user approves the edit, in the same revision. A rejected edit leaves the project's media as it was; the copy in Kator's own runtime folder may stay for the next use. A sound the project already has is used again.
+- **Joins with the edit.** The sound is added to the project's media when the user approves the edit, in the same revision. A rejected edit leaves the project's media as it was; the copy in the project's `media/kator` folder may stay for the next use. A sound the project already has is used again.
 - **Not included.** Automatic sounds on cuts, music, and finding where a bar starts.
+
+## Projects that can be moved (2026-12-26)
+
+Owner-approved after the Kator promo, whose 21 media files stop being found when its folder is renamed. Details are in [Project lifecycle, section 2](11-project-lifecycle.md#moving-a-project-folder).
+
+- **Found, not rewritten.** Kator keeps recording full paths and looks inside the project folder only when a file is not at its path. Existing projects gain this without a format change, and older versions of Kator can still open them.
+- **Place, not proof.** A match needs a folder and the file name, and the content is still checked by SHA-256.
+- **Kator's own files travel.** Library sounds, still frames and generated voice go to `media/kator` in the project folder instead of the machine's runtime folder. A sound or voice take that the user rejects may stay there; it is small, and Kator does not clean the project folder on its own.
+- **Not included.** Media linked from outside the project is not gathered into it. A "collect files" export can come later.

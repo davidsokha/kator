@@ -14,6 +14,15 @@ Only one Kator server or command can have a project open at a time; see [project
 
 Import policy explicitly distinguishes linking existing media versus copying to a managed location. Original source files are read-only to editing/analysis. Asset identity uses verified fingerprint and relevant stream metadata; size/mtime are hints only. Missing media remains a visible unresolved reference; offer relink without silently replacing content. A mismatched fingerprint requires explicit replacement approval and revalidation of affected timing, caches and proposals. Respect Unicode paths, Khmer and spaces, case differences, removable drives, symlinks/junctions and containment.
 
+### Moving a project folder
+
+`project.json` records full paths. When a registered file is not at its path, Kator looks for it at the same place inside the project folder: the last folders of the recorded path, longest first, with at least one folder and the file name, never the name alone, and never outside the project folder. Paths written on Windows are understood. A file that is found is used from there, and the next saved edit records the new path; opening a project writes nothing.
+
+- Only the place is looked up. Content is still checked against the recorded SHA-256, so a different file at that place is reported as changed and is not exported.
+- Files Kator makes for a project (library sounds, still frames, generated voice) are kept in `media/kator` in the project folder, so they move with it. New projects leave `media/` out of their Git history. Files that older versions kept in the runtime folder still work where they are, but do not move.
+- Media linked from outside the project folder stays where it is. On another computer it is missing until the person finds it.
+- A copied project keeps using the first project's files while they exist at the recorded paths.
+
 ### Managed browser uploads
 
 A browser page receives file bytes without a path, so it cannot link an original. `POST /api/projects/:id/media-upload` streams one file to `<state directory>/uploads/<sha256>/<name>`, outside every project and Git worktree, and then imports it through the same revision-checked path as a linked file. The managed copy is the project's source from then on; the file the user chose is never touched.
