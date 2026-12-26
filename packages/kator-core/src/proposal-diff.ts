@@ -147,6 +147,25 @@ export interface ProposalComparison {
   readonly proposedDocument: ParsedFilmDocument | null;
 }
 
+/** Whether review has anything to show. An edit it cannot show is never applied unasked. */
+export function hasVisibleChanges(comparison: ProposalComparison): boolean {
+  return (
+    comparison.stageChange !== null ||
+    [
+      comparison.addedClips,
+      comparison.removedClips,
+      comparison.movedClips,
+      comparison.trimmedClips,
+      comparison.templateChanges,
+      comparison.trackChanges,
+      comparison.overrideChanges,
+      comparison.settingChanges,
+      comparison.captionChanges,
+      comparison.trackListChanges,
+    ].some((changes) => changes.length > 0)
+  );
+}
+
 function indexClips(doc: ParsedFilmDocument): Map<string, { trackId: string; clip: ParsedClip }> {
   const map = new Map<string, { trackId: string; clip: ParsedClip }>();
   for (const track of doc.tracks) {

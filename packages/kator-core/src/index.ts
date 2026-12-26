@@ -43,6 +43,7 @@ export {
   validateEditRequest,
   type CompiledEditResult,
 } from './commands.js';
+export { COMMAND_ACCESS, assertAgentCommand, type AgentCommandKind } from './agent-commands.js';
 
 export {
   EMBEDDED_AUDIO_ATTR,
@@ -68,6 +69,7 @@ export {
 
 export {
   buildProposalComparison,
+  hasVisibleChanges,
   type ProposalCaptionChange,
   type ProposalClipSummary,
   type ProposalSettingChange,

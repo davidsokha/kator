@@ -104,6 +104,9 @@ class FakeServer {
     });
   }
 
+  /** Whether review says which clip an outside agent's edit removes. */
+  reviewShowsEdit = true;
+
   /** An outside agent stages an edit that removes clip-02. */
   stage(proposalId: string, severity?: 'info' | 'warning') {
     this.proposals.push({
@@ -140,7 +143,18 @@ class FakeServer {
           lockConflicts: [],
           validationErrors: [],
           addedClips: [],
-          removedClips: [],
+          removedClips: this.reviewShowsEdit
+            ? [
+                {
+                  clipId: 'clip-02',
+                  trackId: 'v1',
+                  tag: 'video',
+                  sourcePath: 'assets/originals/b.mp4',
+                  at: f(60),
+                  duration: f(120),
+                },
+              ]
+            : [],
           movedClips: [],
           trimmedClips: [],
           templateChanges: [],
@@ -490,6 +504,16 @@ describe('edits of an outside agent', () => {
     if (applied) await waitFor(() => expect(clip('clip-02')).toBeNull());
     else expect(clip('clip-02')).not.toBeNull();
   });
+
+  it.each(['auto', 'full'] as const)(
+    'in %s mode leaves an edit that review cannot show',
+    async (mode) => {
+      server.reviewShowsEdit = false;
+      await stageIn(mode);
+      expect(server.rev).toBe('rev-0001');
+      expect(server.proposals[0]?.status).toBe('reviewable');
+    },
+  );
 
   it('can be undone', async () => {
     await stageIn('auto');

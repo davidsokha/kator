@@ -932,3 +932,12 @@ A whole job, once with each agent: cut a 37-second made-up interview with three 
 - **Antigravity.** A similar 41-second interview on Windows. Helium finished in 42 seconds with four of the five good lines, the vertical stage, full-frame coffee clips, a title and subtitles in one edit, at 17.5 seconds. Its second message took 22 seconds.
 - **Export of that second edit.** It failed with `EXPORT_OUTPUT_PLAN_MISMATCH`. Captions end on a millisecond, so one that ends with the video could end just after the last frame, and FFmpeg wrote one frame too many. The planned length is now a whole number of frames. This was not specific to Antigravity.
 - **Second message.** Claude and Codex each shortened the accepted reel, changed its title and enlarged its subtitles in about 25 seconds.
+
+## What an agent may send (2026-12-26)
+
+Requested by the owner after a probe found that the proposal schema offered 18 of the 27 edit commands but validation accepted all of them. An agent that guessed `setMarkers`, `setLink` or `setEmbeddedAudio` could stage an edit that review showed as no change, and Auto edit could apply it.
+
+- **One list.** `COMMAND_ACCESS` in Core marks every edit command `agent` or `manual_only`. A new command does not compile until it is listed, and the server does not compile when the schema offers other commands than the list.
+- **One check.** Every request with the actor `agent` passes it: staging, review and approval, for Kator's own agents and for `kator mcp`. It also refuses the fields only the editor sends: `linkId` and `embeddedAudio` when inserting, and crop and angle in framing. A proposal staged by an older version with such a command can no longer be approved.
+- **Always visible.** A test makes one edit with each agent command and requires that review shows it. Auto edit and Full access leave an edit that review cannot show for the user.
+- **Unchanged.** Which commands agents have. Opening more of them is a separate decision.
