@@ -53,6 +53,7 @@ import {
   validatePercent,
 } from './reel.js';
 import { SHAPE_ATTR, validateShape } from './shape.js';
+import { planTransition, transitionFilm, validateTransition } from './transitions.js';
 import {
   TEMPLATE_DURATION_ATTR,
   templateDurationSeconds,
@@ -650,6 +651,14 @@ export function validateEditCommand(raw: unknown): EditCommand {
       enabled,
     };
   }
+  if (kind === 'setTransition') {
+    assertExactKeys(raw, ['kind', 'clipId', 'transition'], 'setTransition command');
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setTransition.clipId'),
+      transition: validateTransition(raw['transition']),
+    };
+  }
   if (kind === 'shiftClips') {
     assertExactKeys(raw, ['kind', 'clipIds', 'delta'], 'shiftClips command');
     return {
@@ -1149,6 +1158,15 @@ function applySingleCommand(
       timelineDuration,
     });
     affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setTransition') {
+    const film = { tracks, timebase: metadata.defaultTimebase, markers: [...markers.values()] };
+    const plan = planTransition(transitionFilm(film, metadata), cmd.clipId, cmd.transition);
+    if (!plan.ok) throw new CoreValidationError('UNSUPPORTED_MUTATION', plan.reason);
+    for (const part of plan.commands) {
+      applySingleCommand(tracks, metadata, part, shotFiles, affected, stage, markers);
+    }
     return;
   }
   if (cmd.kind === 'setLink') {

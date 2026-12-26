@@ -9,7 +9,6 @@ import { Film, t } from './film-fixture.test-support.js';
 import {
   nextEditPoint,
   planFades,
-  planDissolve,
   planLook,
   planPasteSettings,
   planTurn,
@@ -127,64 +126,6 @@ describe('copying settings', () => {
       clips: film.view.clips.map((c) => (c.id === 'p2' ? { ...c, locked: true } : c)),
     };
     expect(planPasteSettings(locked, board, ['p2'])).toMatchObject({ ok: false });
-  });
-});
-
-describe('dissolving between clips', () => {
-  it('lengthens the first clip under the second and moves neither cut', () => {
-    const film = new Film();
-    film.run(planDissolve(film.view, 'p2'));
-    expect(film.spans()).toMatchObject({
-      p1: 'v1 0-120',
-      s1: 'a1 0-96',
-      p2: 'v2 96-144',
-      music: 'a2 168-192',
-    });
-    expect(film.clip('p2').fades).toEqual({ inMs: 1000, outMs: 0 });
-  });
-
-  it('starts the second clip earlier when the first has no footage left', () => {
-    const film = new Film();
-    film.run(plan({ kind: 'trim', clipId: 'p1', sourceIn: t(24), sourceOut: t(120) }));
-    film.run(planDissolve(film.view, 'p2'));
-    expect(film.spans()).toMatchObject({ p1: 'v1 0-96', p2: 'v2 72-144' });
-    expect(film.clip('p2').sourceIn).toEqual(t(0));
-  });
-
-  it('goes back down to the first track for the next clip', () => {
-    const film = new Film();
-    film.run(planDissolve(film.view, 'p2'));
-    film.run(planPaste(film.view, copyClips(film.view, ['music'])!, 300));
-    const p3 = {
-      kind: 'insertClip' as const,
-      clipId: 'p3',
-      mediaId: 'one',
-      trackId: 'v1',
-      at: t(144),
-      sourceIn: t(0),
-      sourceOut: t(48),
-    };
-    film.run(plan(p3)).run(planDissolve(film.view, 'p3'));
-    // The upper clip fades out over the lower one, so no third track is needed.
-    expect(film.spans()).toMatchObject({ p2: 'v2 96-168', p3: 'v1 144-192' });
-    expect(film.clip('p2').fades).toEqual({ inMs: 1000, outMs: 1000 });
-    expect(film.clip('p3').fades).toBeFalsy();
-  });
-
-  it('says why it cannot', () => {
-    const film = new Film();
-    expect(planDissolve(film.view, 'p1')).toMatchObject({ ok: false });
-    expect(planDissolve(film.view, 's1')).toMatchObject({ ok: false });
-    film.run(
-      plan(
-        { kind: 'trim', clipId: 'p1', sourceIn: t(24), sourceOut: t(120) },
-        { kind: 'trim', clipId: 'p2', sourceIn: t(0), sourceOut: t(48) },
-      ),
-    );
-    expect(planDissolve(film.view, 'p2')).toMatchObject({
-      ok: false,
-      reason: expect.stringContaining('spare footage'),
-    });
   });
 });
 

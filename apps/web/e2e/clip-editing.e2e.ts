@@ -483,11 +483,15 @@ test.describe('clip editing', () => {
     await expect.poll(revision).toBe(start + 1);
     await expect(page.locator('.kator-timeline-clip__fade--in')).toHaveCount(1);
 
-    // Without footage past the cut the reason is shown; after a trim it works.
+    // Without unused footage at the cut it says that the film gets shorter; after a trim it does not.
     await pictures.nth(1).click();
-    const dissolve = page.getByRole('button', { name: 'Dissolve from previous clip' });
-    await dissolve.click();
-    await expect(page.getByText(/spare footage past the cut/)).toBeVisible();
+    const kind = page.getByRole('combobox', { name: 'Transition', exact: true });
+    const choose = async (name: string) => {
+      await kind.click();
+      await page.getByRole('option', { name, exact: true }).click();
+    };
+    const shorter = page.getByText(/the film gets 0\.50 s shorter/);
+    await expect(shorter).toBeVisible();
     await page.keyboard.press('?');
     await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('shortcuts.png') });
@@ -497,8 +501,17 @@ test.describe('clip editing', () => {
     await page.keyboard.press('Shift+ArrowRight');
     await page.keyboard.press('Shift+Q');
     await expect.poll(revision).toBe(start + 2);
-    await dissolve.click();
+    await expect(shorter).toHaveCount(0);
+    await choose('Dissolve');
     await expect.poll(revision).toBe(start + 3);
+    const length = page.getByRole('textbox', { name: 'Transition length, seconds' });
+    await expect(length).toHaveValue('0.50');
+    await length.fill('1');
+    await length.press('Enter');
+    await expect.poll(revision).toBe(start + 4);
+    await page.screenshot({ path: test.info().outputPath('transition.png') });
+    // Leaves the field, so that the keys below move the playhead.
+    await length.blur();
     await expect(page.locator('.kator-timeline-track-row--video')).toHaveCount(2);
 
     // Half way through, both pictures show.

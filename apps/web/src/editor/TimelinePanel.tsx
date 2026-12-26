@@ -90,7 +90,8 @@ import { TimelineMarkers } from './TimelineMarkers.js';
 import { planRippleTrim } from './ripple-planning.js';
 import { TemplateComposer, type TemplateComposerProps } from './TemplateComposer.js';
 import { speakerColors } from './script-lines.js';
-import { planDissolve, planFades } from './look-planning.js';
+import { planFades } from './look-planning.js';
+import { planTransitionType } from './transition-planning.js';
 import { shouldSuppressShortcut, type EditIntent } from './shortcuts.js';
 import { keyframeParts } from './keyframe-view.js';
 import { Filmstrip, filmstripFrameCount, filmstripSpriteUrl } from './filmstrip.js';
@@ -1379,6 +1380,8 @@ const TimelineTracks = memo(function TimelineTracks({
             : clip.linkId
               ? null
               : () => planRestoreAudio(project, clip.id);
+      const dissolve =
+        onPicture && !clip.template ? planTransitionType(project, clip.id, 'dissolve') : null;
       const hasBeats = Boolean(onFindBeats && clipBeatsUrl(project, clip));
       const hasLinkEntry = Boolean(clip.linkId) || (removeIds.length > 1 && !clip.caption);
       // Planned again when chosen: the playhead may have moved since the menu opened.
@@ -1517,14 +1520,19 @@ const TimelineTracks = memo(function TimelineTracks({
               },
             ]
           : []),
-        ...(onPicture && !clip.template
+        ...(dissolve
           ? [
               {
                 id: 'dissolve',
-                label: t('timeline.ctx.dissolve'),
+                label:
+                  dissolve?.ok && dissolve.shorterMs
+                    ? t('timeline.ctx.dissolveShortens', {
+                        seconds: (dissolve.shorterMs / 1000).toFixed(2),
+                      })
+                    : t('timeline.ctx.dissolve'),
                 disabled: !canEdit,
                 // Not greyed out when it cannot be done: the reason says what to change.
-                onSelect: () => submitPlan(planDissolve(project, clip.id)),
+                onSelect: () => dissolve && submitPlan(dissolve),
               },
             ]
           : []),

@@ -519,6 +519,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Turn buttons, opacity, colour and fades of the selected clip.',
   },
   {
+    name: 'TransitionSection',
+    displayName: 'TransitionSection',
+    source: 'apps/web/src/editor/TransitionSection.tsx',
+    group: 'timeline',
+    summary: 'Kind and length of the transition from the clip before the selected one.',
+  },
+  {
     name: 'KeyframeControls',
     displayName: 'KeyframeControls',
     source: 'apps/web/src/editor/KeyframeControls.tsx',

@@ -166,6 +166,14 @@ export interface ClipFades {
   readonly outMs: number;
 }
 
+export type TransitionType = 'dissolve' | 'fade_black';
+
+/** How one picture changes into the next. */
+export interface ClipTransition {
+  readonly type: TransitionType;
+  readonly durationMs: number;
+}
+
 /** Settings a keyframe can give, each meaning what it does on the whole clip. */
 export interface KeyframeValues {
   readonly zoom?: number | undefined;
@@ -375,6 +383,17 @@ export type EditCommand =
       readonly kind: 'shiftClips';
       readonly clipIds: readonly string[];
       readonly delta: RationalTime;
+    }
+  | {
+      /**
+       * Puts a transition between a picture and the one that ends where it begins, changes the one
+       * that is there, or with null takes it away. Core turns it into fades, trims and moves of
+       * ordinary clips; the film holds nothing else of it.
+       */
+      readonly kind: 'setTransition';
+      /** The second of the two clips. */
+      readonly clipId: string;
+      readonly transition: ClipTransition | null;
     }
   | {
       /** Replaces every cue on a caption track in one edit, creating the track when missing. */

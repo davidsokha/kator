@@ -31,6 +31,7 @@ export const COMMAND_ACCESS = {
   setClipLook: 'agent',
   setClipFades: 'agent',
   setSpeed: 'agent',
+  setTransition: 'agent',
   setLink: 'manual_only',
   setEmbeddedAudio: 'manual_only',
   setMarkers: 'manual_only',

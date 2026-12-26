@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ClipFades, ClipLook, ProjectMetadata } from '@kator/contracts';
-import { DEFAULT_LOOK, createRationalTime } from '@kator/core';
+import type { ClipFades, ClipLook, ClipTransition, ProjectMetadata } from '@kator/contracts';
+import { DEFAULT_LOOK, createRationalTime, validateAndCompileEditBatch } from '@kator/core';
 import {
   buildCompositionFfmpegArgs,
   buildCompositionRenderPlan,
@@ -181,6 +181,33 @@ describe('export of look and fades', { timeout: 20_000 }, () => {
       await render(film(clip('white'), { v2: clip('black', fades({ inMs: 2000, outMs: 0 })) })),
     );
     near([dissolve[0]!, dissolve[30]!, dissolve[58]!], [255, 128, 8], 12);
+  });
+
+  it('exports a transition an agent asked for as long as the film then is', async () => {
+    const second = clip('black').replace('at="0"', 'at="2"');
+    const transitioned = async (transition: ClipTransition) => {
+      const { nextHtml } = validateAndCompileEditBatch({
+        html: film(clip('white') + second),
+        metadata,
+        currentRevision: 'rev',
+        request: {
+          projectId: 'p',
+          baseRevision: 'rev',
+          requestId: 'test',
+          actor: 'agent',
+          commands: [{ kind: 'setTransition', clipId: 'video-black', transition }],
+        },
+      });
+      return brightness(await render(nextHtml));
+    };
+    // Neither clip has unused footage, so they overlap for the second it takes.
+    const dissolve = await transitioned({ type: 'dissolve', durationMs: 1000 });
+    expect(dissolve).toHaveLength(90);
+    near([dissolve[25]!, dissolve[45]!, dissolve[65]!], [255, 128, 0], 12);
+    const throughBlack = await transitioned({ type: 'fade_black', durationMs: 1000 });
+    expect(throughBlack).toHaveLength(120);
+    // The last frame before the cut is one step from black.
+    near([throughBlack[40]!, throughBlack[52]!, throughBlack[59]!], [255, 136, 17], 12);
   });
 
   it.each<Partial<ClipLook>>([

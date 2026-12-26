@@ -3,12 +3,7 @@ import { DEFAULT_LOOK, FADE_MAX_MS } from '@kator/core';
 import type { ClipClipboard } from './clipboard-planning.js';
 import {
   MAX_EDIT_COMMANDS,
-  MAX_TRACKS,
-  TRACK_PREFIX,
   clipSettingPlan,
-  isFree,
-  nextTrackId,
-  planTrimEdge,
   toFrames,
   withLinkedClips,
   type EditPlan,
@@ -179,105 +174,4 @@ export function nextEditPoint(
     }
   }
   return best;
-}
-
-const DISSOLVE_SECONDS = 1;
-const MIN_DISSOLVE_FRAMES = 3;
-
-/**
- * Blends a clip in over the end of the one before it, without moving either cut or anything
- * behind it. The blend needs both pictures at once, so one of them is lengthened with footage that
- * was trimmed away, and the upper one fades. Clips on the same track end up on two.
- */
-export function planDissolve(project: WorkspaceProjectView, clipId: string): EditPlan {
-  const clip = project.clips.find((item) => item.id === clipId);
-  const pictureTracks = project.tracks.filter(
-    (track) => track.kind !== 'audio' && track.kind !== 'captions',
-  );
-  const level = (item: TimelineClipView) =>
-    pictureTracks.findIndex((track) => track.id === item.trackId);
-  if (!clip || clip.template || clip.caption || level(clip) < 0) {
-    return { ok: false, reason: 'Select a video or photo to dissolve into.' };
-  }
-  const start = toFrames(clip.startTime, project);
-  const length = toFrames(clip.durationTime, project);
-  const before = project.clips
-    .filter(
-      (item) =>
-        item.id !== clip.id &&
-        !item.template &&
-        level(item) >= 0 &&
-        toFrames(item.startTime, project) + toFrames(item.durationTime, project) === start,
-    )
-    .sort((a, b) => Math.abs(level(a) - level(clip)) - Math.abs(level(b) - level(clip)))[0];
-  if (!before) {
-    return { ok: false, reason: 'No video or photo ends right where this one starts.' };
-  }
-  if (clip.locked || before.locked) {
-    return { ok: false, reason: 'One of the two clips is locked. Unlock it first.' };
-  }
-  const wanted = Math.min(
-    Math.round((DISSOLVE_SECONDS * project.fpsNumerator) / project.fpsDenominator),
-    Math.floor(Math.min(length, toFrames(before.durationTime, project)) / 2),
-  );
-
-  const commands: EditCommand[] = [];
-  let view = project;
-  let incoming = clip;
-  if (before.trackId === clip.trackId) {
-    const own = project.tracks.findIndex((track) => track.id === clip.trackId);
-    let trackId = project.tracks
-      .slice(own + 1)
-      .find(
-        (track) =>
-          track.kind === 'video' &&
-          !track.locked &&
-          isFree(project, track.id, start - wanted, length + wanted),
-      )?.id;
-    if (!trackId) {
-      if (project.tracks.length >= MAX_TRACKS) {
-        return { ok: false, reason: 'The project has no room for a new track.' };
-      }
-      trackId = nextTrackId(project, TRACK_PREFIX.video);
-      commands.push({ kind: 'addTrack', trackId, trackKind: 'video' });
-    }
-    commands.push({ kind: 'move', clipId, trackId, at: clip.startTime });
-    incoming = { ...clip, trackId };
-    view = { ...project, clips: project.clips.map((item) => (item === clip ? incoming : item)) };
-  }
-
-  // Only the picture is lengthened: linked sound keeps its own cut.
-  const lengthen = (item: TimelineClipView, edge: 'start' | 'end') => {
-    const alone = {
-      ...view,
-      clips: view.clips.map((other) => (other === item ? { ...item, linkId: undefined } : other)),
-    };
-    const plan = planTrimEdge(alone, item.id, edge, edge === 'end' ? wanted : -wanted);
-    if (!plan.ok) return { frames: 0, commands: [] };
-    const now = toFrames(item.durationTime, project);
-    return { frames: plan.preview.length - now, commands: plan.commands };
-  };
-  const tail = lengthen(before, 'end');
-  const head = lengthen(incoming, 'start');
-  const overlap = tail.frames >= head.frames ? tail : head;
-  if (overlap.frames < MIN_DISSOLVE_FRAMES) {
-    return {
-      ok: false,
-      reason:
-        'A dissolve needs spare footage past the cut. Trim the end of the first clip or the start of the second by up to a second, then try again.',
-    };
-  }
-  commands.push(...overlap.commands);
-  const ms = Math.round((overlap.frames * 1000 * project.fpsDenominator) / project.fpsNumerator);
-  const incomingOnTop = level(incoming) < 0 || level(incoming) > level(before);
-  commands.push(
-    incomingOnTop
-      ? { kind: 'setClipFades', clipId, fades: { inMs: ms, outMs: clip.fades?.outMs ?? 0 } }
-      : {
-          kind: 'setClipFades',
-          clipId: before.id,
-          fades: { inMs: before.fades?.inMs ?? 0, outMs: ms },
-        },
-  );
-  return clipSettingPlan(`Dissolve into ${clip.label}`, commands);
 }
