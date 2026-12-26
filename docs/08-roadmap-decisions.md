@@ -743,7 +743,7 @@ Requested by the owner as the tools an editor needs every day. This adds `setCli
 - **Scope.** Rotation, flips, opacity and three basic color controls are corrections, not grading: no curves, wheels, LUTs or keyframes.
 - **Same result in preview and export.** The preview uses CSS filters and the exporter the same factors on luma and chroma, clipped at the same steps. Export tests compare rendered pixels with the CSS formula. Strongly saturated colors can differ slightly, because the exporter does not convert to RGB.
 - **See-through pictures.** A clip with a look or fades is placed exactly, without black bars, so the track below shows around it as well as through it. Masks fade with their picture.
-- **Dissolve.** Not a new object: one clip is lengthened under or over the other and the upper one fades. Neither cut moves, nothing behind them shifts, and each part can be edited or undone like any other. Clips on one track end up on two. Without trimmed-off footage at the cut it is refused with the reason. Linked sound keeps its own cut. The outgoing clip's own sound does not fade when it is the lower one.
+- **Dissolve.** Not a new object: one clip is lengthened under or over the other and the upper one fades. Neither cut moves, nothing behind them shifts, and each part can be edited or undone like any other. Clips on one track end up on two. Without trimmed-off footage at the cut it was refused with the reason; since [transitions](#transitions-2026-12-27) the clips overlap instead. Linked sound keeps its own cut. The outgoing clip's own sound does not fade when it is the lower one.
 - **Paste settings.** Copies framing, look, covered areas, fades and volume, by kind of clip. Speed is left out because it changes the length.
 - **Volume above 100%.** Plays through Web Audio in the preview. Loud recordings can clip, in the preview and in the export; there is no limiter.
 - **Agents.** The proposal schema does not offer look or fades yet, and keeps its 100% volume limit. Proposal review names both settings.
@@ -1069,3 +1069,16 @@ Owner-approved after the same test. A word filled with footage was to grow until
 - **Other uses.** A still value of about 30 % leaves the surroundings dim, as a spotlight does.
 - **Agents.** They are told to let one clip grow and open, and not to add a second copy.
 - **Not included.** A flight through one letter. It would need the outlines of the letters, and masks many times larger than the limit of 10.
+
+## Transitions (2026-12-27)
+
+Owner-approved plan in three steps. This is the first: one shared command, with a dissolve and a fade through black, for the user and for agents.
+
+- **No new object in the film.** A transition is made of ordinary clips: their fades and, for a dissolve, an overlap on two tracks. Kator recognises it again by what it is made of. Every part can be edited like any other clip.
+- **One planner.** `planTransition` in Core works out the frames. The editor sends the commands it returns, so undo works as for any edit. Agents send `setTransition` with the second clip, a kind and a length, and Core expands it.
+- **A dissolve without unused footage.** It first uses footage that was trimmed off the end of the first clip, then off the start of the second. What is still missing comes from moving the second clip and everything after the cut earlier, so the film gets shorter. The Inspector and the timeline menu say by how much before it is chosen. Markers after the cut and linked sound move too. Music that started before the cut stays, and so do clips on locked tracks.
+- **Clips in the way.** Where a moved clip now begins before the last one on its track has ended, sound, titles and subtitles end earlier. A picture in the way refuses the transition.
+- **Length.** Half a second to begin with, and at most half of the shorter clip, so that a clip has room for a transition at each end.
+- **Fade through black.** The first clip fades out and the second fades in; nothing moves. It is refused where another picture lies underneath, because that would show instead of black.
+- **Limits.** Trimming or moving a clip afterwards does not adjust its transition. Taking away a dissolve that made the film shorter leaves a plain cut and does not bring the lost length back; undo does.
+- **Next.** Slide, push, wipe, circle and zoom with a Transitions section in the library, then a sound blend across the cut.

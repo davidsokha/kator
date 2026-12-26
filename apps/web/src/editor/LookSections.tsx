@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import type { ClipLook } from '@kator/contracts';
 import { DEFAULT_LOOK, FADE_MAX_MS } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
@@ -121,16 +121,12 @@ export function FadeSection({
   clips,
   disabled,
   onSend,
-  onDissolve,
 }: Omit<SectionProps, 'clip'> & {
   readonly clips: readonly TimelineClipView[];
-  /** Starts a dissolve from the clip before; returns why when it cannot be done. */
-  readonly onDissolve?: (() => string | null) | undefined;
 }) {
   const { t } = useI18n();
   const valueOf = (clip: TimelineClipView | undefined, key: 'inMs' | 'outMs') =>
     clip?.fades?.[key] ?? 0;
-  const [refusal, setRefusal] = useState<string | null>(null);
   const mixed = clips.some((clip) =>
     (['inMs', 'outMs'] as const).some((key) => valueOf(clip, key) !== valueOf(clips[0], key)),
   );
@@ -159,21 +155,6 @@ export function FadeSection({
         ))}
       </div>
       {mixed ? <p className="kator-inspector-hint">{t('inspector.fadesMixed')}</p> : null}
-      {onDissolve ? (
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={disabled}
-          onClick={() => setRefusal(onDissolve())}
-        >
-          {t('timeline.ctx.dissolve')}
-        </Button>
-      ) : null}
-      {refusal ? (
-        <p className="kator-inspector-hint" role="alert">
-          {refusal}
-        </p>
-      ) : null}
     </InspectorSection>
   );
 }

@@ -335,3 +335,16 @@ export {
 } from './export-parts.js';
 
 export { MARKERS_ATTR, MARKER_NAME_MAX, MAX_MARKERS, sortMarkers } from './markers.js';
+export {
+  DEFAULT_TRANSITION_MS,
+  TRANSITION_MAX_MS,
+  TRANSITION_MIN_MS,
+  TRANSITION_TYPES,
+  planTransition,
+  transitionAt,
+  transitionFilm,
+  type CutTransition,
+  type TransitionClip,
+  type TransitionFilm,
+  type TransitionPlan,
+} from './transitions.js';

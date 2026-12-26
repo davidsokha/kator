@@ -23,10 +23,10 @@ import {
 } from './edit-planning.js';
 import { AudioTrackSection, type AudioTrackApi } from './AudioTrackSection.js';
 import { FadeSection, LookSection } from './LookSections.js';
-import { planDissolve } from './look-planning.js';
 import { CropSection, PositionSection } from './PictureSections.js';
 import { ShapeSection } from './ShapeSection.js';
 import { TimingSection } from './TimingSection.js';
+import { TransitionSection } from './TransitionSection.js';
 import { InspectorSection } from './InspectorSection.js';
 import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
 import type { WorkspaceDraft } from './clip-draft.js';
@@ -114,21 +114,17 @@ export function ClipInspector({
         />
       ) : null}
 
-      <FadeSection
-        key={clip.id}
-        clips={[clip]}
-        disabled={locked}
-        onSend={send}
-        onDissolve={
-          hasPicture
-            ? () => {
-                const plan = planDissolve(project, clip.id);
-                send(plan);
-                return plan.ok ? null : plan.reason;
-              }
-            : undefined
-        }
-      />
+      <FadeSection clips={[clip]} disabled={locked} onSend={send} />
+
+      {hasPicture ? (
+        <TransitionSection
+          key={`transition-${clip.id}`}
+          project={project}
+          clip={clip}
+          disabled={locked}
+          onSend={send}
+        />
+      ) : null}
 
       {hasPicture && media?.width ? (
         <CropSection
