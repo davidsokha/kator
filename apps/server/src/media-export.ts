@@ -1088,8 +1088,11 @@ export async function buildCompositionRenderPlan(
   if ((clips.length === 0 && !captionAss && !range) || maxEndSec <= 0) {
     throw new Error('NO_EXPORTABLE_CLIPS');
   }
+  // Captions end on a millisecond, which can be just past the last frame. FFmpeg would then write
+  // one frame more than planned.
+  const contentEndSec = toFrame(maxEndSec);
   const startSec = range ? Math.max(0, range.startSec) : 0;
-  const endSec = range ? Math.min(range.endSec, maxEndSec) : maxEndSec;
+  const endSec = range ? Math.min(range.endSec, contentEndSec) : contentEndSec;
   if (endSec - startSec < 1 / fps - 1e-6) throw new Error('EXPORT_RANGE_INVALID');
 
   // Pictures are written with the colour matrix the footage uses, so a frame taken from a video
