@@ -7,7 +7,8 @@ import { DIAGNOSTIC_ALLOWED_TOOL_NAMES } from '@kator/contracts';
 import { COMMAND_ACCESS, createRationalTime } from '@kator/core';
 import { ProjectManager, sha256Hex } from '../index.js';
 import { SubtitleAcquisitionError } from '../subtitle-acquisition.js';
-import { buildCaptionsPage, type AgentMediaToolsHost } from './agent-media-tools.js';
+import { keepSoundEffect } from '../sound-effects.js';
+import { buildCaptionsPage, describeBeats, type AgentMediaToolsHost } from './agent-media-tools.js';
 import {
   KATOR_CHAT_INSTRUCTIONS,
   KATOR_NATIVE_INSTRUCTIONS,
@@ -542,4 +543,137 @@ describe('agent media, transcript, and editing tools', () => {
     expect(denied.isError).toBe(true);
     expect(denied.text).toContain('declined');
   });
+});
+
+describe('beats and library sounds', () => {
+  const beats = (values: number[], certainty: 'clear' | 'unsure' = 'clear') => ({
+    beats: values,
+    bpm: 120,
+    certainty,
+  });
+
+  it('gives the beats a clip plays as timeline frames', async () => {
+    const { pm, sha } = fixture();
+    const host = mockHost(sha, { findBeats: async () => beats([0.5, 1, 1.5, 2, 2.5, 40]) });
+    const router = new ScopedProjectToolRouter(pm, undefined, host);
+    const run = async (args: Record<string, unknown>) =>
+      (await router.execute({ sessionId: 's', toolName: 'find_beats', args })).result;
+    // The clip plays 0 to 30 s from the start of the timeline, so the last beat is not heard.
+    expect(await run({ clipId: 'clip-01' })).toMatchObject({
+      bpm: 120,
+      timebase: TB,
+      beatTicks: [15, 30, 45, 60, 75],
+    });
+    expect(await run({ assetId: 'asset-1' })).toMatchObject({
+      beatSeconds: [0.5, 1, 1.5, 2, 2.5, 40],
+    });
+    await expect(run({ clipId: 'nothing' })).rejects.toMatchObject({ code: 'MISSING_ASSET' });
+    await expect(run({})).rejects.toMatchObject({ code: 'MISSING_ASSET' });
+  });
+
+  it('counts the trim and the speed of a clip, and says when the beat is not clear', () => {
+    const [clip] = fixture()
+      .pm.readState()
+      .document.tracks.flatMap((track) => track.clips);
+    const fast = {
+      ...clip!,
+      at: f(300),
+      sourceIn: f(30),
+      sourceOut: f(90),
+      timelineDuration: f(30),
+      attrs: { ...clip!.attrs, 'data-kator-speed': '2' },
+    };
+    const found = describeBeats(beats([0.5, 1, 1.5, 2, 2.5, 3], 'unsure'), TB, fast);
+    // Source 1 to 3 s at double speed, from 10 s on the timeline.
+    expect(found).toMatchObject({ beatTicks: [300, 308, 315, 323] });
+    expect(found.note).toContain('not clear');
+  });
+
+  it('adds a library sound to the project only when its edit is approved', async () => {
+    const { pm, router } = fixture();
+    const run = async (toolName: string, args: Record<string, unknown> = {}) =>
+      (await router.execute({ sessionId: 's', toolName, args, permissionApproved: true })).result;
+    const { sounds } = (await run('list_sound_effects')) as {
+      sounds: { mediaId: string; sourceOutTicks: string }[];
+    };
+    expect(sounds).toHaveLength(20);
+    const insert = (clipId: string, at: number, sound: (typeof sounds)[number]) => ({
+      kind: 'insertClip',
+      clipId,
+      mediaId: sound.mediaId,
+      trackId: 'a1',
+      at: f(at),
+      sourceIn: f(0),
+      sourceOut: f(Number(sound.sourceOutTicks)),
+    });
+    // Every listed length fits its sound, one after another.
+    let at = 0;
+    const commands: unknown[] = [{ kind: 'addTrack', trackId: 'a1', trackKind: 'audio' }];
+    for (const [i, sound] of sounds.entries()) {
+      commands.push(insert(`fx-${String(i)}`, at, sound));
+      at += Number(sound.sourceOutTicks);
+    }
+    const proposal = (await run('propose_revision', { summary: 'Sounds', commands })) as {
+      proposalId: string;
+      status: string;
+      diff: unknown;
+    };
+    expect(proposal.status, JSON.stringify(proposal.diff)).toBe('reviewable');
+    expect(pm.readState().metadata.assets).toHaveLength(1);
+
+    await pm.approveProposal(proposal.proposalId, 'rev-0001');
+    const { metadata } = pm.readState();
+    expect(metadata.assets).toHaveLength(21);
+    expect(metadata.assets.map((asset) => asset.assetId)).toContain('sound-whoosh-low');
+    expect(metadata.assets.every((asset) => fs.existsSync(asset.locator))).toBe(true);
+    expect(pm.verifyOriginalsIntegrity()).toMatchObject({ ok: true });
+
+    // A second use brings nothing new, and an unknown sound is refused.
+    const again = (await run('propose_revision', {
+      summary: 'Again',
+      commands: [insert('fx-again', at + 30, sounds[0]!)],
+    })) as { proposalId: string };
+    await pm.approveProposal(again.proposalId, metadata.activeRevision);
+    expect(pm.readState().metadata.assets).toHaveLength(21);
+    expect(
+      await run('propose_revision', {
+        summary: 'Unknown',
+        commands: [insert('fx-x', 0, { mediaId: 'sound-../x', sourceOutTicks: '5' })],
+      }),
+    ).toMatchObject({ status: 'invalid', diff: { diagnostics: [{ code: 'MISSING_ASSET' }] } });
+  }, 60_000);
+
+  it('uses the copy the user already added from the library', async () => {
+    const { pm, router } = fixture();
+    const file = await keepSoundEffect('pop', pm.runtimeDir);
+    const { probeFileForImport } = await import('../media-import.js');
+    const probed = (await probeFileForImport(file))!;
+    const { importedIds } = await pm.importMedia({
+      requestId: 'user-sound',
+      assets: [{ ...probed, name: 'pop.wav' }],
+    });
+    const { result } = await router.execute({
+      sessionId: 's',
+      toolName: 'propose_revision',
+      permissionApproved: true,
+      args: {
+        summary: 'Pop',
+        commands: [
+          { kind: 'addTrack', trackId: 'a1', trackKind: 'audio' },
+          {
+            kind: 'insertClip',
+            clipId: 'fx',
+            mediaId: 'sound-pop',
+            trackId: 'a1',
+            at: f(0),
+            sourceIn: f(0),
+            sourceOut: f(5),
+          },
+        ],
+      },
+    });
+    expect((result as { commands: unknown[] }).commands[1]).toMatchObject({
+      mediaId: importedIds[0],
+    });
+  }, 30_000);
 });

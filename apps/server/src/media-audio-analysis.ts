@@ -124,14 +124,62 @@ export interface AudioAnalysisRequest {
   readonly resolveAudio?: (asset: ProjectMetadata['assets'][number]) => Promise<PlaybackAudio>;
 }
 
-/** A GET route that runs `analyse` once per file and audio choice, and serves the result as JSON. */
-export function createAudioAnalysisRoute<T>(
+/** Whether FFmpeg can read a sound from this kind of file. */
+function isDecodable(asset: Asset): boolean {
+  // A Matroska original has no served media type (it is never given to a media element) but
+  // does have a waveform, read through FFmpeg like the others.
+  const type = derivableMediaType(asset);
+  return type !== undefined && (type.startsWith('audio/') || type.startsWith('video/'));
+}
+
+export interface AudioAnalysis<T> {
+  /** The result for a registered asset. Throws an `AudioAnalysisRefusal` when it has none. */
+  readonly get: (asset: Asset, resolveAudio?: AudioAnalysisRequest['resolveAudio']) => Promise<T>;
+  /** A GET route that serves the same result as JSON behind the asset's grant. */
+  readonly serve: (req: IncomingMessage, res: ServerResponse, input: AudioAnalysisRequest) => void;
+}
+
+/** Runs `analyse` once per file and audio choice. */
+export function createAudioAnalysis<T>(
   kind: MediaJobKind,
   analyse: (asset: Asset, audio: PlaybackAudio) => Promise<T>,
-): (req: IncomingMessage, res: ServerResponse, input: AudioAnalysisRequest) => void {
+): AudioAnalysis<T> {
   const cache = new Map<string, T>();
   const inflight = new Map<string, Promise<T>>();
-  return (req, res, input) => {
+
+  const get: AudioAnalysis<T>['get'] = async (asset, resolveAudio) => {
+    if (!isDecodable(asset)) throw new AudioAnalysisRefusal(404, 'NOT_FOUND');
+    let fileKey: string;
+    try {
+      const stat = fs.statSync(asset.locator);
+      if (!stat.isFile()) throw new Error('not a regular file');
+      fileKey = `${asset.locator}\0${String(stat.size)}\0${String(stat.mtimeMs)}`;
+    } catch {
+      throw new AudioAnalysisRefusal(404, 'MEDIA_UNAVAILABLE');
+    }
+    const audio: PlaybackAudio = resolveAudio ? await resolveAudio(asset) : { kind: 'legacy' };
+    // A different audio choice is a different waveform, so it is part of the key.
+    const key = `${fileKey}${audioKeySuffix(audio)}`;
+    const cached = cache.get(key);
+    if (cached) return cached;
+    let pending = inflight.get(key);
+    if (!pending) {
+      pending = withSharedMediaJobSlot(() => analyse(asset, audio), { kind })
+        .then((result) => {
+          if (cache.size >= MAX_CACHE_ENTRIES) {
+            const oldest = cache.keys().next().value;
+            if (oldest !== undefined) cache.delete(oldest);
+          }
+          cache.set(key, result);
+          return result;
+        })
+        .finally(() => inflight.delete(key));
+      inflight.set(key, pending);
+    }
+    return pending;
+  };
+
+  const serve: AudioAnalysis<T>['serve'] = (req, res, input) => {
     if (req.method !== 'GET') {
       reject(res, 405, 'METHOD_NOT_ALLOWED');
       return;
@@ -149,72 +197,32 @@ export function createAudioAnalysisRoute<T>(
       return;
     }
     const asset = metadata.assets.find((item) => item.assetId === assetId);
-    // A Matroska original has no served media type (it is never given to a media element) but
-    // does have a waveform, read through FFmpeg like the others.
-    const type = asset ? derivableMediaType(asset) : undefined;
-    const decodable =
-      type !== undefined && (type.startsWith('audio/') || type.startsWith('video/'));
-    if (!asset || !decodable) {
+    if (!asset) {
       reject(res, 404, 'NOT_FOUND');
       return;
     }
-    let fileKey: string;
-    try {
-      const stat = fs.statSync(asset.locator);
-      if (!stat.isFile()) throw new Error('not a regular file');
-      fileKey = `${asset.locator}\0${String(stat.size)}\0${String(stat.mtimeMs)}`;
-    } catch {
-      reject(res, 404, 'MEDIA_UNAVAILABLE');
-      return;
-    }
-
-    const send = (result: T) => {
-      if (res.destroyed) return;
-      res.writeHead(200, {
-        'content-type': 'application/json; charset=utf-8',
-        'cache-control': 'private, max-age=3600',
-        'x-content-type-options': 'nosniff',
-      });
-      res.end(JSON.stringify(result));
-    };
-    const refuse = (error: unknown) => {
-      if (res.headersSent || res.destroyed) return;
-      if (error instanceof AudioSelectionError) {
-        reject(res, 409, error.code);
-        return;
-      }
-      if (error instanceof AudioAnalysisRefusal) {
-        reject(res, error.status, error.code);
-        return;
-      }
-      reject(res, 422, 'AUDIO_UNREADABLE');
-    };
-    void (async () => {
-      const audio: PlaybackAudio = input.resolveAudio
-        ? await input.resolveAudio(asset)
-        : { kind: 'legacy' };
-      // A different audio choice is a different waveform, so it is part of the key.
-      const key = `${fileKey}${audioKeySuffix(audio)}`;
-      const cached = cache.get(key);
-      if (cached) {
-        send(cached);
-        return;
-      }
-      let pending = inflight.get(key);
-      if (!pending) {
-        pending = withSharedMediaJobSlot(() => analyse(asset, audio), { kind })
-          .then((result) => {
-            if (cache.size >= MAX_CACHE_ENTRIES) {
-              const oldest = cache.keys().next().value;
-              if (oldest !== undefined) cache.delete(oldest);
-            }
-            cache.set(key, result);
-            return result;
-          })
-          .finally(() => inflight.delete(key));
-        inflight.set(key, pending);
-      }
-      send(await pending);
-    })().catch(refuse);
+    void get(asset, input.resolveAudio).then(
+      (result) => {
+        if (res.destroyed) return;
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'private, max-age=3600',
+          'x-content-type-options': 'nosniff',
+        });
+        res.end(JSON.stringify(result));
+      },
+      (error: unknown) => {
+        if (res.headersSent || res.destroyed) return;
+        if (error instanceof AudioSelectionError) {
+          reject(res, 409, error.code);
+        } else if (error instanceof AudioAnalysisRefusal) {
+          reject(res, error.status, error.code);
+        } else {
+          reject(res, 422, 'AUDIO_UNREADABLE');
+        }
+      },
+    );
   };
+
+  return { get, serve };
 }

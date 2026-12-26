@@ -1,5 +1,5 @@
 import { rationalTimeToSeconds } from '@kator/core';
-import { createAudioAnalysisRoute, decodeMonoPcm } from './media-audio-analysis.js';
+import { createAudioAnalysis, decodeMonoPcm } from './media-audio-analysis.js';
 
 /**
  * Waveform peaks for a project asset, computed once on the server.
@@ -67,7 +67,7 @@ export class PeakAccumulator {
   }
 }
 
-export const serveMediaPeaks = createAudioAnalysisRoute<PeaksResult>(
+export const { serve: serveMediaPeaks } = createAudioAnalysis<PeaksResult>(
   'waveform',
   async (asset, audio) => {
     const durationSeconds = rationalTimeToSeconds(asset.duration);

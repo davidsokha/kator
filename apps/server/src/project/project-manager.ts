@@ -33,6 +33,12 @@ import { resolveContainedPath } from '../security.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
 import { selectionMatches } from '../audio-selection.js';
+import {
+  keepSoundEffect,
+  keptSoundEffect,
+  librarySoundId,
+  librarySoundMediaId,
+} from '../sound-effects.js';
 import { probeFileForImport, sha256FileContents, type ImportedAsset } from '../media-import.js';
 
 export type CrashFaultStage =
@@ -851,11 +857,16 @@ export class ProjectManager {
     };
   }
 
-  // Only server-created audio proposals can introduce a new asset. Never take a path from a command.
+  /**
+   * The project's media with what an edit brings along: sounds from Kator's own library, named by
+   * a closed list of IDs, and for a server-created audio proposal its recording. Never take a path
+   * from a command.
+   */
   async proposalMetadata(
-    metadata: ProjectMetadata,
+    base: ProjectMetadata,
     proposal: Pick<ProposalRecord, 'proposalId' | 'commands'>,
   ) {
+    const metadata = await this.withLibrarySounds(base, proposal.commands);
     if (!proposal.proposalId.startsWith('prop-audio-')) return metadata;
     const insert = proposal.commands.find((c) => c.kind === 'insertClip');
     const hash = insert && /^generated-([a-f0-9]{64})$/.exec(insert.mediaId)?.[1];
@@ -869,6 +880,44 @@ export class ProjectManager {
         409,
       );
     return existing ? metadata : { ...metadata, assets: [...metadata.assets, audio] };
+  }
+
+  /** Uses the copy of a library sound the project already has, instead of adding it again. */
+  private reuseLibrarySounds(
+    metadata: ProjectMetadata,
+    commands: readonly EditCommand[],
+  ): readonly EditCommand[] {
+    return commands.map((command) => {
+      const soundId = command.kind === 'insertClip' ? librarySoundId(command.mediaId) : null;
+      if (command.kind !== 'insertClip' || !soundId) return command;
+      const kept = keptSoundEffect(soundId, this.runtimeDir);
+      const known = metadata.assets.find((asset) => asset.locator === kept);
+      return known ? { ...command, mediaId: known.assetId } : command;
+    });
+  }
+
+  private async withLibrarySounds(
+    metadata: ProjectMetadata,
+    commands: readonly EditCommand[],
+  ): Promise<ProjectMetadata> {
+    const assets = [...metadata.assets];
+    for (const command of commands) {
+      const soundId = command.kind === 'insertClip' ? librarySoundId(command.mediaId) : null;
+      if (!soundId) continue;
+      const assetId = librarySoundMediaId(soundId);
+      if (assets.some((asset) => asset.assetId === assetId)) continue;
+      const sound = await probeFileForImport(await keepSoundEffect(soundId, this.runtimeDir));
+      if (sound?.kind !== 'audio') {
+        throw new ServerOperationError('MISSING_ASSET', 'The sound could not be prepared', 503);
+      }
+      const taken = new Set(assets.map((asset) => asset.aliasPath.toLowerCase()));
+      let aliasPath = `assets/originals/${soundId}.wav`;
+      for (let n = 2; taken.has(aliasPath); n += 1) {
+        aliasPath = `assets/originals/${soundId} (${String(n)}).wav`;
+      }
+      assets.push({ ...sound.record, assetId, aliasPath });
+    }
+    return assets.length === metadata.assets.length ? metadata : { ...metadata, assets };
   }
 
   /**
@@ -885,19 +934,20 @@ export class ProjectManager {
   }): Promise<ProposalRecord> {
     return this.runSerialized(async () => {
       const { metadata: base, filmHtml } = this.readState();
+      const commands = this.reuseLibrarySounds(base, input.request.commands);
       const now = new Date().toISOString();
       const proposalId = `prop-${input.generatedAudio ? 'audio-' : ''}${randomUUID().slice(0, 8)}`;
 
       const metadata = await this.proposalMetadata(base, {
         proposalId,
-        commands: input.request.commands,
+        commands: commands,
       });
       try {
         const compiled = validateAndCompileEditBatch({
           html: filmHtml,
           metadata,
           currentRevision: metadata.activeRevision,
-          request: input.request,
+          request: { ...input.request, commands },
         });
         const warnings =
           input.sessionId === null
@@ -913,7 +963,7 @@ export class ProjectManager {
           metadata,
           requestId: input.request.requestId,
           summary: input.summary,
-          commands: input.request.commands,
+          commands: commands,
           compiled: {
             ...compiled,
             diff: { ...compiled.diff, diagnostics: [...compiled.diff.diagnostics, ...warnings] },
@@ -937,10 +987,10 @@ export class ProjectManager {
           projectId: metadata.projectId,
           requestId: input.request.requestId,
           baseRevision: input.request.baseRevision,
-          proposalHash: sha256Hex(canonicalJson(input.request)),
+          proposalHash: sha256Hex(canonicalJson({ ...input.request, commands })),
           status: 'invalid',
           summary: input.summary,
-          commands: input.request.commands,
+          commands: commands,
           diff: {
             baseRevision: metadata.activeRevision,
             affectedClipIds: [],

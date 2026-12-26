@@ -58,7 +58,8 @@ import { parseChatHandoff } from './agent/chat-handoff.js';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError, sha256Hex } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
-import { MEDIA_BEATS_ROUTE, serveMediaBeats } from './media-beats.js';
+import { MEDIA_BEATS_ROUTE, mediaBeats, serveMediaBeats } from './media-beats.js';
+import { AudioAnalysisRefusal } from './media-audio-analysis.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
 import {
   REVIEW_ERROR_STATUS,
@@ -4105,6 +4106,31 @@ function createAgentMediaToolsHost(
         throw new ServerOperationError('MISSING_ASSET', 'Original media file is unavailable', 404);
       }
       return detectSilenceIntervals(asset.locator, { noiseDb, minDurationSec });
+    },
+    findBeats: async (asset) => {
+      try {
+        return await mediaBeats.get(asset, (item) =>
+          resolvePlaybackAudio(item, streamInventoryFor(runtime)),
+        );
+      } catch (err) {
+        if (err instanceof AudioSelectionError) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'Choose an audio track of this video first (list_audio_tracks)',
+            409,
+          );
+        }
+        const code = err instanceof AudioAnalysisRefusal ? err.code : '';
+        throw new ServerOperationError(
+          'MISSING_ASSET',
+          code === 'AUDIO_TOO_LONG'
+            ? 'Only the beat of files up to 20 minutes can be found'
+            : code === 'MEDIA_UNAVAILABLE'
+              ? 'The original media is not available'
+              : 'This media has no sound that can be read',
+          422,
+        );
+      }
     },
     sampleOcr: async ({ asset, atMs, region, language }) => {
       if (!localTasks) throw new SubtitleAcquisitionError('OCR_WORKER_UNAVAILABLE');

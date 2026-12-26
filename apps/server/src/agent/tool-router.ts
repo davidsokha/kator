@@ -26,6 +26,7 @@ import { projectMediaManager } from '../media-proxy.js';
 import { resolveContainedPath } from '../security.js';
 import { SubtitleAcquisitionError } from '../subtitle-acquisition.js';
 import {
+  describeBeats,
   awaitBoundedLocalJob,
   buildCaptionsPage,
   buildTranscriptPage,
@@ -40,6 +41,7 @@ import {
   resolveShotCandidate,
 } from './media-context.js';
 import { getEditFrames } from './edit-frames.js';
+import { listSoundEffects } from '../sound-effects.js';
 import { buildProjectSummary } from './project-summary.js';
 import { isUiAgentToolName, parseUiToolCall } from './ui-client-hub.js';
 
@@ -63,6 +65,8 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'get_captions',
   'get_transcript',
   'detect_silences',
+  'find_beats',
+  'list_sound_effects',
   'sample_ocr',
   'extract_subtitles',
   'transcribe_asset',
@@ -464,6 +468,34 @@ export class ScopedProjectToolRouter {
           truncated: silences.length > 200,
           silences: silences.slice(0, 200),
         },
+      };
+    }
+
+    if (normalizedTool === 'list_sound_effects') {
+      return { result: listSoundEffects(metadata.defaultTimebase) };
+    }
+
+    if (normalizedTool === 'find_beats') {
+      const host = this.requireMediaToolsHost();
+      if (!host.findBeats) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Beat detection is unavailable in this runtime',
+          503,
+        );
+      }
+      const { clipId } = args;
+      if (clipId === undefined) {
+        const asset = this.requireAsset(metadata.assets, args['assetId'], 'find_beats');
+        return { result: describeBeats(await host.findBeats(asset), metadata.defaultTimebase) };
+      }
+      const clip = document.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+      const asset = clip && metadata.assets.find((a) => a.aliasPath === clip.sourcePath);
+      if (!asset) {
+        throw new ServerOperationError('MISSING_ASSET', 'Unknown clip, or one without media', 404);
+      }
+      return {
+        result: describeBeats(await host.findBeats(asset), metadata.defaultTimebase, clip),
       };
     }
 
