@@ -71,9 +71,19 @@ export function automaticProposal(
   const current = events.filter((e) => e.seq > turn.afterSeq);
   const staged = current.filter((e) => e.type === 'proposal.staged');
   const completed = current.filter((e) => e.type === 'session.completed');
-  if (staged.length !== 1 || completed.length !== 1) return;
-  const id = staged[0]?.payload['proposalId'];
+  if (completed.length !== 1) return;
+  const id = staged.at(-1)?.payload['proposalId'];
   if (!id || completed[0]?.payload['proposalId'] !== id) return;
+  // An agent may correct its edit within a turn. Any other edit still open leaves it to the user.
+  const settled = staged.slice(0, -1).every((e) => {
+    const earlier = proposals.find((p) => p.proposalId === e.payload['proposalId']);
+    return (
+      earlier !== undefined &&
+      earlier.proposalId !== id &&
+      (earlier.status === 'superseded' || earlier.status === 'invalid')
+    );
+  });
+  if (!settled) return;
   return proposals.find(
     (p) =>
       p.proposalId === id &&

@@ -31,7 +31,8 @@ const STATUS_BADGE_KEYS: Record<
       | 'review.status.reviewable'
       | 'review.status.applied'
       | 'review.status.rejected'
-      | 'review.status.stale';
+      | 'review.status.stale'
+      | 'review.status.superseded';
     readonly tone: 'neutral' | 'info' | 'success' | 'warning' | 'danger';
   }
 > = {
@@ -41,6 +42,7 @@ const STATUS_BADGE_KEYS: Record<
   applied: { labelKey: 'review.status.applied', tone: 'success' },
   rejected: { labelKey: 'review.status.rejected', tone: 'neutral' },
   stale: { labelKey: 'review.status.stale', tone: 'warning' },
+  superseded: { labelKey: 'review.status.superseded', tone: 'neutral' },
 };
 
 const SETTING_LABEL_KEYS: Record<

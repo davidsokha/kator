@@ -41,6 +41,24 @@ describe('automatic proposal eligibility', () => {
       expect(automaticProposal({ ...turn, ...change }, data)).toBeUndefined();
     }
   });
+  it('takes the last edit of a turn once the earlier ones are replaced or refused', () => {
+    const data = snapshot();
+    const first = { ...data.events[0]!, payload: { proposalId: 'first' } };
+    for (const [status, picked] of [
+      ['superseded', true],
+      ['invalid', true],
+      ['reviewable', false],
+      ['rejected', false],
+    ] as const) {
+      const result = automaticProposal(turn, {
+        ...data,
+        events: [first, ...data.events],
+        proposals: [data.proposals[0]!, { ...data.proposals[0]!, proposalId: 'first', status }],
+      });
+      expect(result?.proposalId).toBe(picked ? 'edit' : undefined);
+    }
+    expect(automaticProposal(turn, { ...data, events: [first, ...data.events] })).toBeUndefined();
+  });
   it('leaves ambiguous and failed turns for the user', () => {
     const data = snapshot();
     expect(

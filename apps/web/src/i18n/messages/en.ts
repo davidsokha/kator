@@ -881,6 +881,7 @@ export const EN_MESSAGES = {
   'review.status.applied': 'Accepted',
   'review.status.rejected': 'Rejected',
   'review.status.stale': 'Out of date',
+  'review.status.superseded': 'Replaced',
   'review.baseRevision': '{proposalId} · Base {revision}',
   'review.before': 'Before',
   'review.proposed': 'Proposed',

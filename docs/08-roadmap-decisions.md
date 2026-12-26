@@ -942,3 +942,14 @@ Requested by the owner after a probe found that the proposal schema offered 18 o
 - **Always visible.** A test makes one edit with each agent command and requires that review shows it. Auto edit and Full access leave an edit that review cannot show for the user.
 - **Unchanged.** Which commands agents have. Opening more of them is a separate decision.
 - **Shifting linked clips.** Core now also takes linked sound along when an agent shifts a picture, as it does for a move, and refuses the whole edit when that sound or its track is locked. Agents cannot send `shiftClips` yet; this has to be in place first.
+
+## Checking and correcting an agent's edit (2026-12-26)
+
+Requested by the owner. `propose_revision` returned no warnings, and an agent that saw a mistake in its own edit could not correct it in the same turn.
+
+- **Warnings.** `lintEdit` in Core compares the project before and after an agent's edit. It names a stretch where nothing is shown (`TIMELINE_GAP`) and a clip set to fill the frame that leaves part of it empty (`FRAME_NOT_FILLED`), only when the edit caused it. Titles count as something shown. The end of the video, small pictures off the centre, cropped or turned pictures, and pictures shown together are not judged.
+- **Never a refusal.** The agent gets the warnings with the result and they are kept with the proposal. Auto edit and Full access already leave an edit with warnings for the user, so nothing new holds it back.
+- **Replace, not stack.** A later proposal in the same chat turn takes the place of the earlier one, whose status becomes `superseded` ("Replaced"). It can no longer be accepted or rejected. Nothing of it is kept, and the tool says so both times. Kator picks the proposal to replace; the agent cannot name one, and an edit of another conversation or one the user has decided on is never replaced.
+- **Bounded.** One edit and two corrections per turn. Refused edits do not count, but they do count as tool calls.
+- **Refused edits.** The agent now gets the reason. A refused correction leaves the earlier edit as it was.
+- **Not for `kator mcp`.** Those calls belong to no turn, so their proposals still wait side by side. They do get the warnings.

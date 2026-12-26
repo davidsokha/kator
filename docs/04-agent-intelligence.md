@@ -18,7 +18,7 @@ A headless session can access project tools without a connected editor. UI-direc
 | --- | --- | --- |
 | UI tools | `seek_preview`, `select_clip`, `highlight_region`, `open_inspector`, `compare_previews` | Transient; scoped to a client and project; no creative revision |
 | Editor read tools | `get_project_summary`, `find_shots`, `get_transcript`, `get_contact_sheet`, `get_revision` | Read only; project and media access checks |
-| Editor write tools | `assemble_rough_cut`, `trim_clip`, `apply_template`, `propose_revision` | Stage validated commands. Require explicit approval per edit or app-wide [Auto edit or Full access](08-roadmap-decisions.md#app-wide-edit-mode-2026-12-24) for eligible turns |
+| Editor write tools | `assemble_rough_cut`, `trim_clip`, `apply_template`, `propose_revision` | Stage validated commands and return [warnings](08-roadmap-decisions.md#checking-and-correcting-an-agents-edit-2026-12-26); a later proposal in the same chat turn replaces the earlier one. Require explicit approval per edit or app-wide [Auto edit or Full access](08-roadmap-decisions.md#app-wide-edit-mode-2026-12-24) for eligible turns |
 | Job tools | `lint_sequence`, `render_preview`, `export_sequence` | Bounded server jobs; export destination/overwrite confirmation as required |
 
 UI SDK can expose interaction behaviors and agent actions; the provider-to-UI bridge must be built and tested. Browser WebMCP support does not imply local CLI compatibility. Persistent mutations always go through the server's project command contract, including edits triggered by a UI tool. Restrict raw file writes, tool permissions, path traversal and replay. Return compact typed results rather than long console logs.

@@ -527,8 +527,123 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     const [r1, r2] = await Promise.all([p1, p2]);
     expect(r1.isError).toBe(false);
     expect(r2.isError).toBe(true);
-    expect(r2.text).toContain('already staged or in progress');
+    expect(r2.text).toContain('in progress');
     expect(pm.store.listProposals('proj-rc')).toHaveLength(1);
+  });
+
+  it('replaces the earlier proposal of a turn, at most twice', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const rev = pm.readState().metadata.activeRevision;
+    const ctx = {
+      provider: 'codex',
+      sessionId: 'sess-again',
+      baseRevision: rev,
+      callTool: (toolName: string, args: Record<string, unknown>) =>
+        router
+          .execute({ sessionId: 'sess-again', toolName, args, permissionApproved: true })
+          .then((r) => r.result),
+      requestPermission: () => Promise.resolve(true),
+    };
+    const state: NativeTurnState = { toolCalls: 0 };
+    const statusOf = (id: string) => pm.store.getProposal(id)?.status;
+    const moveTo = (frames: string) =>
+      callNativeKatorTool(ctx, state, 'propose_revision', {
+        summary: 'Move the clip',
+        commands: [
+          {
+            kind: 'move',
+            clipId: 'clip-01',
+            trackId: 'v1',
+            at: createRationalTime(frames, 30, 1),
+          },
+        ],
+      });
+    const read = (outcome: { text: string }) =>
+      JSON.parse(outcome.text) as {
+        proposalId: string;
+        note: string;
+        warnings: { code: string }[];
+      };
+
+    // Another session's proposal is not this agent's to replace.
+    const other = await pm.stageProposal({
+      sessionId: 'sess-other',
+      summary: 'Other',
+      request: {
+        projectId: 'proj-rc',
+        baseRevision: rev,
+        requestId: 'other',
+        actor: 'agent',
+        commands: [{ kind: 'removeClip', clipId: 'clip-01' }],
+      },
+    });
+
+    // An agent cannot name the proposal to replace.
+    const cut = await callNativeKatorTool(ctx, state, 'assemble_rough_cut', {
+      summary: 'Cut',
+      replacesProposalId: other.proposalId,
+      segments: [
+        {
+          mediaId: 'asset-a',
+          sourceIn: createRationalTime('0', 30, 1),
+          sourceOut: createRationalTime('60', 30, 1),
+        },
+      ],
+    });
+    expect(cut.isError).toBe(false);
+    expect(statusOf(other.proposalId)).toBe('reviewable');
+
+    const second = await moveTo('90');
+    expect(second.isError).toBe(false);
+    expect(read(second).warnings).toMatchObject([{ code: 'TIMELINE_GAP' }]);
+    expect(read(second).note).toContain('nothing is kept');
+    expect(statusOf(read(cut).proposalId)).toBe('superseded');
+    expect(pm.store.getProposal(read(second).proposalId)?.diff.diagnostics).toHaveLength(1);
+    await expect(pm.approveProposal(read(cut).proposalId, rev)).rejects.toThrow('replaced');
+    await expect(pm.rejectProposal(read(cut).proposalId)).rejects.toThrow('superseded');
+
+    // A refused correction says why and leaves the earlier edit and no extra record.
+    const count = pm.store.listProposals('proj-rc').length;
+    const refused = await callNativeKatorTool(ctx, state, 'propose_revision', {
+      summary: 'Wrong',
+      commands: [{ kind: 'removeClip', clipId: 'missing' }],
+    });
+    expect(refused).toMatchObject({ isError: true });
+    expect(refused.text).toContain('missing');
+    expect(refused.text).toContain('is unchanged');
+    expect(statusOf(read(second).proposalId)).toBe('reviewable');
+    expect(pm.store.listProposals('proj-rc')).toHaveLength(count);
+
+    const third = await moveTo('0');
+    expect(read(third).warnings).toEqual([]);
+    expect(state.stagedProposal?.proposalId).toBe(read(third).proposalId);
+    expect((await moveTo('30')).text).toContain('no more proposals');
+    expect(statusOf(read(third).proposalId)).toBe('reviewable');
+    expect(pm.readState().metadata.activeRevision).toBe(rev);
+    expect((await pm.approveProposal(read(third).proposalId, rev)).revisionId).not.toBe(rev);
+  });
+
+  it('tells the agent why its first edit was refused', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const state: NativeTurnState = { toolCalls: 0 };
+    const outcome = await callNativeKatorTool(
+      {
+        provider: 'codex',
+        sessionId: 'sess-bad',
+        baseRevision: pm.readState().metadata.activeRevision,
+        callTool: (toolName, args) =>
+          router
+            .execute({ sessionId: 'sess-bad', toolName, args, permissionApproved: true })
+            .then((r) => r.result),
+        requestPermission: () => Promise.resolve(true),
+      },
+      state,
+      'propose_revision',
+      { summary: 'Wrong', commands: [{ kind: 'removeClip', clipId: 'missing' }] },
+    );
+    expect(outcome).toMatchObject({ isError: true });
+    expect(outcome.text).toContain('missing');
+    expect(state.stagedProposal).toBeUndefined();
   });
 
   it('rejects explicit baseRevision mismatch in native tool call', async () => {

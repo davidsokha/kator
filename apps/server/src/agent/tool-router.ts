@@ -119,6 +119,12 @@ function notFound(message: string): UiCommandResult {
 }
 
 const MAX_ROUGH_CUT_SECONDS = 86400;
+/** Set by Kator from the turn's own proposal, never by the agent. */
+function replacedProposal(args: Readonly<Record<string, unknown>>): string | undefined {
+  const id = args['replacesProposalId'];
+  return typeof id === 'string' ? id : undefined;
+}
+
 const ROUGH_CUT_TOP_KEYS = new Set([
   'baseRevision',
   'summary',
@@ -128,6 +134,7 @@ const ROUGH_CUT_TOP_KEYS = new Set([
   'targetDurationSeconds',
   'segments',
   'overlays',
+  'replacesProposalId',
 ]);
 const ROUGH_CUT_SEGMENT_KEYS = new Set([
   'assetId',
@@ -834,6 +841,7 @@ export class ScopedProjectToolRouter {
         sessionId,
         summary,
         request: validatedRequest,
+        replaces: replacedProposal(args),
       });
       return { result: proposal, stagedProposal: proposal };
     }
@@ -1109,6 +1117,7 @@ export class ScopedProjectToolRouter {
         sessionId,
         summary,
         plan,
+        replaces: replacedProposal(args),
       });
 
       return {
