@@ -275,6 +275,17 @@ describe('AgentChatPanel', () => {
     );
   });
 
+  it('offers to propose an out-of-date edit again, unless editing is paused', () => {
+    const onProposeAgain = vi.fn();
+    const props = { messages: MESSAGES, activeRevision: 'rev-0004', onProposeAgain };
+    renderPanel(props);
+    fireEvent.click(screen.getByRole('button', { name: 'Propose again' }));
+    expect(onProposeAgain).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'prop-1' }));
+    cleanup();
+    renderPanel({ ...props, hasUnreconciled: true });
+    expect(screen.queryByRole('button', { name: 'Propose again' })).toBeNull();
+  });
+
   it('says why an invalid proposal cannot be applied instead of counting warnings', () => {
     renderPanel({
       messages: MESSAGES,

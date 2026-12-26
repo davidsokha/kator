@@ -2451,6 +2451,13 @@ export function App() {
               media: last.media ?? [],
             });
         }}
+        onProposeAgain={(proposal) =>
+          void handleSendMessage(t('agent.proposeAgainMessage', { summary: proposal.summary }), {
+            context: null,
+            media: [],
+            keepDraft: true,
+          })
+        }
         onCancelSession={handleCancelSession}
         onReviewProposal={(proposalId) => {
           setSelectedProposalId(proposalId);

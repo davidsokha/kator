@@ -9,6 +9,7 @@ import { ProjectManager, sha256Hex } from '../index.js';
 import { SubtitleAcquisitionError } from '../subtitle-acquisition.js';
 import { buildCaptionsPage, type AgentMediaToolsHost } from './agent-media-tools.js';
 import {
+  KATOR_CHAT_INSTRUCTIONS,
   KATOR_NATIVE_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
   PROPOSAL_JSON_SCHEMA,
@@ -189,6 +190,10 @@ describe('agent media, transcript, and editing tools', () => {
     );
     expect(kinds).toHaveLength(18);
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('get_capabilities');
+    expect(KATOR_NATIVE_INSTRUCTIONS).toContain('so that no gap is left');
+    // Outside agents have no edit card, so only Kator's own chat is told about it.
+    expect(KATOR_NATIVE_INSTRUCTIONS).not.toContain('waits for approval');
+    expect(KATOR_CHAT_INSTRUCTIONS).toContain('do not say that it waits for approval');
   });
 
   it('exposes discovery tools without permission prompts and strips dialogue text', async () => {

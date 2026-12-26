@@ -1053,6 +1053,9 @@ export const EN_MESSAGES = {
   'agent.cannotApplyReason': "This edit can't be applied: {reason}.",
   'agent.staleProposal':
     'The project changed after this was proposed, so it can no longer be accepted as is.',
+  'agent.proposeAgain': 'Propose again',
+  'agent.proposeAgainMessage':
+    'The project has changed. Propose this edit again for how it is now: {summary}',
   'agent.proposedEdit': 'Proposed edit',
   'agent.proposalStatus.invalid': 'Not valid',
   'agent.proposalSummary': 'Changes {clips} · {length}{warnings}{repairs}',

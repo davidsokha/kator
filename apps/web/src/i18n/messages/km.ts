@@ -1023,6 +1023,9 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.cannotApply': 'មិនអាចអនុវត្តការកែសម្រួលនេះបានទេ។',
   'agent.cannotApplyReason': 'មិនអាចអនុវត្តការកែសម្រួលនេះបានទេ៖ {reason}។',
   'agent.staleProposal': 'គម្រោងបានផ្លាស់ប្ដូរបន្ទាប់ពីសំណើនេះ ដូច្នេះមិនអាចយល់ព្រមដោយផ្ទាល់បានទៀតទេ។',
+  'agent.proposeAgain': 'ស្នើម្ដងទៀត',
+  'agent.proposeAgainMessage':
+    'គម្រោងបានផ្លាស់ប្ដូរ។ សូមស្នើការកែសម្រួលនេះម្ដងទៀតសម្រាប់ស្ថានភាពបច្ចុប្បន្ន៖ {summary}',
   'agent.proposedEdit': 'ការកែសម្រួលដែលបានស្នើ',
   'agent.proposalStatus.invalid': 'មិនត្រឹមត្រូវ',
   'agent.proposalSummary': 'កែប្រែ {clips} · {length}{warnings}{repairs}',

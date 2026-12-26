@@ -5,7 +5,7 @@ import path from 'node:path';
 import { ServerOperationError } from '../project/project-manager.js';
 import { KATOR_MCP_RELAY_SOURCE, startKatorMcpSocket } from './claude-mcp-socket.js';
 import {
-  KATOR_NATIVE_INSTRUCTIONS,
+  KATOR_CHAT_INSTRUCTIONS,
   TRANSLATION_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
   assertAuthorizedCliInvocation,
@@ -196,7 +196,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
               content: [
                 {
                   type: 'text',
-                  text: `${ctx.translationOnly ? TRANSLATION_INSTRUCTIONS : KATOR_NATIVE_INSTRUCTIONS}\n\n${ctx.prompt}`,
+                  text: `${ctx.translationOnly ? TRANSLATION_INSTRUCTIONS : KATOR_CHAT_INSTRUCTIONS}\n\n${ctx.prompt}`,
                 },
               ],
             },
