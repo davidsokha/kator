@@ -85,6 +85,7 @@ import { DubbingWorkspace } from './DubbingWorkspace.js';
 import { TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
 import { VoicePanel } from './VoicePanel.js';
 import type { CaptionImageLoader } from './caption-overlay.js';
+import type { ShapeTextLoader } from './ShapeMasks.js';
 import { applyDraft, type WorkspaceDraft } from './clip-draft.js';
 import { ExportDialog, type ExportOptions, type ExportState } from './ExportDialog.js';
 import type { ListFolder } from './FileBrowser.js';
@@ -98,7 +99,7 @@ import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import { SourceMonitor, type SourceControls } from './SourceMonitor.js';
 import type { KeyframeTools } from './KeyframeControls.js';
-import { keyframedPlan, projectAtTime } from './keyframe-view.js';
+import { keyframedPlan, planShape, projectAtTime } from './keyframe-view.js';
 import { LivePlayhead, PlaybackClock, usePlaybackTicks } from './playback-clock.js';
 import type { ProxyPreparationApi } from './proxy-preparation.js';
 import type { TemplateImageLoader } from './template-overlay.js';
@@ -237,6 +238,8 @@ export interface EditorShellProps {
   readonly hasReviewableProposal?: boolean | undefined;
   /** Draws one subtitle for the preview with the export's renderer. */
   readonly loadCaptionImage?: CaptionImageLoader | undefined;
+  /** Draws the letters a clip is seen through. */
+  readonly loadShapeText?: ShapeTextLoader | undefined;
   readonly translateCaptions?:
     | ((
         input: Parameters<TranslateCaptionsFn>[0] & {
@@ -891,6 +894,7 @@ export function EditorShell({
   onSelectionSummaryChange,
   hasReviewableProposal,
   loadCaptionImage,
+  loadShapeText,
   translateCaptions,
   projects,
   importing,
@@ -1494,6 +1498,7 @@ export function EditorShell({
         JSON.stringify([
           c.framing,
           c.masks,
+          c.shape,
           c.volume,
           c.duckOthers,
           c.caption,
@@ -1815,6 +1820,9 @@ export function EditorShell({
     },
     onDraftMasks: (clipId, masks) => setDraft({ kind: 'clip', clipId, masks }),
     onCommitMasks: (clipId, masks) => submitPlanRef.current(planMasks([clipId], masks)),
+    onDraftShape: (clipId, shape) => setDraft({ kind: 'clip', clipId, shape }),
+    onCommitShape: (clipId, shape) =>
+      submitPlanRef.current(atPlayheadRef.current(planShape({ id: clipId }, shape))),
     onCancel: () => setDraft(null),
   }));
   const [voiceToolMode, setVoiceToolMode] = useState<'dub' | 'tts' | 'voices'>('dub');
@@ -2765,6 +2773,7 @@ export function EditorShell({
                           onMutedChange={setPreviewMuted}
                           loadTemplateImage={loadTemplateImage}
                           loadCaptionImage={loadCaptionImage}
+                          loadShapeText={loadShapeText}
                           selectedClipId={
                             state.timelineSelection.length === 1
                               ? state.timelineSelection[0]

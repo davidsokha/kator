@@ -1,5 +1,6 @@
 import type {
   ClipKeyframe,
+  ClipShape,
   EditCommand,
   KeyframeEase,
   KeyframeValues,
@@ -10,21 +11,24 @@ import {
   DEFAULT_LOOK,
   MAX_KEYFRAMES,
   MOTION_PROPERTIES,
+  SHAPE_PROPERTIES,
   framingWith,
   hasMotion,
   keyframeValuesAt,
   rationalTimeToSeconds,
+  shapeWith,
   type KeyframeProperty,
 } from '@kator/core';
 import { clipSettingPlan, type EditPlan, type PlannedEdit } from './edit-planning.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
-/** Settings that get their keyframes together: a picture's place, how solid it is, its sound. */
-export type KeyframeGroup = 'motion' | 'opacity' | 'volume';
+/** Settings that get their keyframes together: a picture's place, how solid it is, sound, mask. */
+export type KeyframeGroup = 'motion' | 'opacity' | 'volume' | 'shape';
 const GROUPS: Readonly<Record<KeyframeGroup, readonly KeyframeProperty[]>> = {
   motion: MOTION_PROPERTIES,
   opacity: ['opacity'],
   volume: ['volume'],
+  shape: SHAPE_PROPERTIES,
 };
 
 const names = (keyframe: ClipKeyframe, property: KeyframeProperty) =>
@@ -51,6 +55,7 @@ export function clipAtSource(
       ? {}
       : { look: { ...(clip.look ?? DEFAULT_LOOK), opacity: values.opacity } }),
     ...(volume === undefined ? {} : { volume }),
+    ...(clip.shape ? { shape: shapeWith(clip.shape, values) } : {}),
   };
 }
 
@@ -144,12 +149,13 @@ export function keyframedPlan<T extends PlannedEdit>(
     if (
       command.kind !== 'setFraming' &&
       command.kind !== 'setClipLook' &&
+      command.kind !== 'setShape' &&
       command.kind !== 'setClipAudio'
     ) {
       return [command];
     }
     const clip = project.clips.find((item) => item.id === command.clipId);
-    if (!clip?.keyframes) return [command];
+    if (!clip?.keyframes || (command.kind === 'setShape' && !command.shape)) return [command];
     const frame = frameSecondsOf(project);
     const before = keyframeValuesAt(clip.keyframes, sourceMsAt(clip, shown, frame));
     const changed: { -readonly [K in KeyframeProperty]?: number } = {};
@@ -178,6 +184,25 @@ export function keyframedPlan<T extends PlannedEdit>(
       const opacity = fixed('opacity', sent.opacity, clip.look?.opacity ?? DEFAULT_LOOK.opacity);
       same = alike(clip.look ?? DEFAULT_LOOK, { ...sent, opacity });
       rest = { ...command, look: { ...sent, opacity } };
+    } else if (command.kind === 'setShape') {
+      const sent = command.shape!;
+      const own = clip.shape ?? sent;
+      const { height: sentHeight, ...others } = sent;
+      const height =
+        sentHeight === undefined
+          ? undefined
+          : fixed('shapeHeight', sentHeight, own.height ?? sentHeight);
+      const angle = fixed('shapeAngle', sent.angle ?? 0, own.angle ?? 0);
+      const shape = {
+        ...others,
+        x: fixed('shapeX', sent.x, own.x),
+        y: fixed('shapeY', sent.y, own.y),
+        width: fixed('shapeWidth', sent.width, own.width),
+        ...(height === undefined ? {} : { height }),
+        angle,
+      };
+      same = alike({ ...own, angle: own.angle ?? 0 }, shape);
+      rest = { ...command, shape };
     } else {
       const volume = fixed('volume', command.volume, clip.volume ?? 100);
       same = volume === (clip.volume ?? 100) && command.duckOthers === (clip.duckOthers ?? null);
@@ -234,12 +259,66 @@ function without(
   group: KeyframeGroup,
   drop: (keyframe: ClipKeyframe) => boolean,
 ): ClipKeyframe[] {
+  return keyframes.flatMap((keyframe) =>
+    drop(keyframe) ? withoutValues([keyframe], GROUPS[group]) : [keyframe],
+  );
+}
+
+/** Takes settings out of keyframes, and those keyframes away that say nothing else. */
+function withoutValues(
+  keyframes: readonly ClipKeyframe[],
+  properties: readonly KeyframeProperty[],
+): ClipKeyframe[] {
   return keyframes.flatMap((keyframe) => {
-    if (!drop(keyframe)) return [keyframe];
     const rest = { ...keyframe };
-    for (const key of GROUPS[group]) delete (rest as { [K in KeyframeProperty]?: number })[key];
+    for (const key of properties) delete (rest as { [K in KeyframeProperty]?: number })[key];
     return Object.keys(rest).some((key) => key !== 'atMs' && key !== 'ease') ? [rest] : [];
   });
+}
+
+function shapeValues(shape: ClipShape | null | undefined): KeyframeValues {
+  if (!shape) return {};
+  const { x, y, width, height, angle = 0 } = shape;
+  return {
+    shapeX: x,
+    shapeY: y,
+    shapeWidth: width,
+    ...(height === undefined ? {} : { shapeHeight: height }),
+    shapeAngle: angle,
+  };
+}
+
+/**
+ * Sets or removes a clip's mask. The keyframes that move it go with it, and those of its height do
+ * when the new one takes its height from its width.
+ */
+export function planShape(
+  clip: Pick<TimelineClipView, 'id' | 'keyframes'>,
+  shape: ClipShape | null,
+): PlannedEdit {
+  const lost: readonly KeyframeProperty[] = !shape
+    ? GROUPS.shape
+    : shape.height === undefined
+      ? ['shapeHeight']
+      : [];
+  const affected = clip.keyframes?.some((item) => lost.some((key) => item[key] !== undefined));
+  return {
+    ok: true,
+    preview: { start: 0, length: 0 },
+    summary: shape ? 'Change mask' : 'Remove mask',
+    commands: [
+      { kind: 'setShape', clipId: clip.id, shape: affected && shape ? tidyTurn(shape) : shape },
+      ...(affected
+        ? [
+            {
+              kind: 'setKeyframes' as const,
+              clipId: clip.id,
+              keyframes: withoutValues(clip.keyframes!, lost),
+            },
+          ]
+        : []),
+    ],
+  };
 }
 
 /** Adds a keyframe with what the clip shows now, or removes the one that is there. */
@@ -262,6 +341,7 @@ export function planToggleKeyframe(
     motion: { zoom, x, y, angle },
     opacity: { opacity: clip.look?.opacity ?? 100 },
     volume: { volume: clip.volume ?? 100 },
+    shape: shapeValues(clip.shape),
   };
   const sourceMs = sourceMsAt(clip, time, frameSecondsOf(project));
   return keyframesPlan(clip, withValues(keyframes, sourceMs, slack(clip, project), values[group]));
@@ -275,12 +355,14 @@ export function planClearKeyframes(clip: TimelineClipView, group: KeyframeGroup)
       ? { kind: 'setFraming', clipId: clip.id, framing: tidyTurn(clip.framing ?? DEFAULT_FRAMING) }
       : group === 'opacity'
         ? { kind: 'setClipLook', clipId: clip.id, look: roundLook(clip) }
-        : {
-            kind: 'setClipAudio',
-            clipId: clip.id,
-            volume: Math.round(clip.volume ?? 100),
-            duckOthers: clip.duckOthers ?? null,
-          };
+        : group === 'shape' && clip.shape
+          ? { kind: 'setShape', clipId: clip.id, shape: tidyTurn(clip.shape) }
+          : {
+              kind: 'setClipAudio',
+              clipId: clip.id,
+              volume: Math.round(clip.volume ?? 100),
+              duckOthers: clip.duckOthers ?? null,
+            };
   return clipSettingPlan('Remove keyframes', [
     { kind: 'setKeyframes', clipId: clip.id, keyframes },
     kept,
@@ -314,13 +396,19 @@ export function planKeyframeEase(
 /** While a setting is dragged, its keyframes must not pull it back. */
 export function keyframesUnder(
   clip: TimelineClipView,
-  draft: { readonly framing?: unknown; readonly look?: unknown; readonly volume?: unknown },
+  draft: {
+    readonly framing?: unknown;
+    readonly look?: unknown;
+    readonly volume?: unknown;
+    readonly shape?: unknown;
+  },
 ): readonly ClipKeyframe[] | undefined {
   let keyframes = clip.keyframes;
   if (!keyframes) return undefined;
   const drop = () => true;
   if (draft.framing !== undefined) keyframes = without(keyframes, 'motion', drop);
   if (draft.look !== undefined) keyframes = without(keyframes, 'opacity', drop);
+  if (draft.shape !== undefined) keyframes = without(keyframes, 'shape', drop);
   if (draft.volume !== undefined) keyframes = without(keyframes, 'volume', drop);
   return keyframes.length ? keyframes : undefined;
 }

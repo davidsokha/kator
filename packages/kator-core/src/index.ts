@@ -235,9 +235,11 @@ export {
   KEYFRAME_PROPERTIES,
   MAX_KEYFRAMES,
   MOTION_PROPERTIES,
+  SHAPE_PROPERTIES,
   clipKeyframes,
   framingWith,
   hasMotion,
+  hasShapeMotion,
   keyframeExpression,
   keyframeValueAt,
   keyframeValuesAt,
@@ -246,6 +248,23 @@ export {
   validateKeyframes,
   type KeyframeProperty,
 } from './keyframes.js';
+
+export {
+  MAX_SHAPE_TEXT_CHARS,
+  SHAPE_ATTR,
+  SHAPE_KINDS,
+  SHAPE_POSITION_RANGE,
+  SHAPE_SIZE_MAX,
+  clipShape,
+  freeTextWidth,
+  isInShape,
+  shapeGeometry,
+  shapeTextLayout,
+  shapeTextPreviewLayout,
+  shapeWith,
+  validateShape,
+  type ShapeGeometry,
+} from './shape.js';
 
 export {
   MASK_MIN_SIDE,

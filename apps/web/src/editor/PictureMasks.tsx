@@ -1,5 +1,12 @@
-import { maskPixelRect, shownPicture } from '@kator/core';
-import { maskBlur, pictureRect, rectStyle, shownSize } from './picture-layout.js';
+import { shownPicture } from '@kator/core';
+import {
+  coveredRects,
+  maskBlur,
+  pictureRect,
+  rectStyle,
+  shapeMaskUrl,
+  shownSize,
+} from './picture-layout.js';
 import type { MediaItemView, StageSize, TimelineClipView } from './workspace-store.js';
 
 /** Draws a clip's covered areas over its picture, in the picture's own place in the stack. */
@@ -17,27 +24,16 @@ export function PictureMasks({
   const source = shownSize(clip, media);
   const rect = pictureRect(clip, media, stage);
   if (!source || !rect || !clip.masks?.length) return null;
-  const scaleX = rect.width / source.width;
-  const scaleY = rect.height / source.height;
-  const { crop, angle } = shownPicture(clip.framing ?? null, rect);
-  const kept = crop ? { ...crop, x: rect.x + crop.x, y: rect.y + crop.y } : { ...rect };
+  const { angle } = shownPicture(clip.framing ?? null, rect);
+  const areas = coveredRects(clip, media, stage);
   return (
     <>
       {clip.masks.map((mask, index) => {
-        const inSource = maskPixelRect(mask, source);
-        const x = Math.max(kept.x, rect.x + inSource.x * scaleX);
-        const y = Math.max(kept.y, rect.y + inSource.y * scaleY);
-        const area = {
-          x,
-          y,
-          width: Math.min(kept.x + kept.width, rect.x + (inSource.x + inSource.width) * scaleX) - x,
-          height:
-            Math.min(kept.y + kept.height, rect.y + (inSource.y + inSource.height) * scaleY) - y,
-        };
-        if (area.width <= 0 || area.height <= 0) return null;
+        const area = areas[index];
+        if (!area) return null;
         const centre = {
-          x: ((rect.x + rect.width / 2 - x) / area.width) * 100,
-          y: ((rect.y + rect.height / 2 - y) / area.height) * 100,
+          x: ((rect.x + rect.width / 2 - area.x) / area.width) * 100,
+          y: ((rect.y + rect.height / 2 - area.y) / area.height) * 100,
         };
         return (
           <div
@@ -55,6 +51,8 @@ export function PictureMasks({
                   }
                 : {}),
               ...(mask.mode === 'blur' ? { backdropFilter: maskBlur(rect, source, stage) } : {}),
+              // Nothing is covered where the clip's own mask hides it.
+              ...(clip.shape ? { mask: shapeMaskUrl(clip.id, index) } : {}),
             }}
           />
         );

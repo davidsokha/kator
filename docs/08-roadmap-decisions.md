@@ -1002,7 +1002,7 @@ Owner-approved after the Kator promo, whose slow zooms and moves had to be made 
 - **Agents.** `setKeyframes` is open to agents, with times counted from the clip's start. Review names what changes, such as "zoom 100% → 120%".
 - **Cost.** A clip that moves exports at about 30 frames per second at 1080p on a 12-core computer, measured on test footage. Other clips export as before. A clip with keyframes is always re-encoded.
 - **Limits.** FFmpeg changes volume in blocks of sound, so a jump can come up to 21 ms late. At most 60 keyframes per clip.
-- **Not included.** Keyframes for crop, covered areas, colour and titles, custom curves, motion blur, and editing keyframes on the timeline. Crop comes with masks.
+- **Not included.** Keyframes for crop, covered areas, colour and titles, custom curves, motion blur, and editing keyframes on the timeline. A mask can now do what a moving crop would: see [masks](#masks-2026-12-26).
 
 ## ADR-GC-01 — Generated clips drawn by a sandboxed browser (owner-approved 2026-12-26)
 
@@ -1029,3 +1029,19 @@ Requested by the owner after the promo video, where the three fixed designs were
 - **Fit.** Text is wrapped and kept inside the picture. Text that cannot fit at its size is refused with a reason, never shrunk, because the size is the author's choice.
 - **Fonts.** Six more files from sources already in use: Inter 4.1 Regular and ExtraBold, and Noto Serif and Noto Serif Khmer in Regular and Bold ([notices](../THIRD_PARTY_NOTICES.md)). They add about 2.3 MB. [BRAND.md](../BRAND.md) asks for the owner's review of any new font; merging the pull request is that review.
 - **Not included.** Several colours or sizes in one title, outlines, rotation, exits other than the fade, fonts of the user's own, dragging a title in the preview, and keyframes on titles.
+
+## Masks (2026-12-26)
+
+Owner-approved after the Kator promo as the last of its gaps: shapes, text, and crops that change over time.
+
+- **What it is.** A video or picture is shown only inside a box, a circle or the letters of a text, or only outside it. The mask has a place, size and angle, and a soft edge; a box can have round corners.
+- **Moves with the picture.** Places and sizes are fractions of the picture, so zooming, moving or turning the clip takes the mask along. Quarter turns and flips are the exception: they turn the picture and leave the mask where it is.
+- **Changes over time.** Place, size and angle take keyframes, by the same rules as [the others](#keyframes-2026-12-26). There are no separate keyframes for the crop: a box mask with keyframes does that, and the clip's crop stays still.
+- **In the project.** One optional attribute on the clip in `film.html`, named `shape` in the code because `masks` already means covered areas. Projects without masks do not change. Older versions of Kator open such a project but show and export the whole picture.
+- **In the preview.** The selected clip's mask has an outline, a round handle to move it and corners to resize it around its middle. Dragging elsewhere still moves the picture. The same can be done with numbers in the Inspector.
+- **Same as the export.** Both take the shape from one rule in Core. The preview draws it as an SVG mask; FFmpeg's `ass` filter, already used for subtitles, draws it in the export. A test compares the exported frames of a moving mask with that rule: the middle is within 0.3 pixel and the area within 2% plus 12 pixels. The tests pass with FFmpeg 8.0 and the bundled 9.1.
+- **Text.** Khmer and Latin, in the fonts of [free-text titles](#free-text-titles-2026-12-26). The preview enlarges one picture of the letters, so a text made far larger than the frame looks softer there than in the export.
+- **Agents.** `setShape` and the mask's keyframes are open to agents, through the same review. An agent is warned when it moves a mask that the clip does not have.
+- **Cost.** On a 12-core computer, 10 seconds of 1080p test footage exported at 115 frames per second with a still circle, 66 with a moving one and 83 with a growing soft text; the same clip re-encoded without a mask ran at 89. These are single runs, for scale only. A clip with a mask is always re-encoded.
+- **Fixed on the way.** A clip with both fades and opacity keyframes had the wrong opacity when an export started partway through it. That error came with keyframes and is not about masks.
+- **Not included.** More than one mask per clip, freely drawn shapes, a clip or picture used as a mask, masks that follow an object by themselves, line spacing for mask text, and masks on titles.

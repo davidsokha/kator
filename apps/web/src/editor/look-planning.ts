@@ -96,7 +96,7 @@ export function planFades(
 }
 
 /**
- * Gives clips the settings of the copied one: framing, look, covered areas, fades, volume and
+ * Gives clips the settings of the copied one: framing, look, mask, covered areas, fades, volume and
  * keyframes, which keep their distance from the clip's start.
  * Pictures take them from the copied picture and sound from the copied sound. Speed is left out
  * because it would change how long a clip is.
@@ -128,6 +128,7 @@ export function planPasteSettings(
         { kind: 'setFraming', clipId, framing: from.framing ?? null },
         { kind: 'setClipLook', clipId, look: from.look ?? null },
         { kind: 'setMasks', clipId, masks: from.masks ?? [] },
+        { kind: 'setShape', clipId, shape: from.shape ?? null },
       );
     }
     commands.push({ kind: 'setClipFades', clipId, fades: from.fades ?? null });

@@ -1,0 +1,265 @@
+import { useState } from 'react';
+import type { ClipShape } from '@kator/contracts';
+import { SHAPE_POSITION_RANGE, SHAPE_SIZE_MAX, shapeGeometry, validateShape } from '@kator/core';
+import { useI18n } from '../i18n/index.js';
+import {
+  CheckField,
+  InlineError,
+  NumberField,
+  RangeField,
+  Segmented,
+  SwitchField,
+} from '../ui/primitives.js';
+import type { WorkspaceDraft } from './clip-draft.js';
+import type { PlannedEdit } from './edit-planning.js';
+import { FontFields } from './FontFields.js';
+import { InspectorSection } from './InspectorSection.js';
+import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
+import { planShape } from './keyframe-view.js';
+import { shownSize, tidyAngle } from './picture-layout.js';
+import type {
+  MediaItemView,
+  StageSize,
+  TimelineClipView,
+  WorkspaceProjectView,
+} from './workspace-store.js';
+
+const round = (value: number) => Math.round(value * 10_000) / 10_000;
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/** Another kind of mask, where the last one was and as soft and turned as it was. */
+export function changeShapeKind(
+  now: ClipShape | null | undefined,
+  kind: ClipShape['kind'],
+  picture: StageSize,
+  text: string,
+): ClipShape {
+  const { x = 0.5, y = 0.5, angle, feather, invert } = now ?? {};
+  const kept = {
+    x,
+    y,
+    ...(angle ? { angle } : {}),
+    ...(feather ? { feather } : {}),
+    ...(invert ? { invert } : {}),
+  };
+  if (kind === 'text') {
+    return { kind, ...kept, width: 0.8, text, font: 'sans', weight: 'heavy' };
+  }
+  if (now && now.kind !== 'text') {
+    const { width, height } = now;
+    return { kind, ...kept, width, ...(height === undefined ? {} : { height }) };
+  }
+  return kind === 'rectangle'
+    ? { kind, ...kept, width: 0.6, height: 0.6 }
+    : {
+        kind,
+        ...kept,
+        width: round((0.7 * Math.min(picture.width, picture.height)) / picture.width),
+      };
+}
+
+/** The mask of a clip: a shape or a text that its picture is seen through. */
+export function ShapeSection({
+  project,
+  clip,
+  media,
+  disabled,
+  onSend,
+  onDraft,
+  keyframeTools,
+}: {
+  readonly project: WorkspaceProjectView;
+  /** As it is at the playhead. */
+  readonly clip: TimelineClipView;
+  readonly media: MediaItemView;
+  readonly disabled: boolean;
+  readonly onSend: (plan: PlannedEdit) => void;
+  readonly onDraft: (draft: WorkspaceDraft | null) => void;
+  readonly keyframeTools?: KeyframeTools | undefined;
+}) {
+  const { t } = useI18n();
+  const picture = shownSize(clip, media);
+  if (!picture) return null;
+  const shape = clip.shape ?? null;
+  const commit = (next: ClipShape | null) => onSend(planShape(clip, next));
+  const set = (change: Partial<ClipShape>): ClipShape => ({ ...shape!, ...change });
+  const draft = (change: Partial<ClipShape>) =>
+    onDraft({ kind: 'clip', clipId: clip.id, shape: set(change) });
+  const height = shape ? shapeGeometry(shape, picture).height / picture.height : 0;
+  const percentField = (
+    key: 'x' | 'y' | 'width' | 'height',
+    label: string,
+    ariaLabel: string,
+    value: number,
+  ) => {
+    const [min, max] = key === 'x' || key === 'y' ? SHAPE_POSITION_RANGE : [0, SHAPE_SIZE_MAX];
+    const change = (percent: number) => ({ [key]: round(clamp(percent / 100, min, max)) });
+    return (
+      <NumberField
+        key={key}
+        label={label}
+        ariaLabel={ariaLabel}
+        value={value * 100}
+        digits={Number.isInteger(round(value * 100)) ? 0 : 1}
+        min={min * 100}
+        max={max * 100}
+        unit="%"
+        disabled={disabled}
+        onChange={(percent) => draft(change(percent))}
+        onCommit={(percent) => commit(set(change(percent)))}
+      />
+    );
+  };
+  const amount = (key: 'round' | 'feather', label: string) => (
+    <RangeField
+      label={label}
+      value={shape?.[key] ?? 0}
+      min={0}
+      max={100}
+      step={1}
+      unit="%"
+      disabled={disabled}
+      onChange={(value) => draft({ [key]: value })}
+      onCommit={(value) => commit(set({ [key]: value }))}
+    />
+  );
+  return (
+    <InspectorSection title={t('mask.title')} defaultOpen={shape !== null}>
+      <Segmented
+        ariaLabel={t('mask.kindAria')}
+        value={shape?.kind ?? 'none'}
+        disabled={disabled}
+        options={[
+          { value: 'none', label: t('mask.none') },
+          { value: 'rectangle', label: t('mask.rectangle') },
+          { value: 'ellipse', label: t('mask.ellipse') },
+          { value: 'text', label: t('mask.text') },
+        ]}
+        onChange={(kind) =>
+          commit(
+            kind === 'none' ? null : changeShapeKind(shape, kind, picture, t('mask.defaultText')),
+          )
+        }
+      />
+      {shape ? (
+        <>
+          {shape.kind === 'text' ? (
+            <>
+              <ShapeTextField
+                key={shape.text}
+                shape={shape}
+                disabled={disabled}
+                onCommit={commit}
+              />
+              <FontFields
+                font={shape.font ?? 'sans'}
+                weight={shape.weight ?? 'heavy'}
+                disabled={disabled}
+                onChange={(choice) => commit(set(choice))}
+              />
+            </>
+          ) : null}
+          <div className="kator-field-pair">
+            {percentField('x', t('inspector.axisX'), t('mask.xAria'), shape.x)}
+            {percentField('y', t('inspector.axisY'), t('mask.yAria'), shape.y)}
+            {percentField('width', t('inspector.sizeW'), t('mask.widthAria'), shape.width)}
+            {shape.kind === 'text'
+              ? null
+              : percentField('height', t('inspector.sizeH'), t('mask.heightAria'), height)}
+            <NumberField
+              label={t('inspector.angle')}
+              ariaLabel={t('mask.angleAria')}
+              value={shape.angle ?? 0}
+              digits={Number.isInteger(shape.angle ?? 0) ? 0 : 1}
+              min={-360}
+              max={360}
+              unit="°"
+              disabled={disabled}
+              onChange={(value) => draft({ angle: tidyAngle(value) })}
+              onCommit={(value) => commit(set({ angle: tidyAngle(value) }))}
+            />
+          </div>
+          {shape.kind === 'text' ? null : (
+            <CheckField
+              label={t('mask.equalSides')}
+              checked={shape.height === undefined}
+              disabled={disabled}
+              onChange={(equal) => commit(set({ height: equal ? undefined : round(height) }))}
+            />
+          )}
+          {shape.kind === 'rectangle' ? amount('round', t('mask.round')) : null}
+          {amount('feather', t('mask.feather'))}
+          <SwitchField
+            label={t('mask.invert')}
+            checked={shape.invert ?? false}
+            disabled={disabled}
+            onChange={(invert) => commit(set({ invert }))}
+          />
+          <KeyframeControls
+            project={project}
+            clip={clip}
+            group="shape"
+            tools={keyframeTools}
+            disabled={disabled}
+            onSend={(plan) => {
+              if (plan.ok) onSend(plan);
+            }}
+          />
+          <p className="kator-inspector-hint">{t('mask.dragHint')}</p>
+        </>
+      ) : (
+        <p className="kator-inspector-hint">{t('mask.hint')}</p>
+      )}
+    </InspectorSection>
+  );
+}
+
+function ShapeTextField({
+  shape,
+  disabled,
+  onCommit,
+}: {
+  readonly shape: ClipShape;
+  readonly disabled: boolean;
+  readonly onCommit: (shape: ClipShape) => void;
+}) {
+  const { t } = useI18n();
+  const [text, setText] = useState(shape.text ?? '');
+  const [error, setError] = useState(false);
+  const commit = () => {
+    if (text === shape.text) return;
+    try {
+      const next = validateShape({ ...shape, text })!;
+      setError(false);
+      if (next.text === shape.text) setText(next.text ?? '');
+      else onCommit(next);
+    } catch {
+      setError(true);
+    }
+  };
+  return (
+    <>
+      <textarea
+        className="kator-textarea"
+        aria-label={t('mask.textAria')}
+        aria-invalid={error}
+        rows={Math.min(5, Math.max(1, text.split('\n').length))}
+        value={text}
+        disabled={disabled}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            commit();
+          } else if (event.key === 'Escape') {
+            event.stopPropagation();
+            setText(shape.text ?? '');
+            setError(false);
+          }
+        }}
+      />
+      {error ? <InlineError>{t('mask.textProblem')}</InlineError> : null}
+    </>
+  );
+}

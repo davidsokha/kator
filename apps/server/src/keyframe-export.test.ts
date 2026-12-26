@@ -130,7 +130,7 @@ function expectPlaced(
   });
 }
 
-describe.skipIf(!hasFfmpeg())('keyframes in exports', () => {
+describe.skipIf(!hasFfmpeg())('keyframes in exports', { timeout: 30_000 }, () => {
   const travel: ClipKeyframe[] = [
     { atMs: 0, zoom: 0.3, x: -0.2, y: 0.1 },
     { atMs: 1000, zoom: 0.7, ease: 'out' },

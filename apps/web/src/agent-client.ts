@@ -1,3 +1,4 @@
+import type { ShapeTextInput } from './editor/ShapeMasks.js';
 import { KatorRpcError, readServerJson, serverFetch } from './server-fetch.js';
 import type {
   AgentEventRecord,
@@ -1108,8 +1109,26 @@ export class KatorAgentRpcClient {
     },
     signal?: AbortSignal,
   ): Promise<Blob> {
+    return this.#drawPicture(projectId, 'captions/render', input, signal);
+  }
+
+  /** The letters a clip is seen through, white on nothing, in their own size. */
+  async renderShapeText(
+    projectId: string,
+    input: ShapeTextInput,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    return this.#drawPicture(projectId, 'shapes/text', input, signal);
+  }
+
+  async #drawPicture(
+    projectId: string,
+    route: string,
+    input: object,
+    signal: AbortSignal | undefined,
+  ): Promise<Blob> {
     const res = await serverFetch(
-      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/captions/render`,
+      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/${route}`,
       {
         method: 'POST',
         headers: {
@@ -1123,7 +1142,7 @@ export class KatorAgentRpcClient {
     if (!res.ok) {
       const parsed = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       throw new KatorRpcError(
-        typeof parsed['error'] === 'string' ? parsed['error'] : 'CAPTION_RENDER_FAILED',
+        typeof parsed['error'] === 'string' ? parsed['error'] : 'RENDER_FAILED',
         res.status,
         typeof parsed['message'] === 'string' ? parsed['message'] : res.statusText,
       );

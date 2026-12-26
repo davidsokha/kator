@@ -1,14 +1,9 @@
-import {
-  FREE_TITLE_ALIGNS,
-  FREE_TITLE_FONTS,
-  FREE_TITLE_LIMITS,
-  FREE_TITLE_WEIGHTS,
-  type FreeTitleProps,
-} from '@kator/core';
+import { FREE_TITLE_ALIGNS, FREE_TITLE_LIMITS, type FreeTitleProps } from '@kator/core';
 import { useState } from 'react';
 import { useI18n } from '../i18n/index.js';
 import { Button, RangeField, Segmented, SwitchField } from '../ui/primitives.js';
 import { ColorSwatches } from './ColorSwatches.js';
+import { FontFields } from './FontFields.js';
 
 export interface FreeTitleFieldsProps {
   readonly style: FreeTitleProps;
@@ -40,39 +35,7 @@ export function FreeTitleFields({ style, disabled = false, onChange }: FreeTitle
   };
   return (
     <>
-      <div className="kator-template-composer__field">
-        <span className="kator-template-composer__label">{t('template.free.font')}</span>
-        <Segmented
-          ariaLabel={t('template.free.font')}
-          value={style.font}
-          disabled={disabled}
-          options={FREE_TITLE_FONTS.map((value) => ({
-            value,
-            label: t(`template.free.font.${value}`),
-          }))}
-          // The serif font has no heavy weight.
-          onChange={(font) =>
-            set({
-              font,
-              weight: font === 'serif' && style.weight === 'heavy' ? 'bold' : style.weight,
-            })
-          }
-        />
-      </div>
-      <div className="kator-template-composer__field">
-        <span className="kator-template-composer__label">{t('template.free.weight')}</span>
-        <Segmented
-          ariaLabel={t('template.free.weight')}
-          value={style.weight}
-          disabled={disabled}
-          options={FREE_TITLE_WEIGHTS.map((value) => ({
-            value,
-            label: t(`template.free.weight.${value}`),
-            disabled: value === 'heavy' && style.font === 'serif',
-          }))}
-          onChange={(weight) => set({ weight })}
-        />
-      </div>
+      <FontFields font={style.font} weight={style.weight} disabled={disabled} onChange={set} />
       <div className="kator-template-composer__field">
         <span className="kator-template-composer__label">{t('template.free.align')}</span>
         <Segmented

@@ -19,6 +19,7 @@ import {
   clipMasks,
   clipVolume,
 } from './reel.js';
+import { clipShape } from './shape.js';
 import { addRationalTime, createRationalTime, subtractRationalTime } from './timing.js';
 
 interface ClipPlacement {
@@ -85,6 +86,7 @@ export function invertEditCommands(
   const framing = new Map([...clipsById].map(([id, clip]) => [id, clipFraming(clip)]));
   const keyframes = new Map([...clipsById].map(([id, clip]) => [id, clipKeyframes(clip)]));
   const masks = new Map([...clipsById].map(([id, clip]) => [id, clipMasks(clip)]));
+  const shapes = new Map([...clipsById].map(([id, clip]) => [id, clipShape(clip)]));
   const looks = new Map([...clipsById].map(([id, clip]) => [id, clipLook(clip)]));
   const fades = new Map([...clipsById].map(([id, clip]) => [id, clipFades(clip)]));
   const audio = new Map(
@@ -129,6 +131,11 @@ export function invertEditCommands(
             })
           : [...cmd.keyframes],
       );
+    } else if (cmd.kind === 'setShape') {
+      const prev = shapes.get(cmd.clipId);
+      if (prev === undefined) return null;
+      inverse.unshift({ kind: 'setShape', clipId: cmd.clipId, shape: prev });
+      shapes.set(cmd.clipId, cmd.shape);
     } else if (cmd.kind === 'setMasks') {
       const prev = masks.get(cmd.clipId);
       if (!prev) return null;
@@ -245,6 +252,7 @@ export function invertEditCommands(
       framing.set(cmd.clipId, null);
       keyframes.set(cmd.clipId, []);
       masks.set(cmd.clipId, []);
+      shapes.set(cmd.clipId, null);
       looks.set(cmd.clipId, null);
       fades.set(cmd.clipId, null);
       audio.set(cmd.clipId, { volume: 100, duckOthers: null });

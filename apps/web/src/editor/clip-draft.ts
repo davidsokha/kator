@@ -1,4 +1,4 @@
-import type { CaptionStyle, ClipFraming, ClipLook, ClipMask } from '@kator/contracts';
+import type { CaptionStyle, ClipFraming, ClipLook, ClipMask, ClipShape } from '@kator/contracts';
 import { keyframesUnder } from './keyframe-view.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
@@ -12,6 +12,7 @@ export type WorkspaceDraft =
       readonly clipId: string;
       readonly framing?: ClipFraming | null;
       readonly masks?: readonly ClipMask[];
+      readonly shape?: ClipShape | null;
       readonly look?: ClipLook | null;
       readonly volume?: number;
     }

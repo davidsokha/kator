@@ -44,6 +44,7 @@ import {
   clipMasks,
   clipVolume,
 } from './reel.js';
+import { SHAPE_ATTR, clipShape } from './shape.js';
 import { parseTemplateShot } from './templates.js';
 import { CoreValidationError, compareRationalTime, rationalTimeToSeconds } from './timing.js';
 
@@ -101,7 +102,7 @@ export interface ProposalOverrideChange {
 export interface ProposalSettingChange {
   readonly clipId: string;
   readonly setting:
-    'framing' | 'masks' | 'volume' | 'ducking' | 'speed' | 'look' | 'fades' | 'keyframes';
+    'framing' | 'masks' | 'shape' | 'volume' | 'ducking' | 'speed' | 'look' | 'fades' | 'keyframes';
   readonly before: string;
   readonly after: string;
 }
@@ -317,9 +318,17 @@ function describeFades(clip: ParsedClip): string {
 /** What each setting does over the clip, such as "zoom 100% → 120%". */
 function describeKeyframes(clip: ParsedClip): string {
   const keyframes = clipKeyframes(clip);
-  const names = { x: 'across', y: 'down' } as Partial<Record<KeyframeProperty, string>>;
+  const names = {
+    x: 'across',
+    y: 'down',
+    shapeX: 'mask across',
+    shapeY: 'mask down',
+    shapeWidth: 'mask width',
+    shapeHeight: 'mask height',
+    shapeAngle: 'mask angle',
+  } as Partial<Record<KeyframeProperty, string>>;
   const show = (key: KeyframeProperty, value: number) =>
-    key === 'angle'
+    key === 'angle' || key === 'shapeAngle'
       ? `${String(value)}°`
       : key === 'opacity' || key === 'volume'
         ? `${String(value)}%`
@@ -336,6 +345,31 @@ function describeKeyframes(clip: ParsedClip): string {
   return parts.join(', ') || 'None';
 }
 
+function describeShape(clip: ParsedClip): string {
+  const shape = clipShape(clip);
+  if (!shape) return 'None';
+  const { kind, text, width, height, x, y, angle, round, feather, invert } = shape;
+  const equal = height === undefined;
+  const parts = [
+    kind === 'text'
+      ? `Text “${(text ?? '').replaceAll('\n', ' ')}”`
+      : kind === 'ellipse'
+        ? equal
+          ? 'Circle'
+          : 'Ellipse'
+        : equal
+          ? 'Square'
+          : 'Rectangle',
+    equal ? `${percent(width)} wide` : `${percent(width)} × ${percent(height)}`,
+    `at ${percent(x)} × ${percent(y)}`,
+  ];
+  if (angle) parts.push(`turned ${String(angle)}°`);
+  if (round) parts.push(`round ${String(round)}%`);
+  if (feather) parts.push(`soft ${String(feather)}%`);
+  if (invert) parts.push('hides the inside');
+  return parts.join(', ');
+}
+
 function describeMasks(clip: ParsedClip): string {
   const masks = clipMasks(clip);
   return masks.length
@@ -347,6 +381,7 @@ function diffSettings(before: ParsedClip | undefined, after: ParsedClip): Propos
   const describe = {
     framing: { attr: FRAMING_ATTR, text: describeFraming, initial: 'Fit' },
     keyframes: { attr: KEYFRAMES_ATTR, text: describeKeyframes, initial: 'None' },
+    shape: { attr: SHAPE_ATTR, text: describeShape, initial: 'None' },
     masks: { attr: MASKS_ATTR, text: describeMasks, initial: 'None' },
     look: { attr: LOOK_ATTR, text: describeLook, initial: 'As recorded' },
     fades: { attr: FADES_ATTR, text: describeFades, initial: 'None' },

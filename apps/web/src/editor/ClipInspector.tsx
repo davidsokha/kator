@@ -25,6 +25,7 @@ import { AudioTrackSection, type AudioTrackApi } from './AudioTrackSection.js';
 import { FadeSection, LookSection } from './LookSections.js';
 import { planDissolve } from './look-planning.js';
 import { CropSection, PositionSection } from './PictureSections.js';
+import { ShapeSection } from './ShapeSection.js';
 import { TimingSection } from './TimingSection.js';
 import { InspectorSection } from './InspectorSection.js';
 import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
@@ -137,6 +138,19 @@ export function ClipInspector({
           disabled={locked}
           onSend={send}
           onDraft={onDraft}
+        />
+      ) : null}
+
+      {hasPicture && media?.width ? (
+        <ShapeSection
+          key={`mask-${clip.id}`}
+          project={project}
+          clip={clip}
+          media={media}
+          disabled={locked}
+          onSend={send}
+          onDraft={onDraft}
+          keyframeTools={keyframeTools}
         />
       ) : null}
 

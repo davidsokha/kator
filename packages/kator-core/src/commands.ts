@@ -50,6 +50,7 @@ import {
   VOLUME_MAX,
   validatePercent,
 } from './reel.js';
+import { SHAPE_ATTR, validateShape } from './shape.js';
 import {
   TEMPLATE_DURATION_ATTR,
   templateDurationSeconds,
@@ -576,6 +577,14 @@ export function validateEditCommand(raw: unknown): EditCommand {
       masks: validateMasks(raw['masks']),
     };
   }
+  if (kind === 'setShape') {
+    assertExactKeys(raw, ['kind', 'clipId', 'shape'], 'setShape command');
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setShape.clipId'),
+      shape: validateShape(raw['shape']),
+    };
+  }
   if (kind === 'setClipLook') {
     assertExactKeys(raw, ['kind', 'clipId', 'look'], 'setClipLook command');
     return {
@@ -1047,6 +1056,13 @@ function applySingleCommand(
     }
     setClipAttrs(tracks, metadata, cmd.clipId, 'setKeyframes', ['video', 'img', 'audio'], {
       [KEYFRAMES_ATTR]: keyframes.length ? canonicalJson(keyframes) : null,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setShape') {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setShape', ['video', 'img'], {
+      [SHAPE_ATTR]: cmd.shape ? canonicalJson(cmd.shape) : null,
     });
     affected.add(cmd.clipId);
     return;

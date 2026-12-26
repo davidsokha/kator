@@ -8,6 +8,7 @@ import {
   clipLinkId,
   clipLook,
   clipMasks,
+  clipShape,
   clipPlaysEmbeddedAudio,
   clipSpeed,
   clipTimelineDuration,
@@ -84,6 +85,7 @@ export function buildProjectSummary(input: {
     const fades = clipFades(clip);
     const keyframes = keyframesToClipStart(clipKeyframes(clip), clip);
     const masks = clipMasks(clip);
+    const shape = clipShape(clip);
     const volume = clipVolume(clip);
     const duckOthers = clipDuckOthers(clip);
     return {
@@ -110,6 +112,7 @@ export function buildProjectSummary(input: {
       ...(fades ? { fades } : {}),
       // Timed from the clip's start, as an agent sends them.
       ...(keyframes.length ? { keyframes } : {}),
+      ...(shape ? { shape } : {}),
       ...(masks.length ? { masks } : {}),
       ...(volume !== 100 ? { volume } : {}),
       ...(duckOthers !== null ? { duckOthers } : {}),

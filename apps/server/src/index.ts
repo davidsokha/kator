@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   isTranslationProvider,
   PHASE_0_PROJECT_SCHEMA_VERSION,
+  type ClipShape,
   type DubbingSession,
   type EditCommand,
   type EditRequest,
@@ -31,6 +32,7 @@ import {
   createRationalTime,
   secondsToRationalTime,
   captionTextProblem,
+  validateShape,
   normalizeCaptionText,
   parseTemplateShot,
   templateEntrance,
@@ -1060,6 +1062,38 @@ function decodeRouteSegment(raw: string): string {
   }
 }
 
+/** Answers with a picture that is drawn on demand, and stops drawing when nobody waits for it. */
+async function serveDrawnPng(
+  res: ServerResponse,
+  failure: string,
+  draw: (signal: AbortSignal) => Promise<{ readonly imagePath: string }>,
+): Promise<void> {
+  const aborter = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) aborter.abort();
+  };
+  res.once('close', onClose);
+  let imagePath: string;
+  try {
+    ({ imagePath } = await draw(aborter.signal));
+  } catch (err) {
+    if (aborter.signal.aborted || res.writableEnded || res.destroyed) return;
+    const code = err instanceof Error ? err.message : '';
+    writeJson(res, 503, { error: /^[A-Z_]{1,64}$/.test(code) ? code : failure });
+    return;
+  } finally {
+    res.off('close', onClose);
+  }
+  if (aborter.signal.aborted || res.writableEnded || res.destroyed) return;
+  const png = fs.readFileSync(imagePath);
+  res.writeHead(200, {
+    'content-type': 'image/png',
+    'content-length': String(png.length),
+    'cache-control': 'no-store',
+  });
+  res.end(png);
+}
+
 async function serveTemplatePng(
   res: ServerResponse,
   manager: MediaProxyManager,
@@ -1881,36 +1915,26 @@ async function handleProjectApiRequest(
       throw new ServerOperationError('UNSUPPORTED_MUTATION', message, 400);
     }
     const manager = proxyManagerFor(runtime, metadata.projectId);
-    const aborter = new AbortController();
-    const onClose = () => {
-      if (!res.writableEnded) aborter.abort();
-    };
-    res.once('close', onClose);
-    let imagePath: string;
+    await serveDrawnPng(res, 'CAPTION_RENDER_FAILED', (signal) =>
+      manager.ensureCaptionRaster({ text, style, width, height, signal }),
+    );
+    return;
+  }
+
+  // The letters a clip is seen through, for the preview. The text need not be saved yet.
+  if (subPath === '/shapes/text' && req.method === 'POST') {
+    const { text, font, weight } = await readJsonBody(req);
+    let shape: ClipShape;
     try {
-      ({ imagePath } = await manager.ensureCaptionRaster({
-        text,
-        style,
-        width,
-        height,
-        signal: aborter.signal,
-      }));
+      shape = validateShape({ kind: 'text', x: 0.5, y: 0.5, width: 1, text, font, weight })!;
     } catch (err) {
-      if (aborter.signal.aborted || res.writableEnded || res.destroyed) return;
-      const code = err instanceof Error ? err.message : '';
-      writeJson(res, 503, { error: /^[A-Z_]{1,64}$/.test(code) ? code : 'CAPTION_RENDER_FAILED' });
-      return;
-    } finally {
-      res.off('close', onClose);
+      const problem = err instanceof Error ? err.message : 'Invalid mask text';
+      throw new ServerOperationError('UNSUPPORTED_MUTATION', problem, 422);
     }
-    if (aborter.signal.aborted || res.writableEnded || res.destroyed) return;
-    const png = fs.readFileSync(imagePath);
-    res.writeHead(200, {
-      'content-type': 'image/png',
-      'content-length': String(png.length),
-      'cache-control': 'no-store',
-    });
-    res.end(png);
+    const manager = proxyManagerFor(runtime, metadata.projectId);
+    await serveDrawnPng(res, 'TEMPLATE_RENDER_FAILED', (signal) =>
+      manager.ensureShapeText({ ...shape, signal }),
+    );
     return;
   }
 

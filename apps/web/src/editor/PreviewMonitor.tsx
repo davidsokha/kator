@@ -69,6 +69,7 @@ import {
 import { CaptionOverlay, type CaptionImageLoader } from './caption-overlay.js';
 import { clipAtSource } from './keyframe-view.js';
 import { PictureMasks } from './PictureMasks.js';
+import { ShapeMasks, type ShapedPicture, type ShapeTextLoader } from './ShapeMasks.js';
 import { playbackView, type ClipSound } from './playback-view.js';
 import { clipAtPreviewPoint } from './preview-hit-test.js';
 import { OcrRegionOverlay } from './OcrRegionOverlay.js';
@@ -159,6 +160,7 @@ export interface PreviewMonitorProps {
   /** Fetches template PNGs; without it templates show as pending. */
   readonly loadTemplateImage?: TemplateImageLoader | undefined;
   readonly loadCaptionImage?: CaptionImageLoader | undefined;
+  readonly loadShapeText?: ShapeTextLoader | undefined;
   readonly isDraftingCaptionStyle?: boolean | undefined;
   /** The one selected clip, which can be reframed here while paused. */
   readonly selectedClipId?: string | undefined;
@@ -208,6 +210,8 @@ interface StandbyClip {
   /** Starts exactly where the active clip ends, so the cut can hand over without React. */
   readonly contiguous: boolean;
   readonly frameStyle: CSSProperties | null;
+  /** The clip as its first frame shows it. */
+  readonly picture: ShapedPicture;
   /** How solid the picture is at its first frame. */
   readonly opacity: number;
 }
@@ -621,6 +625,7 @@ export function PreviewMonitor({
   onMutedChange,
   loadTemplateImage,
   loadCaptionImage,
+  loadShapeText,
   isDraftingCaptionStyle,
   selectedClipId,
   clipEditing: editorClipEditing,
@@ -984,6 +989,7 @@ export function PreviewMonitor({
             : offsetSeconds,
           contiguous,
           frameStyle: framedPictureStyle(firstFrame, nextMedia, stage),
+          picture: { clip: firstFrame, media: nextMedia },
           opacity: nextClip.fades?.inMs ? 0 : (firstFrame.look?.opacity ?? 100) / 100,
         };
       }
@@ -2462,6 +2468,16 @@ export function PreviewMonitor({
                     </div>
                   );
                 })}
+                <ShapeMasks
+                  pictures={[
+                    ...activeVisualClips,
+                    ...upcomingVisualClips,
+                    ...(standbyInfo ? [standbyInfo.picture] : []),
+                  ]}
+                  clips={project?.clips ?? []}
+                  stage={stage}
+                  loadText={loadShapeText}
+                />
                 {project ? (
                   <TemplateOverlays
                     project={project}

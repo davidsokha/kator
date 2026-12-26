@@ -40,6 +40,7 @@ import {
   type PendingPermissionRequest,
 } from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
+import type { ShapeTextLoader } from './editor/ShapeMasks.js';
 import { DubbingClient } from './editor/dubbing-client.js';
 import { EditorShell } from './editor/EditorShell.js';
 import { isImportableName } from './editor/media-files.js';
@@ -2695,6 +2696,14 @@ export function App() {
     [client, templateProjectId],
   );
 
+  const loadShapeText = useMemo<ShapeTextLoader | undefined>(
+    () =>
+      client && templateProjectId
+        ? (input, signal) => client.renderShapeText(templateProjectId, input, signal)
+        : undefined,
+    [client, templateProjectId],
+  );
+
   const translateCaptions = useMemo(
     () =>
       client && templateProjectId
@@ -2822,6 +2831,7 @@ export function App() {
       onCancelExport={exportJobId ? handleCancelExport : undefined}
       loadTemplateImage={loadTemplateImage}
       loadCaptionImage={loadCaptionImage}
+      loadShapeText={loadShapeText}
       translateCaptions={translateCaptions}
       projects={
         client && (projectSnap || library)

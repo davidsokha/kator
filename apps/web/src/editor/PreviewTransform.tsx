@@ -1,15 +1,25 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import type { ClipCrop, ClipFraming, ClipMask } from '@kator/contracts';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import type { ClipCrop, ClipFraming, ClipMask, ClipShape } from '@kator/contracts';
 import {
   CROP_KEEP_MIN,
   NO_CROP,
   DEFAULT_FRAMING,
   FRAMING_ZOOM_MIN,
   MASK_MIN_SIDE,
+  SHAPE_POSITION_RANGE,
+  SHAPE_SIZE_MAX,
+  shapeGeometry,
   shownPicture,
+  type PixelRect,
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
-import { RotateIcon } from '../ui/icons.js';
+import { MoveIcon, RotateIcon } from '../ui/icons.js';
 import { pictureRect, rectStyle, tidyAngle, turnVector } from './picture-layout.js';
 import type { MediaItemView, StageSize, TimelineClipView } from './workspace-store.js';
 
@@ -18,6 +28,8 @@ export interface ClipEditHandlers {
   readonly onCommitFraming: (clipId: string, framing: ClipFraming) => void;
   readonly onDraftMasks: (clipId: string, masks: readonly ClipMask[]) => void;
   readonly onCommitMasks: (clipId: string, masks: readonly ClipMask[]) => void;
+  readonly onDraftShape: (clipId: string, shape: ClipShape) => void;
+  readonly onCommitShape: (clipId: string, shape: ClipShape) => void;
   readonly onCancel: () => void;
 }
 
@@ -119,9 +131,45 @@ export function dragMask(start: ClipMask, corner: Corner | null, dx: number, dy:
   };
 }
 
+/** Moves a clip's mask. `dx` and `dy` are fractions of the picture. It settles on the middle. */
+export function dragShape(start: ClipShape, dx: number, dy: number): ClipShape {
+  const [min, max] = SHAPE_POSITION_RANGE;
+  const settle = (value: number) =>
+    Math.abs(value - 0.5) < CENTRE_SNAP ? 0.5 : round(clamp(value, min, max));
+  return { ...start, x: settle(start.x + dx), y: settle(start.y + dy) };
+}
+
+/**
+ * Pulls a corner of a clip's mask; its middle stays. `delta` is in pixels of the picture, along the
+ * mask's own sides. A circle, a square and a text keep their proportions.
+ */
+export function scaleShape(
+  start: ClipShape,
+  corner: Corner,
+  delta: { readonly x: number; readonly y: number },
+  picture: { readonly width: number; readonly height: number },
+): ClipShape {
+  const { width, height } = shapeGeometry(start, picture);
+  const outX = delta.x * (corner.includes('e') ? 2 : -2);
+  const outY = delta.y * (corner.includes('s') ? 2 : -2);
+  const size = (pixels: number, whole: number) =>
+    round(clamp(pixels / whole, MASK_MIN_SIDE, SHAPE_SIZE_MAX));
+  if (start.height !== undefined) {
+    return {
+      ...start,
+      width: size(width + outX, picture.width),
+      height: size(height + outY, picture.height),
+    };
+  }
+  const length = Math.max(width ** 2 + height ** 2, 1);
+  const ratio = 1 + (outX * width + outY * height) / length;
+  return { ...start, width: size(width * ratio, picture.width) };
+}
+
 /**
  * Handles over the preview for the selected clip: drag the picture to reframe it, pull a corner
- * to zoom, a side to crop or the knob to turn it, and drag or resize its covered areas. A label
+ * to zoom, a side to crop or the knob to turn it, and drag or resize its covered areas. Its mask
+ * has a grip in the middle, so that the picture can still be dragged through it. A label
  * under the picture shows its size. The Inspector offers the same controls as fields.
  */
 export function PreviewTransform({
@@ -143,8 +191,8 @@ export function PreviewTransform({
 }) {
   const { t } = useI18n();
   const rootRef = useRef<HTMLDivElement | null>(null);
-  /** What is being dragged: the picture, its angle, or a covered area by its number. */
-  const [active, setActive] = useState<'picture' | 'angle' | number | null>(null);
+  /** What is being dragged: the picture, its angle, its mask, or a covered area by its number. */
+  const [active, setActive] = useState<'picture' | 'angle' | 'shape' | number | null>(null);
   /** Ends a drag whose handles go away, so what it drew does not stay behind. */
   const cancelRef = useRef<(() => void) | null>(null);
   useEffect(() => () => cancelRef.current?.(), []);
@@ -162,7 +210,7 @@ export function PreviewTransform({
   /** Runs one drag: `draft` on every move, `commit` on release, nothing for a plain click. */
   function startDrag<T>(
     event: ReactPointerEvent<HTMLElement>,
-    subject: 'picture' | 'angle' | number,
+    subject: 'picture' | 'angle' | 'shape' | number,
     widthPx: number,
     heightPx: number,
     next: (dx: number, dy: number, shift: boolean) => T,
@@ -301,6 +349,27 @@ export function PreviewTransform({
           );
         })}
       </div>
+      {clip.shape ? (
+        <ShapeHandles
+          shape={clip.shape}
+          picture={rect}
+          isActive={active === 'shape'}
+          onDrag={(event, along, next) => {
+            const box = stageBox();
+            startDrag(
+              event,
+              'shape',
+              (box?.width ?? 0) / stage.width,
+              (box?.height ?? 0) / stage.height,
+              (dx, dy) => next({ x: dx, y: dy }),
+              (value) => handlers.onDraftShape(clip.id, value),
+              (value) => handlers.onCommitShape(clip.id, value),
+              angle + along,
+            );
+          }}
+          style={pictureStyle}
+        />
+      ) : null}
       <div className="kator-transform__visible" style={pictureStyle}>
         <div className="kator-transform__handles" style={rectStyle(shownBox, rect)}>
           {CORNERS.map((corner) => (
@@ -396,6 +465,62 @@ export function PreviewTransform({
           ? `${String(angle)}°`
           : `${String(shownBox.width)} × ${String(shownBox.height)}`}
       </span>
+    </div>
+  );
+}
+
+/** The outline of a clip's mask, with a grip to move it and corners to resize it. */
+function ShapeHandles({
+  shape,
+  picture,
+  isActive,
+  onDrag,
+  style,
+}: {
+  readonly shape: ClipShape;
+  readonly picture: PixelRect;
+  readonly isActive: boolean;
+  /** Starts a drag that is measured in stage pixels along sides turned `along` degrees. */
+  readonly onDrag: (
+    event: ReactPointerEvent<HTMLElement>,
+    along: number,
+    next: (delta: { readonly x: number; readonly y: number }) => ClipShape,
+  ) => void;
+  readonly style: CSSProperties;
+}) {
+  const { t } = useI18n();
+  const { cx, cy, width, height, angle } = shapeGeometry(shape, picture);
+  const box = { x: cx - width / 2, y: cy - height / 2, width, height };
+  return (
+    <div className="kator-transform__visible" style={style}>
+      <div
+        className="kator-transform__shape"
+        data-shape-kind={shape.kind}
+        style={{ ...rectStyle(box, picture), transform: `rotate(${String(angle)}deg)` }}
+      >
+        <span
+          className="kator-transform__grip"
+          title={t('transform.shapeTitle')}
+          onPointerDown={(event) =>
+            onDrag(event, 0, ({ x, y }) => dragShape(shape, x / picture.width, y / picture.height))
+          }
+        >
+          <MoveIcon size={12} />
+        </span>
+        {CORNERS.map((corner) => (
+          <span
+            key={corner}
+            className={`kator-transform__corner kator-transform__corner--${corner}`}
+            data-shape-corner={corner}
+            onPointerDown={(event) =>
+              onDrag(event, angle, (delta) => scaleShape(shape, corner, delta, picture))
+            }
+          />
+        ))}
+        <span className="kator-transform__size kator-num" data-active={isActive}>
+          {`${String(Math.round(shape.width * 100))}% × ${String(Math.round((height / picture.height) * 100))}%`}
+        </span>
+      </div>
     </div>
   );
 }

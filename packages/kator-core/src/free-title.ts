@@ -304,6 +304,48 @@ export function layoutFreeTitle(
   };
 }
 
+/**
+ * Text without a stage: every line as it was typed, centred in a box of its own size. The middle
+ * of the box is the middle of the capital letters.
+ */
+export function layoutFreeText(
+  text: string,
+  style: Pick<FreeTitleProps, 'font' | 'weight'>,
+  size: number,
+): FreeTitleLayout {
+  const fonts = fontKeys(style);
+  const typed = text.split('\n');
+  const widths = typed.map(
+    (line) =>
+      measureText(line, (code, khmer) =>
+        TITLE_FONTS[khmer ? fonts.khmer : fonts.latin].advance(code),
+      ) * size,
+  );
+  const khmer = [...text].some((char) => isKhmerCodePoint(char.codePointAt(0)!));
+  // Khmer letters stacked under a line would reach into the next one.
+  const lineHeight = (size * (khmer ? 150 : FREE_TITLE_DEFAULTS.lineHeight)) / 100;
+  const block = ((typed.length - 1) * lineHeight) / 2;
+  const half = Math.ceil(block + size * (khmer ? 0.96 : 0.64));
+  // Letters can reach a little past their own width.
+  const w = Math.ceil(Math.max(...widths) + size * 0.3);
+  return {
+    size,
+    align: 'center',
+    x: w / 2,
+    lines: typed.map((line, index) => ({
+      text: line,
+      baseline: half - block + size * 0.36 + index * lineHeight,
+      width: widths[index]!,
+      trailing: 0,
+    })),
+    spacing: 0,
+    color: 'FFFFFF',
+    shadow: false,
+    fonts,
+    box: { x: 0, y: 0, w, h: half * 2 },
+  };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Entrance
 

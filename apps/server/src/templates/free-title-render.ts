@@ -27,7 +27,7 @@ import {
 export const FREE_TITLE_RENDERER_VERSION = 'kator-free-title-v1';
 
 /** Frame rate inside the drawing job, whose times are centiseconds; frames are retimed on use. */
-const DRAW_FPS = 25;
+export const DRAW_FPS = 25;
 const FRAME_CS = 100 / DRAW_FPS;
 
 const verified = new Map<TitleFontKey, Buffer>();
@@ -69,10 +69,51 @@ const alphaTag = (opacity: number) =>
     .toUpperCase()
     .padStart(2, '0')}&`;
 
+/** Time of a frame of the drawing job. */
+export const drawTime = (frame: number) => assTime(frame * FRAME_CS);
+
 const assTime = (cs: number) => {
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${String(Math.floor(cs / 360_000))}:${pad(Math.floor(cs / 6000) % 60)}:${pad(Math.floor(cs / 100) % 60)}.${pad(cs % 100)}`;
 };
+
+/** Font tags for the Latin and the Khmer parts of a text whose letters are `size` pixels large. */
+export function titleFontTags(fonts: FreeTitleLayout['fonts'], size: number, spacing = 0) {
+  const tag = (font: TitleFont, space: number) =>
+    `\\fsp${space.toFixed(2)}\\fn${font.family}\\b${font.bold ? '1' : '0'}\\fs${((font.ascent + font.descent) * size).toFixed(2)}`;
+  return { latin: tag(TITLE_FONTS[fonts.latin], spacing), khmer: tag(TITLE_FONTS[fonts.khmer], 0) };
+}
+
+/** How far a line's letters reach below its baseline for the renderer, in ems. */
+export function titleLineDescent(fonts: FreeTitleLayout['fonts'], line: string): number {
+  const scripts = new Set(fontRuns(line).map((run) => (run.khmer ? 'khmer' : 'latin')));
+  return Math.max(0, ...[...scripts].map((script) => TITLE_FONTS[fonts[script]].descent));
+}
+
+/** The script around the drawing lines. Its default style draws in white. */
+export function assScript(
+  stage: { readonly width: number; readonly height: number },
+  style: string,
+  events: readonly string[],
+): string {
+  return `${[
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    `PlayResX: ${String(stage.width)}`,
+    `PlayResY: ${String(stage.height)}`,
+    'WrapStyle: 2',
+    'ScaledBorderAndShadow: yes',
+    'YCbCr Matrix: None',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    style,
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ...events,
+  ].join('\n')}\n`;
+}
 
 /** The ASS script: one frame for the finished title, or every frame of its entrance and then it. */
 export function freeTitleAss(
@@ -81,12 +122,7 @@ export function freeTitleAss(
   entrance?: TitleEntrance,
 ): string {
   const { size, spacing } = layout;
-  const fontTag = (font: TitleFont, space: number) =>
-    `\\fsp${space.toFixed(2)}\\fn${font.family}\\b${font.bold ? '1' : '0'}\\fs${((font.ascent + font.descent) * size).toFixed(2)}`;
-  const tags = {
-    latin: fontTag(TITLE_FONTS[layout.fonts.latin], spacing),
-    khmer: fontTag(TITLE_FONTS[layout.fonts.khmer], 0),
-  };
+  const tags = titleFontTags(layout.fonts, size, spacing);
   const bgr = `${layout.color.slice(4, 6)}${layout.color.slice(2, 4)}${layout.color.slice(0, 2)}`;
   const alignment = { left: 1, center: 2, right: 3 }[layout.align];
   const events: string[] = [];
@@ -96,10 +132,7 @@ export function freeTitleAss(
     states.forEach((pieces, index) => {
       const line = layout.lines[index]!;
       const x = layout.x + line.trailing * { left: 0, center: 0.5, right: 1 }[layout.align];
-      const fonts = new Set(fontRuns(line.text).map((run) => (run.khmer ? 'khmer' : 'latin')));
-      const descent = Math.max(
-        ...[...fonts].map((script) => TITLE_FONTS[layout.fonts[script]].descent),
-      );
+      const descent = titleLineDescent(layout.fonts, line.text);
       for (const drop of new Set(pieces.map((piece) => piece.drop))) {
         const shown = pieces.map((piece) => (piece.drop === drop ? piece.opacity : 0));
         if (shown.every((opacity) => opacity <= 0)) continue;
@@ -132,32 +165,24 @@ export function freeTitleAss(
   for (let frame = 0; frame < frames; frame += 1) draw(frame, entrance!.at(frame));
   draw(frames, settled);
 
-  return `${[
-    '[Script Info]',
-    'ScriptType: v4.00+',
-    `PlayResX: ${String(stage.width)}`,
-    `PlayResY: ${String(stage.height)}`,
-    'WrapStyle: 2',
-    'ScaledBorderAndShadow: yes',
-    'YCbCr Matrix: None',
-    '',
-    '[V4+ Styles]',
-    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+  return assScript(
+    stage,
     `Style: T,${TITLE_FONTS[layout.fonts.latin].family},${String(size)},&H00${bgr},&H00${bgr},&HFF000000,&HFF000000,0,0,0,0,100,100,0,0,1,0,0,2,0,0,0,1`,
-    '',
-    '[Events]',
-    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-    ...events,
-  ].join('\n')}\n`;
+    events,
+  );
+}
+
+/** Copies bundled fonts to a folder, for a filter that may use no others. */
+export function writeTitleFonts(fontsDir: string, keys: readonly TitleFontKey[]): void {
+  fs.mkdirSync(fontsDir, { recursive: true });
+  for (const key of new Set(keys)) {
+    fs.writeFileSync(path.join(fontsDir, TITLE_FONTS[key].file), titleFontBytes(key));
+  }
 }
 
 /** Writes the script and the title's own fonts where the filter looks for them. */
 export function writeFreeTitleScratch(dir: string, layout: FreeTitleLayout, ass: string): void {
-  const fontsDir = path.join(dir, CAPTION_FONTS_DIRNAME);
-  fs.mkdirSync(fontsDir, { recursive: true });
-  for (const key of new Set(Object.values(layout.fonts))) {
-    fs.writeFileSync(path.join(fontsDir, TITLE_FONTS[key].file), titleFontBytes(key));
-  }
+  writeTitleFonts(path.join(dir, CAPTION_FONTS_DIRNAME), Object.values(layout.fonts));
   fs.writeFileSync(path.join(dir, CAPTION_ASS_FILENAME), ass, 'utf8');
 }
 

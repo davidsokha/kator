@@ -3,7 +3,9 @@ import {
   framingRect,
   hasMotion,
   lookColor,
+  isInShape,
   maskBlurSigma,
+  maskPixelRect,
   shownPicture,
   turnedSize,
   type PixelRect,
@@ -26,7 +28,7 @@ export function shownSize(
 
 /** Whether a clip's picture is drawn exactly where it is, not fitted between black bars. */
 export function isPlaced(clip: TimelineClipView): boolean {
-  return Boolean(clip.framing || clip.look || clip.fades);
+  return Boolean(clip.framing || clip.look || clip.fades || clip.shape);
 }
 
 /** The turn and colours of a clip's picture, by the same rule export uses. */
@@ -115,8 +117,38 @@ export function framedPictureStyle(
         ...rectStyle(box, stage),
         ...cropStyle(clip, rect!),
         ...lookStyle(clip),
+        ...(clip.shape ? { mask: shapeMaskUrl(clip.id) } : {}),
       }
     : lookStyle(clip);
+}
+
+/** The mask a clip's picture is seen through, or with a number, one of its covered areas. */
+export const shapeMaskId = (clipId: string, area?: number) =>
+  `kator-shape-${clipId}${area === undefined ? '' : `-${String(area)}`}`;
+export const shapeMaskUrl = (clipId: string, area?: number) =>
+  `url("#${shapeMaskId(clipId, area)}")`;
+
+/** What is left of each covered area once the picture is cropped, in stage pixels. */
+export function coveredRects(
+  clip: TimelineClipView,
+  media: MediaItemView | undefined,
+  stage: StageSize,
+): (PixelRect | null)[] {
+  const source = shownSize(clip, media);
+  const rect = pictureRect(clip, media, stage);
+  if (!source || !rect || !clip.masks?.length) return [];
+  const scaleX = rect.width / source.width;
+  const scaleY = rect.height / source.height;
+  const { crop } = shownPicture(clip.framing ?? null, rect);
+  const kept = crop ? { ...crop, x: rect.x + crop.x, y: rect.y + crop.y } : { ...rect };
+  return clip.masks.map((mask) => {
+    const inSource = maskPixelRect(mask, source);
+    const x = Math.max(kept.x, rect.x + inSource.x * scaleX);
+    const y = Math.max(kept.y, rect.y + inSource.y * scaleY);
+    const right = Math.min(kept.x + kept.width, rect.x + (inSource.x + inSource.width) * scaleX);
+    const bottom = Math.min(kept.y + kept.height, rect.y + (inSource.y + inSource.height) * scaleY);
+    return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
+  });
 }
 
 /** The edges a crop hides, on the element as recorded: before its flips and quarter turns. */
@@ -137,7 +169,7 @@ function cropStyle(clip: TimelineClipView, rect: PixelRect): CSSProperties {
   };
 }
 
-/** Whether a stage point is on what the crop and angle leave of a picture. */
+/** Whether a stage point is on what the crop, angle and mask leave of a picture. */
 export function isOnPicture(
   clip: TimelineClipView,
   rect: PixelRect,
@@ -151,7 +183,13 @@ export function isOnPicture(
   const x = from.x + rect.width / 2;
   const y = from.y + rect.height / 2;
   const box = crop ?? { x: 0, y: 0, width: rect.width, height: rect.height };
-  return x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+  return (
+    x >= box.x &&
+    x < box.x + box.width &&
+    y >= box.y &&
+    y < box.y + box.height &&
+    (!clip.shape || isInShape(clip.shape, rect, { x, y }))
+  );
 }
 
 /** Turns a vector clockwise, in degrees. */
