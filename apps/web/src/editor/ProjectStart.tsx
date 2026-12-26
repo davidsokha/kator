@@ -31,6 +31,13 @@ import {
 } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 import { formatLength } from './clock.js';
+import {
+  ProjectMenu,
+  ProjectQuestionDialog,
+  errorText,
+  showProjectFolder,
+  type ProjectQuestion,
+} from './ProjectMenu.js';
 import { UPLOAD_ACCEPT, isImportableName, type InitialMedia } from './media-files.js';
 import { PROJECT_SHAPES, nearestShape, type ProjectShape } from './project-shapes.js';
 
@@ -52,22 +59,29 @@ export interface ProjectStartProps {
     media: InitialMedia,
   ) => Promise<void>;
   readonly onOpen: (path: string) => Promise<void>;
+  /** Changing listed projects; without these, projects have no menu. */
+  readonly onRename?: ((path: string, name: string) => Promise<void>) | undefined;
+  readonly onDuplicate?: ((path: string, name: string) => Promise<void>) | undefined;
+  /** Takes a project off the list; its files stay. */
+  readonly onRemove?: ((path: string) => Promise<void>) | undefined;
 }
 
 /** The server's limit, in code points. */
 const MAX_NAME = 80;
 
-/** A project name from a file name, cut between whole characters when it is too long. */
-function projectNameFrom(fileName: string): string {
+/** Cuts a name between whole characters when it is longer than `max` code points. */
+function shorten(text: string, max: number): string {
   let name = '';
   let length = 0;
-  for (const part of segmentKhmerGraphemes(fileName.replace(/\.[^/.]+$/, '').trim())) {
+  for (const part of segmentKhmerGraphemes(text.trim())) {
     length += [...part].length;
-    if (length > MAX_NAME) break;
+    if (length > max) break;
     name += part;
   }
   return name.trim();
 }
+
+const projectNameFrom = (fileName: string) => shorten(fileName.replace(/\.[^/.]+$/, ''), MAX_NAME);
 
 const folderName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
@@ -352,6 +366,9 @@ export function ProjectStart({
   onCreate,
   onCreateWithMedia,
   onOpen,
+  onRename,
+  onDuplicate,
+  onRemove,
 }: ProjectStartProps) {
   const { t, formatDay } = useI18n();
   const [shape, setShape] = useState<ProjectShape | null>(null);
@@ -362,7 +379,13 @@ export function ProjectStart({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [browsing, setBrowsing] = useState(false);
+  const [asking, setAsking] = useState<{
+    readonly question: ProjectQuestion;
+    readonly project: LibraryProject;
+  } | null>(null);
+  const [copied, setCopied] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   function updatePreferences(change: Partial<HomePreferences>) {
     const next = { ...preferences, ...change };
@@ -380,7 +403,7 @@ export function ProjectStart({
     try {
       await action();
     } catch (err) {
-      setError(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
       setCreating(null);
@@ -496,6 +519,26 @@ export function ProjectStart({
   const openChip = (item: LibraryProject) =>
     isOpen(item) ? <Chip variant="subtle">{t('start.openNow')}</Chip> : null;
   const open = (item: LibraryProject) => void run(() => onOpen(item.path));
+  function duplicate(item: LibraryProject) {
+    const room = MAX_NAME - [...t('start.copyName', { name: '' })].length;
+    const name = t('start.copyName', { name: shorten(item.name, room) });
+    setCopied('');
+    void run(async () => {
+      await onDuplicate?.(item.path, name);
+      setCopied(name);
+    });
+  }
+  const menuFor = (item: LibraryProject) =>
+    onRename && onDuplicate && onRemove ? (
+      <ProjectMenu
+        project={item}
+        isOpen={isOpen(item)}
+        disabled={busy}
+        onAsk={(question) => setAsking({ question, project: item })}
+        onDuplicate={() => duplicate(item)}
+        onShowFolder={(path) => void run(() => showProjectFolder(path))}
+      />
+    ) : null;
   const sortLabel = t(COLUMNS.find((column) => column.id === preferences.sort)!.labelKey);
 
   return (
@@ -522,7 +565,7 @@ export function ProjectStart({
               ? t('start.openingMedia', { name: creating })
               : dropActive
                 ? t('start.dropRelease')
-                : t('start.dropHint')}
+                : null}
           </p>
           <input
             ref={fileInputRef}
@@ -581,7 +624,9 @@ export function ProjectStart({
 
       <section className="kator-start__recent" aria-label={t('start.recentProjectsAria')}>
         <div className="kator-start__recent-head">
-          <h2 className="kator-start__heading">{t('header.projectsTitle')}</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="kator-start__heading">
+            {t('header.projectsTitle')}
+          </h2>
           {recent.length > 0 ? (
             <>
               {preferences.view === 'grid' ? (
@@ -634,6 +679,9 @@ export function ProjectStart({
           </Button>
         </div>
 
+        <p className="kator-sr-only" role="status">
+          {copied ? t('start.duplicated', { name: copied }) : ''}
+        </p>
         {library?.recentDamaged ? <Notice tone="warning">{t('start.recentDamaged')}</Notice> : null}
 
         {recent.length === 0 ? (
@@ -666,6 +714,7 @@ export function ProjectStart({
                     {[lengthOf(item), openedOf(item)].filter(Boolean).join(' · ')}
                   </span>
                 </button>
+                {menuFor(item)}
               </li>
             ))}
           </ul>
@@ -706,6 +755,9 @@ export function ProjectStart({
                     </th>
                   );
                 })}
+                <th scope="col">
+                  <span className="kator-sr-only">{t('start.menuColumn')}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -730,12 +782,27 @@ export function ProjectStart({
                   <td>{shapeOf(item)}</td>
                   <td className="kator-num">{lengthOf(item)}</td>
                   <td>{openedOf(item)}</td>
+                  <td>{menuFor(item)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
       </section>
+
+      {asking ? (
+        <ProjectQuestionDialog
+          question={asking.question}
+          project={asking.project}
+          onRename={async (name) => onRename?.(asking.project.path, name)}
+          onRemove={async () => {
+            await onRemove?.(asking.project.path);
+            // Its menu button, which would get the focus back, is gone.
+            window.setTimeout(() => headingRef.current?.focus());
+          }}
+          onClose={() => setAsking(null)}
+        />
+      ) : null}
 
       <Modal
         open={browsing}

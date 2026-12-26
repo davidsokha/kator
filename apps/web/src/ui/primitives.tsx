@@ -865,6 +865,8 @@ export interface ModalProps {
   readonly description?: string | undefined;
   readonly size?: 'sm' | 'md' | 'lg' | undefined;
   readonly className?: string | undefined;
+  /** Selector of the control that gets the focus; the first one by default. */
+  readonly initialFocus?: string | undefined;
   readonly children: ReactNode;
   readonly footer?: ReactNode | undefined;
 }
@@ -878,6 +880,7 @@ export function Modal({
   description,
   size = 'md',
   className,
+  initialFocus,
   children,
   footer,
 }: ModalProps) {
@@ -900,6 +903,7 @@ export function Modal({
       />
       <UiDialogContent
         className={['kator-modal', `kator-modal--${size}`, className].filter(Boolean).join(' ')}
+        {...(initialFocus ? { initialFocus } : {})}
       >
         <header className="kator-modal__header">
           <div className="kator-modal__heading">
@@ -1332,6 +1336,8 @@ export type ContextMenuEntry =
       readonly icon?: ReactNode | undefined;
       readonly tone?: 'default' | 'danger' | undefined;
       readonly disabled?: boolean | undefined;
+      /** What choosing it changes for good; agents need approval first. */
+      readonly agentConfirm?: string | undefined;
       readonly onSelect: () => void;
     }
   | {
@@ -1359,6 +1365,7 @@ function renderMenuEntries(entries: readonly ContextMenuEntry[]) {
           .filter(Boolean)
           .join(' ')}
         onSelect={entry.onSelect}
+        {...(entry.agentConfirm ? { 'data-agent-confirm': entry.agentConfirm } : {})}
       >
         {entry.icon ? (
           <span className="kator-menu-item__icon" aria-hidden="true">

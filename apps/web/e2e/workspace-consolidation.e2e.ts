@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, openEditor, test } from './harness.js';
 
 function overlaps(
@@ -80,6 +82,59 @@ test.describe('PR C workspace consolidation', () => {
     await expect(card).toContainText('Open');
     await card.click();
     await expect(statusBtn).toBeVisible();
+  });
+
+  test('The project menu renames, duplicates and removes without losing edits or files', async ({
+    page,
+    project,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openEditor(page);
+    const clips = page.getByRole('button', { name: /on v1/i });
+    await page.getByRole('button', { name: /^bars a on v1/i }).click();
+    await page.getByLabel('Playhead timecode').waitFor();
+    await page.keyboard.press('ArrowRight');
+    const before = await clips.count();
+    await page.keyboard.press('s');
+    await expect(clips).toHaveCount(before + 1);
+
+    await page.getByRole('button', { name: /rev-000/ }).click();
+    await page.getByRole('button', { name: 'New or open project' }).click();
+    const cards = page.locator('.kator-start__project');
+    const choose = async (name: string, action: string) => {
+      await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+      await page.getByRole('menuitem', { name: action }).click();
+    };
+
+    // The open project: renamed in place, and the split can still be undone.
+    await choose('E2E', 'Rename…');
+    const field = page.getByRole('textbox', { name: 'Name' });
+    await expect(field).toBeFocused();
+    await field.fill('វីដេអូ ថ្មី');
+    await field.press('Enter');
+    await expect(cards.first()).toContainText('វីដេអូ ថ្មី');
+    await expect(page.getByRole('button', { name: 'Back to វីដេអូ ថ្មី' })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Actions for វីដេអូ ថ្មី', exact: true }),
+    ).toBeFocused();
+
+    await choose('វីដេអូ ថ្មី', 'Duplicate');
+    await expect(cards).toHaveCount(2);
+    await cards.first().click();
+    await expect(clips).toHaveCount(before + 1);
+    await page.keyboard.press('Control+z');
+    await expect(clips).toHaveCount(before);
+    expect((await project.snapshot()).metadata.name).toBe('វីដេអូ ថ្មី');
+
+    // The copy goes off the list; its folder stays.
+    await page.getByRole('button', { name: /rev-000/ }).click();
+    await page.getByRole('button', { name: 'New or open project' }).click();
+    const copy = path.join(path.dirname(project.projectDir), 'projects', 'វីដេអូ ថ្មី copy');
+    await choose('វីដេអូ ថ្មី copy', 'Remove from list…');
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+    await expect(cards).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeFocused();
+    expect(fs.readFileSync(path.join(copy, 'film.html'), 'utf8')).toContain('bars');
   });
 
   test('PR D: Preview transport uses 28px IconButtons, supports keyboard seek, and Timeline + Track uses DropdownMenu', async ({

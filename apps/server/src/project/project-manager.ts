@@ -185,8 +185,10 @@ export class ProjectManager {
     readonly runtimeDir: string;
     readonly metadata: ProjectMetadata;
     readonly initialFilmHtml: string;
+    /** Shots of the project this one is a copy of. */
+    readonly shotsFrom?: string | undefined;
   }): ProjectManager {
-    const { projectDir, runtimeDir, metadata, initialFilmHtml } = options;
+    const { projectDir, runtimeDir, metadata, initialFilmHtml, shotsFrom } = options;
     if (metadata.schemaVersion !== PHASE_0_PROJECT_SCHEMA_VERSION) {
       throw new ServerOperationError(
         'UNSUPPORTED_SCHEMA_VERSION',
@@ -219,11 +221,16 @@ export class ProjectManager {
       `${JSON.stringify(metadata, null, 2)}\n`,
     );
     writeAtomicSync(path.join(projectDir, 'film.html'), initialFilmHtml);
+    if (shotsFrom && fs.existsSync(shotsFrom)) {
+      copyTreeSync(shotsFrom, path.join(projectDir, 'shots'));
+    }
 
     if (!fs.existsSync(path.join(projectDir, '.git'))) {
       runGit(projectDir, ['init', '-b', 'main']);
     }
-    runGit(projectDir, ['add', '.gitignore', 'project.json', 'film.html']);
+    // Git accepts the shots folder only once it holds a file.
+    const shots = fs.readdirSync(path.join(projectDir, 'shots')).length > 0 ? ['shots'] : [];
+    runGit(projectDir, ['add', '.gitignore', 'project.json', 'film.html', ...shots]);
     runGit(projectDir, [
       '-c',
       'user.name=Kator',
@@ -708,6 +715,51 @@ export class ProjectManager {
     });
   }
 
+  /**
+   * Changes the project's name as one revision; its folder and composition stay the same. Null when
+   * the name is already that. Refused while an edit waits for a decision, because a new revision
+   * would make that edit out of date.
+   */
+  async rename(input: {
+    readonly requestId: string;
+    /** The revision the person saw; left out for a project that was not open. */
+    readonly baseRevision?: string | undefined;
+    readonly name: string;
+  }): Promise<AppliedMutationResult | null> {
+    return this.runSerialized(() => {
+      const { metadata, filmHtml } = this.readState();
+      this.assertReconciled(metadata.projectId);
+      if (input.baseRevision !== undefined && input.baseRevision !== metadata.activeRevision) {
+        throw new ServerOperationError('STALE_REVISION', 'The project changed; try again', 409);
+      }
+      if (input.name === metadata.name) return null;
+      const waiting = this.store
+        .listProposals(metadata.projectId)
+        .some(
+          (proposal) =>
+            proposal.status === 'reviewable' && proposal.baseRevision === metadata.activeRevision,
+        );
+      if (waiting) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'This project has a proposed edit. Accept or reject it, then rename the project.',
+          409,
+        );
+      }
+      return this.commitRevision({
+        metadata: { ...metadata, name: input.name },
+        nextFilmHtml: filmHtml,
+        shotFiles: {},
+        operationType: 'project_rename',
+        authorKind: 'human',
+        sourceId: input.requestId,
+        requestId: input.requestId,
+        payloadHash: sha256Hex(canonicalJson({ rename: input.name })),
+        summary: 'Renamed the project',
+      });
+    });
+  }
+
   private saveReviewableProposal(input: {
     readonly proposalId: string;
     readonly sessionId: string | null;
@@ -1102,6 +1154,8 @@ export class ProjectManager {
       const restoredAssetIds = new Set(restoredMetaRaw.assets.map((asset) => asset.assetId));
       const mergedMeta: ProjectMetadata = {
         ...restoredMetaRaw,
+        // Nor does it take back the project's name, which is not part of the video.
+        name: metadata.name,
         assets: [
           ...restoredMetaRaw.assets,
           ...metadata.assets.filter((asset) => !restoredAssetIds.has(asset.assetId)),

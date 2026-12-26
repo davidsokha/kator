@@ -9,10 +9,15 @@ import {
   isExistingProject,
   openExistingProject,
   openLocked,
+  openProjectFolder,
   resolveStateDir,
   runtimeDirFor,
 } from './project-launch.js';
-import { ProjectManager, ServerOperationError } from './project/project-manager.js';
+import {
+  ProjectManager,
+  ServerOperationError,
+  type AppliedMutationResult,
+} from './project/project-manager.js';
 import type { ProjectLock } from './project-lock.js';
 import { recordUploadUse } from './upload-usage.js';
 
@@ -230,6 +235,19 @@ export interface RecentProject {
   readonly available: boolean;
 }
 
+/** One line of 1 to 80 characters. */
+function projectName(input: string): string {
+  const name = input.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  if (!name || [...name].length > 80) {
+    throw new ServerOperationError(
+      'UNSUPPORTED_MUTATION',
+      'A project name needs 1 to 80 characters',
+      400,
+    );
+  }
+  return name;
+}
+
 export interface OpenedLibraryProject {
   readonly manager: ProjectManager;
   readonly lock: ProjectLock;
@@ -413,22 +431,109 @@ export class ProjectLibrary {
   /** Remembers an opened project. A pointer only: the project folder stays the record. */
   remember(projectDir: string, name: string): void {
     const real = fs.realpathSync(projectDir);
-    const { state, projects } = this.#readRecent();
-    if (state === 'ok' || (state === 'damaged' && this.#keepDamagedList())) {
-      const next = [
+    this.#updateRecent((projects) =>
+      [
         { name, path: real, openedAt: new Date().toISOString() },
         ...projects.filter((entry) => entry.path !== real),
-      ].slice(0, MAX_RECENT);
-      fs.mkdirSync(this.#stateDir, { recursive: true });
-      const temp = `${this.#recentFile}.${String(process.pid)}.tmp`;
-      fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-      fs.renameSync(temp, this.#recentFile);
-    }
+      ].slice(0, MAX_RECENT),
+    );
+    this.#recordUploads({ path: real, name });
+  }
+
+  /** False when the list could not be read or kept, so it was left as it is. */
+  #updateRecent(
+    change: (
+      projects: readonly Omit<RecentProject, 'available'>[],
+    ) => readonly Omit<RecentProject, 'available'>[],
+  ): boolean {
+    const { state, projects } = this.#readRecent();
+    if (state === 'unreadable' || (state === 'damaged' && !this.#keepDamagedList())) return false;
+    fs.mkdirSync(this.#stateDir, { recursive: true });
+    const temp = `${this.#recentFile}.${String(process.pid)}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(change(projects), null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(temp, this.#recentFile);
+    return true;
+  }
+
+  #recordUploads(project: { readonly path: string; readonly name: string }): void {
     try {
-      recordUploadUse(path.join(this.#stateDir, 'uploads'), { path: real, name });
+      recordUploadUse(path.join(this.#stateDir, 'uploads'), project);
     } catch {
       // Never blocks opening a project; a damaged record blocks removing uploads instead.
     }
+  }
+
+  /** Takes a project off the recent list. Its folder is not changed. */
+  forget(projectDir: string): void {
+    const project = this.#readRecent().projects.find((entry) => entry.path === projectDir);
+    if (!project) return;
+    // Its uploaded media stays in use although the list no longer leads to it.
+    this.#recordUploads(project);
+    if (!this.#updateRecent((projects) => projects.filter((entry) => entry.path !== projectDir))) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        'Kator could not change the project list. Try again.',
+        403,
+      );
+    }
+  }
+
+  /** Runs `action` on a listed project: the open one, or one opened only for this. */
+  async #withProject<T>(
+    projectDir: string,
+    open: ProjectManager | undefined,
+    action: (manager: ProjectManager) => T | Promise<T>,
+  ): Promise<T> {
+    if (open) return action(open);
+    if (!isExistingProject(projectDir)) {
+      throw new ServerOperationError('MISSING_ASSET', 'No Kator project is in that folder', 404);
+    }
+    const { manager } = openProjectFolder({ projectDir, stateDir: this.#stateDir });
+    try {
+      return await action(manager);
+    } finally {
+      manager.close();
+    }
+  }
+
+  /** Renames a project, not its folder. */
+  async rename(input: {
+    readonly projectDir: string;
+    readonly name: string;
+    readonly open?: ProjectManager | undefined;
+    readonly baseRevision?: string | undefined;
+  }): Promise<AppliedMutationResult | null> {
+    const name = projectName(input.name);
+    const result = await this.#withProject(input.projectDir, input.open, (manager) =>
+      manager.rename({ requestId: crypto.randomUUID(), baseRevision: input.baseRevision, name }),
+    );
+    this.#updateRecent((projects) =>
+      projects.map((entry) => (entry.path === input.projectDir ? { ...entry, name } : entry)),
+    );
+    return result;
+  }
+
+  /**
+   * Copies a project into its own new folder, with its own identity and a history that starts at
+   * the copied state. Originals are linked from the same place, not copied.
+   */
+  async duplicate(input: {
+    readonly projectDir: string;
+    readonly name: string;
+    readonly open?: ProjectManager | undefined;
+  }): Promise<{ readonly path: string; readonly name: string }> {
+    const wanted = projectName(input.name);
+    return this.#withProject(input.projectDir, input.open, (source) => {
+      const { metadata, filmHtml } = source.readState();
+      source.assertReconciled(metadata.projectId);
+      const copy = this.#initialize(wanted, (name) => ({
+        metadata: { ...metadata, name },
+        initialFilmHtml: filmHtml,
+        shotsFrom: path.join(source.projectDir, 'shots'),
+      }));
+      copy.manager.close();
+      return { path: copy.manager.projectDir, name: copy.metadata.name };
+    });
   }
 
   /**
@@ -440,19 +545,47 @@ export class ProjectLibrary {
     readonly width: number;
     readonly height: number;
   }): OpenedLibraryProject {
-    let name = input.name.replace(/\s+/g, ' ').trim();
-    if (!name || [...name].length > 80) {
-      throw new ServerOperationError(
-        'UNSUPPORTED_MUTATION',
-        'A project name needs 1 to 80 characters',
-        400,
-      );
-    }
+    const wanted = projectName(input.name);
     for (const side of [input.width, input.height]) {
       if (!Number.isInteger(side) || toStageSide(side) !== side) {
         throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Unsupported video size', 400);
       }
     }
+    return this.#initialize(wanted, (name) => ({
+      metadata: {
+        schemaVersion: 1,
+        name,
+        defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+        locks: [],
+        assets: [],
+      },
+      initialFilmHtml: `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=${String(input.width)}, height=${String(input.height)}">
+</head>
+<body>
+<section id="v1">
+</section>
+<section id="a1">
+</section>
+</body>
+</html>
+`,
+    }));
+  }
+
+  /** Writes a project into a new folder with its own identity, at its first revision. */
+  #initialize(
+    wanted: string,
+    content: (name: string) => {
+      readonly metadata: Omit<ProjectMetadata, 'projectId' | 'activeRevision'>;
+      readonly initialFilmHtml: string;
+      readonly shotsFrom?: string;
+    },
+  ): OpenedLibraryProject {
+    let name = wanted;
     // Keep letters of any script; replace only what file systems reject or treat specially.
     const folder =
       name
@@ -472,37 +605,30 @@ export class ProjectLibrary {
       }
     }
 
+    const { metadata: details, initialFilmHtml, shotsFrom } = content(name);
     const metadata: ProjectMetadata = {
-      schemaVersion: 1,
+      ...details,
       projectId: `proj-${crypto.randomBytes(6).toString('hex')}`,
-      name,
-      defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
       activeRevision: 'rev-0001',
-      locks: [],
-      assets: [],
     };
     const runtimeDir = runtimeDirFor(this.#stateDir, metadata.projectId, projectDir);
-    const { manager, lock } = openLocked({ stateDir: this.#stateDir, projectDir }, () => ({
-      manager: ProjectManager.initialize({
-        projectDir,
-        runtimeDir,
-        metadata,
-        initialFilmHtml: `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=${String(input.width)}, height=${String(input.height)}">
-</head>
-<body>
-<section id="v1">
-</section>
-<section id="a1">
-</section>
-</body>
-</html>
-`,
-      }),
-    }));
+    let opened: { readonly manager: ProjectManager; readonly lock: ProjectLock };
+    try {
+      opened = openLocked({ stateDir: this.#stateDir, projectDir }, () => ({
+        manager: ProjectManager.initialize({
+          projectDir,
+          runtimeDir,
+          metadata,
+          initialFilmHtml,
+          shotsFrom,
+        }),
+      }));
+    } catch (err) {
+      // Made above and holding only what Kator just wrote, such as when the disk is full.
+      fs.rmSync(projectDir, { recursive: true, force: true });
+      throw err;
+    }
+    const { manager, lock } = opened;
     this.remember(projectDir, name);
     return { manager, lock, metadata, runtimeDir };
   }

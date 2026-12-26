@@ -531,7 +531,12 @@ export interface RecoveryJournalRecord {
   readonly journalId: string;
   readonly projectId: string;
   readonly operationType:
-    'command' | 'proposal_apply' | 'checkpoint_restore' | 'media_import' | 'media_audio_stream';
+    | 'command'
+    | 'proposal_apply'
+    | 'checkpoint_restore'
+    | 'media_import'
+    | 'media_audio_stream'
+    | 'project_rename';
   readonly requestId: string;
   readonly fromRevision: string;
   readonly targetRevision: string;

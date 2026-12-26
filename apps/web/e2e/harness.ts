@@ -33,6 +33,7 @@ interface Connection {
 export interface ProjectSnapshot {
   readonly metadata: {
     readonly projectId: string;
+    readonly name: string;
     readonly activeRevision: string;
     readonly locks: readonly { clipId: string; property: string }[];
   };

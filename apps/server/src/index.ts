@@ -1158,6 +1158,45 @@ async function handleLibraryRequest(
     writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots, files));
     return;
   }
+  const change = /^\/api\/library\/(rename|duplicate|remove)$/.exec(url.pathname)?.[1];
+  if (change && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const projectDir = typeof body['path'] === 'string' ? body['path'] : '';
+    const name = typeof body['name'] === 'string' ? body['name'] : '';
+    const current = switcher.current()?.projectManager;
+    const open =
+      current && fs.realpathSync(current.projectDir) === projectDir ? current : undefined;
+    if (!open && !library.isRecent(projectDir)) {
+      throw new ServerOperationError('MISSING_ASSET', 'That project is not in the list', 404);
+    }
+    if (change === 'rename') {
+      const baseRevision = body['baseRevision'];
+      if (open && typeof baseRevision !== 'string') {
+        throw new ServerOperationError('STALE_REVISION', 'The project changed; try again', 409);
+      }
+      const result = await library.rename({
+        projectDir,
+        name,
+        open,
+        ...(open ? { baseRevision: baseRevision as string } : {}),
+      });
+      // Only the editor that has it open needs the new state.
+      writeJson(res, 200, { result: open ? result : null });
+    } else if (change === 'duplicate') {
+      writeJson(res, 200, await library.duplicate({ projectDir, name, open }));
+    } else {
+      if (open) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'Open another project before removing this one from the list',
+          409,
+        );
+      }
+      library.forget(projectDir);
+      writeJson(res, 200, {});
+    }
+    return;
+  }
   const action = /^\/api\/library\/(create|open)$/.exec(url.pathname)?.[1];
   if (action && req.method === 'POST') {
     const body = await readJsonBody(req);

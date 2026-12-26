@@ -1135,15 +1135,37 @@ export function App() {
     const deadline = Date.now() + 30_000;
     while (mutationInFlightRef.current || editQueueRef.current.length > 0) {
       if (Date.now() > deadline) {
-        throw new Error('Wait for the last edit to finish saving, then import again.');
+        throw new Error('Wait for the last edit to finish saving, then try again.');
       }
       await new Promise((resolve) => window.setTimeout(resolve, 50));
     }
     const shown = displayRef.current ?? projectSnap;
     if (!shown || shown.metadata.projectId !== expectedProjectId) {
-      throw new Error('The open project changed. Import again.');
+      throw new Error('The open project changed. Try again.');
     }
     return shown;
+  }
+
+  async function handleRenameProject(path: string, name: string) {
+    if (!client) return;
+    if (!projectSnap || path !== library?.projectPath) {
+      await client.renameProject(path, name);
+    } else {
+      const { metadata } = await settledProject(projectSnap.metadata.projectId);
+      mutationInFlightRef.current = true;
+      try {
+        const { result } = await client.renameProject(path, name, metadata.activeRevision);
+        if (result) {
+          // The timeline is unchanged, so steps that undo by restoring still apply to it.
+          const stateId = historyStateId(metadata.activeRevision);
+          acceptedHistoryState.current = { revision: result.metadata.activeRevision, stateId };
+          showProjectState(result.metadata, result.document);
+        }
+      } finally {
+        endMutation();
+      }
+    }
+    await refreshLibrary();
   }
 
   /** Links files into the project and, when asked, places them on the timeline. */
@@ -2644,6 +2666,19 @@ export function App() {
               onOpen: async (path) => {
                 assertCanSwitchProject();
                 await showOpenedProject((await client.openProject(path)).projectId);
+              },
+              onRename: handleRenameProject,
+              onDuplicate: async (path, name) => {
+                // A copy of the open project includes the edit that is still being saved.
+                if (projectSnap && path === library?.projectPath) {
+                  await settledProject(projectSnap.metadata.projectId);
+                }
+                await client.duplicateProject(path, name);
+                await refreshLibrary();
+              },
+              onRemove: async (path) => {
+                await client.removeProjectFromList(path);
+                await refreshLibrary();
               },
               onRefresh: () => void refreshLibrary(),
               onGoHome: handleGoHome,

@@ -253,6 +253,9 @@ export interface EditorShellProps {
         readonly loadCover?: ProjectStartProps['loadCover'];
         readonly onCreate: ProjectStartProps['onCreate'];
         readonly onOpen: ProjectStartProps['onOpen'];
+        readonly onRename?: ProjectStartProps['onRename'];
+        readonly onDuplicate?: ProjectStartProps['onDuplicate'];
+        readonly onRemove?: ProjectStartProps['onRemove'];
         /** Called when the project list is about to be shown again. */
         readonly onRefresh: () => void;
         readonly onGoHome?: (() => void) | undefined;
@@ -2574,6 +2577,9 @@ export function EditorShell({
               setShowHome(false);
             }}
             onCreateWithMedia={createWithMedia}
+            onRename={projects.onRename}
+            onDuplicate={projects.onDuplicate}
+            onRemove={projects.onRemove}
             onOpen={async (path) => {
               // The open project is still behind this page.
               if (!project || path !== projects.library?.projectPath) await projects.onOpen(path);
