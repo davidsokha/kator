@@ -32,11 +32,6 @@
   font-size: var(--kator-size-base);
 }
 
-.kator-start-shell--drop {
-  outline: 2px solid var(--kator-focus-ring);
-  outline-offset: 8px;
-}
-
 .kator-import-dialog__upload {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -67,6 +62,36 @@
   background-color: var(--kator-surface-elevated);
   border-bottom: 1px solid var(--kator-border-subtle);
   min-width: 0;
+}
+
+/* On the home screen the bar and the page are one surface, with the mark on the page's edge. */
+.kator-editor-header--home {
+  padding-inline-start: var(--kator-home-gutter);
+  border-bottom-color: transparent;
+  background-color: var(--kator-surface-base);
+}
+
+/* A long project name ends before the search field. */
+.kator-home-back {
+  min-width: 0;
+  /* Half the bar, less half the centred search field and the brand. */
+  max-width: min(240px, 50vw - min(150px, 20vw) - 130px);
+}
+
+.kator-home-back > svg {
+  flex: none;
+}
+
+.kator-home-back > span {
+  /* Smaller than the brand beside it; this puts both on one line. */
+  translate: 0 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-home-search {
+  width: min(300px, 40vw);
 }
 
 .kator-editor-header__left,

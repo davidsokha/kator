@@ -94,8 +94,8 @@ test('accepts the Tauri-injected connection with HTTP bootstrap disabled', async
       (window as unknown as { __KATOR_BOOTSTRAP__?: unknown }).__KATOR_BOOTSTRAP__ = injected;
     }, connection);
     await page.goto(editorUrl);
-    await expect(page.getByLabel('Project name')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Create project' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Choose files' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Reel/ })).toBeVisible();
   } finally {
     if (child) await stopChild(child);
     fs.rmSync(root, { recursive: true, force: true });

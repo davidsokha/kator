@@ -315,7 +315,7 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     displayName: 'ProjectStart',
     source: 'apps/web/src/editor/ProjectStart.tsx',
     group: 'shell',
-    summary: 'Start page form to create or open a local project and pick format.',
+    summary: 'Home page: start from dropped footage or an empty shape, and open recent projects.',
   },
   {
     name: 'DesktopWindowControls',

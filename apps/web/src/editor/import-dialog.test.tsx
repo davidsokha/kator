@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ImportDialog, type ImportOutcome } from './ImportDialog.js';
+import type { LibraryProject } from '../agent-client.js';
 import { ProjectStart } from './ProjectStart.js';
+import { nearestShape } from './project-shapes.js';
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   Reflect.deleteProperty(window, '__TAURI__');
 });
 
@@ -40,7 +43,7 @@ it.each([[], ['C:/a.mp4', 'C:/b.wav']].map((paths) => ({ paths })))(
       expect.objectContaining({ filterName: expect.any(String) }),
     );
     expect(listFolder).not.toHaveBeenCalled();
-    if (paths.length) expect(onImport).toHaveBeenCalledWith(paths, true);
+    if (paths.length) expect(onImport).toHaveBeenCalledWith(paths, true, false);
     else expect(onImport).not.toHaveBeenCalled();
   },
 );
@@ -81,7 +84,7 @@ it('uploads dropped browser files at once, with measured progress and cancel', a
   );
   const initial = { kind: 'files', files, place: false } as const;
   const { rerender } = render(dialog(null));
-  await waitFor(() => expect(onUpload).toHaveBeenCalledWith(files, false));
+  await waitFor(() => expect(onUpload).toHaveBeenCalledWith(files, false, false));
   expect(onUpload).toHaveBeenCalledTimes(1);
   rerender(dialog(1));
   const bar = () => screen.getByRole('progressbar', { name: 'Uploading media', hidden: true });
@@ -108,7 +111,7 @@ it('creates a project from dropped media and hands the files over', async () => 
       onOpen={vi.fn()}
     />,
   );
-  const target = container.querySelector('.kator-start-shell')!;
+  const target = container.querySelector('.kator-start')!;
   const drop = (files: File[]) =>
     fireEvent.drop(target, { dataTransfer: { files, types: ['Files'] } });
   drop([new File(['x'], 'notes.txt')]);
@@ -145,6 +148,7 @@ it('shows each recent project as a card with its first picture', async () => {
     path: `C:\\Projects\\${folder}`,
     openedAt: '2026-12-24T00:00:00.000Z',
     available,
+    ...(name === 'Room' ? { width: 1080, height: 1920, durationSeconds: 64.6 } : {}),
   });
   const projects = [
     project('Room', 'Room'),
@@ -173,12 +177,164 @@ it('shows each recent project as a card with its first picture', async () => {
   await waitFor(() => expect(room.querySelector('img')?.getAttribute('src')).toBe(image));
   // No picture, a failed one and a missing folder keep the icon.
   expect(view.container.querySelectorAll('.kator-start__cover img')).toHaveLength(1);
+  // Its shape and length come from the project, not from the picture.
+  expect(room.textContent).toContain('1:05');
   // Projects with the same name are told apart by folder.
   expect(screen.getByRole('button', { name: /Trip 2/ })).toBeTruthy();
   expect(screen.getByRole('button', { name: /^Gone/ }).hasAttribute('disabled')).toBe(true);
   // A new render does not load again, and a missing folder is never asked for.
   view.rerender(start());
   expect(loadCover).toHaveBeenCalledTimes(3);
-  fireEvent.click(room);
+  // The other view shows a loaded picture at once.
+  fireEvent.click(screen.getByRole('button', { name: 'List' }));
+  expect(view.container.querySelectorAll('.kator-start__cover img')).toHaveLength(1);
+  expect(loadCover.mock.calls.filter(([path]) => path.endsWith('Room'))).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Cards' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Room/ }));
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith('C:\\Projects\\Room'));
+});
+
+const row = (name: string, more: Partial<LibraryProject>): LibraryProject => ({
+  name,
+  path: `/p/${name}`,
+  openedAt: '2026-12-01T00:00:00.000Z',
+  available: true,
+  ...more,
+});
+const startProps = {
+  listFolder: vi.fn(),
+  onCreate: vi.fn(async () => {}),
+  onCreateWithMedia: vi.fn(async () => {}),
+  onOpen: vi.fn(async () => {}),
+};
+const names = () =>
+  screen.getAllByRole('rowheader', { hidden: true }).map((cell) => cell.textContent);
+
+it('lists projects, sorts them by column and remembers the view', () => {
+  const projects = [
+    row('Long', { width: 1920, height: 1080, durationSeconds: 72 }),
+    row('Broken', {}),
+    row('Short', { width: 1080, height: 1920, durationSeconds: 9 }),
+  ];
+  const library = { projectId: null, projectPath: null, projectsDir: '/p', projects };
+  const view = render(<ProjectStart library={library} {...startProps} />);
+  fireEvent.click(screen.getByRole('button', { name: 'List' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Length' }));
+  expect(names()).toEqual(['Short', 'Long', 'Broken']);
+  fireEvent.click(screen.getByRole('button', { name: 'Length' }));
+  // A project that could not be read stays last either way.
+  expect(names()).toEqual(['Long', 'Short', 'Broken']);
+  expect(screen.getByRole('columnheader', { name: 'Length' }).getAttribute('aria-sort')).toBe(
+    'descending',
+  );
+  expect(screen.getByText('Reel 9:16')).toBeTruthy();
+  view.unmount();
+  render(<ProjectStart library={library} {...startProps} search="sho" />);
+  expect(names()).toEqual(['Short']);
+});
+
+it('lists the open project first, marked, and says when a project is empty', async () => {
+  const projects = [
+    row('Alpha', { durationSeconds: 5 }),
+    row('Mine', { width: 1080, height: 1920, durationSeconds: 0 }),
+  ];
+  const library = { projectId: 'p', projectPath: '/p/Mine', projectsDir: '/p', projects };
+  const { container } = render(<ProjectStart library={library} {...startProps} />);
+  const cards = [...container.querySelectorAll('.kator-start__project')];
+  expect(cards.map((card) => card.textContent)).toEqual([
+    expect.stringMatching(/^MineOpenEmpty · /),
+    expect.stringMatching(/^Alpha0:05 · /),
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: 'List' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Name' }));
+  expect(names()).toEqual(['MineOpen', 'Alpha']);
+  fireEvent.click(screen.getByRole('button', { name: /^Mine/ }));
+  await waitFor(() => expect(startProps.onOpen).toHaveBeenCalledWith('/p/Mine'));
+});
+
+it('shortens a long file name to a project name without splitting a character', async () => {
+  startProps.onCreateWithMedia.mockClear();
+  const { container } = render(<ProjectStart library={null} {...startProps} />);
+  const input = container.querySelector('input[type=file]')!;
+  const drop = (name: string) =>
+    fireEvent.change(input, { target: { files: [new File(['x'], name)] } });
+  // 79 letters, then one Khmer character made of three code points.
+  drop(`${'a'.repeat(79)}ខ្ញ.mp4`);
+  await waitFor(() =>
+    expect(startProps.onCreateWithMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'a'.repeat(79) }),
+      expect.anything(),
+    ),
+  );
+});
+
+it('lights a shape only while it is pointed at, and creates from the drawing too', async () => {
+  startProps.onCreate.mockClear();
+  const { container } = render(<ProjectStart library={null} {...startProps} />);
+  const lit = () => container.querySelector('[data-lit]')?.textContent;
+  expect(lit()).toBeUndefined();
+  const wide = screen.getByRole('button', { name: /^Widescreen/ });
+  fireEvent.mouseEnter(wide);
+  expect(lit()).toBe('16:9');
+  fireEvent.mouseLeave(wide);
+  expect(lit()).toBeUndefined();
+  // It fades in where it is needed, and glides only between two lit shapes.
+  const square = screen.getByRole('button', { name: /^Square/ });
+  fireEvent.focus(wide);
+  expect(container.querySelector('[data-glide]')).toBeNull();
+  fireEvent.blur(wide, { relatedTarget: square });
+  fireEvent.focus(square);
+  expect(container.querySelector('[data-glide]')?.textContent).toBe('1:1');
+  fireEvent.blur(square);
+  expect(lit()).toBeUndefined();
+  // Drawn from the largest to the smallest, so every shape can be reached.
+  const frames = [...container.querySelectorAll('.kator-start__frame')];
+  fireEvent.mouseEnter(frames[3]!);
+  expect(lit()).toBe('1:1');
+  fireEvent.click(frames[3]!);
+  await waitFor(() =>
+    expect(startProps.onCreate).toHaveBeenCalledWith({ name: 'Square', width: 1080, height: 1080 }),
+  );
+});
+
+it('shows files dragged over the desktop window until they leave', async () => {
+  const listeners = new Map<string, (event: { payload: unknown }) => void>();
+  Object.defineProperty(window, '__TAURI__', {
+    configurable: true,
+    value: {
+      core: { invoke: vi.fn() },
+      event: {
+        listen: async (name: string, handler: (event: { payload: unknown }) => void) => {
+          listeners.set(name, handler);
+          return () => listeners.delete(name);
+        },
+      },
+    },
+  });
+  const view = render(<ProjectStart library={null} {...startProps} />);
+  act(() => listeners.get('kator://native-drag')!({ payload: true }));
+  expect(screen.getByText('Let go to create the project.')).toBeTruthy();
+  act(() => listeners.get('kator://native-drag')!({ payload: false }));
+  expect(screen.queryByText('Let go to create the project.')).toBeNull();
+  view.unmount();
+  await waitFor(() => expect(listeners.size).toBe(0));
+});
+
+it('creates an empty project in the shape that is clicked', async () => {
+  render(<ProjectStart library={null} {...startProps} />);
+  fireEvent.click(screen.getByRole('button', { name: /^Square/ }));
+  await waitFor(() =>
+    expect(startProps.onCreate).toHaveBeenCalledWith({ name: 'Square', width: 1080, height: 1080 }),
+  );
+});
+
+it('picks the nearest shape for footage', () => {
+  const ids = [
+    [2160, 3840],
+    [1080, 1440],
+    [720, 720],
+    [1440, 1080],
+    [3840, 1606],
+  ].map(([width, height]) => nearestShape(width!, height!).id);
+  expect(ids).toEqual(['reel', 'portrait', 'square', 'wide', 'wide']);
 });

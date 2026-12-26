@@ -1,48 +1,43 @@
-import { useEffect, useEffectEvent, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+} from 'react';
+import { segmentKhmerGraphemes } from '@kator/core';
 import type { LibraryProject, LibraryResponse, ProjectCover } from '../agent-client.js';
-import { invokeDesktop, isDesktopShell, onNativeDrop } from '../desktop-native.js';
-import { useI18n } from '../i18n/index.js';
-import { FilmIcon, FolderOpenIcon, PlusIcon } from '../ui/icons.js';
-import { Button, InlineError, Input, Modal, Notice, SearchField } from '../ui/primitives.js';
+import { invokeDesktop, isDesktopShell, onNativeDrag, onNativeDrop } from '../desktop-native.js';
+import { useI18n, type MessageKey } from '../i18n/index.js';
+import {
+  CaretUpIcon,
+  ChevronDownIcon,
+  FilmIcon,
+  LayoutGridIcon,
+  ListIcon,
+  PlusIcon,
+} from '../ui/icons.js';
+import {
+  Button,
+  Chip,
+  DropdownMenu,
+  EmptyState,
+  InlineError,
+  Modal,
+  Notice,
+  Segmented,
+} from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
+import { formatLength } from './clock.js';
 import { UPLOAD_ACCEPT, isImportableName, type InitialMedia } from './media-files.js';
-
-const FORMATS = [
-  { id: 'reel', labelKey: 'start.format.reel', detail: '9:16', width: 1080, height: 1920 },
-  { id: 'portrait', labelKey: 'start.format.portrait', detail: '4:5', width: 1080, height: 1350 },
-  { id: 'square', labelKey: 'start.format.square', detail: '1:1', width: 1080, height: 1080 },
-  { id: 'wide', labelKey: 'start.format.wide', detail: '16:9', width: 1920, height: 1080 },
-] as const;
-
-const TEMPLATES = [
-  {
-    id: 'quick-reel',
-    labelKey: 'start.template.quickReel',
-    ratio: '9:16',
-    width: 1080,
-    height: 1920,
-    kind: 'reel',
-  },
-  {
-    id: 'vlog-cut',
-    labelKey: 'start.template.vlogCut',
-    ratio: '16:9',
-    width: 1920,
-    height: 1080,
-    kind: 'wave',
-  },
-  {
-    id: 'square-ad',
-    labelKey: 'start.template.squareAd',
-    ratio: '1:1',
-    width: 1080,
-    height: 1080,
-    kind: 'square',
-  },
-] as const;
+import { PROJECT_SHAPES, nearestShape, type ProjectShape } from './project-shapes.js';
 
 export interface ProjectStartProps {
   readonly library: LibraryResponse | null;
+  /** Typed in the title bar; narrows the projects by name or folder. */
+  readonly search?: string | undefined;
   readonly listFolder: ListFolder;
   /** Loads the picture of a recent project; without it, cards show an icon. */
   readonly loadCover?: ((path: string) => Promise<ProjectCover>) | undefined;
@@ -59,22 +54,105 @@ export interface ProjectStartProps {
   readonly onOpen: (path: string) => Promise<void>;
 }
 
-/** The first picture of a project. Decorative: the card has its name. */
+/** The server's limit, in code points. */
+const MAX_NAME = 80;
+
+/** A project name from a file name, cut between whole characters when it is too long. */
+function projectNameFrom(fileName: string): string {
+  let name = '';
+  let length = 0;
+  for (const part of segmentKhmerGraphemes(fileName.replace(/\.[^/.]+$/, '').trim())) {
+    length += [...part].length;
+    if (length > MAX_NAME) break;
+    name += part;
+  }
+  return name.trim();
+}
+
+const folderName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+const COLUMNS = [
+  { id: 'name', labelKey: 'start.column.name' },
+  { id: 'shape', labelKey: 'start.column.shape' },
+  { id: 'length', labelKey: 'start.column.length' },
+  { id: 'opened', labelKey: 'start.column.opened' },
+] as const satisfies readonly { readonly id: string; readonly labelKey: MessageKey }[];
+type SortKey = (typeof COLUMNS)[number]['id'];
+
+interface HomePreferences {
+  readonly view: 'grid' | 'list';
+  readonly sort: SortKey;
+  readonly descending: boolean;
+}
+
+const PREFERENCES_KEY = 'kator.home.projects.v1';
+/** Newest first by date; every other column starts from the low end. */
+const startsDescending = (sort: SortKey) => sort === 'opened';
+
+function readPreferences(): HomePreferences {
+  let saved: Partial<Record<keyof HomePreferences, unknown>> = {};
+  try {
+    const raw: unknown = JSON.parse(window.localStorage.getItem(PREFERENCES_KEY) ?? '{}');
+    if (raw && typeof raw === 'object') saved = raw;
+  } catch {
+    // Unreadable or unavailable storage: the defaults apply.
+  }
+  const sort = COLUMNS.find((column) => column.id === saved.sort)?.id ?? 'opened';
+  return {
+    view: saved.view === 'list' ? 'list' : 'grid',
+    sort,
+    descending: typeof saved.descending === 'boolean' ? saved.descending : startsDescending(sort),
+  };
+}
+
+function sortProjects(
+  projects: readonly LibraryProject[],
+  { sort, descending }: HomePreferences,
+  openPath: string | null | undefined,
+): LibraryProject[] {
+  const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const number = (item: LibraryProject): number | undefined =>
+    sort === 'length'
+      ? item.durationSeconds
+      : sort === 'shape'
+        ? item.width && item.height && item.width / item.height
+        : Date.parse(item.openedAt);
+  return [...projects].sort((a, b) => {
+    // The open project leads in every order.
+    if (a.path === openPath || b.path === openPath) return a.path === openPath ? -1 : 1;
+    const direction = descending ? -1 : 1;
+    if (sort === 'name') return direction * byName.compare(a.name, b.name);
+    const [left, right] = [number(a), number(b)];
+    // Projects that could not be read go last either way.
+    if (left === undefined || right === undefined) {
+      return Number(left === undefined) - Number(right === undefined);
+    }
+    return direction * (left - right);
+  });
+}
+
+/** The first picture of a project, in the project's shape. Decorative: the project has a name. */
 function RecentCover({
   project,
+  covers,
   loadCover,
 }: {
   readonly project: LibraryProject;
+  /** Pictures loaded since the page opened, so the other view shows them at once. */
+  readonly covers: Map<string, ProjectCover>;
   readonly loadCover: ProjectStartProps['loadCover'];
 }) {
-  const [cover, setCover] = useState<ProjectCover | null>(null);
+  const kept = covers.get(project.path);
+  const [cover, setCover] = useState<ProjectCover | null>(kept ?? null);
+  const [fresh] = useState(!kept);
   const load = useEffectEvent((path: string) => loadCover?.(path));
-  const { path, available } = project;
+  const { path, available, width = 16, height = 9 } = project;
   useEffect(() => {
-    if (!available) return;
+    if (!available || covers.has(path)) return;
     let current = true;
     load(path)?.then(
       (loaded) => {
+        covers.set(path, loaded);
         if (current) setCover(loaded);
       },
       () => {
@@ -84,43 +162,216 @@ function RecentCover({
     return () => {
       current = false;
     };
-  }, [path, available]);
+  }, [path, available, covers]);
 
   return (
     <span className="kator-start__cover" aria-hidden="true">
       {cover?.image ? (
-        <img className="kator-start__cover-image" src={cover.image} alt="" draggable={false} />
+        <img
+          className="kator-start__cover-image"
+          data-fresh={fresh || undefined}
+          src={cover.image}
+          alt=""
+          decoding="sync"
+          draggable={false}
+        />
       ) : (
-        <FilmIcon size={24} />
+        <span
+          className="kator-start__cover-blank"
+          data-wide={width / height > 1.5 || undefined}
+          style={{ aspectRatio: `${String(width)} / ${String(height)}` }}
+        >
+          <FilmIcon size={16} />
+        </span>
       )}
     </span>
   );
 }
 
-const folderName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+/** Aimed length of a dash with its gap, and the part of it that is drawn. */
+const DASH_PERIOD = 24;
+const DASH = 14 / 24;
 
-/** Creates a project or opens one: shown before any project is open, and from the project menu. */
+/**
+ * The dashed edge of the drop area. Each side, from the middle of one corner to the next, holds a
+ * whole number of dashes, so every corner is the same solid curve at any size. CSS cannot do that.
+ */
+function DropDashes() {
+  const ref = useRef<SVGSVGElement>(null);
+  const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const svg = ref.current;
+    if (!svg) return;
+    // Fractions count: a rounded size would clip the far edges.
+    const measure = () => {
+      const box = svg.getBoundingClientRect();
+      setSize({ width: box.width, height: box.height });
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, []);
+
+  const radius = 8;
+  const inset = 1.5;
+  const bendTo = (point: string) => `A${radius} ${radius} 0 0 1 ${point}`;
+  const bend = radius * (1 - Math.SQRT1_2);
+  const [left, top, right, bottom] = [inset, inset, width - inset, height - inset];
+  const arc = (x: number, y: number) => bendTo(`${x} ${y}`);
+  const corners = {
+    topLeft: `${left + bend} ${top + bend}`,
+    topRight: `${right - bend} ${top + bend}`,
+    bottomRight: `${right - bend} ${bottom - bend}`,
+    bottomLeft: `${left + bend} ${bottom - bend}`,
+  };
+  const across = width - 2 * (inset + radius) + (Math.PI * radius) / 2;
+  const down = height - 2 * (inset + radius) + (Math.PI * radius) / 2;
+  const sides = [
+    [
+      across,
+      `M${corners.topLeft}${arc(left + radius, top)}H${right - radius}${bendTo(corners.topRight)}`,
+    ],
+    [
+      down,
+      `M${corners.topRight}${arc(right, top + radius)}V${bottom - radius}${bendTo(corners.bottomRight)}`,
+    ],
+    [
+      across,
+      `M${corners.bottomRight}${arc(right - radius, bottom)}H${left + radius}${bendTo(corners.bottomLeft)}`,
+    ],
+    [
+      down,
+      `M${corners.bottomLeft}${arc(left, bottom - radius)}V${top + radius}${bendTo(corners.topLeft)}`,
+    ],
+  ] as const;
+  const bends = [
+    `M${left} ${top + radius}${arc(left + radius, top)}`,
+    `M${right - radius} ${top}${arc(right, top + radius)}`,
+    `M${right} ${bottom - radius}${arc(right - radius, bottom)}`,
+    `M${left + radius} ${bottom}${arc(left, bottom - radius)}`,
+  ].join('');
+  return (
+    <svg ref={ref} className="kator-start__dashes" aria-hidden="true">
+      {width > 0 && height > 0 ? (
+        <>
+          {sides.map(([length, d], side) => (
+            <path
+              key={side}
+              d={d}
+              // Counted in dashes, with half a dash at either end.
+              pathLength={Math.max(1, Math.round(length / DASH_PERIOD))}
+              strokeDasharray={`${DASH} ${1 - DASH}`}
+              strokeDashoffset={DASH / 2}
+            />
+          ))}
+          {/* Covers the hairline where two half dashes meet. */}
+          <path d={bends} />
+        </>
+      ) : null}
+    </svg>
+  );
+}
+
+/** Largest first, so the pointer always meets the smallest shape under it. */
+const FRAMES = [...PROJECT_SHAPES].sort((a, b) => frameArea(b) - frameArea(a));
+function frameArea(shape: ProjectShape): number {
+  const { across, down } = frameSize(shape);
+  return across * down;
+}
+
+/** Percent of a square stage: wide and tall shapes share their long side. */
+function frameSize({ width, height }: ProjectShape): { across: number; down: number } {
+  const across = width > height ? 100 : 56.25;
+  return { across, down: (across * height) / width };
+}
+
+/**
+ * Every shape drawn around one centre, sharing sides; the current one is lit. A larger target for
+ * the pointer only: the list beside it has the same actions with names and keyboard access.
+ */
+function ShapeFrames({
+  current,
+  disabled,
+  onHover,
+  onPick,
+}: {
+  readonly current: ProjectShape | null;
+  readonly disabled: boolean;
+  readonly onHover: (shape: ProjectShape | null) => void;
+  readonly onPick: (shape: ProjectShape) => void;
+}) {
+  // The light glides from shape to shape, but fades in and out in place.
+  const [light, setLight] = useState({
+    current,
+    shown: current ?? PROJECT_SHAPES[0],
+    glide: false,
+  });
+  if (light.current !== current) {
+    setLight({
+      current,
+      shown: current ?? light.shown,
+      glide: light.current !== null && current !== null,
+    });
+  }
+  const size = (shape: ProjectShape): CSSProperties => {
+    const { across, down } = frameSize(shape);
+    return { width: `${String(across)}%`, height: `${String(down)}%` };
+  };
+  return (
+    <div className="kator-start__frames" aria-hidden="true" onMouseLeave={() => onHover(null)}>
+      {FRAMES.map((shape) => (
+        <span
+          key={shape.id}
+          className="kator-start__frame"
+          style={size(shape)}
+          data-disabled={disabled || undefined}
+          onMouseEnter={() => onHover(shape)}
+          onClick={disabled ? undefined : () => onPick(shape)}
+        />
+      ))}
+      <span
+        className="kator-start__frame kator-start__frame--current kator-num"
+        data-lit={current !== null || undefined}
+        data-glide={light.glide || undefined}
+        style={size(light.shown)}
+      >
+        {light.shown.ratio}
+      </span>
+    </div>
+  );
+}
+
+/** The home screen: start a project from footage or empty, or open a recent one. */
 export function ProjectStart({
   library,
+  search = '',
   listFolder,
   loadCover,
   onCreate,
   onCreateWithMedia,
   onOpen,
 }: ProjectStartProps) {
-  const { t, formatDateTime } = useI18n();
-  const [name, setName] = useState(() => t('start.defaultProjectName'));
-  const [format, setFormat] = useState<(typeof FORMATS)[number]['id']>('reel');
-  const [search, setSearch] = useState('');
+  const { t, formatDay } = useI18n();
+  const [shape, setShape] = useState<ProjectShape | null>(null);
+  const [preferences, setPreferences] = useState(readPreferences);
   const [dropActive, setDropActive] = useState(false);
-  const [droppingName, setDroppingName] = useState<string | null>(null);
+  const [covers] = useState(() => new Map<string, ProjectCover>());
+  const [creating, setCreating] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  function openedLabel(iso: string): string {
-    return formatDateTime(iso, { month: 'short', day: 'numeric', year: 'numeric' });
+  function updatePreferences(change: Partial<HomePreferences>) {
+    const next = { ...preferences, ...change };
+    setPreferences(next);
+    try {
+      window.localStorage.setItem(PREFERENCES_KEY, JSON.stringify(next));
+    } catch {
+      // Storage can be unavailable; the choice still applies until the page closes.
+    }
   }
 
   async function run(action: () => Promise<void>) {
@@ -132,37 +383,31 @@ export function ProjectStart({
       setError(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
     } finally {
       setBusy(false);
-      setDroppingName(null);
+      setCreating(null);
     }
   }
 
-  function create(event: FormEvent) {
-    event.preventDefault();
-    const chosen = FORMATS.find((item) => item.id === format)!;
-    void run(() => onCreate({ name: name.trim(), width: chosen.width, height: chosen.height }));
-  }
-
-  function createFromMedia(media: InitialMedia) {
-    if (busy) return;
+  async function createFromMedia(media: InitialMedia) {
     const names =
-      media.kind === 'files'
-        ? media.files.map((file) => file.name)
-        : media.paths.map((item) => item.split(/[\\/]/).pop() ?? item);
+      media.kind === 'files' ? media.files.map((file) => file.name) : media.paths.map(folderName);
     const first = names.find(isImportableName);
     if (!first) {
-      if (names.length > 0) setError(t('start.unsupportedMedia'));
+      if (names.length > 0) throw new Error(t('start.unsupportedMedia'));
       return;
     }
-    const cleanName = first.replace(/\.[^/.]+$/, '').trim() || t('start.defaultProjectName');
-    const chosen = FORMATS.find((item) => item.id === format)!;
-    setDroppingName(first);
-    void run(() =>
-      onCreateWithMedia({ name: cleanName, width: chosen.width, height: chosen.height }, media),
-    );
+    const name = projectNameFrom(first) || t('start.defaultProjectName');
+    setCreating(first);
+    // A placeholder: placing the first picture gives the project its shape.
+    const { width, height } = PROJECT_SHAPES[0];
+    await onCreateWithMedia({ name, width, height }, media);
+  }
+
+  function dropMedia(media: InitialMedia) {
+    if (!busy) void run(() => createFromMedia(media));
   }
 
   const handleNativeDrop = useEffectEvent((paths: readonly string[]) =>
-    createFromMedia({ kind: 'paths', paths }),
+    dropMedia({ kind: 'paths', paths }),
   );
   const handleDropRefused = useEffectEvent(() => setError(t('shell.dropFailed')));
   useEffect(
@@ -173,10 +418,10 @@ export function ProjectStart({
       ),
     [],
   );
+  useEffect(() => onNativeDrag(setDropActive), []);
 
   /** Desktop picks real paths; a browser page only ever gets file contents. */
-  function browseMedia() {
-    if (busy) return;
+  function chooseMedia() {
     if (!isDesktopShell()) {
       fileInputRef.current?.click();
       return;
@@ -186,36 +431,15 @@ export function ProjectStart({
         title: t('native.pickMediaTitle'),
         filterName: t('native.pickMediaFilter'),
       });
-      const first = paths[0]?.split(/[\\/]/).pop();
-      if (!first) return;
-      const chosen = FORMATS.find((item) => item.id === format)!;
-      await onCreateWithMedia(
-        {
-          name: first.replace(/\.[^/.]+$/, '').trim() || t('start.defaultProjectName'),
-          width: chosen.width,
-          height: chosen.height,
-        },
-        { kind: 'paths', paths },
-      );
+      await createFromMedia({ kind: 'paths', paths });
     });
   }
 
-  function handleDrag(event: DragEvent<HTMLElement>) {
-    if (!event.dataTransfer.types.includes('Files')) return;
-    event.preventDefault();
-    // The project list can sit over an open project, which must not take this drop.
-    event.stopPropagation();
-    if (!busy) setDropActive(true);
-  }
-
-  function handleDrop(event: DragEvent<HTMLElement>) {
-    event.preventDefault();
-    event.stopPropagation();
-    setDropActive(false);
-    createFromMedia({ kind: 'files', files: [...event.dataTransfer.files] });
-  }
-
-  function chooseNativeProject() {
+  function openOther() {
+    if (!isDesktopShell()) {
+      setBrowsing(true);
+      return;
+    }
     void run(async () => {
       const path = await invokeDesktop<string | null>('pick_project_folder', {
         title: t('native.pickProjectTitle'),
@@ -224,23 +448,59 @@ export function ProjectStart({
     });
   }
 
-  const recent = library?.projects.filter((item) => item.path !== library.projectPath) ?? [];
-  const isFtux = recent.length === 0;
+  function handleDrag(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    // The home screen can sit over an open project, which must not take this drop.
+    event.stopPropagation();
+    if (!busy) setDropActive(true);
+  }
+
+  function handleDrop(event: DragEvent<HTMLElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    setDropActive(false);
+    dropMedia({ kind: 'files', files: [...event.dataTransfer.files] });
+  }
+
+  const recent = library?.projects ?? [];
+  const isOpen = (item: LibraryProject) => item.path === library?.projectPath;
   const query = search.trim().toLowerCase();
-  const filteredRecent = query
-    ? recent.filter(
-        (item) =>
-          item.name.toLowerCase().includes(query) || item.path.toLowerCase().includes(query),
-      )
-    : recent;
-  const sameName = (name: string) => recent.filter((item) => item.name === name).length > 1;
-  const desktopAvailable = isDesktopShell();
+  const shown = sortProjects(
+    recent.filter(
+      (item) => item.name.toLowerCase().includes(query) || item.path.toLowerCase().includes(query),
+    ),
+    preferences,
+    library?.projectPath,
+  );
+  const sharesName = (item: LibraryProject) =>
+    folderName(item.path) !== item.name &&
+    recent.filter((other) => other.name === item.name).length > 1;
+  const lengthOf = (item: LibraryProject) =>
+    item.durationSeconds === undefined
+      ? null
+      : item.durationSeconds > 0
+        ? formatLength(item.durationSeconds)
+        : t('start.emptyProject');
+  const openedOf = (item: LibraryProject) =>
+    item.available ? formatDay(item.openedAt) : t('start.folderNotFound');
+  const shapeOf = ({ width, height }: LibraryProject) => {
+    if (!width || !height) return null;
+    const named = nearestShape(width, height);
+    return Math.abs(named.width / named.height - width / height) < 0.01
+      ? `${t(named.labelKey)} ${named.ratio}`
+      : `${String(width)} × ${String(height)}`;
+  };
+  const createEmpty = (item: ProjectShape) =>
+    void run(() => onCreate({ name: t(item.labelKey), width: item.width, height: item.height }));
+  const openChip = (item: LibraryProject) =>
+    isOpen(item) ? <Chip variant="subtle">{t('start.openNow')}</Chip> : null;
+  const open = (item: LibraryProject) => void run(() => onOpen(item.path));
+  const sortLabel = t(COLUMNS.find((column) => column.id === preferences.sort)!.labelKey);
 
   return (
     <div
-      className={['kator-start-shell', dropActive ? 'kator-start-shell--drop' : '']
-        .filter(Boolean)
-        .join(' ')}
+      className="kator-start"
       onDragEnter={handleDrag}
       onDragOver={handleDrag}
       onDragLeave={(event) => {
@@ -248,226 +508,234 @@ export function ProjectStart({
       }}
       onDrop={handleDrop}
     >
-      {isFtux ? (
-        <section
-          className={['kator-start__dropzone', dropActive ? 'kator-start__dropzone--active' : '']
-            .filter(Boolean)
-            .join(' ')}
-          onClick={browseMedia}
-        >
+      <section
+        className="kator-start__new"
+        // With projects to return to, they get the room. Null means one is open but not listed yet.
+        data-compact={library === null || recent.length > 0 || undefined}
+        aria-label={t('start.newProject')}
+      >
+        <div className="kator-start__drop" data-active={dropActive || undefined}>
+          <DropDashes />
+          <h1 className="kator-start__title">{t('start.dropTitle')}</h1>
+          <p className="kator-start__hint" role="status">
+            {creating
+              ? t('start.openingMedia', { name: creating })
+              : dropActive
+                ? t('start.dropRelease')
+                : t('start.dropHint')}
+          </p>
           <input
             ref={fileInputRef}
             type="file"
             accept={UPLOAD_ACCEPT}
             multiple
             hidden
-            onClick={(event) => event.stopPropagation()}
             onChange={(event) => {
               const files = [...(event.target.files ?? [])];
               event.target.value = '';
-              createFromMedia({ kind: 'files', files });
+              dropMedia({ kind: 'files', files });
             }}
           />
-          <div className="kator-start__dropzone-lead">
-            <span className="kator-start__dropzone-icon" aria-hidden="true">
-              <PlusIcon size={18} />
-            </span>
-            <span className="kator-start__dropzone-label">
-              {droppingName
-                ? t('start.openingMedia', { name: droppingName })
-                : t('start.dropMedia')}
-            </span>
-          </div>
           <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            onClick={(event) => {
-              event.stopPropagation();
-              browseMedia();
-            }}
-          >
-            <FolderOpenIcon size={14} />
-            <span>{t('start.browseMedia')}</span>
-          </Button>
-        </section>
-      ) : null}
-
-      <div className="kator-start">
-        <form className="kator-start__new" onSubmit={create}>
-          <h2 className="kator-start__heading">{t('start.newProject')}</h2>
-          <label className="kator-start__field">
-            <span className="kator-section-label">{t('start.name')}</span>
-            <Input
-              ariaLabel={t('start.projectNameAria')}
-              size="md"
-              placeholder={t('start.projectNamePlaceholder')}
-              value={name}
-              disabled={busy}
-              onValueChange={setName}
-            />
-          </label>
-          <fieldset className="kator-start__formats" disabled={busy}>
-            <legend className="kator-section-label">{t('start.format')}</legend>
-            {FORMATS.map((item) => (
-              <label key={item.id} className="kator-start__format">
-                <input
-                  type="radio"
-                  name="kator-project-format"
-                  value={item.id}
-                  checked={format === item.id}
-                  onChange={() => setFormat(item.id)}
-                />
-                <span
-                  className="kator-start__shape"
-                  style={{ aspectRatio: `${String(item.width)} / ${String(item.height)}` }}
-                  aria-hidden="true"
-                />
-                <span>{t(item.labelKey)}</span>
-                <span className="kator-num kator-muted">{item.detail}</span>
-              </label>
-            ))}
-          </fieldset>
-          <Button
-            type="submit"
             size="md"
             variant="primary"
-            disabled={busy || !name.trim()}
-            data-agent-confirm="Creates a new project folder on disk"
+            disabled={busy}
+            data-agent-confirm="Creates a new project folder on disk from chosen files"
+            onClick={chooseMedia}
           >
-            {t('start.createProject')}
+            {t('start.chooseFiles')}
           </Button>
-          {library ? (
-            <p className="kator-muted kator-start__where">
-              {t('start.savedIn', { dir: library.projectsDir })}
-            </p>
-          ) : null}
-          {error ? <InlineError>{error}</InlineError> : null}
-        </form>
-
-        <section
-          className="kator-start__recent"
-          aria-label={isFtux ? t('start.templates') : t('start.recentProjectsAria')}
+        </div>
+        <ShapeFrames current={shape} disabled={busy} onHover={setShape} onPick={createEmpty} />
+        <div
+          className="kator-start__shapes"
+          role="group"
+          aria-label={t('start.startEmpty')}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setShape(null);
+          }}
         >
-          <div className="kator-start__recent-head">
-            <h2 className="kator-start__heading">
-              {isFtux ? t('start.templates') : t('start.recent')}
-            </h2>
-            <div className="kator-start__recent-actions">
-              {!isFtux ? (
-                <SearchField
-                  size="sm"
-                  className="kator-start__search"
-                  ariaLabel={t('start.searchRecentAria')}
-                  placeholder={t('start.searchRecentPlaceholder')}
-                  value={search}
-                  onValueChange={setSearch}
+          <p className="kator-start__hint">{t('start.startEmpty')}</p>
+          {PROJECT_SHAPES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="kator-start__shape"
+              data-current={item.id === shape?.id || undefined}
+              disabled={busy}
+              data-agent-confirm="Creates a new project folder on disk"
+              onMouseEnter={() => setShape(item)}
+              onMouseLeave={() => setShape(null)}
+              onFocus={() => setShape(item)}
+              onClick={() => createEmpty(item)}
+            >
+              <PlusIcon size={16} />
+              <span className="kator-start__shape-name">{t(item.labelKey)}</span>
+              <span className="kator-num kator-muted">{item.ratio}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {error ? <InlineError>{error}</InlineError> : null}
+
+      <section className="kator-start__recent" aria-label={t('start.recentProjectsAria')}>
+        <div className="kator-start__recent-head">
+          <h2 className="kator-start__heading">{t('header.projectsTitle')}</h2>
+          {recent.length > 0 ? (
+            <>
+              {preferences.view === 'grid' ? (
+                <DropdownMenu
+                  ariaLabel={t('start.sortAria', { column: sortLabel })}
+                  align="end"
+                  triggerLabel={
+                    <>
+                      <span>{sortLabel}</span>
+                      <ChevronDownIcon size={12} />
+                    </>
+                  }
+                  items={COLUMNS.map((column) => ({
+                    id: column.id,
+                    label: t(column.labelKey),
+                    onSelect: () =>
+                      updatePreferences({
+                        sort: column.id,
+                        descending: startsDescending(column.id),
+                      }),
+                  }))}
                 />
               ) : null}
-              {desktopAvailable ? (
-                <Button size="sm" variant="secondary" disabled={busy} onClick={chooseNativeProject}>
-                  <FolderOpenIcon size={14} />
-                  <span>{t('start.chooseFolder')}</span>
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onClick={() => setBrowsing(true)}
-              >
-                <FolderOpenIcon size={14} />
-                <span>{t('start.openFolder')}</span>
-              </Button>
-            </div>
-          </div>
-
-          {library?.recentDamaged ? (
-            <Notice tone="warning">{t('start.recentDamaged')}</Notice>
+              <Segmented
+                ariaLabel={t('start.viewAria')}
+                fit="content"
+                value={preferences.view}
+                options={[
+                  {
+                    value: 'grid',
+                    label: '',
+                    ariaLabel: t('start.cardView'),
+                    title: t('start.cardView'),
+                    icon: <LayoutGridIcon size={16} />,
+                  },
+                  {
+                    value: 'list',
+                    label: '',
+                    ariaLabel: t('start.listView'),
+                    title: t('start.listView'),
+                    icon: <ListIcon size={16} />,
+                  },
+                ]}
+                onChange={(view) => updatePreferences({ view })}
+              />
+            </>
           ) : null}
+          <Button size="sm" variant="ghost" disabled={busy} onClick={openOther}>
+            {t('start.openOther')}
+          </Button>
+        </div>
 
-          {isFtux ? (
-            <div className="kator-start__templates">
-              {TEMPLATES.map((tpl) => (
+        {library?.recentDamaged ? <Notice tone="warning">{t('start.recentDamaged')}</Notice> : null}
+
+        {recent.length === 0 ? (
+          <EmptyState
+            title={t('start.recentEmpty')}
+            description={library ? t('start.savedIn', { dir: library.projectsDir }) : undefined}
+          />
+        ) : shown.length === 0 ? (
+          <EmptyState title={t('start.noMatchingProjects')} />
+        ) : preferences.view === 'grid' ? (
+          <ul className="kator-start__list">
+            {shown.map((item) => (
+              <li key={item.path}>
                 <button
-                  key={tpl.id}
                   type="button"
-                  className="kator-start__template"
-                  disabled={busy}
-                  data-agent-confirm="Creates a new project folder on disk"
-                  onClick={() =>
-                    void run(() =>
-                      onCreate({
-                        name: t(tpl.labelKey),
-                        width: tpl.width,
-                        height: tpl.height,
-                      }),
-                    )
-                  }
+                  className="kator-start__project"
+                  disabled={busy || !item.available}
+                  title={item.path}
+                  onClick={() => open(item)}
                 >
-                  <span
-                    className="kator-start__template-preview"
-                    data-kind={tpl.kind}
-                    aria-hidden="true"
-                  >
-                    {tpl.kind === 'wave' ? (
-                      <span className="kator-start__template-bars">
-                        <span />
-                        <span />
-                        <span />
-                        <span />
-                        <span />
-                      </span>
-                    ) : (
-                      <span className="kator-start__template-frame">
-                        <span className="kator-start__template-line" />
-                        <span className="kator-start__template-line kator-start__template-line--accent" />
-                      </span>
-                    )}
-                    <span className="kator-start__template-playhead" />
+                  <RecentCover project={item} covers={covers} loadCover={loadCover} />
+                  <span className="kator-start__title-row">
+                    <span className="kator-start__name">{item.name}</span>
+                    {openChip(item)}
                   </span>
-                  <span className="kator-start__template-meta">
-                    <span className="kator-start__template-title">{t(tpl.labelKey)}</span>
-                    <span className="kator-start__template-ratio kator-num">{tpl.ratio}</span>
+                  {sharesName(item) ? (
+                    <span className="kator-start__detail">{folderName(item.path)}</span>
+                  ) : null}
+                  <span className="kator-start__detail kator-num">
+                    {[lengthOf(item), openedOf(item)].filter(Boolean).join(' · ')}
                   </span>
                 </button>
-              ))}
-            </div>
-          ) : filteredRecent.length === 0 ? (
-            <div className="kator-start__empty">
-              <p className="kator-muted">{t('start.noMatchingProjects')}</p>
-            </div>
-          ) : (
-            <ul className="kator-start__list">
-              {filteredRecent.map((item) => (
-                <li key={item.path}>
-                  <button
-                    type="button"
-                    className="kator-start__project"
-                    disabled={busy || !item.available}
-                    title={item.path}
-                    onClick={() => void run(() => onOpen(item.path))}
-                  >
-                    <RecentCover project={item} loadCover={loadCover} />
-                    <span className="kator-start__project-info">
-                      <span className="kator-start__project-name">{item.name}</span>
-                      {sameName(item.name) ? (
-                        <span className="kator-start__project-path kator-muted">
-                          {folderName(item.path)}
-                        </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <table className="kator-start__table">
+            <thead>
+              <tr>
+                {COLUMNS.map((column) => {
+                  const current = column.id === preferences.sort;
+                  return (
+                    <th
+                      key={column.id}
+                      scope="col"
+                      aria-sort={
+                        current ? (preferences.descending ? 'descending' : 'ascending') : undefined
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePreferences({
+                            sort: column.id,
+                            descending: current
+                              ? !preferences.descending
+                              : startsDescending(column.id),
+                          })
+                        }
+                      >
+                        {t(column.labelKey)}
+                        {current ? (
+                          preferences.descending ? (
+                            <ChevronDownIcon size={12} />
+                          ) : (
+                            <CaretUpIcon size={12} />
+                          )
+                        ) : null}
+                      </button>
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((item) => (
+                <tr key={item.path}>
+                  <th scope="row">
+                    <button
+                      type="button"
+                      className="kator-start__row"
+                      disabled={busy || !item.available}
+                      title={item.path}
+                      onClick={() => open(item)}
+                    >
+                      <RecentCover project={item} covers={covers} loadCover={loadCover} />
+                      <span className="kator-start__name">{item.name}</span>
+                      {openChip(item)}
+                      {sharesName(item) ? (
+                        <span className="kator-start__detail">{folderName(item.path)}</span>
                       ) : null}
-                      <span className="kator-start__project-date kator-muted">
-                        {item.available ? openedLabel(item.openedAt) : t('start.folderNotFound')}
-                      </span>
-                    </span>
-                  </button>
-                </li>
+                    </button>
+                  </th>
+                  <td>{shapeOf(item)}</td>
+                  <td className="kator-num">{lengthOf(item)}</td>
+                  <td>{openedOf(item)}</td>
+                </tr>
               ))}
-            </ul>
-          )}
-        </section>
-      </div>
+            </tbody>
+          </table>
+        )}
+      </section>
 
       <Modal
         open={browsing}

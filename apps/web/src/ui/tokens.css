@@ -53,6 +53,8 @@
     var(--kator-text-muted) 50%,
     var(--kator-surface-input)
   );
+  /* The dashes of a drop area, at 3:1 or more against the page. */
+  --kator-drop-edge: color-mix(in srgb, var(--kator-text-muted) 50%, var(--kator-surface-base));
   --kator-focus-ring: var(--kator-accent);
   /* The chat composer shows focus as its own 1px outline, at 3:1 or more against the panel. */
   --kator-composer-focus-border: color-mix(
@@ -150,6 +152,7 @@
   --kator-font-caption: 'Kator Caption Khmer', var(--kator-font-sans);
   /* One type scale. Weights: 400 for reading and values, 500 for controls and names, 600 for
      titles, section labels and the main action. */
+  --kator-size-hero: 28px; /* the home screen's headline only */
   --kator-size-page: 20px; /* start page headings */
   --kator-size-heading: 18px; /* dialogs and large empty states */
   --kator-size-large: 14px; /* playhead time, subtitle text */
@@ -192,6 +195,7 @@
   --kator-z-modal: 300;
   --kator-z-toast: 400;
   --kator-header-height: 44px;
+  --kator-home-gutter: clamp(16px, 2.8vw, 40px);
   --kator-media-width: 280px;
   --kator-inspector-width: 320px;
 }
@@ -199,6 +203,7 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
+  --kator-drop-edge: color-mix(in srgb, var(--kator-text-muted) 72%, var(--kator-surface-base));
   --kator-preview-surround: #eaeaea;
   --kator-surface-base: #f2f2f2;
   --kator-surface-elevated: #ffffff;

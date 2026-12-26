@@ -15,4 +15,6 @@ export type InitialMedia = (
 ) & {
   /** Overrides the dialog's default of placing media only on an empty timeline. */
   readonly place?: boolean | undefined;
+  /** Gives the project the shape of the first picture placed; for a project made from media. */
+  readonly matchShape?: boolean | undefined;
 };

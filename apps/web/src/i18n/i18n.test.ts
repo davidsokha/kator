@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createI18nValue } from './context.js';
 import {
   applyResolvedLocale,
   DEFAULT_LOCALE_PREFERENCE,
@@ -97,5 +98,22 @@ describe('locale preference and Western numerals', () => {
     expect(truncated).toBe('ខ្ញុំសូមស្វាគ…');
     // Must not leave a trailing standalone virama/coeng sign (U+17D2).
     expect(truncated.slice(0, -1).endsWith('\u17D2')).toBe(false);
+  });
+
+  it('says how long ago a day was in both languages, then gives the date', () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 25, 0, 30), toFake: ['Date'] });
+    try {
+      const day = (locale: 'en' | 'km', ...at: [number, number, number]) =>
+        createI18nValue(locale).formatDay(new Date(2026, ...at));
+      expect(day('en', 11, 25, 0)).toBe('Today');
+      expect(day('en', 11, 24, 23)).toBe('Yesterday');
+      expect(day('en', 11, 19, 12)).toBe('6 days ago');
+      expect(day('en', 11, 18, 12)).toBe('Dec 18, 2026');
+      expect(day('km', 11, 25, 0)).toBe('ថ្ងៃនេះ');
+      expect(day('km', 11, 22, 12)).toBe('3 ថ្ងៃមុន');
+      expect(createI18nValue('en').formatDay('not a date')).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

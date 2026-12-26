@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { createRationalTime } from '@kator/core';
 import { FRAMES_CACHE_MARKER, MediaFrameService } from './media-frames.js';
-import { projectCover } from './project-cover.js';
+import { projectCover, projectDetails } from './project-cover.js';
 
 let root: string;
 let project: string;
@@ -44,14 +44,18 @@ const asset = (name: string, seconds: number) => ({
 const VIDEO = 'src="assets/originals/clip.mp4';
 const LOGO = 'src="assets/originals/logo.png';
 
-function write(tracks: string, assets = [asset('clip.mp4', 4), asset('logo.png', 1)]) {
+function write(
+  tracks: string,
+  assets = [asset('clip.mp4', 4), asset('logo.png', 1)],
+  stage = [1080, 1920],
+) {
   fs.writeFileSync(
     path.join(project, 'project.json'),
     JSON.stringify({ defaultTimebase: { rateNumerator: 10, rateDenominator: 1 }, assets }),
   );
   fs.writeFileSync(
     path.join(project, 'film.html'),
-    `<html><head><meta name="viewport" content="width=1080, height=1920"></head><body>${tracks}</body></html>`,
+    `<html><head><meta name="viewport" content="width=${String(stage[0])}, height=${String(stage[1])}"></head><body>${tracks}</body></html>`,
   );
 }
 
@@ -102,20 +106,31 @@ it('uses imported media before anything is placed, and has no picture without me
   expect(await coverColor()).toBeNull();
 });
 
+it('gives the shape and length of a project, read again when they change', async () => {
+  const clip = (at: number) => `<video id="a" ${VIDEO}#t=0,2" at="${String(at)}"></video>`;
+  write(`<section id="v1">${clip(1)}</section>`);
+  expect(await projectDetails(project)).toEqual({ width: 1080, height: 1920, durationSeconds: 3 });
+  const tall = (await projectCover(project, frames))!.image;
+  write(`<section id="v1">${clip(0)}</section>`, undefined, [1080, 1080]);
+  expect(await projectDetails(project)).toEqual({ width: 1080, height: 1080, durationSeconds: 2 });
+  expect((await projectCover(project, frames))!.image).not.toBe(tall);
+});
+
 it('gives nothing for a project it cannot read', async () => {
   expect(await projectCover(project, frames)).toBeNull();
+  expect(await projectDetails(project)).toBeNull();
   write('');
   fs.writeFileSync(path.join(project, 'project.json'), '{');
   expect(await projectCover(project, frames)).toBeNull();
 });
 
-it('fills 16:9 from a tall picture, mostly from its upper part', async () => {
+it('fills the shape of the project from a tall picture, mostly from its upper part', async () => {
   const tall = path.join(root, 'tall.png');
   // Red from a quarter to half of the height, blue elsewhere.
   const drawn = 'color=c=blue:s=180x320,drawbox=x=0:y=80:w=180:h=80:color=red:t=fill';
   const one = ['-frames:v', '1'];
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', drawn, ...one, tall]);
-  write('<section id="v1"></section>', [asset('tall.png', 1)]);
+  write('<section id="v1"></section>', [asset('tall.png', 1)], [1920, 1080]);
   const cover = await projectCover(project, frames);
   const jpeg = path.join(project, 'cover.jpg');
   fs.writeFileSync(jpeg, Buffer.from(cover!.image!.split(',')[1]!, 'base64'));

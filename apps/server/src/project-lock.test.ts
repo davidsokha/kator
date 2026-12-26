@@ -118,6 +118,17 @@ it('refuses to open a project twice until the first one is closed', () => {
   library.open(dir).manager.close();
 });
 
+it('numbers the name of a new project like its folder', () => {
+  const library = new ProjectLibrary({ stateDir, projectsDir: root, roots: [root] });
+  const made = ['Reel', 'Reel'].map((name) => library.create({ name, width: 1080, height: 1920 }));
+  for (const { manager } of made) manager.close();
+  expect(made.map(({ metadata }) => metadata.name)).toEqual(['Reel', 'Reel 2']);
+  expect(library.recent().map((item) => [item.name, path.basename(item.path)])).toEqual([
+    ['Reel 2', 'Reel 2'],
+    ['Reel', 'Reel'],
+  ]);
+});
+
 it('lets the command key reach only what the commands need', () => {
   const on = (method: string, route: string) => commandMayCall(method, `/api/projects/p-1${route}`);
   expect(on('GET', '/info')).toBe(true);

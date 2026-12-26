@@ -90,7 +90,7 @@ import {
   transcriptStatus,
   type StoredTranscript,
 } from './subtitle-acquisition.js';
-import { projectCover } from './project-cover.js';
+import { projectCover, projectDetails } from './project-cover.js';
 import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media-frames.js';
 import {
   MEDIA_CONTACT_SHEET_ROUTE,
@@ -1120,20 +1120,34 @@ async function handleLibraryRequest(
   const { library } = switcher;
   if (url.pathname === '/api/library' && req.method === 'GET') {
     const current = switcher.current();
+    const metadata = current?.projectManager.readState().metadata;
+    // The recent list has resolved paths. A project given on the command line is not in it.
+    const projectPath = current ? fs.realpathSync(current.projectManager.projectDir) : null;
+    const recent = library.recent();
+    if (metadata && projectPath && !recent.some((project) => project.path === projectPath)) {
+      const openedAt = new Date().toISOString();
+      recent.unshift({ name: metadata.name, path: projectPath, openedAt, available: true });
+    }
     writeJson(res, 200, {
-      projectId: current?.projectManager.readState().metadata.projectId ?? null,
-      projectPath: current?.projectManager.projectDir ?? null,
+      projectId: metadata?.projectId ?? null,
+      projectPath,
       projectsDir: library.projectsDir,
-      projects: library.recent(),
+      projects: await Promise.all(
+        recent.map(async (project) => ({
+          ...project,
+          ...(project.available ? await projectDetails(project.path) : null),
+        })),
+      ),
       recentDamaged: library.recentDamaged(),
     });
     return;
   }
   if (url.pathname === '/api/library/cover' && req.method === 'GET') {
     const projectPath = url.searchParams.get('path') ?? '';
-    const cover = library.isRecent(projectPath)
-      ? await projectCover(projectPath, coverFramesFor(library))
-      : null;
+    const current = switcher.current()?.projectManager.projectDir;
+    const listed =
+      library.isRecent(projectPath) || (current && fs.realpathSync(current) === projectPath);
+    const cover = listed ? await projectCover(projectPath, coverFramesFor(library)) : null;
     if (cover) writeJson(res, 200, cover);
     else writeJson(res, 404, { error: 'NOT_FOUND' });
     return;

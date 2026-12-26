@@ -1150,6 +1150,7 @@ export function App() {
   async function handleImportMedia(
     paths: readonly string[],
     placeOnTimeline: boolean,
+    matchShape: boolean,
   ): Promise<ImportOutcome> {
     if (!client || !projectSnap) throw new Error('Open a project first.');
     const saved = await settledProject(projectSnap.metadata.projectId);
@@ -1195,7 +1196,7 @@ export function App() {
       endMutation();
     }
     if (placeOnTimeline && view && placeIds.length > 0) {
-      const plan = planPlaceImported(view, placeIds);
+      const plan = planPlaceImported(view, placeIds, matchShape);
       if (plan.ok) enqueueEdit(plan.commands, 'edit');
       else setEditError(plan.reason);
     } else {
@@ -1272,6 +1273,7 @@ export function App() {
   async function handleUploadMedia(
     files: readonly File[],
     placeOnTimeline: boolean,
+    matchShape: boolean,
   ): Promise<ImportOutcome> {
     if (!client || !projectSnap) throw new Error('Open a project first.');
     const saved = await settledProject(projectSnap.metadata.projectId);
@@ -1336,7 +1338,7 @@ export function App() {
       ? projectSnapshotToWorkspaceView({ metadata: state.metadata, document: state.document })
       : null;
     if (placeOnTimeline && view && placeIds.length > 0) {
-      const plan = planPlaceImported(view, placeIds);
+      const plan = planPlaceImported(view, placeIds, matchShape);
       if (plan.ok) enqueueEdit(plan.commands, 'edit');
       else setEditError(plan.reason);
     } else {

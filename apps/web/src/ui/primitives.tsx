@@ -503,7 +503,7 @@ export function StatusBadge({
 
 export interface EmptyStateProps {
   readonly title: string;
-  readonly description: string;
+  readonly description?: string | undefined;
   readonly action?: ReactNode;
 }
 
@@ -512,7 +512,7 @@ export function EmptyState({ title, description, action }: EmptyStateProps) {
   return (
     <div className="kator-empty-state">
       <h3 className="kator-empty-state__title">{title}</h3>
-      <p className="kator-empty-state__description">{description}</p>
+      {description ? <p className="kator-empty-state__description">{description}</p> : null}
       {action}
     </div>
   );

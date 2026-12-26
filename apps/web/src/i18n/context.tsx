@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import {
+  calendarDaysAgo,
   formatLocalizedBytes,
   formatLocalizedDateTime,
   formatLocalizedDuration,
@@ -34,6 +35,8 @@ export interface I18nContextValue {
     value: Date | number | string,
     options?: Intl.DateTimeFormatOptions,
   ) => string;
+  /** Today, Yesterday or `n days ago` within a week, then the date. */
+  readonly formatDay: (value: Date | number | string) => string;
   readonly formatBytes: (bytes: number) => string;
   readonly formatDuration: (durationMs: number | undefined) => string | null;
   readonly truncate: (text: string, maxGraphemes: number) => string;
@@ -52,6 +55,15 @@ export function createI18nValue(
     tPlural: (prefix, count, params) => translatePlural(locale, prefix, count, params),
     formatNumber: (value, options) => formatLocalizedNumber(locale, value, options),
     formatDateTime: (value, options) => formatLocalizedDateTime(locale, value, options),
+    // Not Intl.RelativeTimeFormat: Chromium has no Khmer words for it and answers in English.
+    formatDay: (value) => {
+      const ago = calendarDaysAgo(value);
+      if (ago === 0) return translate(locale, 'date.today');
+      if (ago === 1) return translate(locale, 'date.yesterday');
+      return ago !== null && ago > 1 && ago < 7
+        ? translate(locale, 'date.daysAgo', { count: ago })
+        : formatLocalizedDateTime(locale, value, { dateStyle: 'medium' });
+    },
     formatBytes: (bytes) => formatLocalizedBytes(locale, bytes),
     formatDuration: (durationMs) => formatLocalizedDuration(locale, durationMs),
     truncate: (text, maxGraphemes) => truncateGraphemes(text, maxGraphemes),

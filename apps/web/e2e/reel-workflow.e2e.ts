@@ -154,9 +154,8 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await openEditor(page, { expectProject: false });
 
   // Create.
-  await page.getByLabel('Project name').fill('ភាគ ១');
   await shot(page, '01-start');
-  await page.getByRole('button', { name: 'Create project' }).click();
+  await page.getByRole('button', { name: /^Reel/ }).click();
   await expect(page.getByText('Timeline is empty')).toBeVisible();
   await shot(page, '02-empty');
 
@@ -376,7 +375,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
     .replace(/^Also saved at\s*/, '')
     .trim();
   expect(fs.existsSync(output)).toBe(true);
-  expect(path.basename(output)).toBe('ភាគ ១.mp4');
+  expect(path.basename(output)).toBe('Reel.mp4');
   if (process.env['KATOR_E2E_SHOTS']) {
     ffmpeg([
       '-ss',
@@ -419,26 +418,24 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   const switchProject = async () => {
     await page.locator('.kator-project-status__button').click();
     await page.getByRole('button', { name: 'New or open project' }).click();
-    return page.getByRole('dialog', { name: 'Projects' });
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
   };
-  const projects = await switchProject();
-  await projects.getByLabel('Project name').fill('Second');
-  await projects.getByRole('button', { name: 'Create project' }).click();
-  await expect(projects).toBeHidden();
+  await switchProject();
+  await page.getByRole('button', { name: /^Square/ }).click();
   await expect(page.getByText('Timeline is empty')).toBeVisible();
   await expect(page.locator('.kator-preview-timecode')).toHaveText('00:00:00.000');
   await switchProject();
-  await expect(projects.getByRole('button', { name: /ភាគ ១/ })).toBeVisible();
-  await expect(projects).toHaveCSS('border-radius', '16px');
+  const projects = page.getByRole('region', { name: 'Recent projects' });
+  await expect(projects.getByRole('button', { name: /^Reel/ })).toBeVisible();
   await shot(page, '09-projects');
-  await projects.getByRole('button', { name: 'Open folder' }).click();
+  await projects.getByRole('button', { name: 'Open other…' }).click();
   const folderBrowser = page.getByRole('dialog', { name: 'Open a project folder' });
   await expect(folderBrowser.getByRole('list')).toHaveAttribute('aria-busy', 'false');
   await expect(folderBrowser).toHaveCSS('border-radius', '16px');
   await shot(page, '09b-open-folder');
   await folderBrowser.getByRole('button', { name: 'Close' }).click();
-  await expect(projects.getByRole('button', { name: 'Open folder' })).toBeFocused();
-  await projects.getByRole('button', { name: /ភាគ ១/ }).click();
+  await expect(projects.getByRole('button', { name: 'Open other…' })).toBeFocused();
+  await projects.getByRole('button', { name: /^Reel/ }).click();
   await expect(voice).toBeVisible();
   await page.reload();
   await expect(voice).toBeVisible();

@@ -37,6 +37,7 @@ import {
 } from './workspace-store.js';
 import { planRippleRemove, planRippleTrim } from './ripple-planning.js';
 import { replaceInLines } from './script-lines.js';
+import { nearestShape } from './project-shapes.js';
 
 /**
  * Plans manual timeline edits as server commands. Everything is computed in whole project
@@ -1436,17 +1437,32 @@ export function planPlaceSound(
   return main.ok ? { ...main, commands: [...main.commands, ...commands] } : main;
 }
 
-/** Puts newly imported files on the timeline in order: videos end to end, sound from the start. */
+/**
+ * Puts newly imported files on the timeline in order: videos end to end, sound from the start.
+ * `matchShape` also gives the project the shape closest to the first picture, in the same edit.
+ */
 export function planPlaceImported(
   project: WorkspaceProjectView,
   mediaIds: readonly string[],
+  matchShape = false,
 ): EditPlan {
+  const first = matchShape
+    ? mediaIds
+        .map((id) => project.media.find((item) => item.id === id))
+        .find((item) => item?.width && item.height)
+    : undefined;
+  const shape = first && nearestShape(first.width!, first.height!);
+  const resize = shape && planStageChange(project, shape.width, shape.height);
+  // Refused when the project already has that shape.
+  const before = resize?.ok ? resize.commands : [];
   const plan = placeInOrder(project, mediaIds, 'both');
   // Separating the sound takes two commands a video. A larger import keeps the sound in the
   // picture clips, so it still arrives as one edit; it can be separated clip by clip.
-  return plan.ok && plan.commands.length > MAX_EDIT_COMMANDS
-    ? placeInOrder(project, mediaIds, 'joined')
-    : plan;
+  const fitted =
+    plan.ok && before.length + plan.commands.length > MAX_EDIT_COMMANDS
+      ? placeInOrder(project, mediaIds, 'joined')
+      : plan;
+  return fitted.ok ? { ...fitted, commands: [...before, ...fitted.commands] } : fitted;
 }
 
 function placeInOrder(

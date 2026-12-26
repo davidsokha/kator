@@ -11,544 +11,508 @@
 
 /* ---- Choosing a project ---- */
 .kator-start-page {
-  display: flex;
   flex: 1 1 auto;
-  justify-content: center;
   min-height: 0;
-  padding: clamp(32px, 12vh, 128px) var(--kator-space-6) var(--kator-space-6);
+  padding: 36px var(--kator-home-gutter) 48px;
   overflow-y: auto;
   background-color: var(--kator-surface-base);
 }
 
-.kator-start-shell {
+.kator-start {
   display: flex;
   flex-direction: column;
-  gap: var(--kator-space-5);
-  width: min(1120px, 100%);
+  gap: 48px;
+  min-height: 100%;
   animation: kator-section-in var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
-.kator-start {
+.kator-start__new {
   display: grid;
-  grid-template-columns: minmax(0, 384px) minmax(0, 1fr);
-  gap: var(--kator-space-6);
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) 224px 220px;
+  gap: 56px;
+  align-items: center;
+}
+
+.kator-start__drop {
+  --kator-dash: var(--kator-drop-edge);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 224px;
+  padding: var(--kator-space-5) 36px;
+  border-radius: var(--kator-radius-lg);
+  transition: background-color var(--kator-duration-normal) var(--kator-ease-standard);
+}
+
+.kator-start__drop:hover {
+  --kator-dash: var(--kator-text-muted);
+}
+
+.kator-start__drop[data-active] {
+  --kator-dash: var(--kator-text-primary);
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-start__dashes {
+  position: absolute;
+  inset: 0;
   width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
 }
 
-.kator-start-page .kator-start__new {
-  padding: var(--kator-space-5);
-  border: none;
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-elevated);
-  contain: layout style;
+.kator-start__dashes path {
+  fill: none;
+  stroke: var(--kator-dash);
+  stroke-width: 3;
+  transition: stroke var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
-.kator-start__dropzone {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kator-space-4);
-  padding: var(--kator-space-5) var(--kator-space-6);
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-elevated);
+.kator-start__title {
+  max-width: 10em;
+  margin: 0;
+  font-size: var(--kator-size-hero);
+  font-weight: var(--kator-weight-semibold);
+  line-height: var(--kator-line-height-tight);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+/* Khmer stacks marks above and below the line, and is not spaced by letter. */
+:root[lang='km'] .kator-start__title {
+  max-width: none;
+  line-height: var(--kator-line-height-ui);
+  letter-spacing: 0;
+}
+
+.kator-start__hint {
+  margin: 0;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+}
+
+.kator-start__drop .kator-start__hint {
+  margin-block: var(--kator-space-3) var(--kator-space-6);
+  font-size: var(--kator-size-title);
+  overflow-wrap: anywhere;
+}
+
+.kator-start__frames {
+  position: relative;
+  aspect-ratio: 1;
+}
+
+.kator-start__frame {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border: 1px solid color-mix(in srgb, var(--kator-text-muted) 40%, var(--kator-surface-base));
+  border-radius: 2px;
+  transform: translate(-50%, -50%);
   cursor: pointer;
-  transition:
-    background-color var(--kator-duration-fast) var(--kator-ease-standard),
-    transform var(--kator-duration-fast) var(--kator-ease-standard);
 }
 
-.kator-start__dropzone:hover,
-.kator-start__dropzone--active {
-  background-color: var(--kator-surface-hover);
+.kator-start__frame[data-disabled] {
+  cursor: not-allowed;
 }
 
-.kator-start__dropzone--active {
-  transform: scale(1.005);
-}
-
-.kator-start__dropzone-lead {
-  display: flex;
-  align-items: center;
-  gap: var(--kator-space-3);
-  min-width: 0;
-}
-
-.kator-start__dropzone-icon {
+.kator-start__frame--current {
+  pointer-events: none;
+  opacity: 0;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  border-color: var(--kator-text-primary);
+  background-color: color-mix(in srgb, var(--kator-text-primary) 6%, transparent);
+  font-size: var(--kator-size-title);
+  font-weight: var(--kator-weight-medium);
+  transition: opacity var(--kator-duration-normal) var(--kator-ease-standard);
+}
+
+.kator-start__frame--current[data-glide] {
+  transition:
+    width 160ms var(--kator-ease-standard),
+    height 160ms var(--kator-ease-standard),
+    opacity var(--kator-duration-normal) var(--kator-ease-standard);
+}
+
+.kator-start__frame--current[data-lit] {
+  opacity: 1;
+}
+
+.kator-start__shapes > .kator-start__hint {
+  padding: 0 var(--kator-space-3) var(--kator-space-2);
+}
+
+.kator-start__shape {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  width: 100%;
+  min-height: 38px;
+  padding: 0 var(--kator-space-3);
+  border: none;
   border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-control);
+  background: none;
+  color: var(--kator-text-muted);
+  font: inherit;
+  font-size: var(--kator-size-title);
+  font-weight: var(--kator-weight-medium);
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--kator-duration-normal) var(--kator-ease-standard),
+    color var(--kator-duration-normal) var(--kator-ease-standard);
+}
+
+.kator-start__shape[data-current] {
   color: var(--kator-text-primary);
-  flex: none;
 }
 
-.kator-start__dropzone-label {
-  font-size: var(--kator-size-large);
-  font-weight: 500;
-  color: var(--kator-text-primary);
+.kator-start__shape:hover:not(:disabled) {
+  background-color: var(--kator-surface-subtle);
 }
 
-.kator-projects-dialog .kator-start__dropzone {
-  display: none;
+.kator-start__shape-name {
+  margin-inline-end: auto;
 }
 
-.kator-start__heading {
-  margin: 0;
-  line-height: 26px;
-  font-size: var(--kator-size-page);
-  font-weight: 600;
+.kator-start__shape:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
-/* Inside the Projects dialog these sit under the dialog's own title. */
-.kator-projects-dialog .kator-start__heading {
-  font-size: var(--kator-size-heading);
+/* Once there are projects, starting another takes about a third less height. */
+.kator-start__new[data-compact] {
+  grid-template-columns: minmax(0, 1fr) 152px 220px;
 }
 
-.kator-projects-dialog .kator-start {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--kator-modal-inset);
+[data-compact] .kator-start__drop {
+  min-height: 152px;
 }
 
-.kator-projects-dialog .kator-start__recent {
-  padding-inline-start: var(--kator-modal-inset);
-  border-inline-start: 1px solid var(--kator-border-subtle);
+[data-compact] .kator-start__title {
+  max-width: none;
 }
 
-.kator-projects-dialog .kator-start__format {
-  min-height: 80px;
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-base);
+[data-compact] .kator-start__drop .kator-start__hint {
+  margin-block: var(--kator-space-2) var(--kator-space-4);
 }
 
-.kator-projects-dialog .kator-start__format:hover {
-  background-color: var(--kator-surface-hover);
+[data-compact] .kator-start__shape {
+  min-height: 30px;
 }
 
-.kator-projects-dialog .kator-start__format:has(input:checked) {
-  border-color: transparent;
-  background-color: var(--kator-surface-active);
-  color: var(--kator-text-primary);
-  font-weight: 600;
-}
-
-.kator-start__format:has(input:checked) .kator-start__shape {
-  border-color: var(--kator-accent);
-}
-
-@media (max-width: 680px) {
-  .kator-projects-dialog .kator-start {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .kator-projects-dialog .kator-start__recent {
-    padding-inline-start: 0;
-    padding-block-start: var(--kator-space-4);
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--kator-border-subtle);
-  }
-}
-
-.kator-start__new,
-.kator-start__field,
 .kator-start__recent {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-}
-
-.kator-start__new {
   gap: var(--kator-space-4);
-}
-
-.kator-start__field {
-  gap: 6px;
-}
-
-.kator-start__recent {
-  gap: var(--kator-space-2);
+  min-width: 0;
 }
 
 .kator-start__recent-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--kator-space-2);
+  gap: var(--kator-space-1);
+}
+
+.kator-start__recent-head .kator-segmented {
+  padding: 0;
+  background: none;
+}
+
+.kator-start__recent-head .kator-segmented button {
   min-height: var(--kator-control-sm);
 }
 
-.kator-start__recent-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--kator-space-2);
+.kator-start__recent .kator-empty-state {
+  padding-inline: 0;
 }
 
-.kator-start__search {
-  --kator-input-border: transparent;
-  width: 168px;
-}
-
-.kator-start__templates {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--kator-space-3);
-}
-
-.kator-start__template {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kator-space-3);
-  padding: var(--kator-space-3);
-  border: none;
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-elevated);
-  color: var(--kator-text-primary);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition:
-    background-color var(--kator-duration-fast) var(--kator-ease-standard),
-    transform var(--kator-duration-fast) var(--kator-ease-standard);
-}
-
-.kator-start__template:hover:not(:disabled) {
-  background-color: var(--kator-surface-hover);
-}
-
-.kator-start__template:active:not(:disabled) {
-  transform: scale(0.98);
-  transition-duration: 0ms;
-}
-
-.kator-start__template-preview {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 140px;
-  border-radius: var(--kator-radius-md);
-  background-color: var(--kator-surface-subtle);
-  overflow: hidden;
-}
-
-.kator-start__template-frame {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 44px;
-  height: 76px;
-  padding: 6px;
-  border-radius: var(--kator-radius-md);
-  background-color: var(--kator-surface-control);
-}
-
-.kator-start__template-preview[data-kind='square'] .kator-start__template-frame {
-  width: 60px;
-  height: 60px;
-}
-
-.kator-start__template-line {
-  width: 28px;
-  height: 5px;
-  border-radius: 999px;
-  background-color: var(--kator-text-primary);
-  opacity: 0.75;
-}
-
-.kator-start__template-line--accent {
-  width: 20px;
-  background-color: var(--kator-track-video);
-  opacity: 0.9;
-}
-
-.kator-start__template-bars {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 44px;
-}
-
-.kator-start__template-bars span {
-  width: 5px;
-  border-radius: 999px;
-  background-color: var(--kator-track-audio);
-  transition: transform var(--kator-duration-normal) var(--kator-ease-standard);
-}
-
-.kator-start__template-bars span:nth-child(1) {
-  height: 18px;
-  opacity: 0.55;
-}
-
-.kator-start__template-bars span:nth-child(2) {
-  height: 32px;
-  opacity: 0.8;
-}
-
-.kator-start__template-bars span:nth-child(3) {
-  height: 42px;
-}
-
-.kator-start__template-bars span:nth-child(4) {
-  height: 24px;
-  opacity: 0.75;
-}
-
-.kator-start__template-bars span:nth-child(5) {
-  height: 34px;
-  opacity: 0.9;
-}
-
-.kator-start__template:hover .kator-start__template-bars span:nth-child(odd) {
-  transform: scaleY(1.2);
-}
-
-.kator-start__template:hover .kator-start__template-bars span:nth-child(even) {
-  transform: scaleY(0.8);
-}
-
-.kator-start__template-playhead {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 12px;
-  width: 2px;
-  background-color: var(--kator-text-primary);
-  opacity: 0.45;
-  transition: transform 1.2s var(--kator-ease-standard);
-}
-
-.kator-start__template:hover .kator-start__template-playhead {
-  transform: translateX(120px);
-}
-
-.kator-start__template-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kator-space-2);
-}
-
-.kator-start__template-title {
-  font-size: var(--kator-size-base);
-  font-weight: 600;
-}
-
-.kator-start__template-ratio {
-  padding: 2px 6px;
-  border-radius: var(--kator-radius-sm);
-  background-color: var(--kator-surface-control);
-  color: var(--kator-text-muted);
-  font-size: var(--kator-size-micro);
-}
-
-@media (max-width: 640px) {
-  .kator-start__templates {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.kator-start__empty {
-  padding: var(--kator-space-5);
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-elevated);
-  text-align: center;
-}
-
-.kator-start__empty p {
+.kator-start__heading {
   margin: 0;
-}
-
-.kator-start__where {
-  margin: 0;
-  font-size: var(--kator-size-base);
-  overflow-wrap: anywhere;
-}
-
-.kator-start__formats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--kator-space-2);
-  margin: 0;
-  padding: 0;
-  border: none;
-}
-
-.kator-start__formats legend {
-  margin-bottom: 6px;
-  padding: 0;
-}
-
-.kator-start__format {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  min-height: 96px;
-  padding: var(--kator-space-2) 4px;
-  border: 1px solid transparent;
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-subtle);
-  font-size: var(--kator-size-base);
-  text-align: center;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition:
-    background-color var(--kator-duration-fast) var(--kator-ease-standard),
-    transform var(--kator-duration-fast) var(--kator-ease-standard);
-}
-
-.kator-start__format:active {
-  transform: scale(0.97);
-  transition-duration: 0ms;
-}
-
-.kator-start__format input {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.kator-start__format:hover {
-  background-color: var(--kator-surface-hover);
-}
-
-.kator-start__format:has(input:checked) {
-  border-color: transparent;
-  background-color: var(--kator-surface-active);
-  color: var(--kator-text-primary);
-  font-weight: 600;
-}
-
-.kator-start__format:has(input:checked) .kator-start__shape {
-  border-color: var(--kator-accent);
-}
-
-.kator-start__format:has(input:focus-visible) {
-  outline: 2px solid var(--kator-focus-ring);
-  outline-offset: var(--kator-focus-offset);
-}
-
-.kator-start__shape {
-  flex: none;
-  max-width: 44px;
-  height: 36px;
-  border: 1.5px solid currentColor;
-  border-radius: 2px;
-}
-
-.kator-start__format:nth-of-type(4) .kator-start__shape {
-  width: 44px;
-  height: auto;
+  margin-inline-end: auto;
+  font-size: var(--kator-size-page);
+  font-weight: var(--kator-weight-semibold);
+  line-height: 26px;
 }
 
 .kator-start__list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: var(--kator-space-3);
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 44%), 1fr));
+  gap: 32px var(--kator-space-5);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.kator-start__project,
+.kator-start__row {
+  border: none;
+  border-radius: var(--kator-radius-lg);
+  background: none;
+  color: var(--kator-text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 .kator-start__project {
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100%;
   padding: 0;
-  overflow: hidden;
-  border: none;
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-elevated);
-  color: var(--kator-text-primary);
-  font: inherit;
-  font-size: var(--kator-size-title);
-  text-align: left;
-  cursor: pointer;
-  touch-action: manipulation;
-  contain: layout style;
-  transition:
-    background-color var(--kator-duration-fast) var(--kator-ease-standard),
-    transform var(--kator-duration-fast) var(--kator-ease-standard);
 }
 
-.kator-start__project:hover:not(:disabled) {
-  background-color: var(--kator-surface-hover);
+/* Around the picture only: a ring around the card would touch the text. */
+.kator-start__project:focus-visible {
+  outline: none;
 }
 
-.kator-start__project:active:not(:disabled) {
-  transform: scale(0.99);
-  transition-duration: 0ms;
+.kator-start__project:focus-visible .kator-start__cover {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: 2px;
 }
 
-.kator-start__project:disabled {
+.kator-start__project:disabled,
+.kator-start__row:disabled {
   color: var(--kator-text-muted);
   cursor: not-allowed;
 }
 
 .kator-start__cover {
   display: grid;
+  grid-template: 100% / 100%;
   place-items: center;
   flex: none;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 3 / 2;
   overflow: hidden;
-  background-color: var(--kator-preview-surround);
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-subtle);
   color: var(--kator-text-muted);
+  transition: background-color var(--kator-duration-normal) var(--kator-ease-standard);
+}
+
+.kator-start__project:hover:not(:disabled) .kator-start__cover {
+  background-color: var(--kator-surface-control);
 }
 
 .kator-start__cover-image {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+  max-width: 84%;
+  max-height: 84%;
+  border-radius: var(--kator-radius-xs);
 }
 
-.kator-start__project-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: var(--kator-space-3);
+.kator-start__cover-image[data-fresh] {
+  animation: kator-fade-in 160ms var(--kator-ease-standard);
 }
 
-.kator-start__project-name,
-.kator-start__project-path {
+.kator-start__cover-blank {
+  display: grid;
+  place-items: center;
+  height: 76%;
+  border: 1px solid var(--kator-surface-selected);
+  border-radius: var(--kator-radius-xs);
+}
+
+.kator-start__cover-blank[data-wide] {
+  width: 84%;
+  height: auto;
+}
+
+.kator-start__name,
+.kator-start__detail {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.kator-start__project-name {
-  font-weight: 500;
+.kator-start__name {
+  font-size: var(--kator-size-title);
+  font-weight: var(--kator-weight-medium);
 }
 
-.kator-start__project-path,
-.kator-start__project-date {
-  font-size: var(--kator-size-small);
+.kator-start__title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  width: 100%;
+  margin-block: var(--kator-space-3) 3px;
 }
 
-/* Room for the larger cards of the home screen; the Projects dialog fits two smaller ones. */
-.kator-start-page .kator-start__list {
-  grid-template-columns: repeat(auto-fill, minmax(min(168px, 45%), 1fr));
+.kator-start .kator-chip {
+  flex: none;
+  /* Taller than the name beside it; must not push the line below down. */
+  margin-block: -4px;
 }
 
-@media (max-width: 720px) {
-  .kator-start {
+.kator-start__detail {
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+}
+
+/* The highlight of a row reaches past its content; the text stays on the page's edge. */
+.kator-start__table {
+  width: calc(100% + 2 * var(--kator-space-2));
+  margin-inline: calc(-1 * var(--kator-space-2));
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--kator-size-base);
+  text-align: start;
+}
+
+.kator-start__table thead th {
+  height: 32px;
+  padding: 0;
+  font-weight: inherit;
+  text-align: start;
+}
+
+/* The other columns share the rest, so they stay near the name on a wide window. */
+.kator-start__table th:first-child {
+  width: 34%;
+}
+
+.kator-start .kator-start__table tr > :first-child {
+  padding-inline-start: var(--kator-space-2);
+}
+
+.kator-start__table thead button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+  min-height: var(--kator-control-sm);
+  padding: 0;
+  border: none;
+  border-radius: var(--kator-radius-sm);
+  background: none;
+  color: var(--kator-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.kator-start__table thead button:hover,
+.kator-start__table thead [aria-sort] button {
+  color: var(--kator-text-primary);
+}
+
+.kator-start__table tbody tr {
+  position: relative;
+  transition: background-color var(--kator-duration-normal) var(--kator-ease-standard);
+}
+
+.kator-start__table tbody tr:hover {
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-start__table tbody :is(th, td) {
+  height: 64px;
+  padding: 0;
+  font-weight: inherit;
+  text-align: start;
+  color: var(--kator-text-muted);
+}
+
+.kator-start__table tbody th {
+  border-start-start-radius: var(--kator-radius-lg);
+  border-end-start-radius: var(--kator-radius-lg);
+}
+
+.kator-start__table td:last-child {
+  border-start-end-radius: var(--kator-radius-lg);
+  border-end-end-radius: var(--kator-radius-lg);
+}
+
+.kator-start__row {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-3);
+  width: 100%;
+  min-height: 64px;
+  padding: 0;
+  padding-inline-end: var(--kator-space-4);
+}
+
+/* The whole row opens the project. */
+.kator-start__row::after {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--kator-radius-lg);
+  content: '';
+}
+
+.kator-start__row:focus-visible {
+  outline: none;
+}
+
+.kator-start__row:focus-visible::after {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: -2px;
+}
+
+.kator-start__row .kator-start__cover {
+  width: 78px;
+  aspect-ratio: auto;
+  height: 48px;
+  background: none;
+}
+
+.kator-start__row .kator-start__cover-image {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+@media (max-width: 1080px) {
+  .kator-start__table th:first-child {
+    width: 46%;
+  }
+
+  .kator-start__new {
+    grid-template-columns: minmax(0, 1fr) 224px 160px;
+    gap: var(--kator-space-6);
+  }
+
+  .kator-start__new[data-compact] {
+    grid-template-columns: minmax(0, 1fr) 152px 172px;
+  }
+
+  .kator-start__drop {
+    padding-inline: var(--kator-space-6);
+  }
+}
+
+@media (max-width: 760px) {
+  .kator-start__new,
+  .kator-start__new[data-compact] {
     grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
+  }
+
+  .kator-start__frames {
+    display: none;
+  }
+
+  .kator-start__table th:first-child {
+    width: 70%;
+  }
+
+  /* Shape and length stay on the cards. */
+  .kator-start__table :is(th, td):nth-child(2),
+  .kator-start__table :is(th, td):nth-child(3) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kator-start__frame--current,
+  .kator-start__frame--current[data-glide] {
+    transition: none;
   }
 }
 
@@ -678,7 +642,6 @@
 }
 
 .kator-browser__entry:focus-visible,
-.kator-start__project:focus-visible,
 .kator-cue__number:focus-visible,
 .kator-cue__time:focus-visible,
 .kator-cue__speaker input:focus-visible,

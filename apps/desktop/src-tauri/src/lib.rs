@@ -149,7 +149,15 @@ pub fn run() {
         })
         .on_window_event(|window, event| match event {
             WindowEvent::Destroyed => stop_supervisor(window.app_handle()),
+            // The webview gets no drag events of its own while the shell takes file drops.
+            WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
+                let _ = window.emit("kator://native-drag", true);
+            }
+            WindowEvent::DragDrop(DragDropEvent::Leave) => {
+                let _ = window.emit("kator://native-drag", false);
+            }
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                let _ = window.emit("kator://native-drag", false);
                 // An empty list tells the editor that the drop could not be used.
                 let granted =
                     native::register_dropped_paths(window.app_handle(), paths).unwrap_or_default();
