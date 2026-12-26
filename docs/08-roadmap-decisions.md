@@ -814,7 +814,17 @@ Requested by the owner, who approved the mockup. It amends [Project cards on the
 - **Removed.** The name field, the format form, the templates on the start page and the Projects dialog. **New or open project** goes to the home page, and the open project stays one click away there.
 - **Headline.** 28 px, the only text above the 20 px page heading size.
 - **Desktop.** The app takes file drags from the web page, so it sends `kator://native-drag` when files enter or leave the window. It carries no paths.
-- **Not included yet.** Rename, Duplicate, Show in folder and Remove from list. Until then a project cannot be renamed in Kator.
+- **Not included.** Rename, Duplicate, Show in folder and Remove from list came later: see [Project menu](#project-menu-2026-12-26).
+
+### Project menu (2026-12-26)
+
+Each project on the home page has a ⋯ button with the actions that apply to it. None deletes a file.
+
+- **Rename.** One revision on the revision-checked path (journal operation `project_rename`). The folder keeps its name. Refused while a proposed edit waits, which it would make out of date. Restoring an earlier version keeps the current name.
+- **Duplicate.** A new folder, project ID and history. Originals are linked, not copied. Proposals, chats, transcripts and dubbing work are not copied.
+- **Show in folder.** Desktop app only.
+- **Remove from list.** Changes only the recent list; uploads the project uses stay marked as used. Not for the open project.
+- **Access.** `POST /api/library/rename`, `duplicate` and `remove` accept only the open project or a listed path, and are closed to the `kator` command and agent keys.
 
 ### Beat markers (2026-12-25)
 

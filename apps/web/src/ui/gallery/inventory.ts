@@ -318,6 +318,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Home page: start from dropped footage or an empty shape, and open recent projects.',
   },
   {
+    name: 'ProjectMenu',
+    displayName: 'ProjectMenu',
+    source: 'apps/web/src/editor/ProjectMenu.tsx',
+    group: 'shell',
+    summary: 'The ⋯ menu of a project on the home page, with its rename and remove dialogs.',
+  },
+  {
     name: 'DesktopWindowControls',
     displayName: 'DesktopWindowControls',
     source: 'apps/web/src/editor/DesktopWindowControls.tsx',

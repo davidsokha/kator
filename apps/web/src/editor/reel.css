@@ -92,6 +92,8 @@
   margin: 0;
   color: var(--kator-text-muted);
   font-size: var(--kator-size-base);
+  /* Keeps its place while there is nothing to say. */
+  min-height: 1lh;
 }
 
 .kator-start__drop .kator-start__hint {
@@ -250,6 +252,44 @@
   list-style: none;
 }
 
+.kator-start__list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.kator-start__list > li > * {
+  grid-area: 1 / 1;
+}
+
+/* Beside the name, on the card but not inside its button. The cover is 3:2. */
+.kator-start__list .kator-start__menu {
+  justify-self: end;
+  margin-block-start: calc(200% / 3 + var(--kator-space-2) - 1px);
+  margin-inline-end: -4px;
+}
+
+.kator-start__table .kator-start__menu {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  margin-inline-start: auto;
+}
+
+.kator-start__heading:focus {
+  outline: none;
+}
+
+.kator-start__rename {
+  width: 100%;
+}
+
+.kator-start__path {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--kator-text-muted);
+}
+
 .kator-start__project,
 .kator-start__row {
   border: none;
@@ -345,6 +385,8 @@
   gap: var(--kator-space-2);
   width: 100%;
   margin-block: var(--kator-space-3) 3px;
+  /* Room for the menu button. */
+  padding-inline-end: var(--kator-space-6);
 }
 
 .kator-start .kator-chip {
@@ -378,6 +420,14 @@
 /* The other columns share the rest, so they stay near the name on a wide window. */
 .kator-start__table th:first-child {
   width: 34%;
+}
+
+.kator-start__table th:last-child {
+  width: 40px;
+}
+
+.kator-start .kator-start__table tr > :last-child {
+  padding-inline-end: var(--kator-space-2);
 }
 
 .kator-start .kator-start__table tr > :first-child {

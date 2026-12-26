@@ -141,7 +141,9 @@ it('lets the command key reach only what the commands need', () => {
   }
   expect(on('GET', '')).toBe(false);
   expect(on('GET', '/export')).toBe(false);
-  expect(commandMayCall('POST', '/api/library/open')).toBe(false);
+  for (const action of ['open', 'rename', 'duplicate', 'remove']) {
+    expect(commandMayCall('POST', `/api/library/${action}`)).toBe(false);
+  }
   expect(commandMayCall('GET', '/api/library/files')).toBe(false);
   expect(commandMayCall('GET', '/health')).toBe(false);
 });

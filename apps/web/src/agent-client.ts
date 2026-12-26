@@ -880,6 +880,28 @@ export class KatorAgentRpcClient {
     return this.request('POST', '/api/library/open', { path });
   }
 
+  /** The open project needs the revision on screen, and answers with its new state. */
+  renameProject(
+    path: string,
+    name: string,
+    baseRevision?: string,
+  ): Promise<Pick<MediaImportResponse, 'result'>> {
+    return this.request('POST', '/api/library/rename', { path, name, baseRevision });
+  }
+
+  /** Copies a project into a new folder; its originals are linked, not copied. */
+  duplicateProject(
+    path: string,
+    name: string,
+  ): Promise<{ readonly path: string; readonly name: string }> {
+    return this.request('POST', '/api/library/duplicate', { path, name });
+  }
+
+  /** Takes a project off the recent list; its folder is not touched. */
+  async removeProjectFromList(path: string): Promise<void> {
+    await this.request('POST', '/api/library/remove', { path });
+  }
+
   /** Registers files in place (they are read, never copied or changed). */
   importMedia(
     projectId: string,
