@@ -847,7 +847,7 @@ Requested by the owner, with another editor's Inspector as the reference for str
 - **Crop and angle.** Optional parts of framing, so projects without them do not change. The export turns the picture on a clear background, and tests compare rendered pixels for videos and pictures. Kator versions without them refuse a film that uses them.
 - **Handles.** In the preview, corners zoom, side bars crop and a knob turns the picture, settling at quarter turns or in 15° steps with Shift. A label under the picture shows its size. Each drag is one edit, and Escape cancels it. Hovering outlines the clip a click would select, and dragging that clip selects and moves it in one step. A press on the selected picture always belongs to it, even under another clip. Titles, subtitles and locked clips are only selected.
 - **Source part.** **From** under Timing shows another part of the source in the same place and for the same length. It uses `trim` on the clip and everything linked to it.
-- **Agents.** The proposal schema offers neither crop nor angle. An agent's framing change replaces the whole setting and removes them; proposal review shows that.
+- **Agents.** The proposal schema offers neither crop nor angle. An agent's framing change replaces the whole setting and removes them; proposal review shows that. Both changed on [2026-12-26](#what-an-agent-may-send-2026-12-26).
 - **Not included.** Keyframes, stretching out of proportion, rounded corners, blend modes and reversed clips.
 
 ### Version history in the title bar (2026-12-24)
@@ -944,6 +944,7 @@ Requested by the owner after a probe found that the proposal schema offered 18 o
 - **One check.** Every request with the actor `agent` passes it: staging, review and approval, for Kator's own agents and for `kator mcp`. It also refuses the fields only the editor sends: `linkId` and `embeddedAudio` when inserting. A proposal staged by an older version with such a command can no longer be approved.
 - **Always visible.** A test makes one edit with each agent command and requires that review shows it. Auto edit and Full access leave an edit that review cannot show for the user.
 - **Opened the same day.** `setSpeed`, `setClipFades`, `setClipLook`, crop and angle in framing, and volume up to 200%. Opening more is a separate decision.
+- **Reframing keeps the crop.** When an agent's framing leaves out the crop or the angle, Core keeps the clip's own. `crop: null` and `angle: 0` remove them, and a framing of `null` still resets everything. The editor always sends the whole framing, so nothing changes there.
 - **Shifting linked clips.** Core now also takes linked sound along when an agent shifts a picture, as it does for a move, and refuses the whole edit when that sound or its track is locked. With that in place, agents can send `shiftClips`: one command closes the gap after a cut, where each later clip needed its own `move` out of at most 100 commands.
 
 ## Checking and correcting an agent's edit (2026-12-26)

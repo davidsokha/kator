@@ -8,7 +8,15 @@ import {
   type ParsedFilmDocument,
 } from './film.js';
 import { clipLinkId, clipPlaysEmbeddedAudio } from './links.js';
-import { clipDuckOthers, clipFades, clipFraming, clipLook, clipMasks, clipVolume } from './reel.js';
+import {
+  applyFramingEdit,
+  clipDuckOthers,
+  clipFades,
+  clipFraming,
+  clipLook,
+  clipMasks,
+  clipVolume,
+} from './reel.js';
 import { addRationalTime, createRationalTime, subtractRationalTime } from './timing.js';
 
 interface ClipPlacement {
@@ -103,7 +111,7 @@ export function invertEditCommands(
       const prev = framing.get(cmd.clipId);
       if (prev === undefined) return null;
       inverse.unshift({ kind: 'setFraming', clipId: cmd.clipId, framing: prev });
-      framing.set(cmd.clipId, cmd.framing);
+      framing.set(cmd.clipId, cmd.framing && applyFramingEdit(cmd.framing, null));
     } else if (cmd.kind === 'setMasks') {
       const prev = masks.get(cmd.clipId);
       if (!prev) return null;

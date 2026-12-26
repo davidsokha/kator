@@ -270,7 +270,7 @@ export const PROPOSAL_JSON_SCHEMA = {
             additionalProperties: false,
             required: ['kind', 'clipId', 'framing'],
             description:
-              'Reframes a visual clip inside the stage (fit or fill, zoom, x/y offset). To cover the whole stage use fill with zoom 1 or more; a lower zoom leaves the edges uncovered, so the footage below shows. crop hides edges (fractions) and angle turns the picture in degrees. Replaces the whole framing, so repeat the crop and angle to keep. Pass null to reset to default.',
+              'Reframes a visual clip inside the stage (fit or fill, zoom, x/y offset). To cover the whole stage use fill with zoom 1 or more; a lower zoom leaves the edges uncovered, so the footage below shows. crop hides edges (fractions) and angle turns the picture in degrees. A crop or angle you leave out stays as it is; crop null and angle 0 remove them. Pass null as framing to reset everything.',
             properties: {
               kind: { type: 'string', enum: ['setFraming'] },
               clipId: { type: 'string' },
@@ -288,15 +288,20 @@ export const PROPOSAL_JSON_SCHEMA = {
                       y: { type: 'number', minimum: -4, maximum: 4 },
                       angle: { type: 'number', minimum: -180, maximum: 180 },
                       crop: {
-                        type: 'object',
-                        additionalProperties: false,
-                        required: ['top', 'right', 'bottom', 'left'],
-                        properties: {
-                          top: { type: 'number', minimum: 0, maximum: 0.95 },
-                          right: { type: 'number', minimum: 0, maximum: 0.95 },
-                          bottom: { type: 'number', minimum: 0, maximum: 0.95 },
-                          left: { type: 'number', minimum: 0, maximum: 0.95 },
-                        },
+                        anyOf: [
+                          { type: 'null' },
+                          {
+                            type: 'object',
+                            additionalProperties: false,
+                            required: ['top', 'right', 'bottom', 'left'],
+                            properties: {
+                              top: { type: 'number', minimum: 0, maximum: 0.95 },
+                              right: { type: 'number', minimum: 0, maximum: 0.95 },
+                              bottom: { type: 'number', minimum: 0, maximum: 0.95 },
+                              left: { type: 'number', minimum: 0, maximum: 0.95 },
+                            },
+                          },
+                        ],
                       },
                     },
                   },
