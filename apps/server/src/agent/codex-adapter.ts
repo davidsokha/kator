@@ -1,6 +1,6 @@
 import { ServerOperationError } from '../project/project-manager.js';
 import {
-  KATOR_NATIVE_INSTRUCTIONS,
+  KATOR_CHAT_INSTRUCTIONS,
   TRANSLATION_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
   assertAuthorizedCliInvocation,
@@ -221,7 +221,7 @@ export class CodexCliAdapter implements ProviderAdapter {
                   text:
                     ctx.translationOnly || resumeThreadId
                       ? ctx.prompt
-                      : `${KATOR_NATIVE_INSTRUCTIONS}\n\n${ctx.prompt}`,
+                      : `${KATOR_CHAT_INSTRUCTIONS}\n\n${ctx.prompt}`,
                   text_elements: [],
                 },
               ],
@@ -259,7 +259,7 @@ export class CodexCliAdapter implements ProviderAdapter {
                   allowProviderModelFallback: false,
                   developerInstructions: ctx.translationOnly
                     ? TRANSLATION_INSTRUCTIONS
-                    : KATOR_NATIVE_INSTRUCTIONS,
+                    : KATOR_CHAT_INSTRUCTIONS,
                   dynamicTools: ctx.translationOnly
                     ? []
                     : KATOR_NATIVE_TOOLS.map((tool) => ({ type: 'function', ...tool })),

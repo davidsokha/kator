@@ -894,3 +894,12 @@ Owner-approved (D34).
 - **One at a time.** While the agent works, a message waits or an edit is being decided, other chats can only be read. Two agents would make each other's proposals out of date.
 - **Coming back.** Opening a chat reattaches its session, and a reply that finished meanwhile is added. If the session cannot continue, the next message starts a new one and shares the earlier messages. Going Home no longer clears the chat.
 - **Deleting.** Removes the chat from this computer after a question. Edits, media and the project's session log stay.
+
+## Findings from real agent turns (2026-12-26)
+
+Four small turns with Claude Opus 5.5 at medium reasoning, on a project of test patterns.
+
+- **Gaps.** Shortening a clip left an empty gap. The instructions now ask the agent to move what follows, unless the user wants the gap. The next turn did so.
+- **Replies.** One or two short sentences. In Kator's own chat the agent no longer says that an edit waits for approval: the card shows that, and Auto edit makes it untrue. Outside agents are not told this, as they have no card.
+- **Out-of-date edits.** The card offers **Propose again**, which sends the edit's summary as a new message.
+- **Streaming.** After a tool call with thinking, Claude Code 2.1.358 sends the whole reply at once. The same happens without Kator, so the chat keeps showing Thinking until the text arrives.

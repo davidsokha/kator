@@ -2341,6 +2341,11 @@
   gap: var(--kator-space-2);
 }
 
+.kator-chat-proposal__head > span {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .kator-chat-proposal__summary {
   font-size: var(--kator-size-base);
   color: var(--kator-text-primary);
@@ -5191,7 +5196,7 @@
   text-overflow: ellipsis;
 }
 .kator-chat-model__reasoning {
-  max-width: 38%;
+  max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
 }

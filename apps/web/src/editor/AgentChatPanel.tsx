@@ -162,6 +162,8 @@ export interface AgentChatPanelProps {
   readonly onEditQueued?: (() => void) | undefined;
   /** Sends the last message again after a failed turn. */
   readonly onRetry?: (() => void) | undefined;
+  /** Asks for an edit again that was proposed for an earlier state of the project. */
+  readonly onProposeAgain?: ((proposal: ProposalRecord) => void) | undefined;
   readonly onCancelSession: () => void | Promise<void>;
   /** Set when this chat is only shown to read, as the agent works in another one. */
   readonly elsewhere?:
@@ -301,6 +303,7 @@ function ProposalCard({
   busy,
   onReview,
   onReject,
+  onProposeAgain,
 }: {
   readonly clipNames: ReadonlyMap<string, string> | undefined;
   readonly proposal: ProposalRecord;
@@ -310,6 +313,7 @@ function ProposalCard({
   readonly busy: boolean;
   readonly onReview: () => void;
   readonly onReject: () => void;
+  readonly onProposeAgain: (() => void) | undefined;
 }) {
   const { locale, t, tPlural } = useI18n();
   const clipCount = proposal.diff.affectedClipIds.length;
@@ -331,8 +335,13 @@ function ProposalCard({
     repairs: repairs > 0 ? ' · ' + tPlural('agent.repairCount', repairs) : '',
   });
   const quickAccept = onAccept && !blocked && warnings === 0;
+  const proposeAgain = status === 'stale' && !hasUnreconciled ? onProposeAgain : undefined;
   const reviewButton = (
-    <Button size="sm" variant={quickAccept ? 'ghost' : 'primary'} onClick={onReview}>
+    <Button
+      size="sm"
+      variant={quickAccept || proposeAgain ? 'ghost' : 'primary'}
+      onClick={onReview}
+    >
       {t('agent.reviewChanges')}
     </Button>
   );
@@ -369,8 +378,19 @@ function ProposalCard({
         <p className="kator-chat-proposal__summary">{summary}</p>
       )}
       {blocked ? <p className="kator-chat-proposal__note">{blocked}</p> : null}
-      {proposal.status === 'reviewable' ? (
+      {proposal.status === 'reviewable' || proposeAgain ? (
         <div className="kator-chat-proposal__actions">
+          {proposeAgain ? (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy}
+              data-agent-confirm="Asks the agent to propose this edit again"
+              onClick={proposeAgain}
+            >
+              {t('agent.proposeAgain')}
+            </Button>
+          ) : null}
           {quickAccept && (
             <Button
               size="sm"
@@ -382,17 +402,19 @@ function ProposalCard({
               {t('agent.accept')}
             </Button>
           )}
-          {quickAccept ? null : reviewButton}
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            data-agent-confirm="Rejects the staged proposal"
-            onClick={onReject}
-          >
-            {t('review.reject')}
-          </Button>
-          {quickAccept ? reviewButton : null}
+          {quickAccept || proposeAgain ? null : reviewButton}
+          {proposal.status === 'reviewable' ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              data-agent-confirm="Rejects the staged proposal"
+              onClick={onReject}
+            >
+              {t('review.reject')}
+            </Button>
+          ) : null}
+          {proposal.status === 'reviewable' && (quickAccept || proposeAgain) ? reviewButton : null}
         </div>
       ) : null}
       {proposal.status !== 'reviewable' && (
@@ -606,6 +628,7 @@ export function AgentChatPanel({
   queuedMessage,
   onEditQueued,
   onRetry,
+  onProposeAgain,
   onCancelSession,
   elsewhere,
   onAcceptProposal,
@@ -884,6 +907,12 @@ export function AgentChatPanel({
                         busy={decisionBusy || !connected || isRunning || starting}
                         onReview={() => onReviewProposal(proposal.proposalId)}
                         onReject={() => onRejectProposal(proposal.proposalId)}
+                        onProposeAgain={
+                          // A later proposal in this chat has replaced it.
+                          onProposeAgain && msg === messages.findLast((item) => item.proposalId)
+                            ? () => onProposeAgain(proposal)
+                            : undefined
+                        }
                       />
                     ) : null}
                   </div>
@@ -1261,7 +1290,10 @@ export function ModelPicker({
           <>
             <ProviderIcon provider={provider} size={14} className="kator-chat-model__icon" />
             <span className="kator-chat-model__value">
-              {hasCatalog || model ? modelDisplayLabel : providerLabel(provider)}
+              {/* The icon already says Claude; the narrow button needs the room for the rest. */}
+              {hasCatalog || model
+                ? modelDisplayLabel.replace(/^Claude (?=\S)/, '')
+                : providerLabel(provider)}
             </span>
             {hasCatalog && activeReasoningLabel ? (
               <span className="kator-chat-model__reasoning">{activeReasoningLabel}</span>

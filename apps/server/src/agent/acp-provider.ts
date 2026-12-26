@@ -8,7 +8,7 @@ import { ServerOperationError } from '../project/project-manager.js';
 import { definedFields, evaluateAcpPermissionRequest } from './acp-permissions.js';
 import { KATOR_MCP_RELAY_SOURCE, startKatorMcpSocket } from './claude-mcp-socket.js';
 import {
-  KATOR_NATIVE_INSTRUCTIONS,
+  KATOR_CHAT_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
   TRANSLATION_INSTRUCTIONS,
   callNativeKatorTool,
@@ -703,7 +703,7 @@ export class AcpCliAdapter implements ProviderAdapter {
         env,
         sandboxCwd: workDir,
         canonicalProjectDir: ctx.canonicalProjectDir,
-        prompt: `${ctx.translationOnly ? TRANSLATION_INSTRUCTIONS : KATOR_NATIVE_INSTRUCTIONS}\n\n${ctx.prompt}`,
+        prompt: `${ctx.translationOnly ? TRANSLATION_INSTRUCTIONS : KATOR_CHAT_INSTRUCTIONS}\n\n${ctx.prompt}`,
         emptyTurnPrompt: ctx.translationOnly ? undefined : EMPTY_TURN_PROMPT,
         hasResult: () => state.stagedProposal !== undefined,
         requireModel: ctx.translationOnly,
