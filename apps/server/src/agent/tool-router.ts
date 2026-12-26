@@ -39,6 +39,7 @@ import {
   originalIsPresent,
   resolveShotCandidate,
 } from './media-context.js';
+import { getEditFrames } from './edit-frames.js';
 import { buildProjectSummary } from './project-summary.js';
 import { isUiAgentToolName, parseUiToolCall } from './ui-client-hub.js';
 
@@ -69,6 +70,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'translate_captions',
   'find_shots',
   'get_contact_sheet',
+  'get_edit_frames',
   'propose_revision',
   'assemble_rough_cut',
   'ui_seek',
@@ -799,6 +801,31 @@ export class ScopedProjectToolRouter {
           args,
           projectMediaManager(this.projectManager, metadata.projectId),
         ),
+      };
+    }
+
+    if (normalizedTool === 'get_edit_frames') {
+      const { edit } = args;
+      if (edit !== undefined && edit !== 'waiting' && edit !== 'project') {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'edit must be "waiting" or "project"',
+          400,
+        );
+      }
+      const waiting = edit === 'project' ? null : await this.projectManager.waitingEdit(sessionId);
+      if (edit === 'waiting' && !waiting) {
+        throw new ServerOperationError('MISSING_ASSET', 'No edit of yours is waiting', 404);
+      }
+      return {
+        result: await getEditFrames({
+          edit: waiting ?? { metadata, filmHtml: this.projectManager.readState().filmHtml },
+          showing: waiting ? 'waiting edit' : 'project',
+          atSeconds: args['atSeconds'],
+          projectDir: this.projectManager.projectDir,
+          media: projectMediaManager(this.projectManager, metadata.projectId),
+          signal,
+        }),
       };
     }
 

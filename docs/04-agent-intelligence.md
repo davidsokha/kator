@@ -17,7 +17,7 @@ A headless session can access project tools without a connected editor. UI-direc
 | Plane | Examples | State and authorization |
 | --- | --- | --- |
 | UI tools | `seek_preview`, `select_clip`, `highlight_region`, `open_inspector`, `compare_previews` | Transient; scoped to a client and project; no creative revision |
-| Editor read tools | `get_project_summary`, `find_shots`, `get_transcript`, `get_contact_sheet`, `get_revision` | Read only; project and media access checks |
+| Editor read tools | `get_project_summary`, `find_shots`, `get_transcript`, `get_contact_sheet`, `get_edit_frames`, `get_revision` | Read only; project and media access checks |
 | Editor write tools | `assemble_rough_cut`, `trim_clip`, `apply_template`, `propose_revision` | Stage validated commands and return [warnings](08-roadmap-decisions.md#checking-and-correcting-an-agents-edit-2026-12-26); a later proposal in the same chat turn replaces the earlier one. Require explicit approval per edit or app-wide [Auto edit or Full access](08-roadmap-decisions.md#app-wide-edit-mode-2026-12-24) for eligible turns |
 | Job tools | `lint_sequence`, `render_preview`, `export_sequence` | Bounded server jobs; export destination/overwrite confirmation as required |
 
@@ -40,6 +40,7 @@ Never send full media by default. Respect external-provider consent and configur
 - **Level 0:** `get_project_summary` returns revision, stage, tracks, locks and the clips in timeline order: clip id, track, kind, exact `at`/`sourceIn`/`sourceOut`, asset id and file name for media, and template id and props for titles. Settings that differ from the default (volume, ducking, framing, look, fades, masks and speed), muted or hidden tracks and the first 50 markers are included, because an edit command replaces a whole setting. Replies are paged under the 32 KiB tool-result bound with `nextCursor`. Media locators and subtitle text are not included.
 - **Level 1:** `find_shots` returns each asset with deterministic sampled candidates: about 4 s slices, at most 16 per asset. Each candidate has a stable shot id, an `A<asset>-<slice>` label and exact `sourceIn`/`sourceOut` ticks. Replies are pages of at most 32 assets and 64 candidates that never split an asset; `nextCursor` continues, and `assetId` selects one asset.
 - **Level 2:** `get_contact_sheet {assetId}` returns one cached JPEG, at most 4×4 tiles of 256×144, and a text legend that maps each cell to its shot id, label, frame time and source range. Sheets are refused unless every tile's frame is verified to be at its stated time.
+- **Finished picture:** `get_edit_frames {atSeconds?, edit?}` returns up to 12 frames of the edit as it would be exported, with a legend ([decision](08-roadmap-decisions.md#agents-see-the-finished-picture-2026-12-26)).
 - **Not implemented:** transcripts, confidence scores and levels 3–4. Text-only clients use the legend. Transcript acquisition is specified in [media preparation](media-preparation.md) (ADR-M1-01); a `get_transcript` tool needs its own bounded specification, labels content untrusted and requires per-use provider consent for any text sent to a provider.
 - **Not yet verified:** model-level visual understanding. It is a Gate 5 exit check in the final economy evaluation.
 

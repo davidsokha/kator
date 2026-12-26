@@ -54,6 +54,7 @@ export const DIAGNOSTIC_ALLOWED_TOOL_NAMES = [
   'translate_captions',
   'find_shots',
   'get_contact_sheet',
+  'get_edit_frames',
   'propose_revision',
   'assemble_rough_cut',
   'ui_seek',
