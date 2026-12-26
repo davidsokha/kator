@@ -1,12 +1,14 @@
 import type { CaptionCue, EditCommand, RationalTime } from '@kator/contracts';
 import { captionTrackStyle, clipToCaptionCue, isCaptionClip, isCaptionTrack } from './captions.js';
 import {
+  SPEED_ATTR,
   clipSpeed,
   clipTimelineDuration,
   sourceTimeAtOffset,
   speedDuration,
   type ParsedFilmDocument,
 } from './film.js';
+import { clipKeyframes, keyframesFromClipStart } from './keyframes.js';
 import { clipLinkId, clipPlaysEmbeddedAudio } from './links.js';
 import {
   applyFramingEdit,
@@ -81,6 +83,7 @@ export function invertEditCommands(
   );
   const clipsById = new Map(before.tracks.flatMap((t) => t.clips.map((c) => [c.id, c] as const)));
   const framing = new Map([...clipsById].map(([id, clip]) => [id, clipFraming(clip)]));
+  const keyframes = new Map([...clipsById].map(([id, clip]) => [id, clipKeyframes(clip)]));
   const masks = new Map([...clipsById].map(([id, clip]) => [id, clipMasks(clip)]));
   const looks = new Map([...clipsById].map(([id, clip]) => [id, clipLook(clip)]));
   const fades = new Map([...clipsById].map(([id, clip]) => [id, clipFades(clip)]));
@@ -112,6 +115,20 @@ export function invertEditCommands(
       if (prev === undefined) return null;
       inverse.unshift({ kind: 'setFraming', clipId: cmd.clipId, framing: prev });
       framing.set(cmd.clipId, cmd.framing && applyFramingEdit(cmd.framing, null));
+    } else if (cmd.kind === 'setKeyframes') {
+      const prev = keyframes.get(cmd.clipId);
+      const s = state.get(cmd.clipId);
+      if (!prev || !s) return null;
+      inverse.unshift({ kind: 'setKeyframes', clipId: cmd.clipId, keyframes: prev });
+      keyframes.set(
+        cmd.clipId,
+        cmd.fromClipStart
+          ? keyframesFromClipStart(cmd.keyframes, {
+              sourceIn: s.sourceIn,
+              attrs: { [SPEED_ATTR]: String(s.speed) },
+            })
+          : [...cmd.keyframes],
+      );
     } else if (cmd.kind === 'setMasks') {
       const prev = masks.get(cmd.clipId);
       if (!prev) return null;
@@ -226,6 +243,7 @@ export function invertEditCommands(
         embeddedAudio: cmd.embeddedAudio !== false,
       });
       framing.set(cmd.clipId, null);
+      keyframes.set(cmd.clipId, []);
       masks.set(cmd.clipId, []);
       looks.set(cmd.clipId, null);
       fades.set(cmd.clipId, null);

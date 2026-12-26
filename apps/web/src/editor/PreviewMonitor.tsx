@@ -67,6 +67,7 @@ import {
   type TemplateImageLoader,
 } from './template-overlay.js';
 import { CaptionOverlay, type CaptionImageLoader } from './caption-overlay.js';
+import { clipAtSource } from './keyframe-view.js';
 import { PictureMasks } from './PictureMasks.js';
 import { playbackView, type ClipSound } from './playback-view.js';
 import { clipAtPreviewPoint } from './preview-hit-test.js';
@@ -275,17 +276,25 @@ function findClipsOnTrackKind(
     }
     const durSec = rationalTimeToSeconds(clip.durationTime);
     const track = trackById.get(clip.trackId);
+    const offsetSeconds = Math.max(0, playheadSeconds - startSec);
+    const sourceInSeconds = clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0;
+    const speed = clip.speed ?? 1;
+    const sound = sounds.get(clip.id);
     active.push({
-      clip,
+      clip: clipAtSource(
+        clip,
+        (sourceInSeconds + offsetSeconds * speed) * 1000,
+        sound ? sound.keyframes : clip.keyframes,
+      ),
       media: mediaById.get(clip.mediaId),
-      offsetSeconds: Math.max(0, playheadSeconds - startSec),
+      offsetSeconds,
       startSeconds: startSec,
       durationSeconds: durSec,
-      sourceInSeconds: clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0,
-      speed: clip.speed ?? 1,
+      sourceInSeconds,
+      speed,
       trackHidden: Boolean(track?.hidden),
-      trackMuted: sounds.get(clip.id)?.muted ?? Boolean(track?.muted),
-      soundTrackId: sounds.get(clip.id)?.trackId ?? clip.trackId,
+      trackMuted: sound?.muted ?? Boolean(track?.muted),
+      soundTrackId: sound?.trackId ?? clip.trackId,
     });
   }
   return active;
@@ -961,6 +970,7 @@ export function PreviewMonitor({
         const gapSeconds =
           rationalTimeToSeconds(nextClip.startTime) - (activeClipStartSec + activeClipDurSec);
         const contiguous = gapSeconds >= -frameStep / 2 && gapSeconds < frameStep + 1e-6;
+        const firstFrame = clipAtSource(nextClip, offsetSeconds * 1000);
         standbyInfo = {
           clipId: nextClip.id,
           url: resolved.previewUrl,
@@ -973,8 +983,8 @@ export function PreviewMonitor({
             ? Math.max(0, offsetSeconds - STANDBY_PREROLL_SECONDS * speed)
             : offsetSeconds,
           contiguous,
-          frameStyle: framedPictureStyle(nextClip, nextMedia, stage),
-          opacity: nextClip.fades?.inMs ? 0 : (nextClip.look?.opacity ?? 100) / 100,
+          frameStyle: framedPictureStyle(firstFrame, nextMedia, stage),
+          opacity: nextClip.fades?.inMs ? 0 : (firstFrame.look?.opacity ?? 100) / 100,
         };
       }
     }

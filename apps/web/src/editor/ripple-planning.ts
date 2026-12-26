@@ -24,6 +24,7 @@ import {
   type EditPlan,
   type RefusedEdit,
 } from './edit-planning.js';
+import { clipAtSource, sourceMsAt, tidyTurn } from './keyframe-view.js';
 import type {
   FreezeFrameRequest,
   TimelineClipView,
@@ -572,6 +573,11 @@ export function planFreezeFrame(
       'The freeze frame would cover a later clip that cannot move. Unlink that clip or make room first.',
     );
   }
+  // A moving picture stays where it is on the frozen frame.
+  const still = clipAtSource(
+    clip,
+    sourceMsAt(clip, at, project.fpsDenominator / project.fpsNumerator),
+  );
   const commands: EditCommand[] = [
     ...cuts,
     // A marker on the frozen frame stays on it.
@@ -591,10 +597,10 @@ export function planFreezeFrame(
       sourceIn: fromFrames(0, project),
       sourceOut: fromFrames(hold, project),
     },
-    ...(clip.framing
-      ? [{ kind: 'setFraming' as const, clipId: newClipId, framing: clip.framing }]
+    ...(still.framing
+      ? [{ kind: 'setFraming' as const, clipId: newClipId, framing: tidyTurn(still.framing) }]
       : []),
-    ...(clip.look ? [{ kind: 'setClipLook' as const, clipId: newClipId, look: clip.look }] : []),
+    ...(still.look ? [{ kind: 'setClipLook' as const, clipId: newClipId, look: still.look }] : []),
     ...(clip.masks?.length
       ? [{ kind: 'setMasks' as const, clipId: newClipId, masks: clip.masks }]
       : []),

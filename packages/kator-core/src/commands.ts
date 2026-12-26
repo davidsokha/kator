@@ -23,6 +23,13 @@ import {
   validateCaptionCues,
   validateCaptionStyle,
 } from './captions.js';
+import {
+  KEYFRAMES_ATTR,
+  KEYFRAME_PROPERTIES,
+  keyframesFromClipStart,
+  validateKeyframes,
+  type KeyframeProperty,
+} from './keyframes.js';
 import { EMBEDDED_AUDIO_ATTR, LINK_ATTR, linkedCommands } from './links.js';
 import { MAX_MARKERS, sortMarkers, validateMarkerName } from './markers.js';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
@@ -544,6 +551,22 @@ export function validateEditCommand(raw: unknown): EditCommand {
       framing: raw['framing'] === null ? null : validateFramingEdit(raw['framing']),
     };
   }
+  if (kind === 'setKeyframes') {
+    const allowed = ['kind', 'clipId', 'keyframes'];
+    assertExactKeys(raw, allowed, 'setKeyframes command', ['fromClipStart']);
+    if (raw['fromClipStart'] !== undefined && raw['fromClipStart'] !== true) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'setKeyframes.fromClipStart must be true or left out',
+      );
+    }
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setKeyframes.clipId'),
+      keyframes: validateKeyframes(raw['keyframes'], raw['fromClipStart'] === true),
+      ...(raw['fromClipStart'] ? { fromClipStart: true as const } : {}),
+    };
+  }
   if (kind === 'setMasks') {
     assertExactKeys(raw, ['kind', 'clipId', 'masks'], 'setMasks command');
     return {
@@ -1003,6 +1026,26 @@ function applySingleCommand(
   if (cmd.kind === 'setFraming') {
     setClipAttrs(tracks, metadata, cmd.clipId, 'setFraming', ['video', 'img'], {
       [FRAMING_ATTR]: cmd.framing ? canonicalJson(applyFramingEdit(cmd.framing, null)) : null,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setKeyframes') {
+    const clip = findClipLocation(tracks, cmd.clipId)?.clip;
+    const keyframes =
+      cmd.fromClipStart && clip ? keyframesFromClipStart(cmd.keyframes, clip) : cmd.keyframes;
+    const has = (key: KeyframeProperty) => keyframes.some((item) => item[key] !== undefined);
+    if (clip?.tag === 'audio' && KEYFRAME_PROPERTIES.some((key) => key !== 'volume' && has(key))) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Clip "${cmd.clipId}" has no picture, so its keyframes can only set the volume`,
+      );
+    }
+    if (clip?.tag === 'img' && has('volume')) {
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', `Clip "${cmd.clipId}" has no sound`);
+    }
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setKeyframes', ['video', 'img', 'audio'], {
+      [KEYFRAMES_ATTR]: keyframes.length ? canonicalJson(keyframes) : null,
     });
     affected.add(cmd.clipId);
     return;

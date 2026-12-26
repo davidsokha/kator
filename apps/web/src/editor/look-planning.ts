@@ -13,6 +13,7 @@ import {
   withLinkedClips,
   type EditPlan,
 } from './edit-planning.js';
+import { pastedKeyframes } from './keyframe-view.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
 const round = (value: number) => Math.round(value * 10_000) / 10_000;
@@ -95,7 +96,8 @@ export function planFades(
 }
 
 /**
- * Gives clips the settings of the copied one: framing, look, covered areas, fades and volume.
+ * Gives clips the settings of the copied one: framing, look, covered areas, fades, volume and
+ * keyframes, which keep their distance from the clip's start.
  * Pictures take them from the copied picture and sound from the copied sound. Speed is left out
  * because it would change how long a clip is.
  */
@@ -137,6 +139,14 @@ export function planPasteSettings(
         volume: sound.volume ?? 100,
         duckOthers: sound.duckOthers ?? null,
       });
+    }
+    const keyframes = pastedKeyframes(
+      clip,
+      onSound ? undefined : picture,
+      plays ? sound : undefined,
+    );
+    if (keyframes.length || clip.keyframes) {
+      commands.push({ kind: 'setKeyframes', clipId, keyframes });
     }
   }
   if (!commands.length) {

@@ -95,6 +95,9 @@ function clipCommands(
     ...(clip.masks?.length ? [{ kind: 'setMasks' as const, clipId, masks: clip.masks }] : []),
     ...(clip.look ? [{ kind: 'setClipLook' as const, clipId, look: clip.look }] : []),
     ...(clip.fades ? [{ kind: 'setClipFades' as const, clipId, fades: clip.fades }] : []),
+    ...(clip.keyframes
+      ? [{ kind: 'setKeyframes' as const, clipId, keyframes: clip.keyframes }]
+      : []),
     ...(clip.volume !== undefined || clip.duckOthers != null
       ? [
           {

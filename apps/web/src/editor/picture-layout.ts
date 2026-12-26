@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import {
   framingRect,
+  hasMotion,
   lookColor,
   maskBlurSigma,
   shownPicture,
@@ -58,7 +59,12 @@ export function pictureRect(
   stage: StageSize,
 ): PixelRect | null {
   const size = shownSize(clip, media);
-  return size ? framingRect(clip.framing ?? null, size, stage) : null;
+  return size ? framingRect(clip.framing ?? null, size, stage, isMoving(clip)) : null;
+}
+
+/** A picture its keyframes move is placed between pixels, so that it does not shake. */
+function isMoving(clip: TimelineClipView): boolean {
+  return Boolean(clip.keyframes && hasMotion(clip.keyframes));
 }
 
 /** The part of a picture that lies on the stage, or null when none of it does. */
@@ -115,7 +121,7 @@ export function framedPictureStyle(
 
 /** The edges a crop hides, on the element as recorded: before its flips and quarter turns. */
 function cropStyle(clip: TimelineClipView, rect: PixelRect): CSSProperties {
-  const { crop } = shownPicture(clip.framing ?? null, rect);
+  const { crop } = shownPicture(clip.framing ?? null, rect, isMoving(clip));
   if (!crop) return {};
   let top = crop.y / rect.height;
   let right = 1 - (crop.x + crop.width) / rect.width;

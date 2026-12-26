@@ -7,6 +7,7 @@ import {
   shownPicture,
   type PixelRect,
 } from '@kator/core';
+import { clipAtSource, sourceMsAt } from './keyframe-view.js';
 import { isOnPicture, pictureRect } from './picture-layout.js';
 import { compositionZOrder } from './template-overlay.js';
 import {
@@ -102,7 +103,9 @@ export function clipAtPreviewPoint(
     .filter((clip) => order.has(clip.id) && !clip.caption)
     .sort((a, b) => order.get(b.id)! - order.get(a.id)!);
   const media = new Map(project.media.map((item) => [item.id, item]));
-  for (const clip of visuals) {
+  const frameSeconds = project.fpsDenominator / project.fpsNumerator;
+  for (const visual of visuals) {
+    const clip = clipAtSource(visual, sourceMsAt(visual, playhead, frameSeconds));
     if (clip.template) {
       if (templateRects(clip, stage).some((rect) => contains(rect, point.x, point.y, slop))) {
         return clip;

@@ -1,6 +1,7 @@
 import type { DiagnosticEntry, ProjectMetadata } from '@kator/contracts';
 import { clipTimelineDuration, type ParsedClip, type ParsedFilmDocument } from './film.js';
 import { inferTrackKind } from './media-kind.js';
+import { clipKeyframes, hasMotion } from './keyframes.js';
 import { clipFraming, clipLook, framingRect, turnedSize } from './reel.js';
 import { rationalTimeToSeconds } from './timing.js';
 
@@ -62,6 +63,8 @@ function unfilledClips(
 ): { readonly clipId: string; readonly start: number; readonly key: string }[] {
   return shown.flatMap(({ clip, start, end }) => {
     if (clip.tag === 'iframe') return [];
+    // A picture that moves can leave the edges on purpose.
+    if (hasMotion(clipKeyframes(clip))) return [];
     const framing = clipFraming(clip);
     if (framing?.mode !== 'fill' || framing.crop || framing.angle) return [];
     if (framing.zoom < 1 && (framing.x !== 0 || framing.y !== 0)) return [];

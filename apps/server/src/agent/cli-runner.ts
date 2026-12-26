@@ -312,6 +312,37 @@ export const PROPOSAL_JSON_SCHEMA = {
           {
             type: 'object',
             additionalProperties: false,
+            required: ['kind', 'clipId', 'fromClipStart', 'keyframes'],
+            description:
+              "Changes a clip's settings over time: zoom, position (x, y), angle, opacity and volume. Each keyframe says what the settings it names are at atMs, in milliseconds from the clip's start on the timeline (before 0 is in a part trimmed away); settings no keyframe names keep the clip's own framing, look and volume, which keyframes otherwise replace. Values mean the same as in setFraming, setClipLook and setClipAudio, and positions are absolute. ease says how to go on to the next keyframe: smooth (the default) for camera moves, out for things that arrive, in for things that leave, linear for steady motion, hold to jump. Examples: a slow push in is zoom 1 at 0 and 1.08 at the clip's end with linear; a slide in is x 1 at 0 and 0 at 500 with out. Replaces every keyframe of the clip; an empty list removes them. Images take no volume and audio clips only volume; titles have their own motion.",
+            properties: {
+              kind: { type: 'string', enum: ['setKeyframes'] },
+              clipId: { type: 'string' },
+              fromClipStart: { type: 'boolean', enum: [true] },
+              keyframes: {
+                type: 'array',
+                maxItems: 60,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['atMs'],
+                  properties: {
+                    atMs: { type: 'integer' },
+                    ease: { type: 'string', enum: ['linear', 'smooth', 'in', 'out', 'hold'] },
+                    zoom: { type: 'number', minimum: 0.05, maximum: 8 },
+                    x: { type: 'number', minimum: -4, maximum: 4 },
+                    y: { type: 'number', minimum: -4, maximum: 4 },
+                    angle: { type: 'number', minimum: -3600, maximum: 3600 },
+                    opacity: { type: 'integer', minimum: 0, maximum: 100 },
+                    volume: { type: 'integer', minimum: 0, maximum: 200 },
+                  },
+                },
+              },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
             required: ['kind', 'clipId', 'masks'],
             description:
               'Replaces source-picture masks (e.g. to cover burned-in subtitles with blur or solid black). Up to 4 masks; empty list removes masks.',

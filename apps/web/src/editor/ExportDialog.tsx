@@ -190,7 +190,9 @@ export function ExportDialog({
     const track = project.tracks.find((t) => t.id === clip.trackId);
     const media = project.media.find((m) => m.id === clip.mediaId);
     return (
-      !track?.muted && clip.volume !== 0 && (media?.kind === 'audio' || media?.kind === 'video')
+      !track?.muted &&
+      (clip.volume !== 0 || clip.keyframes?.some((item) => item.volume)) &&
+      (media?.kind === 'audio' || media?.kind === 'video')
     );
   });
 

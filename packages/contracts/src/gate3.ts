@@ -135,7 +135,30 @@ export interface ClipFades {
   readonly outMs: number;
 }
 
-/** A named point on the timeline. It is a working note: never drawn or exported. */
+/** Settings a keyframe can give, each meaning what it does on the whole clip. */
+export interface KeyframeValues {
+  readonly zoom?: number | undefined;
+  readonly x?: number | undefined;
+  readonly y?: number | undefined;
+  /** Degrees clockwise. More than one turn is allowed, for a picture that spins. */
+  readonly angle?: number | undefined;
+  readonly opacity?: number | undefined;
+  readonly volume?: number | undefined;
+}
+
+/** How a change runs from one keyframe to the next: `hold` jumps at the end of it. */
+export type KeyframeEase = 'linear' | 'smooth' | 'in' | 'out' | 'hold';
+
+/**
+ * What some settings are at one moment. `atMs` counts in the clip's source, like `sourceIn`, so the
+ * movement stays on the footage when the clip is cut or moved. `ease` says how the settings named
+ * here go to their next keyframe; absent is `smooth`.
+ */
+export interface ClipKeyframe extends KeyframeValues {
+  readonly atMs: number;
+  readonly ease?: KeyframeEase | undefined;
+}
+
 /** Beats of an asset's own sound, in seconds of the source. */
 export interface MediaBeats {
   readonly beats: readonly number[];
@@ -144,6 +167,7 @@ export interface MediaBeats {
   readonly certainty: 'clear' | 'unsure' | 'none';
 }
 
+/** A named point on the timeline. It is a working note: never drawn or exported. */
 export interface TimelineMarker {
   readonly markerId: string;
   readonly at: RationalTime;
@@ -251,6 +275,14 @@ export type EditCommand =
       readonly kind: 'setClipFades';
       readonly clipId: string;
       readonly fades: ClipFades | null;
+    }
+  | {
+      readonly kind: 'setKeyframes';
+      readonly clipId: string;
+      /** Replaces every keyframe of the clip; an empty list removes them. */
+      readonly keyframes: readonly ClipKeyframe[];
+      /** `atMs` counts from the clip's start on the timeline. The source time is saved. */
+      readonly fromClipStart?: true | undefined;
     }
   | {
       /** Replaces the clip's masks; an empty list removes them. */

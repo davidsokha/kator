@@ -53,6 +53,7 @@ import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
 import { ArrowUUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUUpRight';
 import { ArrowsClockwise } from '@phosphor-icons/react/dist/ssr/ArrowsClockwise';
 import { CaretDown } from '@phosphor-icons/react/dist/ssr/CaretDown';
+import { Diamond } from '@phosphor-icons/react/dist/ssr/Diamond';
 import { CaretLeft } from '@phosphor-icons/react/dist/ssr/CaretLeft';
 import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { Check } from '@phosphor-icons/react/dist/ssr/Check';
@@ -166,6 +167,24 @@ export function PanelRightIcon({ size = 16, className, style }: IconProps) {
       size={size}
       weight={ICON_WEIGHT}
       mirrored
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** A keyframe: an outline where one can be added, solid where there is one. */
+export function KeyframeIcon({
+  size = 16,
+  className,
+  style,
+  filled = false,
+}: IconProps & { readonly filled?: boolean }) {
+  return (
+    <Diamond
+      size={size}
+      weight={filled ? 'fill' : ICON_WEIGHT}
       className={className}
       style={style}
       aria-hidden="true"

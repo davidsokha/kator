@@ -487,6 +487,32 @@
   pointer-events: none;
 }
 
+.kator-timeline-clip__keyframe {
+  position: absolute;
+  bottom: 3px;
+  z-index: 3;
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--kator-surface-base);
+  background-color: var(--kator-text-primary);
+  transform: translateX(-50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.kator-keyframes {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+}
+
+.kator-keyframes__add {
+  align-self: flex-start;
+}
+
+.kator-keyframes__clear {
+  margin-inline-start: auto;
+}
+
 .kator-timeline-clip__fade-handle {
   position: absolute;
   top: 18px;

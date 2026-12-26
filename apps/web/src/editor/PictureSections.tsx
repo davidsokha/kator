@@ -12,6 +12,7 @@ import { AlignControls } from './AlignControls.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import { planFraming, type EditPlan } from './edit-planning.js';
 import { InspectorSection } from './InspectorSection.js';
+import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
 import { TurnButtons } from './LookSections.js';
 import { pictureRect, shownSize, tidyAngle } from './picture-layout.js';
 import { PICTURE_ZOOM_MAX } from './PreviewTransform.js';
@@ -49,9 +50,11 @@ export function PositionSection({
   disabled,
   onSend,
   onDraft,
+  keyframeTools,
 }: SectionProps & {
   readonly project: WorkspaceProjectView;
   readonly media: MediaItemView;
+  readonly keyframeTools?: KeyframeTools | undefined;
 }) {
   const { t } = useI18n();
   const framing = clip.framing ?? DEFAULT_FRAMING;
@@ -145,6 +148,14 @@ export function PositionSection({
         disabled={disabled}
         onChange={(zoom) => draft({ ...framing, zoom: zoom / 100 })}
         onCommit={(zoom) => commit({ ...framing, zoom: zoom / 100 })}
+      />
+      <KeyframeControls
+        project={project}
+        clip={clip}
+        group="motion"
+        tools={keyframeTools}
+        disabled={disabled}
+        onSend={onSend}
       />
     </InspectorSection>
   );

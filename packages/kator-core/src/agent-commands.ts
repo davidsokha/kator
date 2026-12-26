@@ -20,6 +20,7 @@ export const COMMAND_ACCESS = {
   addTrack: 'agent',
   removeTrack: 'agent',
   setFraming: 'agent',
+  setKeyframes: 'agent',
   setMasks: 'agent',
   setClipAudio: 'agent',
   setCaptions: 'agent',

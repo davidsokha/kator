@@ -198,6 +198,24 @@ export {
 } from './subtitle-sources.js';
 
 export {
+  KEYFRAMES_ATTR,
+  KEYFRAME_ANGLE_MAX,
+  KEYFRAME_PROPERTIES,
+  MAX_KEYFRAMES,
+  MOTION_PROPERTIES,
+  clipKeyframes,
+  framingWith,
+  hasMotion,
+  keyframeExpression,
+  keyframeValueAt,
+  keyframeValuesAt,
+  keyframesFromClipStart,
+  keyframesToClipStart,
+  validateKeyframes,
+  type KeyframeProperty,
+} from './keyframes.js';
+
+export {
   MASK_MIN_SIDE,
   DEFAULT_FRAMING,
   DEFAULT_LOOK,

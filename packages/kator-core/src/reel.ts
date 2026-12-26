@@ -277,22 +277,27 @@ export interface PixelRect {
   readonly height: number;
 }
 
-/** Where a source picture lands in the stage, in whole even-sized stage pixels. */
+/**
+ * Where a source picture lands in the stage, in whole even-sized stage pixels. A moving picture is
+ * placed `exact`ly instead: whole pixels would make a slow move shake.
+ */
 export function framingRect(
   framing: ClipFraming | null,
   source: { readonly width: number; readonly height: number },
   stage: { readonly width: number; readonly height: number },
+  exact = false,
 ): PixelRect {
   const { mode, zoom, x, y } = framing ?? DEFAULT_FRAMING;
   const sx = stage.width / source.width;
   const sy = stage.height / source.height;
   const scale = (mode === 'fill' ? Math.max(sx, sy) : Math.min(sx, sy)) * zoom;
-  const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
+  const even = (value: number) => (exact ? value : Math.max(2, Math.round(value / 2) * 2));
+  const whole = (value: number) => (exact ? value : Math.round(value));
   const width = even(source.width * scale);
   const height = even(source.height * scale);
   return {
-    x: Math.round((stage.width - width) / 2 + x * stage.width),
-    y: Math.round((stage.height - height) / 2 + y * stage.height),
+    x: whole((stage.width - width) / 2 + x * stage.width),
+    y: whole((stage.height - height) / 2 + y * stage.height),
     width,
     height,
   };
@@ -307,10 +312,14 @@ export interface ShownPicture {
 }
 
 /** What is left of a picture lying at `rect` after its crop and angle. */
-export function shownPicture(framing: ClipFraming | null, rect: PixelRect): ShownPicture {
+export function shownPicture(
+  framing: ClipFraming | null,
+  rect: PixelRect,
+  exact = false,
+): ShownPicture {
   const angle = framing?.angle ?? 0;
   const sides = framing?.crop;
-  const even = (value: number) => Math.round(value / 2) * 2;
+  const even = (value: number) => (exact ? value : Math.round(value / 2) * 2);
   const from = (part: number, size: number) => Math.min(size - 2, even(part * size));
   let crop: PixelRect | null = null;
   if (sides) {
