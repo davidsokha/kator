@@ -204,6 +204,42 @@ const templateImgs = (container: HTMLElement) => [
 ];
 
 describe('preview template layer', () => {
+  it('steps through the entrance export plays, then shows the finished title', async () => {
+    const sheet = {
+      frames: 5,
+      fps: 25,
+      columns: 2,
+      rows: 3,
+      cell: { w: 100, h: 50 },
+      box: { x: 192, y: 108, w: 960, h: 540 },
+    };
+    const loader = vi.fn<TemplateImageLoader>(() =>
+      Promise.resolve({
+        ...loaded(1),
+        motion: 'words_rise' as const,
+        entrance: { image: new Blob(['sheet']), sheet },
+      }),
+    );
+    const { view, props } = renderPreview({ loadTemplateImage: loader, playhead: t(10) });
+    await act(async () => {});
+    const entering = () => view.container.querySelector<HTMLElement>('[data-title-entrance]');
+    // The first frame is not faded: each word has its own way in.
+    expect(entering()?.dataset['frame']).toBe('0');
+    expect(entering()?.style.opacity).toBe('1');
+    expect(entering()?.style.left).toBe('10%');
+    expect(entering()?.style.width).toBe('50%');
+    expect(templateImgs(view.container)).toHaveLength(0);
+    view.rerender(<PreviewMonitor {...props} playhead={t(13)} />);
+    expect(entering()?.dataset['frame']).toBe('3');
+    expect(entering()?.style.backgroundSize).toBe('200% 300%');
+    expect(entering()?.style.backgroundPosition).toBe('100% 50%');
+    view.rerender(<PreviewMonitor {...props} playhead={t(15)} />);
+    expect(entering()).toBeNull();
+    expect(templateImgs(view.container)[0]?.style.opacity).toBe('1');
+    // Nothing is fetched again while it plays.
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps playing the video beneath and fades with the server-reported duration', async () => {
     // The server reports a 2 s template (e.g. a split first-version clip whose shot file
     // states it); the clip's own 1 s range must not be used.

@@ -1029,6 +1029,35 @@
     0 0 0 4px var(--kator-accent);
 }
 
+.kator-swatch--custom {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--kator-text-muted);
+}
+
+.kator-swatch--custom[data-current='true'] {
+  box-shadow:
+    0 0 0 2px var(--kator-surface-elevated),
+    0 0 0 4px var(--kator-accent);
+}
+
+/* The browser's own picker, opened by clicking anywhere on the circle. */
+.kator-swatch--custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.kator-swatch--custom:has(input:focus-visible) {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: 5px;
+}
+
 .kator-swatch:focus-visible {
   outline-offset: 5px;
 }

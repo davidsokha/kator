@@ -1,9 +1,36 @@
 import type { SafeScalar, TemplateId } from '@kator/contracts';
+import {
+  FREE_TITLE_DEFAULTS,
+  TITLE_TEXT_MOTIONS,
+  isTitleTextMotion,
+  layoutFreeTitle,
+  normalizeFreeTitleStyle,
+  normalizeFreeTitleText,
+  titleEntrance,
+  titleEntranceSheet,
+  type FreeTitleLayout,
+  type FreeTitleProps,
+  type TitleEntrance,
+  type TitleEntranceSheet,
+  type TitleTextMotion,
+} from './free-title.js';
 import { TEMPLATE_FONT } from './template-font.js';
 import { CoreValidationError } from './timing.js';
 
+export const TEMPLATE_IDS = [
+  'editorial_title',
+  'lower_third',
+  'callout',
+  'free_text',
+] as const satisfies readonly TemplateId[];
+
+export function isTemplateId(value: unknown): value is TemplateId {
+  return (TEMPLATE_IDS as readonly unknown[]).includes(value);
+}
+
 /**
- * The three Phase 0 templates (D12): one schema, one layout and one fade per template. Core
+ * The three Phase 0 templates (D12), and free text (`free-title.ts`), which shares their clips,
+ * shot files, slides and fades. For the three: one schema, one layout and one fade per template. Core
  * owns the authoritative layout: every box and text line, in stage pixels, is computed here
  * from the stage size and the pinned font's metrics. The server only rasterizes that layout
  * (FFmpeg `drawbox`/`drawtext` into a transparent PNG), and preview and export both show that
@@ -27,21 +54,24 @@ export const TEMPLATE_ANCHORS = [
 export type TemplateAnchor = (typeof TEMPLATE_ANCHORS)[number];
 
 /** How a template enters, besides the fade every template has. Absent: the fade alone. */
-export const TEMPLATE_MOTIONS = ['slide_up', 'slide_down', 'slide_left', 'slide_right'] as const;
-export type TemplateMotion = (typeof TEMPLATE_MOTIONS)[number];
+const SLIDES = ['slide_up', 'slide_down', 'slide_left', 'slide_right'] as const;
+type SlideMotion = (typeof SLIDES)[number];
+export type TemplateMotion = SlideMotion | TitleTextMotion;
+export const TEMPLATE_MOTIONS: readonly TemplateMotion[] = [...SLIDES, ...TITLE_TEXT_MOTIONS];
 
 /**
  * Motions a template accepts. The full-screen title's band spans the stage, so sliding it sideways
- * would uncover one edge.
+ * would uncover one edge. Only free text comes in word by word.
  */
 export function templateMotionsFor(templateId: TemplateId): readonly TemplateMotion[] {
-  return templateId === 'editorial_title' ? ['slide_up', 'slide_down'] : TEMPLATE_MOTIONS;
+  if (templateId === 'free_text') return TEMPLATE_MOTIONS;
+  return templateId === 'editorial_title' ? ['slide_up', 'slide_down'] : SLIDES;
 }
 
 /** Longest slide, in seconds, at the start of a template. */
 export const TEMPLATE_SLIDE_SECONDS = 0.4;
 
-export interface TemplateProps {
+export interface TemplateProps extends Partial<FreeTitleProps> {
   readonly text: string;
   readonly subtitle?: string;
   /** Callout only. */
@@ -56,13 +86,16 @@ interface TemplateSchema {
 }
 
 /** v1 keeps the existing `text` and `subtitle` props; the callout adds an optional `anchor`. All take `motion`. */
-const SCHEMAS: Readonly<Record<TemplateId, TemplateSchema>> = {
+const SCHEMAS: Readonly<Record<Exclude<TemplateId, 'free_text'>, TemplateSchema>> = {
   editorial_title: { textMaxChars: 80, subtitleMaxChars: 120, anchor: false },
   lower_third: { textMaxChars: 60, subtitleMaxChars: 80, anchor: false },
   callout: { textMaxChars: 60, subtitleMaxChars: 80, anchor: true },
 };
 
 export const DEFAULT_CALLOUT_ANCHOR: TemplateAnchor = 'top_right';
+
+/** Style props of free text, as they are named in its shot file. */
+const FREE_STYLE_KEYS = Object.keys(FREE_TITLE_DEFAULTS) as readonly (keyof FreeTitleProps)[];
 
 // Kept from the first template implementation: these never reach a renderer, but a prop that
 // looks like markup or script is refused rather than drawn as text.
@@ -129,18 +162,34 @@ export function normalizeTemplateProps(
   version: number,
   props: Readonly<Record<string, SafeScalar>>,
 ): TemplateProps {
-  const schema = SCHEMAS[templateId] as TemplateSchema | undefined;
-  if (!schema) invalid(`Unsupported templateId "${String(templateId)}"`);
+  const free = templateId === 'free_text';
+  const schema: TemplateSchema | undefined = free ? undefined : SCHEMAS[templateId];
+  if (!schema && !free) invalid(`Unsupported templateId "${String(templateId)}"`);
   if (version !== 1) {
     invalid(`Unsupported version ${String(version)} for template "${templateId}"`);
   }
-  const allowed = ['text', 'subtitle', ...(schema.anchor ? ['anchor'] : []), 'motion'];
+  const allowed = schema
+    ? ['text', 'subtitle', ...(schema.anchor ? ['anchor'] : []), 'motion']
+    : ['text', ...FREE_STYLE_KEYS, 'motion'];
   for (const key of Object.keys(props)) {
     if (!allowed.includes(key)) {
       invalid(
         `Template "${templateId}" has no prop "${key}"; it accepts ${allowed.map((k) => `"${k}"`).join(', ')}`,
       );
     }
+  }
+  const motion = props['motion'];
+  const motions = templateMotionsFor(templateId);
+  if (motion !== undefined && !(motions as readonly unknown[]).includes(motion)) {
+    invalid(`Template "${templateId}" prop "motion" must be one of ${motions.join(', ')}`);
+  }
+  const entrance = motion !== undefined ? { motion: motion as TemplateMotion } : {};
+  if (!schema) {
+    return {
+      text: normalizeFreeTitleText(props['text']),
+      ...normalizeFreeTitleStyle(props),
+      ...entrance,
+    };
   }
   const text = textProp(templateId, 'text', props['text'], schema.textMaxChars, true)!;
   const subtitle = textProp(
@@ -161,16 +210,11 @@ export function normalizeTemplateProps(
       invalid(`Template prop "anchor" must be one of ${TEMPLATE_ANCHORS.join(', ')}`);
     }
   }
-  const motion = props['motion'];
-  const motions = templateMotionsFor(templateId);
-  if (motion !== undefined && !(motions as readonly unknown[]).includes(motion)) {
-    invalid(`Template "${templateId}" prop "motion" must be one of ${motions.join(', ')}`);
-  }
   return {
     text,
     ...(subtitle !== undefined ? { subtitle } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
-    ...(motion !== undefined ? { motion: motion as TemplateMotion } : {}),
+    ...entrance,
   };
 }
 
@@ -209,6 +253,8 @@ export interface TemplateLayout {
   readonly height: number;
   readonly boxes: readonly TemplateBox[];
   readonly lines: readonly TemplateTextLine[];
+  /** Free text only, which has no boxes or lines of the other kind. */
+  readonly free?: FreeTitleLayout;
 }
 
 /** Advance width of `text` at `size` px. Kerning is not applied; Inter's kerning only tightens. */
@@ -310,6 +356,16 @@ export function layoutTemplate(
       'TEMPLATE_PROPS_INVALID',
       `Templates need a stage at least ${String(TEMPLATE_MIN_STAGE_SIDE)} px on its short side`,
     );
+  }
+  if (templateId === 'free_text') {
+    const style = { ...FREE_TITLE_DEFAULTS, ...props };
+    return {
+      width: W,
+      height: H,
+      boxes: [],
+      lines: [],
+      free: layoutFreeTitle(props.text, style, stage),
+    };
   }
   const unit = Math.min(W, H) / 1080;
   const px = (value: number) => Math.max(1, Math.round(value * unit));
@@ -418,18 +474,49 @@ export function layoutTemplate(
   return { width: W, height: H, boxes, lines };
 }
 
+/**
+ * How a title that comes in piece by piece is drawn at a frame rate: its layout, what each piece
+ * does, and the image the preview steps through. Null for titles that move or fade as a whole.
+ */
+export function templateEntrance(input: {
+  readonly templateId: TemplateId;
+  readonly props: TemplateProps;
+  readonly width: number;
+  readonly height: number;
+  readonly durationSeconds: number;
+  readonly fps: number;
+}): {
+  readonly layout: FreeTitleLayout;
+  readonly entrance: TitleEntrance;
+  readonly sheet: TitleEntranceSheet;
+} | null {
+  const { motion } = input.props;
+  if (!isTitleTextMotion(motion)) return null;
+  const layout = layoutTemplate(input.templateId, input.props, input).free;
+  if (!layout) return null;
+  const entrance = titleEntrance(layout, motion, input.durationSeconds, input.fps);
+  if (entrance.frames < 1) return null;
+  return { layout, entrance, sheet: titleEntranceSheet(layout, entrance, input.fps, input) };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Timing
 
 /**
  * Opacity of a template `localSeconds` into its own duration: a linear fade in over the first
  * `TEMPLATE_FADE_SECONDS` (at most half the duration) and out over the last, zero outside
- * [0, duration). Preview and export both use this; export implements it with FFmpeg `fade`.
+ * [0, duration). A title that comes in word by word has no fade in of its own. Preview and export
+ * both use this; export implements it with FFmpeg `fade`.
  */
-export function templateOpacity(localSeconds: number, durationSeconds: number): number {
+export function templateOpacity(
+  localSeconds: number,
+  durationSeconds: number,
+  motion?: TemplateMotion,
+): number {
   if (!(durationSeconds > 0) || localSeconds < 0 || localSeconds >= durationSeconds) return 0;
   const fade = templateFadeSeconds(durationSeconds);
-  return Math.min(1, localSeconds / fade, (durationSeconds - localSeconds) / fade);
+  const fadeIn = isTitleTextMotion(motion) ? 1 : localSeconds / fade;
+  return Math.min(1, fadeIn, (durationSeconds - localSeconds) / fade);
 }
 
 export function templateFadeSeconds(durationSeconds: number): number {
@@ -444,20 +531,20 @@ export interface TemplateSlide {
 }
 
 /** Side a motion starts from: right of and below the template's place. */
-const SLIDE_FROM: Readonly<Record<TemplateMotion, readonly [x: number, y: number]>> = {
+const SLIDE_FROM: Readonly<Record<SlideMotion, readonly [x: number, y: number]>> = {
   slide_up: [0, 1],
   slide_down: [0, -1],
   slide_left: [1, 0],
   slide_right: [-1, 0],
 };
 
-/** The slide of a template on a stage, or null when it only fades. */
+/** The slide of a template on a stage, or null when it fades or comes in piece by piece. */
 export function templateSlide(
   motion: TemplateMotion | undefined,
   durationSeconds: number,
   stage: { readonly width: number; readonly height: number },
 ): TemplateSlide | null {
-  if (!motion || !(durationSeconds > 0)) return null;
+  if (!motion || isTitleTextMotion(motion) || !(durationSeconds > 0)) return null;
   const distance = 2 * Math.round(Math.min(stage.width, stage.height) * 0.025);
   const [x, y] = SLIDE_FROM[motion];
   return {
@@ -538,6 +625,11 @@ function unescapeText(value: string): string {
     .replaceAll('&amp;', '&');
 }
 
+/** `letterSpacing` is `data-letter-spacing`, because attribute names have no capitals. */
+function styleAttr(key: string): string {
+  return key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+}
+
 /**
  * The persisted form of a template clip (`shots/<clipId>.html`): declarative data, no styles
  * or script. Element IDs `headline` and `subtitle` are those of the first version.
@@ -549,6 +641,9 @@ export function renderTemplateShot(
 ): string {
   const anchor = props.anchor ? ` data-anchor="${props.anchor}"` : '';
   const motion = props.motion ? ` data-motion="${props.motion}"` : '';
+  const style = FREE_STYLE_KEYS.map((key) =>
+    props[key] === undefined ? '' : ` data-${styleAttr(key)}="${String(props[key])}"`,
+  ).join('');
   const subtitle = props.subtitle
     ? `\n    <div id="subtitle" data-frame-id="subtitle">${escapeText(props.subtitle)}</div>`
     : '';
@@ -557,7 +652,7 @@ export function renderTemplateShot(
 <head>
 <meta charset="utf-8">
 </head>
-<body data-template-id="${templateId}" data-template-version="${String(version)}"${anchor}${motion}>
+<body data-template-id="${templateId}" data-template-version="${String(version)}"${anchor}${style}${motion}>
   <div id="primary" data-frame-id="primary">
     <div id="headline" data-frame-id="headline">${escapeText(props.text)}</div>${subtitle}
   </div>
@@ -583,7 +678,7 @@ export function parseTemplateShot(html: string): TemplateShot {
   const attr = (name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(body)?.[1];
   const templateId = attr('data-template-id');
   const version = Number(attr('data-template-version'));
-  if (!templateId || !(templateId in SCHEMAS)) invalid('Not a Kator template shot');
+  if (!templateId || !isTemplateId(templateId)) invalid('Not a Kator template shot');
   const element = (id: string) => {
     const match = new RegExp(`<div id="${id}"[^>]*>([^<]*)</div>`).exec(html);
     return match ? unescapeText(match[1]!) : undefined;
@@ -597,7 +692,15 @@ export function parseTemplateShot(html: string): TemplateShot {
   if (anchor !== undefined) raw['anchor'] = anchor;
   const motion = attr('data-motion');
   if (motion !== undefined) raw['motion'] = motion;
-  const id = templateId as TemplateId;
+  const id = templateId;
+  if (id === 'free_text') {
+    for (const key of FREE_STYLE_KEYS) {
+      const value = attr(`data-${styleAttr(key)}`);
+      if (value === undefined) continue;
+      const kind = typeof FREE_TITLE_DEFAULTS[key];
+      raw[key] = kind === 'number' ? Number(value) : kind === 'boolean' ? value === 'true' : value;
+    }
+  }
   // The first renderer wrote `duration: <seconds>,` into its unused script.
   const legacy = /<script>[\s\S]*?\bduration:\s*([0-9]+(?:\.[0-9]+)?),/.exec(html);
   const legacyDuration = legacy ? Number(legacy[1]) : NaN;

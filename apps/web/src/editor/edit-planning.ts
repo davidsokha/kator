@@ -18,6 +18,7 @@ import {
   convertRationalTime,
   formatMediaFragmentSeconds,
   layoutTemplate,
+  type FreeTitleProps,
   normalizeCaptionText,
   normalizeSpeaker,
   normalizeTemplateProps,
@@ -1777,6 +1778,8 @@ export interface ApplyTemplateInput {
   readonly subtitle?: string | undefined;
   readonly anchor?: string | undefined;
   readonly motion?: string | undefined;
+  /** Free text only: how it looks and where it stands. */
+  readonly style?: FreeTitleProps | undefined;
 }
 
 /** Plans an `applyTemplate` command for titles, lower-thirds/subtitles, and callouts. */
@@ -1798,8 +1801,12 @@ export function planApplyTemplate(
   if (!Number.isSafeInteger(input.frame) || input.frame < 0 || length < 1) {
     return { ok: false, reason: 'Duration must be at least 1 frame.' };
   }
-  const rawProps: Record<string, SafeScalar> = { text: input.text };
-  if (input.subtitle && input.subtitle.trim().length > 0) {
+  const free = input.templateId === 'free_text';
+  const rawProps: Record<string, SafeScalar> = {
+    text: input.text,
+    ...(free ? input.style : {}),
+  };
+  if (!free && input.subtitle && input.subtitle.trim().length > 0) {
     rawProps['subtitle'] = input.subtitle;
   }
   if (input.templateId === 'callout' && input.anchor) {

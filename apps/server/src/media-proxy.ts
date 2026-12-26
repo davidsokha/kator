@@ -10,6 +10,9 @@ import {
   CAPTION_RENDERER_VERSION,
   TEMPLATE_RENDERER_VERSION,
   layoutTemplate,
+  templateEntrance,
+  type FreeTitleLayout,
+  type TitleEntrance,
   type TemplateProps,
 } from '@kator/core';
 import {
@@ -22,6 +25,15 @@ import { type MediaGrantSigner, parseByteRange } from './media-access.js';
 import { withSharedMediaJobSlot, type MediaJobKind } from './media-job-slot.js';
 import { audioKeySuffix, type PlaybackAudio } from './playback-audio.js';
 import { resolveRuntimeTool } from './runtime-tools.js';
+import {
+  entranceSheetArgs,
+  freeTitleAss,
+  freeTitleDrawArgs,
+  freeTitleFingerprint,
+  FREE_TITLE_RENDERER_VERSION,
+  titleFontSource,
+  writeFreeTitleScratch,
+} from './templates/free-title-render.js';
 import { TEMPLATE_FONT_PATH, verifyTemplateFont } from './templates/font-file.js';
 import {
   KHMER_FONT,
@@ -1151,6 +1163,29 @@ export function enforceCacheBudget(
   }
 
   return { removedFiles, remainingBytes: totalBytes };
+}
+
+export interface TitleEntranceInput {
+  readonly templateId: TemplateId;
+  readonly props: TemplateProps;
+  readonly width: number;
+  readonly height: number;
+  /** The title's own duration, which limits how long its entrance may take. */
+  readonly durationSeconds: number;
+  readonly fps: number;
+  readonly signal?: AbortSignal;
+}
+
+function titleEntranceKey(layout: FreeTitleLayout, input: TitleEntranceInput): string {
+  return buildDerivedCacheKey({
+    fingerprint: freeTitleFingerprint(layout, input, {
+      motion: input.props.motion,
+      durationSeconds: input.durationSeconds,
+      fps: input.fps,
+    }),
+    profile: `title-${String(input.width)}x${String(input.height)}`,
+    algorithmVersion: FREE_TITLE_RENDERER_VERSION,
+  });
 }
 
 export class MediaProxyManager {
@@ -2308,8 +2343,9 @@ export class MediaProxyManager {
   }): Promise<{ readonly key: string; readonly imagePath: string }> {
     // Throws TEMPLATE_PROPS_INVALID before any process starts if the text no longer fits.
     const layout = layoutTemplate(input.templateId, input.props, input);
+    const { free } = layout;
     const key = buildDerivedCacheKey({
-      fingerprint: templateRasterFingerprint(input),
+      fingerprint: free ? freeTitleFingerprint(free, input) : templateRasterFingerprint(input),
       profile: `template-${String(input.width)}x${String(input.height)}`,
       algorithmVersion: TEMPLATE_RENDERER_VERSION,
     });
@@ -2319,10 +2355,15 @@ export class MediaProxyManager {
       tmpPrefix: `kator-template-${key}`,
       ext: 'png',
       kind: 'title-card',
-      sourcePath: TEMPLATE_FONT_PATH,
-      fingerprint: TEMPLATE_FONT.sha256,
+      ...(free
+        ? titleFontSource(free)
+        : { sourcePath: TEMPLATE_FONT_PATH, fingerprint: TEMPLATE_FONT.sha256 }),
       signal: input.signal,
       produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
+        if (free) {
+          await this.#drawFreeTitle(free, input, tmpPath, jobSignal, remainingCapacityBytes);
+          return;
+        }
         await assertDrawtextAvailable(this.#ffmpegBin);
         const font = verifyTemplateFont();
         const job = buildTemplateRasterJob(layout, tmpPath);
@@ -2347,6 +2388,96 @@ export class MediaProxyManager {
       },
     });
     return { key, imagePath: finalPath };
+  }
+
+  /** Draws a free-text title: the finished picture, or its whole entrance as a lossless movie. */
+  async #drawFreeTitle(
+    layout: FreeTitleLayout,
+    stage: { readonly width: number; readonly height: number },
+    tmpPath: string,
+    signal: AbortSignal,
+    maxOutputBytes: number,
+    entrance?: TitleEntrance,
+  ): Promise<void> {
+    await assertCaptionFilterAvailable(this.#ffmpegBin);
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-title-'));
+    try {
+      writeFreeTitleScratch(scratch, layout, freeTitleAss(layout, stage, entrance));
+      await runFfmpeg(freeTitleDrawArgs(stage, (entrance?.frames ?? 0) + 1, tmpPath), {
+        ffmpegBin: this.#ffmpegBin,
+        signal,
+        timeoutMs: entrance ? 120_000 : 30_000,
+        maxOutputPath: tmpPath,
+        maxOutputBytes,
+        cwd: scratch,
+      });
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+    if (entrance) return;
+    const png = readPngHeader(tmpPath);
+    if (!png || !png.rgba || png.width !== stage.width || png.height !== stage.height) {
+      throw new Error('TEMPLATE_RASTER_INVALID');
+    }
+  }
+
+  /**
+   * The entrance of a title that comes in piece by piece, one movie frame per project frame and
+   * then the finished title, or null for a title without one. Export plays this movie.
+   */
+  async ensureTitleEntrance(
+    input: TitleEntranceInput,
+  ): Promise<{ readonly moviePath: string; readonly frames: number } | null> {
+    const drawn = templateEntrance(input);
+    if (!drawn) return null;
+    const { layout, entrance } = drawn;
+    const key = titleEntranceKey(layout, input);
+    const moviePath = path.join(this.#cacheDir, `kator-title-${key}.mov`);
+    await this.#generateDerivedAtomically({
+      finalPath: moviePath,
+      tmpPrefix: `kator-title-${key}`,
+      ext: 'mov',
+      kind: 'title-card',
+      ...titleFontSource(layout),
+      signal: input.signal,
+      produce: (tmpPath, jobSignal, remaining) =>
+        this.#drawFreeTitle(layout, input, tmpPath, jobSignal, remaining, entrance),
+    });
+    return { moviePath, frames: entrance.frames };
+  }
+
+  /** The same frames laid out in one image, which the preview steps through. */
+  async ensureTitleEntranceSheet(
+    input: TitleEntranceInput,
+  ): Promise<{ readonly imagePath: string } | null> {
+    const drawn = templateEntrance(input);
+    if (!drawn) return null;
+    const key = titleEntranceKey(drawn.layout, input);
+    const imagePath = path.join(this.#cacheDir, `kator-title-${key}.png`);
+    if (fs.existsSync(imagePath)) return { imagePath };
+    const movie = (await this.ensureTitleEntrance(input))!;
+    const release = this.acquireLease(movie.moviePath);
+    try {
+      await this.#generateDerivedAtomically({
+        finalPath: imagePath,
+        tmpPrefix: `kator-title-${key}`,
+        ext: 'png',
+        kind: 'title-card',
+        ...titleFontSource(drawn.layout),
+        signal: input.signal,
+        produce: (tmpPath, jobSignal, remaining) =>
+          runFfmpeg(entranceSheetArgs(movie.moviePath, drawn.sheet, tmpPath), {
+            ffmpegBin: this.#ffmpegBin,
+            signal: jobSignal,
+            timeoutMs: 60_000,
+            maxOutputPath: tmpPath,
+            maxOutputBytes: remaining,
+          }).then(() => undefined),
+      });
+    } finally {
+      release();
+    }
+    return { imagePath };
   }
 
   /**

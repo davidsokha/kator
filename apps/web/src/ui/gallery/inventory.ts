@@ -575,6 +575,20 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Title template picker with text, placement and duration controls.',
   },
   {
+    name: 'FreeTitleFields',
+    displayName: 'FreeTitleFields',
+    source: 'apps/web/src/editor/FreeTitleFields.tsx',
+    group: 'timeline',
+    summary: 'Font, size, position, colour and spacing of a free-text title.',
+  },
+  {
+    name: 'ColorSwatches',
+    displayName: 'ColorSwatches',
+    source: 'apps/web/src/editor/ColorSwatches.tsx',
+    group: 'timeline',
+    summary: 'Ready text colours, with an optional picker for any other colour.',
+  },
+  {
     name: 'CheckpointList',
     displayName: 'CheckpointList',
     source: 'apps/web/src/editor/CheckpointList.tsx',

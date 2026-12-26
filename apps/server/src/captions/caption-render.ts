@@ -7,9 +7,10 @@ import type { CaptionCue, CaptionStyle } from '@kator/contracts';
 import {
   CAPTION_RENDERER_VERSION,
   TEMPLATE_FONT,
+  breakPieces,
   canonicalJson,
-  isCaptionJoiner,
-  isKhmerCodePoint,
+  fontRuns,
+  measureText,
 } from '@kator/core';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { readFontMetrics, verifyTemplateFont, type FontMetrics } from '../templates/font-file.js';
@@ -70,67 +71,12 @@ export function captionFonts(): CaptionFonts {
   return cachedFonts;
 }
 
-interface Run {
-  readonly khmer: boolean;
-  readonly text: string;
-}
-
-/** Splits text into stretches drawn with one font. Spaces and joiners stay with their stretch. */
-function fontRuns(text: string): Run[] {
-  const runs: { khmer: boolean; text: string }[] = [];
-  for (const char of text) {
-    const code = char.codePointAt(0)!;
-    const last = runs.at(-1);
-    const neutral = char === ' ' || isCaptionJoiner(code);
-    const khmer = neutral ? (last?.khmer ?? false) : isKhmerCodePoint(code);
-    if (last && last.khmer === khmer) last.text += char;
-    else runs.push({ khmer, text: char });
-  }
-  return runs;
-}
-
-const COENG = 0x17d2;
-
-/**
- * Width of text at 1 px per em. Khmer subscripts (a coeng sign and the consonant after it) sit
- * below the base letter, so they add no width, except subscript ro, which stands in front.
- */
+/** Width of text at 1 px per em, in the caption fonts. */
 function measure(text: string, fonts: CaptionFonts): number {
-  let width = 0;
-  let afterCoeng = false;
-  for (const char of text) {
-    const code = char.codePointAt(0)!;
-    if (isCaptionJoiner(code)) continue;
-    const khmer = isKhmerCodePoint(code);
+  return measureText(text, (code, khmer) => {
     const metrics = khmer ? fonts.khmerMetrics : fonts.latinMetrics;
-    if (code === COENG) {
-      afterCoeng = true;
-      continue;
-    }
-    if (afterCoeng) width += code === 0x179a ? 0.3 : 0;
-    else width += (metrics.advances.get(code) ?? metrics.unitsPerEm) / metrics.unitsPerEm;
-    afterCoeng = false;
-  }
-  return width;
-}
-
-const khmerWords = new Intl.Segmenter('km', { granularity: 'word' });
-
-/** Pieces a line may break between: Khmer words (it is written without spaces) and spaces. */
-function breakPieces(line: string): string[] {
-  const pieces: string[] = [];
-  for (const { segment } of khmerWords.segment(line)) {
-    const first = segment.codePointAt(0)!;
-    // Closing punctuation never starts a line.
-    if (pieces.length && /^[\p{Pe}\p{Pf}\p{Po}]/u.test(segment) && !/["'“‘]/.test(segment[0]!)) {
-      pieces[pieces.length - 1] += segment;
-    } else if (pieces.length && (segment === ' ' || isCaptionJoiner(first))) {
-      pieces[pieces.length - 1] += segment;
-    } else {
-      pieces.push(segment);
-    }
-  }
-  return pieces;
+    return (metrics.advances.get(code) ?? metrics.unitsPerEm) / metrics.unitsPerEm;
+  });
 }
 
 function wrapLine(line: string, maxEm: number, fonts: CaptionFonts): string[] {

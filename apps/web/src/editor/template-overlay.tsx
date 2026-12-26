@@ -8,6 +8,7 @@ import {
   templateOpacity,
   templateSlide,
   type TemplateMotion,
+  type TitleEntranceSheet,
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon } from '../ui/icons.js';
@@ -15,6 +16,7 @@ import { StatusBadge } from '../ui/primitives.js';
 import {
   clipCoversTime,
   stageOf,
+  type StageSize,
   type TimelineClipView,
   type WorkspaceProjectView,
 } from './workspace-store.js';
@@ -24,6 +26,8 @@ export interface TemplateImage {
   readonly image: Blob;
   readonly durationSeconds: number;
   readonly motion?: TemplateMotion;
+  /** Titles that come in piece by piece: the frames export plays before the finished title. */
+  readonly entrance?: { readonly image: Blob; readonly sheet: TitleEntranceSheet };
 }
 
 /**
@@ -126,8 +130,40 @@ type ImageEntry =
       readonly url: string;
       readonly durationSeconds: number;
       readonly motion?: TemplateMotion | undefined;
+      readonly entrance?: { readonly url: string; readonly sheet: TitleEntranceSheet } | undefined;
     }
   | { readonly status: 'error'; readonly message: string };
+
+function releaseImages(entry: ImageEntry): void {
+  if (entry.status !== 'ready') return;
+  URL.revokeObjectURL(entry.url);
+  if (entry.entrance) URL.revokeObjectURL(entry.entrance.url);
+}
+
+/** Frame of the entrance on screen, or null once the finished title is. */
+export function entranceFrame(
+  sheet: TitleEntranceSheet | undefined,
+  localSeconds: number,
+): number | null {
+  if (!sheet) return null;
+  const frame = Math.max(0, Math.floor(localSeconds * sheet.fps + 1e-6));
+  return frame < sheet.frames ? frame : null;
+}
+
+/** Shows one frame of the sheet over the part of the stage it was cut from. */
+function entranceStyle(sheet: TitleEntranceSheet, frame: number, stage: StageSize) {
+  const { box, columns, rows } = sheet;
+  const percent = (part: number, whole: number) => `${String((part / whole) * 100)}%`;
+  const along = (index: number, count: number) => (count > 1 ? percent(index, count - 1) : '0%');
+  return {
+    left: percent(box.x, stage.width),
+    top: percent(box.y, stage.height),
+    width: percent(box.w, stage.width),
+    height: percent(box.h, stage.height),
+    backgroundSize: `${String(columns * 100)}% ${String(rows * 100)}%`,
+    backgroundPosition: `${along(frame % columns, columns)} ${along(Math.floor(frame / columns), rows)}`,
+  };
+}
 
 function errorCode(err: unknown): string {
   if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
@@ -213,7 +249,7 @@ export function TemplateOverlays({
       const next = new Map<string, ImageEntry>();
       for (const [key, entry] of prev) {
         if (keep.has(key)) next.set(key, entry);
-        else if (entry.status === 'ready') URL.revokeObjectURL(entry.url);
+        else releaseImages(entry);
       }
       for (const key of keep) if (!next.has(key)) next.set(key, { status: 'loading' });
       return next;
@@ -221,7 +257,7 @@ export function TemplateOverlays({
     const set = (key: string, entry: ImageEntry) =>
       setImages((prev) => {
         if (!prev.has(key) || prev.get(key)?.status === 'ready') {
-          if (entry.status === 'ready') URL.revokeObjectURL(entry.url);
+          releaseImages(entry);
           return prev;
         }
         return new Map(prev).set(key, entry);
@@ -240,6 +276,10 @@ export function TemplateOverlays({
             url: URL.createObjectURL(result.image),
             durationSeconds: result.durationSeconds,
             motion: result.motion,
+            entrance: result.entrance && {
+              url: URL.createObjectURL(result.entrance.image),
+              sheet: result.entrance.sheet,
+            },
           });
           return;
         } catch (err) {
@@ -283,9 +323,7 @@ export function TemplateOverlays({
   // Release every object URL when the monitor goes away.
   useEffect(
     () => () => {
-      for (const entry of imagesRef.current.values()) {
-        if (entry.status === 'ready') URL.revokeObjectURL(entry.url);
-      }
+      for (const entry of imagesRef.current.values()) releaseImages(entry);
     },
     [],
   );
@@ -308,6 +346,26 @@ export function TemplateOverlays({
       templateSlide(entry.motion, entry.durationSeconds, stage),
       localSeconds,
     );
+    const opacity = templateOpacity(localSeconds, entry.durationSeconds, entry.motion);
+    const zIndex = zIndexByClipId?.get(clip.id);
+    const entering = entranceFrame(entry.entrance?.sheet, localSeconds);
+    if (entry.entrance && entering !== null) {
+      return (
+        <div
+          key={`${clip.id}:entrance`}
+          aria-hidden="true"
+          className="kator-preview-title-entrance"
+          data-title-entrance={clip.id}
+          data-frame={entering}
+          style={{
+            ...entranceStyle(entry.entrance.sheet, entering, stage),
+            backgroundImage: `url("${entry.entrance.url}")`,
+            opacity,
+            zIndex,
+          }}
+        />
+      );
+    }
     return (
       <img
         key={clip.id}
@@ -317,8 +375,8 @@ export function TemplateOverlays({
         className="kator-preview-template"
         data-template-clip={clip.id}
         style={{
-          opacity: templateOpacity(localSeconds, entry.durationSeconds),
-          zIndex: zIndexByClipId?.get(clip.id),
+          opacity,
+          zIndex,
           // The image covers the stage, so its own size turns stage pixels into percent.
           ...(offset.x || offset.y
             ? {

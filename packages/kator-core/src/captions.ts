@@ -1,6 +1,7 @@
 import type { CaptionCue, CaptionStyle } from '@kator/contracts';
 import type { ParsedClip, ParsedFilmDocument, ParsedTrack } from './film.js';
 import { templateFontCovers } from './templates.js';
+import { isCaptionJoiner, isKhmerCodePoint } from './text-runs.js';
 import { CoreValidationError, createRationalTime, rationalTimeToSeconds } from './timing.js';
 
 /**
@@ -32,20 +33,6 @@ export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
 
 function reject(message: string): never {
   throw new CoreValidationError('UNSUPPORTED_MUTATION', message);
-}
-
-export function isKhmerCodePoint(codePoint: number): boolean {
-  return (
-    (codePoint >= 0x1780 && codePoint <= 0x17dd) ||
-    (codePoint >= 0x17e0 && codePoint <= 0x17e9) ||
-    (codePoint >= 0x17f0 && codePoint <= 0x17f9) ||
-    (codePoint >= 0x19e0 && codePoint <= 0x19ff)
-  );
-}
-
-/** Zero-width space and joiners: drawn as nothing, but they mark where Khmer may break. */
-export function isCaptionJoiner(codePoint: number): boolean {
-  return codePoint >= 0x200b && codePoint <= 0x200d;
 }
 
 /** True when a pinned caption font draws this code point: Khmer, or the Latin template font. */

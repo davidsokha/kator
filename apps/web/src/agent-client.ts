@@ -41,7 +41,12 @@ import type {
   TranslationProviderKind,
   SoundEffectId,
 } from '@kator/contracts';
-import { TEMPLATE_MOTIONS, type ParsedFilmDocument, type ProposalComparison } from '@kator/core';
+import {
+  TEMPLATE_MOTIONS,
+  type ParsedFilmDocument,
+  type ProposalComparison,
+  type TitleEntranceSheet,
+} from '@kator/core';
 import type { TemplateImage } from './editor/template-overlay.js';
 
 export interface ProjectSnapshotResponse {
@@ -404,7 +409,7 @@ export class KatorAgentRpcClient {
     }));
   }
 
-  private async fetchTemplatePng(endpoint: string, signal?: AbortSignal): Promise<TemplateImage> {
+  private async fetchTemplatePart(endpoint: string, signal?: AbortSignal): Promise<Response> {
     const res = await serverFetch(endpoint, {
       headers: { authorization: `Bearer ${this.conn.capabilityToken}` },
       ...(signal ? { signal } : {}),
@@ -421,6 +426,11 @@ export class KatorAgentRpcClient {
       }
       throw new KatorRpcError(code, res.status, message);
     }
+    return res;
+  }
+
+  private async fetchTemplatePng(endpoint: string, signal?: AbortSignal): Promise<TemplateImage> {
+    const res = await this.fetchTemplatePart(endpoint, signal);
     const durationSeconds = Number(res.headers.get('x-kator-template-duration'));
     if (!(durationSeconds > 0)) {
       throw new KatorRpcError('TEMPLATE_RENDER_FAILED', res.status, 'No template duration');
@@ -428,7 +438,22 @@ export class KatorAgentRpcClient {
     const motion = TEMPLATE_MOTIONS.find(
       (item) => item === res.headers.get('x-kator-template-motion'),
     );
-    return { image: await res.blob(), durationSeconds, ...(motion ? { motion } : {}) };
+    const image = await res.blob();
+    const sheet = res.headers.get('x-kator-title-entrance');
+    let entrance: TemplateImage['entrance'];
+    if (sheet) {
+      const frames = await this.fetchTemplatePart(`${endpoint}&part=entrance`, signal);
+      entrance = {
+        image: await frames.blob(),
+        sheet: JSON.parse(sheet) as TitleEntranceSheet,
+      };
+    }
+    return {
+      image,
+      durationSeconds,
+      ...(motion ? { motion } : {}),
+      ...(entrance ? { entrance } : {}),
+    };
   }
 
   /** A template clip's PNG for the preview, as drawn for `revision` (refused if not active). */

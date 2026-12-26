@@ -25,7 +25,7 @@ To make a picture or sound change over time, move the playhead and press **Add k
 
 **L** plays, **K** stops and **J** plays backwards without sound; press **L** or **J** again for 2× and 4×. **M** marks the playhead's position; press it again to name the marker, and use **Shift+Up** and **Shift+Down** to jump between markers. Under **Assets → Sounds**, listen to the built-in sound effects and insert one at the playhead. Right-click a music clip and choose **Add markers on beats** to mark every beat, or every 2nd or 4th, so that clips snap to the music. **Shift+F** holds the frame at the playhead for two seconds as a picture clip.
 
-Add a title, lower third or callout with the **T** button in the timeline toolbar. Under **Entrance**, choose **Fade in** or a direction to slide in from, with a soft whoosh if you like. Full-screen titles slide up or down only.
+Add a title, lower third or callout with the **T** button in the timeline toolbar. Under **Entrance**, choose **Fade in** or a direction to slide in from, with a soft whoosh if you like. Full-screen titles slide up or down only. For a design of your own, or for Khmer, choose **Free text**: set the font, weight, size, position, color and spacing, and let it come in word by word, line by line or like a typewriter.
 
 Ask an agent for footage you do not have, such as an animated background or chart. It writes the picture as a page, and Kator draws it into a clip on your computer. Download the browser this needs once under **Settings → Local AI → Generated clips** (Windows and Linux; see [Generated clips](docs/generated-clips.md)).
 

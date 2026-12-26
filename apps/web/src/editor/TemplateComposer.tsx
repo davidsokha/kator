@@ -1,6 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import type { TemplateId } from '@kator/contracts';
-import { templateFontCovers, templateMotionsFor, type TemplateMotion } from '@kator/core';
+import {
+  FREE_TITLE_DEFAULTS,
+  MAX_FREE_TITLE_CHARS,
+  freeTitleTextProblem,
+  templateFontCovers,
+  templateMotionsFor,
+  type FreeTitleProps,
+  type TemplateMotion,
+} from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import {
   Button,
@@ -11,6 +19,7 @@ import {
   type SelectOption,
 } from '../ui/primitives.js';
 import { planApplyTemplate, type EditPlan, type PlannedEdit } from './edit-planning.js';
+import { FreeTitleFields } from './FreeTitleFields.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const KHMER_SCRIPT_RE = /[\u1780-\u17FF\u19E0-\u19FF]/;
@@ -31,6 +40,8 @@ export interface TemplateComposerProps {
   readonly initialSubtitle?: string | undefined;
   readonly initialAnchor?: string | undefined;
   readonly initialMotion?: TemplateMotion | 'fade' | undefined;
+  /** Props of the free-text title being changed; what is missing gets its default. */
+  readonly initialStyle?: Partial<FreeTitleProps> | undefined;
   readonly initialDurationSeconds?: number | undefined;
   readonly clipId?: string | undefined;
   readonly trackId?: string | undefined;
@@ -47,11 +58,13 @@ export interface TemplateComposerProps {
 
 const TEMPLATE_OPTION_DEFS: readonly {
   readonly value: TemplateId;
-  readonly key: 'template.lowerThird' | 'template.editorialTitle' | 'template.callout';
+  readonly key:
+    'template.lowerThird' | 'template.editorialTitle' | 'template.callout' | 'template.freeText';
 }[] = [
   { value: 'lower_third', key: 'template.lowerThird' },
   { value: 'editorial_title', key: 'template.editorialTitle' },
   { value: 'callout', key: 'template.callout' },
+  { value: 'free_text', key: 'template.freeText' },
 ];
 
 const ANCHOR_OPTION_DEFS: readonly {
@@ -74,6 +87,7 @@ const TEXT_LIMITS: Record<TemplateId, { readonly text: number; readonly subtitle
   editorial_title: { text: 80, subtitle: 120 },
   lower_third: { text: 60, subtitle: 80 },
   callout: { text: 60, subtitle: 80 },
+  free_text: { text: MAX_FREE_TITLE_CHARS, subtitle: 0 },
 };
 
 /** Form for inserting or updating a title, subtitle/lower-third, or callout template clip. */
@@ -84,6 +98,7 @@ export function TemplateComposer({
   initialSubtitle = '',
   initialAnchor = 'bottom_left',
   initialMotion = 'fade',
+  initialStyle,
   initialDurationSeconds = 3,
   clipId,
   trackId,
@@ -100,6 +115,12 @@ export function TemplateComposer({
   const [subtitle, setSubtitle] = useState(initialSubtitle);
   const [anchor, setAnchor] = useState(initialAnchor);
   const [motion, setMotion] = useState<TemplateMotion | 'fade'>(initialMotion);
+  const [style, setStyle] = useState<FreeTitleProps>({
+    ...FREE_TITLE_DEFAULTS,
+    // Room to read over any picture, until the person decides otherwise.
+    shadow: true,
+    ...initialStyle,
+  });
   const [whoosh, setWhoosh] = useState(false);
   const [adding, setAdding] = useState(false);
   const [durationSeconds, setDurationSeconds] = useState(initialDurationSeconds);
@@ -108,13 +129,20 @@ export function TemplateComposer({
   // A direction the chosen style does not offer falls back to the fade, as the menu shows.
   const entrance = motion !== 'fade' && motions.includes(motion) ? motion : 'fade';
   const limits = TEXT_LIMITS[templateId];
-  const scriptWarning = checkUnsupportedText(text) ?? checkUnsupportedText(subtitle);
+  const free = templateId === 'free_text';
+  const scriptWarning = free
+    ? freeTitleTextProblem(text)
+      ? 'free'
+      : null
+    : (checkUnsupportedText(text) ?? checkUnsupportedText(subtitle));
   const scriptNotice =
     scriptWarning === 'khmer'
       ? t('template.khmerNotice')
       : scriptWarning === 'other'
         ? t('template.latinNotice')
-        : null;
+        : scriptWarning === 'free'
+          ? t('template.free.textNotice')
+          : null;
   const templateOptions: SelectOption<TemplateId>[] = TEMPLATE_OPTION_DEFS.map((o) => ({
     value: o.value,
     label: t(o.key),
@@ -134,6 +162,7 @@ export function TemplateComposer({
       durationSeconds,
       text,
       subtitle,
+      style: free ? style : undefined,
       anchor: templateId === 'callout' ? anchor : undefined,
       motion: entrance === 'fade' ? undefined : entrance,
     };
@@ -184,34 +213,50 @@ export function TemplateComposer({
             {text.length}/{limits.text}
           </span>
         </div>
-        <Input
-          ariaLabel={t('template.textAria')}
-          placeholder={
-            templateId === 'lower_third'
-              ? t('template.placeholderLowerThird')
-              : t('template.placeholderTitle')
-          }
-          value={text}
-          disabled={disabled}
-          onValueChange={(v) => setText(v.slice(0, limits.text))}
-        />
+        {free ? (
+          <textarea
+            className="kator-textarea"
+            aria-label={t('template.textAria')}
+            rows={2}
+            placeholder={t('template.placeholderTitle')}
+            value={text}
+            disabled={disabled}
+            onChange={(event) => setText(event.target.value.slice(0, limits.text))}
+          />
+        ) : (
+          <Input
+            ariaLabel={t('template.textAria')}
+            placeholder={
+              templateId === 'lower_third'
+                ? t('template.placeholderLowerThird')
+                : t('template.placeholderTitle')
+            }
+            value={text}
+            disabled={disabled}
+            onValueChange={(v) => setText(v.slice(0, limits.text))}
+          />
+        )}
       </label>
 
-      <label className="kator-template-composer__field">
-        <div className="kator-template-composer__label-row">
-          <span className="kator-template-composer__label">{t('template.secondLine')}</span>
-          <span className="kator-template-composer__count kator-num">
-            {subtitle.length}/{limits.subtitle}
-          </span>
-        </div>
-        <Input
-          ariaLabel={t('template.secondLineAria')}
-          placeholder={t('common.optional')}
-          value={subtitle}
-          disabled={disabled}
-          onValueChange={(v) => setSubtitle(v.slice(0, limits.subtitle))}
-        />
-      </label>
+      {free ? (
+        <FreeTitleFields style={style} disabled={disabled} onChange={setStyle} />
+      ) : (
+        <label className="kator-template-composer__field">
+          <div className="kator-template-composer__label-row">
+            <span className="kator-template-composer__label">{t('template.secondLine')}</span>
+            <span className="kator-template-composer__count kator-num">
+              {subtitle.length}/{limits.subtitle}
+            </span>
+          </div>
+          <Input
+            ariaLabel={t('template.secondLineAria')}
+            placeholder={t('common.optional')}
+            value={subtitle}
+            disabled={disabled}
+            onValueChange={(v) => setSubtitle(v.slice(0, limits.subtitle))}
+          />
+        </label>
+      )}
 
       <div className="kator-template-composer__field">
         <span className="kator-template-composer__label">{t('template.motion')}</span>
@@ -279,7 +324,10 @@ export function TemplateComposer({
         </div>
       ) : null}
 
-      <div className="kator-template-composer__actions">
+      <div
+        // Only the popover form can be cancelled, and only there does the form scroll by itself.
+        className={`kator-template-composer__actions${onCancel ? ' kator-template-composer__actions--pinned' : ''}`}
+      >
         {onCancel ? (
           <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
             {t('common.cancel')}
