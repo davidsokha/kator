@@ -1,4 +1,5 @@
 import type {
+  ClipLook,
   DiagnosticEntry,
   EditCommand,
   EditRequest,
@@ -34,6 +35,7 @@ import { EMBEDDED_AUDIO_ATTR, LINK_ATTR, linkedCommands } from './links.js';
 import { MAX_MARKERS, sortMarkers, validateMarkerName } from './markers.js';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
+  DEFAULT_LOOK,
   DUCK_ATTR,
   FADES_ATTR,
   FRAMING_ATTR,
@@ -940,19 +942,24 @@ function addTrack(tracks: MutableTrack[], trackId: string, kind: string, style?:
   insertTrack(tracks, { id: trackId, locked: false, attrs, clips: [] }, kind);
 }
 
-/** Replaces or removes one attribute on a footage or audio clip. */
+/** Settings of a title that are not part of its design. */
+const TITLE_SETTING_ATTRS = [FRAMING_ATTR, LOOK_ATTR, KEYFRAMES_ATTR, SHAPE_ATTR] as const;
+
+/** Replaces or removes attributes on a clip of one of the `kinds`. */
 function setClipAttrs(
   tracks: MutableTrack[],
   metadata: ProjectMetadata,
   clipId: string,
   property: string,
-  tags: readonly ParsedClip['tag'][],
+  kinds: readonly (Exclude<ParsedClip['tag'], 'iframe'> | 'title')[],
   values: Readonly<Record<string, string | null>>,
 ): void {
   const loc = findClipLocation(tracks, clipId);
   if (!loc) throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${clipId}"`);
   assertNotLocked(metadata, loc.track, clipId, property);
-  if (!tags.includes(loc.clip.tag)) {
+  const { tag } = loc.clip;
+  const kind = tag !== 'iframe' ? tag : isCaptionClip(loc.clip) ? null : 'title';
+  if (!kind || !kinds.includes(kind)) {
     throw new CoreValidationError(
       'UNSUPPORTED_MUTATION',
       `"${property}" does not apply to clip "${clipId}"`,
@@ -1033,8 +1040,18 @@ function applySingleCommand(
     tracks.splice(tracks.indexOf(track), 1);
     return;
   }
+  const isTitle = (clipId: string): boolean => {
+    const clip = findClipLocation(tracks, clipId)?.clip;
+    return clip?.tag === 'iframe' && !isCaptionClip(clip);
+  };
   if (cmd.kind === 'setFraming') {
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setFraming', ['video', 'img'], {
+    if (cmd.framing?.crop && isTitle(cmd.clipId)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Clip "${cmd.clipId}" is a title, which has no crop; use setShape to hide part of it`,
+      );
+    }
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setFraming', ['video', 'img', 'title'], {
       [FRAMING_ATTR]: cmd.framing ? canonicalJson(applyFramingEdit(cmd.framing, null)) : null,
     });
     affected.add(cmd.clipId);
@@ -1051,17 +1068,17 @@ function applySingleCommand(
         `Clip "${cmd.clipId}" has no picture, so its keyframes can only set the volume`,
       );
     }
-    if (clip?.tag === 'img' && has('volume')) {
+    if ((clip?.tag === 'img' || clip?.tag === 'iframe') && has('volume')) {
       throw new CoreValidationError('UNSUPPORTED_MUTATION', `Clip "${cmd.clipId}" has no sound`);
     }
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setKeyframes', ['video', 'img', 'audio'], {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setKeyframes', ['video', 'img', 'audio', 'title'], {
       [KEYFRAMES_ATTR]: keyframes.length ? canonicalJson(keyframes) : null,
     });
     affected.add(cmd.clipId);
     return;
   }
   if (cmd.kind === 'setShape') {
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setShape', ['video', 'img'], {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setShape', ['video', 'img', 'title'], {
       [SHAPE_ATTR]: cmd.shape ? canonicalJson(cmd.shape) : null,
     });
     affected.add(cmd.clipId);
@@ -1075,7 +1092,17 @@ function applySingleCommand(
     return;
   }
   if (cmd.kind === 'setClipLook') {
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipLook', ['video', 'img'], {
+    const { opacity: _opacity, ...rest } = cmd.look ?? DEFAULT_LOOK;
+    if (
+      isTitle(cmd.clipId) &&
+      Object.entries(rest).some(([key, value]) => value !== DEFAULT_LOOK[key as keyof ClipLook])
+    ) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Clip "${cmd.clipId}" is a title: its look can only change the opacity`,
+      );
+    }
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipLook', ['video', 'img', 'title'], {
       [LOOK_ATTR]: cmd.look ? canonicalJson(cmd.look) : null,
     });
     affected.add(cmd.clipId);
@@ -1570,6 +1597,13 @@ function applySingleCommand(
         'data-kator-template': cmd.templateId,
         'data-kator-template-version': String(cmd.version),
         [TEMPLATE_DURATION_ATTR]: formatMediaFragmentSeconds(cmd.duration, 6),
+        // New words keep the place, movement and mask the title was given.
+        ...Object.fromEntries(
+          TITLE_SETTING_ATTRS.flatMap((key) => {
+            const value = existingLoc?.clip.attrs[key];
+            return value === undefined ? [] : [[key, value]];
+          }),
+        ),
       },
     };
     if (existingIdx >= 0) {

@@ -9,10 +9,13 @@ import {
   TEMPLATE_FONT,
   CAPTION_RENDERER_VERSION,
   TEMPLATE_RENDERER_VERSION,
+  canonicalJson,
   layoutTemplate,
   shapeTextPreviewLayout,
   templateEntrance,
+  titleDetail,
   type FreeTitleLayout,
+  type PixelRect,
   type TitleEntrance,
   type TemplateProps,
 } from '@kator/core';
@@ -2333,6 +2336,7 @@ export class MediaProxyManager {
    * through the same job slot, budget, cancellation and atomic publication as other derived
    * media; the "original" verified before each run is the bundled font, against its pinned
    * SHA-256. The key covers template, version, normalized props, stage, font and renderer.
+   * `detail` draws only a part of the stage, larger, for a title that moves.
    */
   async ensureTemplateRaster(input: {
     readonly templateId: TemplateId;
@@ -2340,14 +2344,18 @@ export class MediaProxyManager {
     readonly props: TemplateProps;
     readonly width: number;
     readonly height: number;
+    readonly detail?: { readonly window: PixelRect; readonly scale: number };
     readonly signal?: AbortSignal;
   }): Promise<{ readonly key: string; readonly imagePath: string }> {
     // Throws TEMPLATE_PROPS_INVALID before any process starts if the text no longer fits.
-    const layout = layoutTemplate(input.templateId, input.props, input);
-    const { free } = layout;
+    const whole = layoutTemplate(input.templateId, input.props, input);
+    const { detail } = input;
+    const layout = detail ? titleDetail(whole, detail.window, detail.scale) : whole;
+    const { free, width, height } = layout;
+    const size = { width, height };
     const key = buildDerivedCacheKey({
-      fingerprint: free ? freeTitleFingerprint(free, input) : templateRasterFingerprint(input),
-      profile: `template-${String(input.width)}x${String(input.height)}`,
+      fingerprint: free ? freeTitleFingerprint(free, size) : templateRasterFingerprint(input),
+      profile: `template-${String(width)}x${String(height)}${detail ? `-${canonicalJson(detail)}` : ''}`,
       algorithmVersion: TEMPLATE_RENDERER_VERSION,
     });
     const finalPath = path.join(this.#cacheDir, `kator-template-${key}.png`);
@@ -2362,7 +2370,7 @@ export class MediaProxyManager {
       signal: input.signal,
       produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
         if (free) {
-          await this.#drawFreeTitle(free, input, tmpPath, jobSignal, remainingCapacityBytes);
+          await this.#drawFreeTitle(free, size, tmpPath, jobSignal, remainingCapacityBytes);
           return;
         }
         await assertDrawtextAvailable(this.#ffmpegBin);
@@ -2383,7 +2391,7 @@ export class MediaProxyManager {
           fs.rmSync(scratch, { recursive: true, force: true });
         }
         const png = readPngHeader(tmpPath);
-        if (!png || !png.rgba || png.width !== input.width || png.height !== input.height) {
+        if (!png || !png.rgba || png.width !== width || png.height !== height) {
           throw new Error('TEMPLATE_RASTER_INVALID');
         }
       },

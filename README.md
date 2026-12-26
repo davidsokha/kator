@@ -27,6 +27,8 @@ To make a picture or sound change over time, move the playhead and press **Add k
 
 To show a clip only through a shape, choose **Box**, **Circle** or **Text** under **Mask** in the Inspector. Drag the round handle in the preview to move the mask and a corner to resize it, soften its edge, or hide the inside instead. With keyframes, a mask can open, close or follow something in the picture.
 
+Titles have the same **Position and size**, **Mask** and **Opacity** controls. Drag a title in the preview to move it, pull a corner to resize it, or turn it with the round knob, and use keyframes to move it over time. To cut a word in two, copy the title to another track, give both the same box mask, and choose **Hide the inside instead** on one of them.
+
 Add a title, lower third or callout with the **T** button in the timeline toolbar. Under **Entrance**, choose **Fade in** or a direction to slide in from, with a soft whoosh if you like. Full-screen titles slide up or down only. For a design of your own, or for Khmer, choose **Free text**: set the font, weight, size, position, color and spacing, and let it come in word by word, line by line or like a typewriter.
 
 Ask an agent for footage you do not have, such as an animated background or chart. It writes the picture as a page, and Kator draws it into a clip on your computer. Download the browser this needs once under **Settings → Local AI → Generated clips** (Windows and Linux; see [Generated clips](docs/generated-clips.md)).

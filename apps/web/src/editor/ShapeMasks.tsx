@@ -215,7 +215,8 @@ export function ShapeMasks({
   let problem: string | null = null;
   const masks = [...shown.values()].flatMap(({ clip, media }) => {
     const shape = clip.shape!;
-    const rect = pictureRect(clip, media, stage);
+    // A title's mask is part of its picture, which is as large as the stage and is moved afterwards.
+    const rect = clip.template ? { x: 0, y: 0, ...stage } : pictureRect(clip, media, stage);
     if (!rect) return [];
     const text = shape.kind === 'text' ? texts.get(textKey(shape)) : undefined;
     if (text && 'error' in text) problem = text.error;

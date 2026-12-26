@@ -1002,7 +1002,7 @@ Owner-approved after the Kator promo, whose slow zooms and moves had to be made 
 - **Agents.** `setKeyframes` is open to agents, with times counted from the clip's start. Review names what changes, such as "zoom 100% → 120%".
 - **Cost.** A clip that moves exports at about 30 frames per second at 1080p on a 12-core computer, measured on test footage. Other clips export as before. A clip with keyframes is always re-encoded.
 - **Limits.** FFmpeg changes volume in blocks of sound, so a jump can come up to 21 ms late. At most 60 keyframes per clip.
-- **Not included.** Keyframes for crop, covered areas, colour and titles, custom curves, motion blur, and editing keyframes on the timeline. A mask can now do what a moving crop would: see [masks](#masks-2026-12-26).
+- **Not included.** Keyframes for crop, covered areas and colour, custom curves, motion blur, and editing keyframes on the timeline. A mask can now do what a moving crop would: see [masks](#masks-2026-12-26). Titles followed in [a later section](#titles-that-move-and-take-a-mask-2026-12-26).
 
 ## ADR-GC-01 — Generated clips drawn by a sandboxed browser (owner-approved 2026-12-26)
 
@@ -1028,7 +1028,7 @@ Requested by the owner after the promo video, where the three fixed designs were
 - **One drawing for preview and export.** Core decides where each word is in each frame. The server draws those frames once into a lossless movie, which export plays; the preview steps through the same frames laid out in one picture. A long entrance on a large stage is scaled down in that picture, so it can look slightly softer in the preview while it moves. Text is drawn over black and over white, and its transparency is worked out from the two, because FFmpeg 8.0 and the bundled 9.1 draw half-transparent text differently on an empty picture. Tests pass with both.
 - **Fit.** Text is wrapped and kept inside the picture. Text that cannot fit at its size is refused with a reason, never shrunk, because the size is the author's choice.
 - **Fonts.** Six more files from sources already in use: Inter 4.1 Regular and ExtraBold, and Noto Serif and Noto Serif Khmer in Regular and Bold ([notices](../THIRD_PARTY_NOTICES.md)). They add about 2.3 MB. [BRAND.md](../BRAND.md) asks for the owner's review of any new font; merging the pull request is that review.
-- **Not included.** Several colours or sizes in one title, outlines, rotation, exits other than the fade, fonts of the user's own, dragging a title in the preview, and keyframes on titles.
+- **Not included.** Several colours or sizes in one title, outlines, and fonts of the user's own. Turning, dragging and keyframes followed in [titles that move and take a mask](#titles-that-move-and-take-a-mask-2026-12-26).
 
 ## Masks (2026-12-26)
 
@@ -1044,4 +1044,18 @@ Owner-approved after the Kator promo as the last of its gaps: shapes, text, and 
 - **Agents.** `setShape` and the mask's keyframes are open to agents, through the same review. An agent is warned when it moves a mask that the clip does not have.
 - **Cost.** On a 12-core computer, 10 seconds of 1080p test footage exported at 115 frames per second with a still circle, 66 with a moving one and 83 with a growing soft text; the same clip re-encoded without a mask ran at 89. These are single runs, for scale only. A clip with a mask is always re-encoded.
 - **Fixed on the way.** A clip with both fades and opacity keyframes had the wrong opacity when an export started partway through it. That error came with keyframes and is not about masks.
-- **Not included.** More than one mask per clip, freely drawn shapes, a clip or picture used as a mask, masks that follow an object by themselves, line spacing for mask text, and masks on titles.
+- **Not included.** More than one mask per clip, freely drawn shapes, a clip or picture used as a mask, masks that follow an object by themselves, and line spacing for mask text. Masks on titles followed below.
+
+## Titles that move and take a mask (2026-12-26)
+
+Owner-approved after a test in which an agent made the opening of the promo inside Kator. The word "Cut." could not be sliced as a title, so the agent put the words into a generated clip, where the user cannot change them.
+
+- **What it is.** Titles take the place, size, angle, opacity, mask and keyframes that pictures have, with the same commands and controls. Subtitles do not.
+- **The rule.** Such a title is a see-through picture as large as the stage. It grows and turns around the middle of its capital letters. Its mask is measured on the stage before the title is moved, and moves with it. The design's own slide is added to the movement, and keyframes of the opacity replace its fades. Titles without these settings are drawn as before.
+- **New words.** Changing a title's words or design keeps its place, mask and movement.
+- **In the export.** The title is drawn up to 4 times larger when it grows, as far as 8 million pixels allow, so that its letters stay sharp. Word-by-word entrances are not drawn larger. The preview enlarges the ordinary picture and looks softer.
+- **Same as the preview.** A server test compares every exported frame of a moving title with the rule, within 0.4 pixel. A browser test compares the preview with an export of two halves that move apart. The server test passes with FFmpeg 8.0 and the bundled 9.1.
+- **Cutting in two.** Two copies with the same box mask, one of them inverted. Where two soft edges meet, a faint line shows; agents are told to let the halves overlap by about two pixels at 1080p, which removes it.
+- **Agents.** They are told to build from separate clips that the user can change: words as titles, and generated clips only for footage.
+- **Cost.** The ten seconds of the promo test, with two moving, masked titles at a time over most of it, exported at 25 frames per second at 1080p on a 12-core computer. Only the part of the stage that a title passes through is worked out, and only a title that grows by more than a tenth is drawn larger.
+- **Not included.** A crop, flips and colours on titles, and settings of single words or letters.

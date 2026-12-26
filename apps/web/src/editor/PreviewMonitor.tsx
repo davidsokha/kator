@@ -63,6 +63,7 @@ import {
 } from './PreviewLayers.js';
 import {
   TemplateOverlays,
+  activeTemplates,
   compositionZOrder,
   type TemplateImageLoader,
 } from './template-overlay.js';
@@ -87,6 +88,7 @@ import {
   isOnPicture,
   pictureRect,
   rectStyle,
+  shapeRect,
 } from './picture-layout.js';
 import {
   parseProxyUrl,
@@ -1104,20 +1106,23 @@ export function PreviewMonitor({
     active && !pictureHidden ? (
       <PictureMasks clip={active.clip} media={active.media} stage={stage} zIndex={primaryZIndex} />
     ) : null;
-  /** The clip's picture when it can be dragged now. */
-  const reframable = (clipId: string | null | undefined) =>
-    clipEditing && !isPlaying && clipId
-      ? activeVisualClips.find(
-          (item) =>
-            item.clip.id === clipId &&
-            !item.clip.locked &&
-            !item.clip.missing &&
-            !item.trackHidden &&
-            // There is no picture to reframe by dragging while its preview is being prepared, and
-            // the drag layer would cover the panel's buttons.
-            !(activePendingProxyUrl && item.clip.id === active?.clip.id),
-        )
-      : undefined;
+  const activeTitles = project ? activeTemplates(project, playhead) : [];
+  /** The clip's picture, or its title, when it can be dragged now. */
+  const reframable = (clipId: string | null | undefined): ShapedPicture | undefined => {
+    if (!clipEditing || isPlaying || !clipId) return undefined;
+    const title = activeTitles.find(({ clip }) => clip.id === clipId && !clip.locked);
+    if (title) return { clip: title.clip, media: undefined };
+    return activeVisualClips.find(
+      (item) =>
+        item.clip.id === clipId &&
+        !item.clip.locked &&
+        !item.clip.missing &&
+        !item.trackHidden &&
+        // There is no picture to reframe by dragging while its preview is being prepared, and
+        // the drag layer would cover the panel's buttons.
+        !(activePendingProxyUrl && item.clip.id === active?.clip.id),
+    );
+  };
   const editable = reframable(selectedClipId);
 
   useEffect(() => {
@@ -1187,7 +1192,8 @@ export function PreviewMonitor({
     if (!onSelectClip || !editable) return false;
     const point = stagePoint(clientX, clientY);
     const rect = pictureRect(editable.clip, editable.media, stage);
-    if (!point || !rect || isOnPicture(editable.clip, rect, point)) return false;
+    const masked = shapeRect(editable.clip, editable.media, stage);
+    if (!point || !rect || !masked || isOnPicture(editable.clip, rect, point, masked)) return false;
     return clipAt(clientX, clientY) !== null;
   }
 
@@ -2472,6 +2478,7 @@ export function PreviewMonitor({
                   pictures={[
                     ...activeVisualClips,
                     ...upcomingVisualClips,
+                    ...activeTitles.map(({ clip }) => ({ clip, media: undefined })),
                     ...(standbyInfo ? [standbyInfo.picture] : []),
                   ]}
                   clips={project?.clips ?? []}

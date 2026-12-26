@@ -36,6 +36,7 @@ import type { KeyframeTools } from './KeyframeControls.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import { StageSettings } from './StageSettings.js';
 import { TemplateComposer } from './TemplateComposer.js';
+import { TitleSections } from './TitleSections.js';
 import type { TemplateId } from '@kator/contracts';
 import {
   formatTimecode,
@@ -293,6 +294,18 @@ const InspectorBody = memo(function InspectorBody({
               disabled={editingDisabled || clip.locked}
             />
           </InspectorSection>
+        ) : null}
+
+        {clip.template && onSubmitEdit && onDraft ? (
+          <TitleSections
+            key={`settings-${clip.id}`}
+            project={project}
+            clip={clip}
+            disabled={Boolean(editingDisabled) || clip.locked}
+            onDraft={onDraft}
+            onSubmitEdit={onSubmitEdit}
+            keyframeTools={keyframeTools}
+          />
         ) : null}
 
         <InspectorSection title={t('right.details')} defaultOpen={false}>

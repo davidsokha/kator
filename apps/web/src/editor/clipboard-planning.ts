@@ -14,6 +14,7 @@ import {
   type PlannedEdit,
   type RefusedEdit,
 } from './edit-planning.js';
+import { pastedKeyframes } from './keyframe-view.js';
 import type {
   TimelineClipView,
   TimelineTrackView,
@@ -60,6 +61,8 @@ function clipCommands(
   const { clipId, trackId } = target;
   const at = fromFrames(target.start, project);
   if (clip.template) {
+    // The copy starts at the start of the title, also when the original was trimmed.
+    const keyframes = pastedKeyframes({ ...clip, sourceIn: undefined }, clip, undefined);
     return [
       {
         kind: 'applyTemplate',
@@ -71,6 +74,10 @@ function clipCommands(
         version: 1,
         props: clip.template.props ?? {},
       },
+      ...(clip.framing ? [{ kind: 'setFraming' as const, clipId, framing: clip.framing }] : []),
+      ...(clip.shape ? [{ kind: 'setShape' as const, clipId, shape: clip.shape }] : []),
+      ...(clip.look ? [{ kind: 'setClipLook' as const, clipId, look: clip.look }] : []),
+      ...(keyframes.length ? [{ kind: 'setKeyframes' as const, clipId, keyframes }] : []),
     ];
   }
   const media = project.media.find((item) => item.id === clip.mediaId);

@@ -59,7 +59,11 @@ import {
   type ParsedClip,
   type ParsedTrack,
   isTitleTextMotion,
+  layoutTemplate,
   templateSlide,
+  titleBox,
+  titleDrawScale,
+  titleWindow,
   type TemplateProps,
   type TemplateSlide,
   type TemplateShot,
@@ -164,6 +168,8 @@ export interface PlannedExportClip {
   readonly fadesIn?: boolean;
   readonly entrance?: boolean;
   readonly slide?: TemplateSlide | null;
+  /** Set when a title is framed, keyframed or masked: what its picture shows of the stage. */
+  readonly title?: PlacedTitle;
   /** Where a reframed picture lands; absent for the default centred fit. */
   readonly frame?: PixelRect;
   /** What a crop and an angle leave of it; absent when it is shown whole and upright. */
@@ -185,6 +191,16 @@ export interface PlannedExportClip {
   /** Keyframes of the picture, and of the sound, which can come from a linked clip. */
   readonly keyframes?: readonly ClipKeyframe[];
   readonly soundKeyframes?: readonly ClipKeyframe[];
+}
+
+/** The picture of a title that has settings of its own: a part of the stage, drawn larger. */
+interface PlacedTitle {
+  readonly window: PixelRect;
+  readonly scale: number;
+  /** What the title grows and turns around, in stage pixels. */
+  readonly middle: { readonly x: number; readonly y: number };
+  /** The part of the stage that is worked out and laid over the film: all the title ever covers. */
+  readonly place: PixelRect;
 }
 
 /** What the exporter needs to draw a moving picture, by the geometry of `framingRect`. */
@@ -213,6 +229,8 @@ export interface ExportTemplateSource {
     readonly props: TemplateProps;
     readonly width: number;
     readonly height: number;
+    /** Only this part of the stage, drawn larger. */
+    readonly detail?: { readonly window: PixelRect; readonly scale: number };
     readonly signal?: AbortSignal;
   }) => Promise<{ readonly imagePath: string }>;
   /** The movie of a title that comes in piece by piece, or null when it has no such entrance. */
@@ -1032,8 +1050,35 @@ export async function buildCompositionRenderPlan(
           durationSeconds: timing.templateDurationSec,
           fps: doc.timebase.rateNumerator / doc.timebase.rateDenominator,
         });
+        const keyframes = clipKeyframes(clip);
+        const framing = clipFraming(clip);
+        const look = clipLook(clip);
+        const shape = clipShape(clip);
+        const motion =
+          framing || hasMotion(keyframes) ? titleMotion(framing, keyframes, doc) : null;
+        let title: PlacedTitle | null = null;
+        if (motion || look || shape || keyframes.length) {
+          const layout = layoutTemplate(shot.templateId, shot.props, doc);
+          const box = titleBox(layout);
+          const window = titleWindow(layout);
+          const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          const slide = templateSlide(shot.props.motion, timing.templateDurationSec, doc);
+          title = {
+            window,
+            middle,
+            place: motion ? titleReach({ window, middle }, framing, keyframes, slide, doc) : window,
+            // An entrance is a movie of the whole stage, which is not drawn larger.
+            scale: entrance ? 1 : titleDrawScale(window, motion?.maxZoom ?? 1),
+          };
+        }
         const sourcePath =
-          entrance?.moviePath ?? (await options.templates!.ensureRaster(drawing)).imagePath;
+          entrance?.moviePath ??
+          (
+            await options.templates!.ensureRaster({
+              ...drawing,
+              ...(title ? { detail: title } : {}),
+            })
+          ).imagePath;
         clips.push({
           clip,
           kind: 'template',
@@ -1051,6 +1096,10 @@ export async function buildCompositionRenderPlan(
           fadesIn: !isTitleTextMotion(shot.props.motion),
           entrance: entrance !== null,
           slide: templateSlide(shot.props.motion, timing.templateDurationSec, doc),
+          ...(title ? { title, keyframes } : {}),
+          ...(motion ? { motion } : {}),
+          ...(look ? { look } : {}),
+          ...(shape ? { shape } : {}),
         });
         continue;
       }
@@ -1364,8 +1413,176 @@ function pictureMotion(
   };
 }
 
+function titleMotion(
+  framing: ClipFraming | null,
+  keyframes: readonly ClipKeyframe[],
+  stage: { readonly width: number; readonly height: number },
+): PictureMotion {
+  return pictureMotion(framing && { ...framing, mode: 'fit' }, keyframes, stage, stage);
+}
+
+/** The part of the stage a moving title can cover, in even pixels. */
+function titleReach(
+  { window, middle }: Pick<PlacedTitle, 'window' | 'middle'>,
+  framing: ClipFraming | null,
+  keyframes: readonly ClipKeyframe[],
+  slide: TemplateSlide | null,
+  stage: { readonly width: number; readonly height: number },
+): PixelRect {
+  // Between two keyframes a value never leaves the range of the two.
+  const range = (key: 'zoom' | 'x' | 'y' | 'angle', fixed: number) => {
+    const values = keyframes.flatMap((item) => item[key] ?? []);
+    return values.length ? [Math.min(...values), Math.max(...values)] : [fixed, fixed];
+  };
+  const [, zoom] = range('zoom', framing?.zoom ?? 1);
+  const [from, to] = range('angle', framing?.angle ?? 0).map((angle) => (angle * Math.PI) / 180);
+  /** How far a corner of the window gets in a direction while it turns. */
+  const furthest = (direction: number) =>
+    zoom! *
+    Math.max(
+      ...[window.x, window.x + window.width].flatMap((x) =>
+        [window.y, window.y + window.height].map((y) => {
+          const start = Math.atan2(y - middle.y, x - middle.x) - direction;
+          const [low, high] = [start + from!, start + to!];
+          const passes = Math.floor(high / (2 * Math.PI)) >= Math.ceil(low / (2 * Math.PI));
+          const most = passes ? 1 : Math.max(Math.cos(low), Math.cos(high));
+          return Math.hypot(x - middle.x, y - middle.y) * most;
+        }),
+      ),
+    );
+  // A little more, for the soft edges that enlarging draws.
+  const margin = 4;
+  const along = (axis: 'x' | 'y', size: number, direction: number) => {
+    const [least, most] = range(axis, framing?.[axis] ?? 0).map((part) => part * size);
+    const slid = slide?.[axis] ?? 0;
+    const low = middle[axis] + least! + Math.min(0, slid) - furthest(direction + Math.PI) - margin;
+    const high = middle[axis] + most! + Math.max(0, slid) + furthest(direction) + margin;
+    const start = Math.min(size - 2, Math.max(0, Math.floor(low / 2) * 2));
+    return { start, length: Math.max(2, Math.min(size, Math.ceil(high / 2) * 2) - start) };
+  };
+  const x = along('x', stage.width, 0);
+  const y = along('y', stage.height, Math.PI / 2);
+  return { x: x.start, y: y.start, width: x.length, height: y.length };
+}
+
 /** Clear space around a moving picture, so its edges blend with what is below them. */
 const MOTION_BORDER = 4;
+
+/**
+ * The `perspective` filter that shows a prepared picture where its framing and keyframes say.
+ * Frames must arrive on the project grid, the first one `headTrimSec` into the clip.
+ */
+function movedCorners(
+  item: PlannedExportClip,
+  { framing }: PictureMotion,
+  plan: ExportRenderPlan,
+  headTrimSec: number,
+  canvas: {
+    readonly canvasWidth: number;
+    readonly canvasHeight: number;
+    /** Pixels of the canvas for one of the stage. */
+    readonly detail: number;
+    /** The corner of the canvas on the stage. */
+    readonly corner?: { readonly x: number; readonly y: number };
+    /** What the picture grows and turns around when it is in its place, on the stage. */
+    readonly middle: { readonly x: number; readonly y: number };
+    /** The same point in the prepared picture, and how many of its pixels one stage pixel takes. */
+    readonly centerX: number;
+    readonly centerY: number;
+    readonly scaleX: number;
+    readonly scaleY: number;
+  },
+): string {
+  const { canvasWidth, canvasHeight, detail, middle, corner = { x: 0, y: 0 } } = canvas;
+  const time = sourceTime(
+    item,
+    // `perspective` counts its first frame as 1.
+    `(on-1)*${String(plan.fpsDenominator)}/${String(plan.fpsNumerator)}`,
+    headTrimSec,
+  );
+  const value = (property: KeyframeProperty, fixed: number) =>
+    keyframeExpression(
+      item.keyframes ?? [],
+      property,
+      time,
+      item.sourceInSec + headTrimSec * (item.speed ?? 1),
+      item.sourceOutSec,
+    ) ?? `(${String(fixed)})`;
+  const zoom = value('zoom', framing?.zoom ?? 1);
+  // A title's own slide into its place comes on top.
+  const slid = (start: number) =>
+    start && item.slide
+      ? `-(${String(start)})*pow(clip(1-${time}/${item.slide.seconds.toFixed(9)},0,1),3)`
+      : '';
+  const x = value('x', framing?.x ?? 0);
+  const y = value('y', framing?.y ?? 0);
+  const angle = value('angle', framing?.angle ?? 0);
+  const turn = `(${angle}*PI/180)`;
+  const upright = angle === '(0)';
+  // Where each corner of the canvas looks in the prepared picture. Pixels are measured at their
+  // middle, half a pixel in.
+  const corners = [
+    [0, 0],
+    [canvasWidth, 0],
+    [0, canvasHeight],
+    [canvasWidth, canvasHeight],
+  ].flatMap(([cornerX, cornerY], i) => {
+    const dx = `(${String((cornerX! + 0.5) / detail + corner.x - middle.x)}-${x}*${String(plan.width)}${slid(item.slide?.x ?? 0)})`;
+    const dy = `(${String((cornerY! + 0.5) / detail + corner.y - middle.y)}-${y}*${String(plan.height)}${slid(item.slide?.y ?? 0)})`;
+    const alongX = upright ? dx : `(${dx}*cos${turn}+${dy}*sin${turn})`;
+    const alongY = upright ? dy : `(${dy}*cos${turn}-${dx}*sin${turn})`;
+    return [
+      `x${String(i)}='${String(canvas.centerX - 0.5)}+${alongX}*${canvas.scaleX.toFixed(8)}/${zoom}'`,
+      `y${String(i)}='${String(canvas.centerY - 0.5)}+${alongY}*${canvas.scaleY.toFixed(8)}/${zoom}'`,
+    ];
+  });
+  return `perspective=${corners.join(':')}:interpolation=cubic:sense=source:eval=frame`;
+}
+
+/** Cuts the stage, or the part of it that is needed, out of the canvas a picture was moved on. */
+function stageOfCanvas(
+  { width, height }: { readonly width: number; readonly height: number },
+  detail: number,
+): readonly string[] {
+  return [
+    `crop=${String(width * detail)}:${String(height * detail)}:0:0:exact=1`,
+    ...(detail > 1 ? [`scale=${String(width)}:${String(height)}:flags=area`] : []),
+  ];
+}
+
+/**
+ * Moves, zooms and turns a title on a clear canvas that covers its place, like `motionFilter`.
+ * Colours are weighted by opacity meanwhile, so that the clear pixels around the letters do not
+ * mix into their edges.
+ */
+function titleMotionFilter(
+  item: PlannedExportClip,
+  { window, scale, middle, place }: PlacedTitle,
+  motion: PictureMotion,
+  plan: ExportRenderPlan,
+  headTrimSec: number,
+): string {
+  const detail = scale / motion.minZoom > 2 ? 2 : 1;
+  const canvasWidth = Math.max(window.width * scale + 2 * MOTION_BORDER, place.width * detail);
+  const canvasHeight = Math.max(window.height * scale + 2 * MOTION_BORDER, place.height * detail);
+  return [
+    'format=gbrap,premultiply=inplace=1,format=yuva444p',
+    `pad=${[canvasWidth, canvasHeight, MOTION_BORDER, MOTION_BORDER].map(String).join(':')}:color=black@0`,
+    movedCorners(item, motion, plan, headTrimSec, {
+      canvasWidth,
+      canvasHeight,
+      detail,
+      corner: place,
+      middle,
+      centerX: MOTION_BORDER + (middle.x - window.x) * scale,
+      centerY: MOTION_BORDER + (middle.y - window.y) * scale,
+      scaleX: scale,
+      scaleY: scale,
+    }),
+    ...stageOfCanvas(place, detail),
+    'format=gbrap,unpremultiply=inplace=1,format=rgba',
+  ].join(',');
+}
 
 /**
  * Moves, zooms and turns a picture on a clear canvas that covers the stage. `perspective` places
@@ -1393,45 +1610,15 @@ function motionFilter(
   const shown = crop ?? { x: 0, y: 0, width, height };
   const canvasWidth = Math.max(shown.width + 2 * MOTION_BORDER, plan.width * detail);
   const canvasHeight = Math.max(shown.height + 2 * MOTION_BORDER, plan.height * detail);
-  const centerX = MOTION_BORDER + width / 2 - shown.x;
-  const centerY = MOTION_BORDER + height / 2 - shown.y;
-
-  const time = sourceTime(
-    item,
-    // `perspective` counts its first frame as 1.
-    `(on-1)*${String(plan.fpsDenominator)}/${String(plan.fpsNumerator)}`,
-    headTrimSec,
-  );
-  const value = (property: KeyframeProperty, fixed: number) =>
-    keyframeExpression(
-      item.keyframes ?? [],
-      property,
-      time,
-      item.sourceInSec + headTrimSec * (item.speed ?? 1),
-      item.sourceOutSec,
-    ) ?? `(${String(fixed)})`;
-  const zoom = value('zoom', framing?.zoom ?? 1);
-  const x = value('x', framing?.x ?? 0);
-  const y = value('y', framing?.y ?? 0);
-  const angle = value('angle', framing?.angle ?? 0);
-  const turn = `(${angle}*PI/180)`;
-  const upright = angle === '(0)';
-  // Where each corner of the canvas looks in the prepared picture. Pixels are measured at their
-  // middle, half a pixel in.
-  const corners = [
-    [0, 0],
-    [canvasWidth, 0],
-    [0, canvasHeight],
-    [canvasWidth, canvasHeight],
-  ].flatMap(([cornerX, cornerY], i) => {
-    const dx = `(${String((cornerX! + 0.5) / detail - plan.width / 2)}-${x}*${String(plan.width)})`;
-    const dy = `(${String((cornerY! + 0.5) / detail - plan.height / 2)}-${y}*${String(plan.height)})`;
-    const alongX = upright ? dx : `(${dx}*cos${turn}+${dy}*sin${turn})`;
-    const alongY = upright ? dy : `(${dy}*cos${turn}-${dx}*sin${turn})`;
-    return [
-      `x${String(i)}='${String(centerX - 0.5)}+${alongX}*${(width / motion.width).toFixed(8)}/${zoom}'`,
-      `y${String(i)}='${String(centerY - 0.5)}+${alongY}*${(height / motion.height).toFixed(8)}/${zoom}'`,
-    ];
+  const corners = movedCorners(item, motion, plan, headTrimSec, {
+    canvasWidth,
+    canvasHeight,
+    detail,
+    middle: { x: plan.width / 2, y: plan.height / 2 },
+    centerX: MOTION_BORDER + width / 2 - shown.x,
+    centerY: MOTION_BORDER + height / 2 - shown.y,
+    scaleX: width / motion.width,
+    scaleY: height / motion.height,
   });
   return [
     `,scale=${String(width)}:${String(height)}${shapeFor({ width, height })}`,
@@ -1440,9 +1627,8 @@ function motionFilter(
       : []),
     'format=yuva420p',
     `pad=${String(canvasWidth)}:${String(canvasHeight)}:${String(MOTION_BORDER)}:${String(MOTION_BORDER)}:color=black@0`,
-    `perspective=${corners.join(':')}:interpolation=cubic:sense=source:eval=frame`,
-    `crop=${String(plan.width * detail)}:${String(plan.height * detail)}:0:0:exact=1`,
-    ...(detail > 1 ? [`scale=${String(plan.width)}:${String(plan.height)}:flags=area`] : []),
+    corners,
+    ...stageOfCanvas(plan, detail),
   ].join(',');
 }
 
@@ -1705,6 +1891,7 @@ function buildComposition(
   const shapePart = (
     clip: ActiveExportClip,
     picture: { readonly width: number; readonly height: number },
+    window?: PixelRect,
   ): string => {
     const { item, headTrim, inputIdx } = clip;
     if (!item.shape) return '';
@@ -1714,6 +1901,7 @@ function buildComposition(
       shape: item.shape,
       keyframes: item.keyframes ?? [],
       picture,
+      window,
       frames: Math.ceil(clip.effectiveDuration * fps - 1e-3),
       sourceMsAt: (frame) =>
         (item.sourceInSec + (headTrim + frame / fps) * (item.speed ?? 1)) * 1000,
@@ -1723,7 +1911,7 @@ function buildComposition(
     });
     shapes.set(fileName, drawing);
     const [split, ...rest] = seenThrough(`${id}p`, `${id}m`, id);
-    return `,format=yuva420p[${id}p];${[`${drawing.filter}[${id}m]`, split!, ...rest].join(';')}`;
+    return `,format=${window ? 'rgba' : 'yuva420p'}[${id}p];${[`${drawing.filter}[${id}m]`, split!, ...rest].join(';')}`;
   };
 
   /** Changes how solid a picture is over the clip. Frames must be on the grid and start at zero. */
@@ -1737,11 +1925,13 @@ function buildComposition(
       item.sourceOutSec,
     );
     if (!opacity) return inputLabel;
-    const box = item.motion
-      ? plan
-      : item.shown?.angle
-        ? turnedBox(item.shown)
-        : (item.shown?.crop ?? item.frame!);
+    const box = item.title
+      ? item.title.place
+      : item.motion
+        ? plan
+        : item.shown?.angle
+          ? turnedBox(item.shown)
+          : (item.shown?.crop ?? item.frame!);
     const id = `vkey${String(inputIdx)}`;
     // A few pixels are worked out and enlarged: doing it for every pixel is many times slower.
     filters.push(
@@ -1912,17 +2102,51 @@ function buildComposition(
           ? `settb=AVTB,setpts=N*${String(plan.fpsDenominator)}/(${String(plan.fpsNumerator)}*TB),fps=${fpsExpr},tpad=stop_mode=clone:stop_duration=${Math.max(item.templateDurationSec ?? 0, clip.localOut).toFixed(6)},`
           : '';
         const fadeIn = item.fadesIn === false ? '' : `fade=t=in:st=0:d=${fade}:alpha=1,`;
+        // Keyframes of the opacity say all of it, so they replace the fades.
+        const fades = item.keyframes?.some(({ opacity }) => opacity !== undefined)
+          ? ''
+          : `${fadeIn}fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,`;
+        const slice = `[${String(clip.inputIdx)}:v]${held}format=rgba,${fades}trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS`;
+        const { slide, title, motion } = item;
+        if (title) {
+          const { window, scale } = title;
+          const cut = [window.width, window.height, window.x, window.y].map(String).join(':');
+          const opacity = (item.look?.opacity ?? 100) / 100;
+          const drawn = {
+            x: window.x * scale,
+            y: window.y * scale,
+            width: window.width * scale,
+            height: window.height * scale,
+          };
+          const stage = { width: plan.width * scale, height: plan.height * scale };
+          const placed = `vplace${String(clip.inputIdx)}`;
+          filters.push(
+            [
+              slice,
+              ...(item.entrance ? [`,crop=${cut}`] : []),
+              ...(opacity < 1 ? [`,colorchannelmixer=aa=${opacity.toFixed(2)}`] : []),
+              shapePart(clip, stage, drawn),
+              ...(motion
+                ? [`,${titleMotionFilter(item, title, motion, plan, clip.headTrim)}`]
+                : []),
+              `,format=rgba[${placed}]`,
+            ].join(''),
+          );
+          filters.push(
+            `[${appendOpacity(placed, clip)}]setpts=PTS-STARTPTS+${atOffsetExpr}[${prepared}]`,
+          );
+        } else {
+          filters.push(`${slice}+${atOffsetExpr}[${prepared}]`);
+        }
+        // `templateOffset` in core, on this clip's slice of the template's own time. A title that
+        // moves was slid with the rest of its movement.
+        const corner = title?.place ?? { x: 0, y: 0 };
+        const along = (start: number, from: number) =>
+          slide && start && !motion
+            ? `'${from ? String(from) : ''}${start < 0 ? '-' : from ? '+' : ''}2*round(${String(Math.abs(start) / 2)}*pow(clip(1-(t-(${(clip.effectiveAt - clip.localIn).toFixed(9)}))/${slide.seconds.toFixed(9)},0,1),3))'`
+            : String(from);
         filters.push(
-          `[${String(clip.inputIdx)}:v]${held}format=rgba,${fadeIn}fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atOffsetExpr}[${prepared}]`,
-        );
-        // `templateOffset` in core, on this clip's slice of the template's own time.
-        const { slide } = item;
-        const along = (start: number) =>
-          slide && start
-            ? `'${start < 0 ? '-' : ''}2*round(${String(Math.abs(start) / 2)}*pow(clip(1-(t-(${(clip.effectiveAt - clip.localIn).toFixed(9)}))/${slide.seconds.toFixed(9)},0,1),3))'`
-            : '0';
-        filters.push(
-          `[${currentVideoLabel}][${prepared}]overlay=${along(slide?.x ?? 0)}:${along(slide?.y ?? 0)}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+          `[${currentVideoLabel}][${prepared}]overlay=${along(slide?.x ?? 0, corner.x)}:${along(slide?.y ?? 0, corner.y)}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
         );
         currentVideoLabel = nextComposite;
         continue;

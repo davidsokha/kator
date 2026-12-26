@@ -48,7 +48,8 @@ export type AddableTrackKind = 'video' | 'audio' | 'overlay' | 'captions';
  * How a visual clip sits in the stage. `fit` shows the whole picture, `fill` covers the stage and
  * crops what falls outside. `zoom` multiplies that size; `x`/`y` move the picture's centre, as a
  * fraction of the stage's width and height. `crop` hides edges and leaves the rest where it is.
- * `angle` turns the picture clockwise around the centre it has without the crop, in degrees.
+ * `angle` turns the picture clockwise around the centre it has without the crop, in degrees. A title
+ * takes all but `crop`, which it does around its own middle, and ignores `mode`.
  */
 export interface ClipFraming {
   readonly mode: 'fit' | 'fill';
@@ -92,7 +93,8 @@ export interface ClipMask {
 
 /**
  * The one shape a clip's picture is seen through: its mask. Places and sizes are fractions of the
- * picture as it is shown (turned and flipped, before its crop), so the shape moves with it.
+ * picture as it is shown (turned and flipped, before its crop), so the shape moves with it. A title
+ * counts as a picture as large as the stage.
  */
 export interface ClipShape {
   readonly kind: 'rectangle' | 'ellipse' | 'text';

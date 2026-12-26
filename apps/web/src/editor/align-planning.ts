@@ -1,7 +1,7 @@
 import type { ClipFraming } from '@kator/contracts';
 import { DEFAULT_FRAMING, FRAMING_OFFSET_MAX, shownPicture } from '@kator/core';
 import { MAX_EDIT_COMMANDS, clipSettingPlan, type EditPlan } from './edit-planning.js';
-import { pictureRect, pictureSize } from './picture-layout.js';
+import { homeMiddle, pictureRect, pictureSize } from './picture-layout.js';
 import {
   stageOf,
   type StageSize,
@@ -21,7 +21,7 @@ const PLACES: Readonly<Record<Alignment, { readonly axis: 'x' | 'y'; readonly pa
   bottom: { axis: 'y', part: 1 },
 };
 
-/** The chosen clips that show a picture whose size is known, so it can be aligned. */
+/** The chosen titles, and the clips that show a picture whose size is known. */
 export function alignableClips(
   project: WorkspaceProjectView,
   clipIds: readonly string[],
@@ -34,9 +34,9 @@ export function alignableClips(
     (clip) =>
       chosen.has(clip.id) &&
       pictureTracks.has(clip.trackId) &&
-      !clip.template &&
       !clip.caption &&
-      pictureSize(project.media.find((item) => item.id === clip.mediaId)) !== null,
+      (clip.template !== undefined ||
+        pictureSize(project.media.find((item) => item.id === clip.mediaId)) !== null),
   );
 }
 
@@ -50,13 +50,17 @@ function alignedFraming(
   const { axis, part } = PLACES[alignment];
   const framing = clip.framing ?? DEFAULT_FRAMING;
   const media = project.media.find((item) => item.id === clip.mediaId);
-  const rect = pictureRect(clip, media, stage)!;
+  const rect = pictureRect(clip, media, stage);
+  // A title whose words do not fit is not drawn anywhere.
+  if (!rect) return framing;
   const { bounds } = shownPicture(framing, rect);
   const side = axis === 'x' ? 'width' : 'height';
   const [frame, picture] = [stage[side], bounds[side]];
   // With a crop, what is shown is not in the middle of the picture.
   const aside = bounds[axis] + picture / 2 - (rect[axis] + rect[side] / 2);
-  const offset = ((part - 0.5) * (frame - picture) - aside) / frame;
+  // A title starts from where its design puts it, which is rarely the middle of the frame.
+  const home = homeMiddle(clip, stage)[axis] - frame / 2;
+  const offset = ((part - 0.5) * (frame - picture) - aside - home) / frame;
   // Rounded as it is saved; that is less than half a pixel, so the edges still meet exactly.
   const saved = Math.round(offset * 10_000) / 10_000;
   return {

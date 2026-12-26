@@ -1,15 +1,20 @@
 import type { RationalTime } from '@kator/contracts';
 import {
   DEFAULT_CAPTION_STYLE,
-  isTemplateId,
-  layoutTemplate,
+  isInShape,
   measureTemplateText,
-  normalizeTemplateProps,
   shownPicture,
   type PixelRect,
 } from '@kator/core';
 import { clipAtSource, sourceMsAt } from './keyframe-view.js';
-import { isOnPicture, pictureRect } from './picture-layout.js';
+import {
+  isOnPicture,
+  isPlacedTitle,
+  pictureRect,
+  shapeRect,
+  titleLayout,
+  turnVector,
+} from './picture-layout.js';
 import { compositionZOrder } from './template-overlay.js';
 import {
   clipCoversTime,
@@ -32,22 +37,34 @@ function contains(rect: PixelRect, x: number, y: number, slop = 0): boolean {
   );
 }
 
-/** The space a title takes up: its boxes and lines of text. */
+/** The space a title takes up where its design puts it: its boxes and lines of text. */
 function templateRects(clip: TimelineClipView, stage: StageSize): PixelRect[] {
-  const templateId = clip.template?.templateId;
-  if (!isTemplateId(templateId)) return [];
-  try {
-    const layout = layoutTemplate(
-      templateId,
-      normalizeTemplateProps(templateId, 1, clip.template?.props ?? {}),
-      stage,
-    );
-    const boxes = layout.free ? [layout.free.box] : layout.boxes;
-    return boxes.map((box) => ({ x: box.x, y: box.y, width: box.w, height: box.h }));
-  } catch {
-    // Text that does not fit is not drawn either.
-    return [];
-  }
+  const layout = titleLayout(clip, stage);
+  if (!layout) return [];
+  const boxes = layout.free ? [layout.free.box] : layout.boxes;
+  return boxes.map((box) => ({ x: box.x, y: box.y, width: box.w, height: box.h }));
+}
+
+/** Whether a stage point is on a title as its settings place, turn and mask it. */
+function isOnTitle(
+  clip: TimelineClipView,
+  stage: StageSize,
+  point: { readonly x: number; readonly y: number },
+  slop: number,
+): boolean {
+  const rect = pictureRect(clip, undefined, stage);
+  const whole = shapeRect(clip, undefined, stage);
+  if (!rect || !whole) return false;
+  // Back to where the point is on the stage the title was designed on.
+  const [cx, cy] = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+  const upright = turnVector({ x: point.x - cx, y: point.y - cy }, -(clip.framing?.angle ?? 0));
+  const zoom = whole.width / stage.width;
+  const x = (cx + upright.x - whole.x) / zoom;
+  const y = (cy + upright.y - whole.y) / zoom;
+  return (
+    templateRects(clip, stage).some((box) => contains(box, x, y, slop / zoom)) &&
+    (!clip.shape || isInShape(clip.shape, stage, { x, y }))
+  );
 }
 
 /** About where a subtitle is drawn: centred, its lines above the style's bottom edge. */
@@ -103,9 +120,7 @@ export function clipAtPreviewPoint(
   for (const visual of visuals) {
     const clip = clipAtSource(visual, sourceMsAt(visual, playhead, frameSeconds));
     if (clip.template) {
-      if (templateRects(clip, stage).some((rect) => contains(rect, point.x, point.y, slop))) {
-        return clip;
-      }
+      if (isOnTitle(clip, stage, point, slop)) return clip;
       continue;
     }
     const rect = pictureRect(clip, media.get(clip.mediaId), stage);
@@ -143,7 +158,7 @@ export function clipOutline(
     const rect = captionRect(clip, project, stage);
     return upright(rect ? [rect] : []);
   }
-  if (clip.template) return upright(templateRects(clip, stage));
+  if (clip.template && !isPlacedTitle(clip)) return upright(templateRects(clip, stage));
   const rect = pictureRect(
     clip,
     project.media.find((item) => item.id === clip.mediaId),

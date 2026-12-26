@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { isPlaced } from './picture-layout.js';
 import type { RationalTime } from '@kator/contracts';
 import {
   rationalTimeToSeconds,
@@ -13,6 +12,8 @@ import {
 import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon } from '../ui/icons.js';
 import { StatusBadge } from '../ui/primitives.js';
+import { clipAtSource } from './keyframe-view.js';
+import { isPlaced, isPlacedTitle, placedTitleStyle } from './picture-layout.js';
 import {
   clipCoversTime,
   stageOf,
@@ -50,6 +51,7 @@ export const TEMPLATE_RETRY_DELAYS_MS: readonly number[] = [250, 500, 1000, 2000
 export const TEMPLATE_BUSY_RETRY_MS = 10_000;
 
 export interface ActiveTemplate {
+  /** As it is at the playhead. */
   readonly clip: TimelineClipView;
   /** Seconds into the template's own time. */
   readonly localSeconds: number;
@@ -118,26 +120,38 @@ export function activeTemplates(
     const sourceIn = clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0;
     const localSeconds =
       sourceIn + rationalTimeToSeconds(subtractRationalTime(playhead, clip.startTime));
-    out.push({ clip, localSeconds });
+    out.push({ clip: clipAtSource(clip, localSeconds * 1000), localSeconds });
   });
   return out;
 }
 
+interface ReadyImage {
+  readonly status: 'ready';
+  readonly url: string;
+  readonly durationSeconds: number;
+  readonly motion?: TemplateMotion | undefined;
+  readonly entrance?: { readonly url: string; readonly sheet: TitleEntranceSheet } | undefined;
+  /** What was drawn, when that is known. */
+  readonly design: string | null;
+}
+
 type ImageEntry =
-  | { readonly status: 'loading' }
-  | {
-      readonly status: 'ready';
-      readonly url: string;
-      readonly durationSeconds: number;
-      readonly motion?: TemplateMotion | undefined;
-      readonly entrance?: { readonly url: string; readonly sheet: TitleEntranceSheet } | undefined;
-    }
+  /** `earlier` is the picture of the revision before, for a title that looks the same. */
+  | { readonly status: 'loading'; readonly earlier?: ReadyImage | undefined }
+  | ReadyImage
   | { readonly status: 'error'; readonly message: string };
 
-function releaseImages(entry: ImageEntry): void {
-  if (entry.status !== 'ready') return;
+function releaseImages(entry: ImageEntry | undefined): void {
+  if (entry?.status === 'loading') releaseImages(entry.earlier);
+  if (entry?.status !== 'ready') return;
   URL.revokeObjectURL(entry.url);
   if (entry.entrance) URL.revokeObjectURL(entry.entrance.url);
+}
+
+/** All that decides how a title is drawn, before its own settings place it. */
+function designOf(clip: TimelineClipView | undefined, stage: StageSize): string | null {
+  const { templateId, props } = clip?.template ?? {};
+  return props ? JSON.stringify([templateId, props, stage.width, stage.height]) : null;
 }
 
 /** Frame of the entrance on screen, or null once the finished title is. */
@@ -193,7 +207,8 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
  * Template layer of the preview monitor: one `<img>` per template on screen, its opacity
  * and offset computed from the playhead on every render (never a CSS transition or timer), so scrubbing
  * either way shows what export draws. Images are keyed by clip and revision; an image from
- * another revision is never shown. Loads are prioritized, bounded and retried while the
+ * another revision is shown only until the new one is there, and only for a title whose design is
+ * the same, so that it does not blink when it is moved. Loads are prioritized, bounded and retried while the
  * server is busy; nothing waits without a visible state.
  */
 export function TemplateOverlays({
@@ -211,6 +226,8 @@ export function TemplateOverlays({
   const [images, setImages] = useState<ReadonlyMap<string, ImageEntry>>(() => new Map());
   const imagesRef = useRef(images);
   imagesRef.current = images;
+  const projectRef = useRef(project);
+  projectRef.current = project;
   const revision = project.revision;
   const active = activeTemplates(project, playhead);
   // The topmost templates are drawn when more overlap than can be held.
@@ -245,13 +262,35 @@ export function TemplateOverlays({
     const { signal } = controller;
     const keyOf = (id: string) => `${id}@${revision}`;
     const keep = new Set(ids.map(keyOf));
+    const designs = new Map(
+      ids.map((id) => [
+        id,
+        designOf(
+          projectRef.current.clips.find((clip) => clip.id === id),
+          stageOf(projectRef.current),
+        ),
+      ]),
+    );
     setImages((prev) => {
       const next = new Map<string, ImageEntry>();
+      const earlier = new Map<string, ReadyImage>();
       for (const [key, entry] of prev) {
-        if (keep.has(key)) next.set(key, entry);
+        if (keep.has(key)) {
+          next.set(key, entry);
+          continue;
+        }
+        const id = key.slice(0, key.lastIndexOf('@'));
+        const image = entry.status === 'loading' ? entry.earlier : entry;
+        const usable =
+          image?.status === 'ready' && image.design !== null && image.design === designs.get(id);
+        if (usable && !prev.has(keyOf(id))) earlier.set(id, image);
         else releaseImages(entry);
       }
-      for (const key of keep) if (!next.has(key)) next.set(key, { status: 'loading' });
+      for (const id of ids) {
+        if (!next.has(keyOf(id))) {
+          next.set(keyOf(id), { status: 'loading', earlier: earlier.get(id) });
+        }
+      }
       return next;
     });
     const set = (key: string, entry: ImageEntry) =>
@@ -260,6 +299,7 @@ export function TemplateOverlays({
           releaseImages(entry);
           return prev;
         }
+        releaseImages(prev.get(key));
         return new Map(prev).set(key, entry);
       });
 
@@ -275,6 +315,7 @@ export function TemplateOverlays({
             status: 'ready',
             url: URL.createObjectURL(result.image),
             durationSeconds: result.durationSeconds,
+            design: designs.get(id) ?? null,
             motion: result.motion,
             entrance: result.entrance && {
               url: URL.createObjectURL(result.entrance.image),
@@ -332,8 +373,20 @@ export function TemplateOverlays({
   let pending = false;
   let failure: { label: string; message: string } | null = null;
   const layers = drawn.map(({ clip, localSeconds }) => {
-    const entry = images.get(`${clip.id}@${revision}`);
-    if (!entry || entry.status === 'loading') {
+    const stage = stageOf(project);
+    const current = images.get(`${clip.id}@${revision}`);
+    // Until the new revision is asked for, the entry of the one before is still there.
+    const known = current ?? [...images].find(([key]) => key.startsWith(`${clip.id}@`))?.[1];
+    const earlier = known?.status === 'loading' ? known.earlier : known;
+    const entry =
+      current && current.status !== 'loading'
+        ? current
+        : earlier?.status === 'ready' &&
+            earlier.design !== null &&
+            earlier.design === designOf(clip, stage)
+          ? earlier
+          : null;
+    if (!entry) {
       pending = true;
       return null;
     }
@@ -341,16 +394,21 @@ export function TemplateOverlays({
       failure ??= { label: clip.label, message: entry.message };
       return null;
     }
-    const stage = stageOf(project);
     const offset = templateOffset(
       templateSlide(entry.motion, entry.durationSeconds, stage),
       localSeconds,
     );
-    const opacity = templateOpacity(localSeconds, entry.durationSeconds, entry.motion);
+    // Keyframes of the opacity say all of it, so they replace the title's own fades.
+    const opacity =
+      (clip.keyframes?.some((keyframe) => keyframe.opacity !== undefined)
+        ? 1
+        : templateOpacity(localSeconds, entry.durationSeconds, entry.motion)) *
+      ((clip.look?.opacity ?? 100) / 100);
+    const placed = isPlacedTitle(clip) ? placedTitleStyle(clip, stage, offset) : null;
     const zIndex = zIndexByClipId?.get(clip.id);
     const entering = entranceFrame(entry.entrance?.sheet, localSeconds);
     if (entry.entrance && entering !== null) {
-      return (
+      const frame = (
         <div
           key={`${clip.id}:entrance`}
           aria-hidden="true"
@@ -360,10 +418,21 @@ export function TemplateOverlays({
           style={{
             ...entranceStyle(entry.entrance.sheet, entering, stage),
             backgroundImage: `url("${entry.entrance.url}")`,
-            opacity,
-            zIndex,
+            ...(placed ? {} : { opacity, zIndex }),
           }}
         />
+      );
+      // The frames are a part of the stage; the settings are for all of it.
+      return placed ? (
+        <div
+          key={`${clip.id}:entrance`}
+          className="kator-preview-template"
+          style={{ ...placed, opacity, zIndex }}
+        >
+          {frame}
+        </div>
+      ) : (
+        frame
       );
     }
     return (
@@ -378,11 +447,12 @@ export function TemplateOverlays({
           opacity,
           zIndex,
           // The image covers the stage, so its own size turns stage pixels into percent.
-          ...(offset.x || offset.y
-            ? {
-                transform: `translate(${String((offset.x / stage.width) * 100)}%, ${String((offset.y / stage.height) * 100)}%)`,
-              }
-            : {}),
+          ...(placed ??
+            (offset.x || offset.y
+              ? {
+                  transform: `translate(${String((offset.x / stage.width) * 100)}%, ${String((offset.y / stage.height) * 100)}%)`,
+                }
+              : {})),
         }}
       />
     );

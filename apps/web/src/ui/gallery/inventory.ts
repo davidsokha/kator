@@ -533,6 +533,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Mask of the selected clip: kind, place, size, soft edge and keyframes.',
   },
   {
+    name: 'TitleSections',
+    displayName: 'TitleSections',
+    source: 'apps/web/src/editor/TitleSections.tsx',
+    group: 'timeline',
+    summary: 'Place, movement, mask and opacity of the selected title.',
+  },
+  {
     name: 'SharedVolumeSection',
     displayName: 'SharedVolumeSection',
     source: 'apps/web/src/editor/SharedVolumeSection.tsx',

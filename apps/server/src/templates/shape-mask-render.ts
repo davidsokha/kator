@@ -7,6 +7,7 @@ import {
   shapeGeometry,
   shapeTextLayout,
   shapeWith,
+  type PixelRect,
   type ShapeGeometry,
   type TitleFontKey,
 } from '@kator/core';
@@ -81,19 +82,20 @@ function outline(kind: ClipShape['kind'], { width, height, radius }: ShapeGeomet
 interface Canvas {
   readonly width: number;
   readonly height: number;
-  /** Room around the picture for a soft edge, in pixels of the picture. */
-  readonly pad: number;
+  /** Its corner on the picture, in pixels of the picture. */
+  readonly left: number;
+  readonly top: number;
   /** Pixels of the picture for one of the canvas: a soft edge needs no detail. */
   readonly step: number;
 }
 
 /** The drawing lines of one frame, without their times. */
 function drawing(shape: ClipShape, geometry: ShapeGeometry, canvas: Canvas): string[] {
-  const { step, pad } = canvas;
+  const { step, left, top } = canvas;
   const { angle, width, height, size } = geometry;
   if (!(width > 0) || !(height > 0)) return [];
-  const cx = (geometry.cx + pad) / step;
-  const cy = (geometry.cy + pad) / step;
+  const cx = (geometry.cx - left) / step;
+  const cy = (geometry.cy - top) / step;
   if (shape.kind === 'text') {
     const layout = shapeTextLayout(shape, size / step);
     const tags = titleFontTags(layout.fonts, layout.size);
@@ -140,6 +142,8 @@ export function drawShapeMask(input: {
   readonly keyframes: readonly ClipKeyframe[];
   /** The size the picture has when the mask is put on it. */
   readonly picture: { readonly width: number; readonly height: number };
+  /** The part of the picture that is drawn; absent for all of it. */
+  readonly window?: PixelRect | undefined;
   /** Frames the mask is needed for, and the moment of the source each of them shows. */
   readonly frames: number;
   readonly sourceMsAt: (frame: number) => number;
@@ -149,13 +153,17 @@ export function drawShapeMask(input: {
   readonly fileName: string;
 }): ShapeMaskDrawing {
   const { shape, picture } = input;
+  // `picture` can carry its place on the stage, which is not a place on the picture.
+  const window = input.window ?? { x: 0, y: 0, width: picture.width, height: picture.height };
   const { softness } = shapeGeometry(shape, picture);
   const step = softness >= 16 ? 4 : softness >= 8 ? 2 : 1;
   const pad = Math.ceil((3 * softness) / step) * step;
+  // Room around it for a soft edge.
   const canvas: Canvas = {
-    width: Math.ceil((picture.width + 2 * pad) / step),
-    height: Math.ceil((picture.height + 2 * pad) / step),
-    pad,
+    width: Math.ceil((window.width + 2 * pad) / step),
+    height: Math.ceil((window.height + 2 * pad) / step),
+    left: window.x - pad,
+    top: window.y - pad,
     step,
   };
 
@@ -194,7 +202,7 @@ export function drawShapeMask(input: {
         ? [`scale=${String(canvas.width * step)}:${String(canvas.height * step)}:flags=bicubic`]
         : []),
       ...(pad > 0
-        ? [`crop=${[picture.width, picture.height, pad, pad].map(String).join(':')}:exact=1`]
+        ? [`crop=${[window.width, window.height, pad, pad].map(String).join(':')}:exact=1`]
         : []),
       ...(shape.invert ? ['negate'] : []),
       // The last drawing stays for the rest of the clip.

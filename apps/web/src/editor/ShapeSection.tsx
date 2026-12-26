@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import type { ClipShape } from '@kator/contracts';
-import { SHAPE_POSITION_RANGE, SHAPE_SIZE_MAX, shapeGeometry, validateShape } from '@kator/core';
+import {
+  SHAPE_POSITION_RANGE,
+  SHAPE_SIZE_MAX,
+  shapeGeometry,
+  titleBox,
+  validateShape,
+  type PixelRect,
+} from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import {
   CheckField,
@@ -16,12 +23,13 @@ import { FontFields } from './FontFields.js';
 import { InspectorSection } from './InspectorSection.js';
 import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
 import { planShape } from './keyframe-view.js';
-import { shownSize, tidyAngle } from './picture-layout.js';
-import type {
-  MediaItemView,
-  StageSize,
-  TimelineClipView,
-  WorkspaceProjectView,
+import { shownSize, tidyAngle, titleLayout } from './picture-layout.js';
+import {
+  stageOf,
+  type MediaItemView,
+  type StageSize,
+  type TimelineClipView,
+  type WorkspaceProjectView,
 } from './workspace-store.js';
 
 const round = (value: number) => Math.round(value * 10_000) / 10_000;
@@ -33,8 +41,16 @@ export function changeShapeKind(
   kind: ClipShape['kind'],
   picture: StageSize,
   text: string,
+  /** Where a first mask goes; for a title, the space of its words on the stage. */
+  around: PixelRect = { x: 0, y: 0, ...picture },
 ): ClipShape {
-  const { x = 0.5, y = 0.5, angle, feather, invert } = now ?? {};
+  const {
+    x = round((around.x + around.width / 2) / picture.width),
+    y = round((around.y + around.height / 2) / picture.height),
+    angle,
+    feather,
+    invert,
+  } = now ?? {};
   const kept = {
     x,
     y,
@@ -42,19 +58,20 @@ export function changeShapeKind(
     ...(feather ? { feather } : {}),
     ...(invert ? { invert } : {}),
   };
+  const across = (part: number) => round((part * around.width) / picture.width);
   if (kind === 'text') {
-    return { kind, ...kept, width: 0.8, text, font: 'sans', weight: 'heavy' };
+    return { kind, ...kept, width: across(0.8), text, font: 'sans', weight: 'heavy' };
   }
   if (now && now.kind !== 'text') {
     const { width, height } = now;
     return { kind, ...kept, width, ...(height === undefined ? {} : { height }) };
   }
   return kind === 'rectangle'
-    ? { kind, ...kept, width: 0.6, height: 0.6 }
+    ? { kind, ...kept, width: across(0.6), height: round((0.6 * around.height) / picture.height) }
     : {
         kind,
         ...kept,
-        width: round((0.7 * Math.min(picture.width, picture.height)) / picture.width),
+        width: round((0.7 * Math.min(around.width, around.height)) / picture.width),
       };
 }
 
@@ -71,14 +88,18 @@ export function ShapeSection({
   readonly project: WorkspaceProjectView;
   /** As it is at the playhead. */
   readonly clip: TimelineClipView;
-  readonly media: MediaItemView;
+  /** Absent for a title. */
+  readonly media?: MediaItemView | undefined;
   readonly disabled: boolean;
   readonly onSend: (plan: PlannedEdit) => void;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
   readonly keyframeTools?: KeyframeTools | undefined;
 }) {
   const { t } = useI18n();
-  const picture = shownSize(clip, media);
+  const stage = stageOf(project);
+  const layout = titleLayout(clip, stage);
+  // A title's mask is measured on the stage it was designed on.
+  const picture = clip.template ? stage : shownSize(clip, media);
   if (!picture) return null;
   const shape = clip.shape ?? null;
   const commit = (next: ClipShape | null) => onSend(planShape(clip, next));
@@ -137,7 +158,15 @@ export function ShapeSection({
         ]}
         onChange={(kind) =>
           commit(
-            kind === 'none' ? null : changeShapeKind(shape, kind, picture, t('mask.defaultText')),
+            kind === 'none'
+              ? null
+              : changeShapeKind(
+                  shape,
+                  kind,
+                  picture,
+                  t('mask.defaultText'),
+                  layout ? titleBox(layout) : undefined,
+                ),
           )
         }
       />
