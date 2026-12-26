@@ -324,6 +324,14 @@ describe('shiftClips', () => {
       expect(foldLinkedAudio(doc(after)).size).toBe(1);
     });
 
+    it('needs only the picture named, and fails closed on a lock', () => {
+      const after = run(pair, [shift(['v'], -30)], 'agent');
+      expect(span(after, 'v')).toEqual([0, 90]);
+      expect(span(after, 'a')).toEqual([0, 90]);
+      const locked = run(pair, [{ kind: 'setTrack', trackId: 'a1', locked: true }]);
+      expect(() => run(locked, [shift(['v'], -30)], 'agent')).toThrow(/Track "a1" is locked/);
+    });
+
     it('moves nothing twice', () => {
       const both = shift(['v', 'a'], -30);
       expect(added(both, 'shiftClips:v', 'shiftClips:a')).toEqual([]);

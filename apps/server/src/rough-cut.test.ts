@@ -623,6 +623,52 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     expect((await pm.approveProposal(read(third).proposalId, rev)).revisionId).not.toBe(rev);
   });
 
+  it('lets an agent close the gap after a cut with one shiftClips', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const rev = pm.readState().metadata.activeRevision;
+    const time = (frames: string) => createRationalTime(frames, 30, 1);
+    const state: NativeTurnState = { toolCalls: 0 };
+    const propose = async (...closing: unknown[]) => {
+      const outcome = await callNativeKatorTool(
+        {
+          provider: 'codex',
+          sessionId: 'sess-shift',
+          baseRevision: rev,
+          callTool: (toolName, args) =>
+            router
+              .execute({ sessionId: 'sess-shift', toolName, args, permissionApproved: true })
+              .then((r) => r.result),
+          requestPermission: () => Promise.resolve(true),
+        },
+        state,
+        'propose_revision',
+        {
+          summary: 'Shorten the first clip',
+          commands: [
+            {
+              kind: 'insertClip',
+              clipId: 'clip-02',
+              mediaId: 'asset-b',
+              trackId: 'v1',
+              at: time('60'),
+              sourceIn: time('0'),
+              sourceOut: time('60'),
+            },
+            { kind: 'trim', clipId: 'clip-01', sourceIn: time('0'), sourceOut: time('30') },
+            ...closing,
+          ],
+        },
+      );
+      expect(outcome.isError).toBe(false);
+      return JSON.parse(outcome.text) as { proposalId: string; warnings: unknown[] };
+    };
+    expect((await propose()).warnings).toMatchObject([{ code: 'TIMELINE_GAP' }]);
+    const fixed = await propose({ kind: 'shiftClips', clipIds: ['clip-02'], delta: time('-30') });
+    expect(fixed.warnings).toEqual([]);
+    await pm.approveProposal(fixed.proposalId, rev);
+    expect(pm.readState().filmHtml).toMatch(/id="clip-02"[^>]* at="1"/);
+  });
+
   it('tells the agent why its first edit was refused', async () => {
     const { pm, router } = createRoughCutFixture();
     const state: NativeTurnState = { toolCalls: 0 };
