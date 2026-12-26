@@ -640,9 +640,14 @@ export class SessionManager {
     return JSON.parse(cleaned) as Record<string, unknown>;
   }
 
-  private emit(sessionId: string, type: AgentEventType, payload: Record<string, unknown>): void {
+  /** Returns the event's seq, or null when the session is gone. */
+  private emit(
+    sessionId: string,
+    type: AgentEventType,
+    payload: Record<string, unknown>,
+  ): number | null {
     const session = this.projectManager.store.getSession(sessionId);
-    if (!session) return;
+    if (!session) return null;
     const seq = session.lastSeq + 1;
     const now = new Date().toISOString();
     this.projectManager.store.appendSessionEvent({
@@ -657,6 +662,7 @@ export class SessionManager {
       lastSeq: seq,
       updatedAt: now,
     });
+    return seq;
   }
 
   /** Runs one tool through the router, and records its events and diagnostics. */
@@ -668,7 +674,13 @@ export class SessionManager {
     recordToolMetric: boolean,
   ): Promise<unknown> {
     const by = caller.provider ? { provider: caller.provider } : {};
-    this.emit(caller.sessionId, 'tool.called', { toolName });
+    const callSeq = this.emit(caller.sessionId, 'tool.called', { toolName });
+    const finish = (ok: boolean) => {
+      // A tool can outlive a cancelled turn; the settled session gets no more events from it.
+      const status = this.projectManager.store.getSession(caller.sessionId)?.status;
+      if (callSeq === null || (status !== 'running' && status !== 'awaiting_permission')) return;
+      this.emit(caller.sessionId, 'tool.finished', { toolName, callSeq, ok });
+    };
     const toolStartPerf = performance.now();
     const diagToolName = diagnosticToolName(toolName);
     let out;
@@ -680,6 +692,7 @@ export class SessionManager {
         permissionApproved: permissionApproved,
       });
     } catch (toolErr) {
+      finish(false);
       const errorCode: KatorErrorCode =
         toolErr instanceof ServerOperationError ? toolErr.code : 'UNSUPPORTED_MUTATION';
       if (recordToolMetric) {
@@ -708,12 +721,13 @@ export class SessionManager {
       throw toolErr;
     }
 
+    const uiRejected =
+      toolName.startsWith('ui_') &&
+      out.result &&
+      typeof out.result === 'object' &&
+      (out.result as { ok?: unknown }).ok !== true;
+    finish(!uiRejected);
     if (recordToolMetric) {
-      const uiRejected =
-        toolName.startsWith('ui_') &&
-        out.result &&
-        typeof out.result === 'object' &&
-        (out.result as { ok?: unknown }).ok !== true;
       this.diagnostics.record({
         type: uiRejected ? 'tool.failed' : 'tool.completed',
         ...by,

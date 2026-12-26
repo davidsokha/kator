@@ -536,7 +536,6 @@ export function SettingsDialog({
                   <p className="kator-settings__hint">{t('agent.modeScope')}</p>
                 </div>
                 <EditModePicker
-                  detailed
                   mode={agentSettings.editMode ?? 'propose'}
                   onChange={agentSettings.onEditModeChange}
                   disabled={agentLocked}

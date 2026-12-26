@@ -251,6 +251,14 @@ describe('@kator/server Gate 3 deterministic mock, approval, and recovery workfl
       const finalSession = await sm.waitForSessionSettled(started.sessionId);
       expect(finalSession.status).toBe('completed');
 
+      // Every action reports its end against its own call
+      const events = sm.getSessionSnapshot(started.sessionId, 0).events;
+      const called = events.filter((event) => event.type === 'tool.called');
+      expect(called.length).toBeGreaterThan(0);
+      expect(
+        events.filter((event) => event.type === 'tool.finished').map((event) => event.payload),
+      ).toEqual(called.map(({ seq, payload }) => ({ ...payload, callSeq: seq, ok: true })));
+
       // Reconnect sinceSeq filtering returns strictly newer events
       const replayRes = await fetch(
         `${server.url}/api/projects/proj-g3/sessions/${started.sessionId}?sinceSeq=2`,
@@ -450,6 +458,15 @@ describe('@kator/server Gate 3 deterministic mock, approval, and recovery workfl
     const unsafeSettled = await slowSm.waitForSessionSettled(unsafeSess.sessionId);
     expect(unsafeSettled.status).toBe('failed');
     expect(unsafeSettled.errorCode).toBe('PERMISSION_DENIED');
+    expect(
+      slowSm
+        .getSessionSnapshot(unsafeSess.sessionId, 0)
+        .events.filter((event) => event.type === 'tool.finished')
+        .map((event) => event.payload),
+    ).toMatchObject([
+      { toolName: 'get_project_summary', ok: true },
+      { toolName: 'bash', ok: false },
+    ]);
 
     // Path traversal attempt fails cleanly
     const traversalSess = slowSm.startSession({

@@ -29,7 +29,7 @@ Switch between **Original** and **Translated** subtitles offline. Dub a selected
 
 **Export** saves an MP4 in `Kator Projects/Exports` in your home folder unless you choose another folder. Kator remembers your choice and tells you when the finished sound is too loud.
 
-In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Review changes** opens the detailed comparison and Before/After preview. **Propose edits** is the default. Choose an edit mode in the model picker or **Settings → Agents → Edit mode**. Kator saves the choice locally for all projects in this app profile. It applies to new requests and stays in effect after you restart. Existing proposals still need your decision.
+In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Review** opens the detailed comparison and Before/After preview. **Propose edits** is the default. Choose an edit mode with its button in the message box or **Settings → Agents → Edit mode**. Kator saves the choice locally for all projects in this app profile. It applies to new requests and stays in effect after you restart. Existing proposals still need your decision.
 
 - **Propose edits** waits for your approval.
 - **Auto edit** applies a single clean edit from a completed request.

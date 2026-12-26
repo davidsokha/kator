@@ -9,16 +9,18 @@ import {
   type ChatHandoffReceipt,
 } from '@kator/contracts';
 import type { ChatTurnMessage } from './AgentChatPanel.js';
+import { withAttachedMedia } from './ChatMedia.js';
+import { activityToolNames } from './turn-activity.js';
 
 /** What a provider that has not seen the chat needs of a message; null when it says nothing. */
 function toHandoffMessage(message: ChatTurnMessage): ChatHandoffMessage | null {
   if (!message.text.trim()) return null;
-  const tools = [...new Set((message.toolCalls ?? []).map(({ name }) => name))]
+  const tools = [...new Set(activityToolNames(message.activity ?? []))]
     .filter((name) => CHAT_HANDOFF_TOOL_RE.test(name))
     .slice(0, CHAT_HANDOFF_MAX_TOOLS);
   return {
     role: message.role,
-    text: message.text,
+    text: withAttachedMedia(message.text, message.media ?? []),
     ...(tools.length > 0 ? { tools } : {}),
     ...(message.failed ? { failed: true } : {}),
   };

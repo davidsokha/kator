@@ -66,10 +66,11 @@ import {
   saveAgentPreferences,
   saveDisabledProviders,
 } from './editor/agent-preferences.js';
+import { withAttachedMedia, type ChatMediaRef } from './editor/ChatMedia.js';
 import { chatHandoffReceipt, selectChatHandoff } from './editor/chat-handoff.js';
 import { clearChatHistory, readChatHistory, saveChatHistory } from './editor/chat-history.js';
 import { PROVIDER_OPTIONS } from './editor/provider-options.js';
-import { groupAssistantDeltas } from './editor/turn-deltas.js';
+import { activityNotes, buildTurnActivity, settleTurnActivity } from './editor/turn-activity.js';
 import type {
   AgentSettingsConfig,
   HardwareApi,
@@ -164,6 +165,9 @@ function enrichProjectWithDevMedia(
 function defaultModelForProvider(provider: ProviderKind): string {
   return provider === 'mock' ? 'mock-v1' : '';
 }
+
+/** About a second of status checks. */
+const POLL_FAILURES_SHOWN = 5;
 
 export function App() {
   const { t, locale } = useI18n();
@@ -320,6 +324,15 @@ export function App() {
   const lastGrantRetryRef = useRef(0);
   const lastProcessedSeqRef = useRef(0);
   const turnStartedAtRef = useRef<number | null>(null);
+  /** Written while the agent worked; sent when the turn ends. */
+  const [queuedMessage, setQueuedMessage] = useState<{
+    readonly text: string;
+    readonly context: string | null;
+    readonly media: readonly ChatMediaRef[];
+  } | null>(null);
+  const [attachedIds, setAttachedIds] = useState<readonly string[]>([]);
+  /** Status checks that failed in a row, and the error they put on screen. */
+  const pollFailure = useRef<{ count: number; shown: string | null }>({ count: 0, shown: null });
   const chatHistoryOwnerRef = useRef<string | null>(null);
   const pendingChatHistoryRef = useRef<readonly ChatTurnMessage[] | null>(null);
 
@@ -766,22 +779,11 @@ export function App() {
     turnStartedAtRef.current = null;
     setTurnStartedAtMs(null);
 
-    const toolCalls: Array<{
-      readonly name: string;
-      readonly seq: number;
-      readonly timestamp: string;
-    }> = [];
     let completionText = '';
     let proposalId: string | undefined;
 
     for (const evt of turnEvents) {
-      if (evt.type === 'tool.called' && typeof evt.payload['toolName'] === 'string') {
-        toolCalls.push({
-          name: evt.payload['toolName'],
-          seq: evt.seq,
-          timestamp: evt.timestamp,
-        });
-      } else if (evt.type === 'proposal.staged' && typeof evt.payload['proposalId'] === 'string') {
+      if (evt.type === 'proposal.staged' && typeof evt.payload['proposalId'] === 'string') {
         proposalId = evt.payload['proposalId'];
       } else if (evt.type === 'session.completed') {
         if (typeof evt.payload['message'] === 'string') {
@@ -792,22 +794,14 @@ export function App() {
         }
       }
     }
-    // Deltas arrive token by token; join them into readable notes and drop the final streamed
-    // text when it is just the completion reply shown below.
-    const thinkingSteps = groupAssistantDeltas(turnEvents);
-    if (
-      thinkingSteps.length > 0 &&
-      thinkingSteps[thinkingSteps.length - 1]!.trim() === completionText.trim()
-    ) {
-      thinkingSteps.pop();
-    }
-
+    const liveActivity = buildTurnActivity(turnEvents);
     const reply = turnReply({
       status: detail.session.status,
       errorMessage: detail.session.errorMessage,
       completionText,
-      notes: thinkingSteps,
+      notes: activityNotes(liveActivity),
     });
+    const activity = settleTurnActivity(liveActivity, reply.text);
 
     setChatMessages((prev) => [
       ...prev,
@@ -817,8 +811,7 @@ export function App() {
         text: reply.text,
         ...(reply.failed ? { failed: true } : {}),
         ...(reply.notice ? { notice: reply.notice } : {}),
-        ...(thinkingSteps.length > 0 ? { thinkingSteps } : {}),
-        ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        ...(activity.length > 0 ? { activity } : {}),
         ...(elapsedMs !== undefined ? { durationMs: elapsedMs } : {}),
         ...(proposalId ? { proposalId } : {}),
         timestamp: detail.session.updatedAt,
@@ -838,6 +831,9 @@ export function App() {
         .getSessionSnapshot(activeProjectId, activeSessionId, 0)
         .then(async (detail) => {
           if (cancelled) return;
+          const { shown } = pollFailure.current;
+          pollFailure.current = { count: 0, shown: null };
+          if (shown !== null) setRpcError((error) => (error === shown ? null : error));
           setSessionSnap(detail);
           if (detail.session.status !== 'running') {
             appendSettledTurnMessage(detail);
@@ -847,7 +843,13 @@ export function App() {
           }
         })
         .catch((err: unknown) => {
-          if (!cancelled) setRpcError(err instanceof Error ? err.message : String(err));
+          if (cancelled) return;
+          // One missed check says nothing; the next one usually gets through.
+          const count = pollFailure.current.count + 1;
+          const shown =
+            count < POLL_FAILURES_SHOWN ? null : err instanceof Error ? err.message : String(err);
+          pollFailure.current = { count, shown };
+          if (shown !== null) setRpcError(shown);
         });
     }, 180);
 
@@ -941,10 +943,39 @@ export function App() {
     runWaitingHistorySteps();
   }
 
-  async function handleSendMessage(overridePrompt?: string) {
-    if (turnStartedAtRef.current !== null || agentRunning || decisionInFlight.current || automatic)
-      return;
+  async function handleSendMessage(
+    overridePrompt?: string,
+    options: {
+      /** What was selected when a waiting message was written. */
+      readonly context?: string | null;
+      readonly media?: readonly ChatMediaRef[];
+      /** Keeps the text in the composer, for a message that did not come from there. */
+      readonly keepDraft?: boolean;
+      /** Sends this message of the thread again, in its place. */
+      readonly retryId?: string;
+    } = {},
+  ) {
     const text = (overridePrompt ?? prompt).trim();
+    const context = options.context === undefined ? selectionContext : options.context;
+    const media =
+      options.media ??
+      (workspaceProject?.media ?? [])
+        .filter(({ id }) => attachedIds.includes(id))
+        .map(({ id, name }) => ({ id, name }));
+    if (text && (turnStartedAtRef.current !== null || agentRunning)) {
+      setQueuedMessage((queued) => ({
+        text: queued ? `${queued.text}\n\n${text}` : text,
+        media: [
+          ...(queued?.media ?? []),
+          ...media.filter(({ id }) => !queued?.media.some((item) => item.id === id)),
+        ],
+        context,
+      }));
+      setPrompt('');
+      setAttachedIds([]);
+      return;
+    }
+    if (decisionInFlight.current || automatic) return;
     if (
       !client ||
       !projectId.trim() ||
@@ -974,30 +1005,35 @@ export function App() {
         };
       }
     }
-    const agentPrompt = selectionContext ? `${text}\n\n${selectionContext}` : text;
+    const request = withAttachedMedia(text, media);
+    const agentPrompt = context ? `${request}\n\n${context}` : request;
     setRpcError(null);
-    setPrompt('');
+    if (!options.keepDraft) {
+      setPrompt('');
+      setAttachedIds([]);
+    }
     const startedAt = Date.now();
     turnStartedAtRef.current = startedAt;
     setTurnStartedAtMs(startedAt);
 
-    const userMessageId = `msg-user-${String(startedAt)}-${String(chatMessages.length)}`;
-    setChatMessages((prev) => [
-      ...prev,
-      {
-        id: userMessageId,
-        role: 'user',
-        text,
-        timestamp: new Date().toISOString(),
-      },
-    ]);
+    const retryIndex = chatMessages.findIndex(({ id }) => id === options.retryId);
+    const earlier = retryIndex < 0 ? chatMessages : chatMessages.slice(0, retryIndex);
+    const userMessage: ChatTurnMessage = chatMessages[retryIndex] ?? {
+      id: `msg-user-${String(startedAt)}-${String(chatMessages.length)}`,
+      role: 'user',
+      text,
+      ...(media.length > 0 ? { media } : {}),
+      timestamp: new Date().toISOString(),
+    };
+    const userMessageId = userMessage.id;
+    setChatMessages([...earlier, userMessage]);
 
     try {
       const targetProjectId = projectId.trim();
       // A session keeps its provider and model, and an emptied chat starts over.
       const canResume = Boolean(
         sessionSnap &&
-        chatMessages.length > 0 &&
+        earlier.length > 0 &&
         sessionSnap.session.provider === provider &&
         sessionSnap.session.model === model &&
         sessionSnap.continuity?.canResumeProvider,
@@ -1035,7 +1071,7 @@ export function App() {
           model,
           ...(reasoningEffort ? { reasoningEffort } : {}),
           prompt: agentPrompt,
-          handoff: selectChatHandoff(chatMessages),
+          handoff: selectChatHandoff(earlier),
           consentGranted: true,
           uiClientId,
         });
@@ -1066,11 +1102,22 @@ export function App() {
         return;
       turnStartedAtRef.current = null;
       setTurnStartedAtMs(null);
-      setRpcError(err instanceof Error ? err.message : String(err));
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-failed-${String(startedAt)}`,
+          role: 'assistant',
+          text: err instanceof Error ? err.message : String(err),
+          failed: true,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
     }
   }
 
   function resetChatState() {
+    setQueuedMessage(null);
+    setAttachedIds([]);
     authorizedTurn.current = null;
     setAutomatic(null);
     setSessionSnap(null);
@@ -1978,6 +2025,10 @@ export function App() {
       devFixture,
     ],
   );
+  const clipNames = useMemo(
+    () => new Map(workspaceProject?.clips.map(({ id, label }) => [id, label])),
+    [workspaceProject?.clips],
+  );
   // The project's list is authoritative; the session's covers a proposal staged since the last
   // project refresh.
   const allProposals = useMemo(() => {
@@ -2253,6 +2304,31 @@ export function App() {
     [],
   );
 
+  function returnQueuedMessage() {
+    if (!queuedMessage) return;
+    setPrompt((draft) => [queuedMessage.text, draft].filter((part) => part.trim()).join('\n\n'));
+    setAttachedIds((ids) => [...new Set([...queuedMessage.media.map(({ id }) => id), ...ids])]);
+    setQueuedMessage(null);
+  }
+
+  // The waiting message follows a finished turn. After a stop or a failure it may no longer fit,
+  // so it goes back to the composer instead.
+  useEffect(() => {
+    if (!queuedMessage || agentRunning || automatic || deciding !== null || pendingEdits > 0)
+      return;
+    const last = chatMessages.at(-1);
+    if (last?.failed || last?.notice === 'agent.sessionCancelled') {
+      returnQueuedMessage();
+      return;
+    }
+    setQueuedMessage(null);
+    void handleSendMessage(queuedMessage.text, {
+      context: queuedMessage.context,
+      media: queuedMessage.media,
+      keepDraft: true,
+    });
+  }, [queuedMessage, agentRunning, automatic, deciding, pendingEdits, chatMessages]);
+
   const agentSlot = (
     <>
       <ConnectedAgents state={outsideAgents} />
@@ -2272,6 +2348,9 @@ export function App() {
         prompt={prompt}
         selectionContextLabel={selectionContextLabel}
         mediaOptions={workspaceProject?.media}
+        attachedIds={attachedIds}
+        onAttachedChange={setAttachedIds}
+        clipNames={clipNames}
         connected={Boolean(projectSnap)}
         activeRevision={activeRevision}
         hasUnreconciled={hasUnreconciled}
@@ -2289,7 +2368,18 @@ export function App() {
         onReasoningChange={handleReasoningChange}
         onPromptChange={setPrompt}
         onRefreshProject={() => void handleRefreshProject()}
-        onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
+        onSendMessage={() => void handleSendMessage()}
+        queuedMessage={queuedMessage}
+        onEditQueued={returnQueuedMessage}
+        onRetry={() => {
+          const last = chatMessages.findLast(({ role }) => role === 'user');
+          if (last)
+            void handleSendMessage(last.text, {
+              retryId: last.id,
+              keepDraft: true,
+              media: last.media ?? [],
+            });
+        }}
         onCancelSession={handleCancelSession}
         onNewChat={handleNewChat}
         onReviewProposal={(proposalId) => {

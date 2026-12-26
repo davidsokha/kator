@@ -8,7 +8,7 @@ const message = (
   text: string,
   extra: Partial<ChatTurnMessage> = {},
 ): ChatTurnMessage => ({ id: text, role, text, timestamp: '2026-12-25T10:00:00Z', ...extra });
-const tool = (name: string) => ({ name, seq: 1, timestamp: '2026-12-25T10:00:00Z' });
+const tool = (name: string) => ({ name, seq: 1, state: 'done' }) as const;
 
 describe('chat handoff', () => {
   it('shares words, errors and tool names, but not notes or empty turns', () => {
@@ -17,8 +17,14 @@ describe('chat handoff', () => {
       selectChatHandoff([
         message('user', 'fix the subtitles'),
         message('assistant', 'Fixed 3 cues.', {
-          toolCalls: [tool('propose_revision'), tool('propose_revision'), tool('rm -rf ~')],
-          thinkingSteps: ['private note'],
+          activity: [
+            { kind: 'note', seq: 0, text: 'private note' },
+            {
+              kind: 'tools',
+              seq: 1,
+              calls: [tool('propose_revision'), tool('propose_revision'), tool('rm -rf ~')],
+            },
+          ],
         }),
         message('user', 'still bad'),
         message('assistant', '', { notice: 'agent.turnWithoutReply' }),
