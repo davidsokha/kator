@@ -98,6 +98,34 @@ test('shows a clip through a circle that moves, and through a text', async ({ pa
   await expect(page.locator('.kator-timeline-clip__keyframe')).toHaveCount(0);
 });
 
+test('lets the hidden part show as far as the mask is open', async ({ page, project }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openEditor(page);
+  await expect(page.locator('.kator-preview-stage video').first()).toBeVisible();
+  const revision = async () => revisionNumber(await project.revision());
+  const start = await revision();
+  await page.locator('.kator-timeline-track-row--video [data-clip-id]').first().click();
+  await page.locator('.kator-timeline-toolbar__summary').click();
+  await page.keyboard.press('Home');
+  const plain = await brightness(page, 0.2, 0.3);
+  await page.getByRole('button', { name: 'Mask', exact: true }).click();
+  await page
+    .getByRole('group', { name: 'Mask shape' })
+    .getByRole('button', { name: 'Circle' })
+    .click();
+  await expect.poll(() => brightness(page, 0.2, 0.3)).toBeLessThan(5);
+  const open = page.getByRole('slider', { name: 'Show the rest', exact: true });
+  for (const [step, part] of [40, 100].entries()) {
+    await open.fill(String(part));
+    await open.press('Tab');
+    await expect.poll(revision).toBe(start + 2 + step);
+    await expect
+      .poll(async () => Math.abs((await brightness(page, 0.2, 0.3)) - (plain * part) / 100))
+      .toBeLessThan(4);
+    await page.screenshot({ path: test.info().outputPath(`open-${String(part)}.png`) });
+  }
+});
+
 test('leaves the mask in place when the picture is flipped or turned', async ({
   page,
   project,

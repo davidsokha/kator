@@ -130,7 +130,15 @@ describe('the mask of a clip in the Inspector', () => {
     const { enter, goTo } = open(film);
     fireEvent.click(screen.getByRole('button', { name: 'Add a keyframe: Mask' }));
     expect(film.clip('p2').keyframes).toEqual([
-      { atMs: 1000, shapeX: 0.5, shapeY: 0.5, shapeWidth: 0.5, shapeHeight: 0.5, shapeAngle: 0 },
+      {
+        atMs: 1000,
+        shapeX: 0.5,
+        shapeY: 0.5,
+        shapeWidth: 0.5,
+        shapeHeight: 0.5,
+        shapeAngle: 0,
+        shapeOpen: 0,
+      },
     ]);
     goTo(120);
     enter('Mask width, percent', '100');
@@ -150,6 +158,23 @@ describe('the mask of a clip in the Inspector', () => {
     expect(film.clip('p2').keyframes?.[1]).toEqual({ atMs: 2000, shapeWidth: 1 });
     film.run(planShape(film.clip('p2'), null));
     expect(film.clip('p2').keyframes).toBeFalsy();
+  });
+
+  it('opens over time until the whole picture shows', () => {
+    const film = shaped(BOX);
+    const { goTo } = open(film);
+    fireEvent.click(screen.getByRole('button', { name: 'Add a keyframe: Mask' }));
+    goTo(120);
+    const slider = screen.getByRole('slider', { name: 'Show the rest' });
+    fireEvent.change(slider, { target: { value: '100' } });
+    fireEvent.pointerUp(slider);
+    expect(film.clip('p2').keyframes?.[1]).toEqual({ atMs: 2000, shapeOpen: 100 });
+    expect(film.clip('p2').shape).toEqual(BOX);
+    const at = (frame: number) =>
+      projectAtTime(film.view, ['p2'], t(frame))!.clips.find((c) => c.id === 'p2')!;
+    expect(at(108).shape?.open).toBeCloseTo(50);
+    const rect = pictureRect(at(120), mediaOf(film), stageOf(film.view))!;
+    expect(isOnPicture(at(120), rect, { x: rect.x + 1, y: rect.y + 1 })).toBe(true);
   });
 
   it('takes equal sides while the mask spins past a full turn', () => {
@@ -207,6 +232,20 @@ describe('a mask in the preview', () => {
     expect(load).toHaveBeenCalledTimes(1);
     expect(load.mock.calls[0]![0]).toEqual({ text: 'Kator', font: 'sans', weight: 'heavy' });
     expect(container.querySelectorAll('filter')).toHaveLength(2);
+  });
+
+  it.each([false, true])('lets the hidden part through as far as it is open (%s)', (invert) => {
+    const film = shaped({ ...CIRCLE, invert, open: 40 });
+    const { container } = render(
+      <ShapeMasks
+        pictures={[{ clip: film.clip('p2'), media: mediaOf(film) }]}
+        clips={film.view.clips}
+        stage={stage}
+      />,
+    );
+    const sheet = container.querySelector('mask > g > :last-child')!;
+    expect(sheet.tagName).toBe('rect');
+    expect([sheet.getAttribute('fill'), sheet.getAttribute('opacity')]).toEqual(['white', '0.4']);
   });
 
   it('says when the letters could not be drawn', async () => {

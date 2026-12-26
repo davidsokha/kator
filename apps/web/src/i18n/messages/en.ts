@@ -677,6 +677,7 @@ export const EN_MESSAGES = {
   'mask.equalSides': 'Same width and height',
   'mask.round': 'Round corners',
   'mask.feather': 'Soft edge',
+  'mask.open': 'Show the rest',
   'mask.invert': 'Hide the inside instead',
   'transform.shapeTitle': 'Drag to move the mask',
   'keyframes.add': 'Add keyframe',

@@ -194,6 +194,7 @@ export function keyframedPlan<T extends PlannedEdit>(
           ? undefined
           : fixed('shapeHeight', sentHeight, own.height ?? sentHeight);
       const angle = fixed('shapeAngle', sent.angle ?? 0, own.angle ?? 0);
+      const open = fixed('shapeOpen', sent.open ?? 0, own.open ?? 0);
       const shape = {
         ...others,
         x: fixed('shapeX', sent.x, own.x),
@@ -201,8 +202,9 @@ export function keyframedPlan<T extends PlannedEdit>(
         width: fixed('shapeWidth', sent.width, own.width),
         ...(height === undefined ? {} : { height }),
         angle,
+        open,
       };
-      same = alike({ ...own, angle: own.angle ?? 0 }, shape);
+      same = alike({ ...own, angle: own.angle ?? 0, open: own.open ?? 0 }, shape);
       rest = { ...command, shape };
     } else {
       const volume = fixed('volume', command.volume, clip.volume ?? 100);
@@ -279,13 +281,14 @@ function withoutValues(
 
 function shapeValues(shape: ClipShape | null | undefined): KeyframeValues {
   if (!shape) return {};
-  const { x, y, width, height, angle = 0 } = shape;
+  const { x, y, width, height, angle = 0, open = 0 } = shape;
   return {
     shapeX: x,
     shapeY: y,
     shapeWidth: width,
     ...(height === undefined ? {} : { shapeHeight: height }),
     shapeAngle: angle,
+    shapeOpen: open,
   };
 }
 

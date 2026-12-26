@@ -40,17 +40,19 @@ const RANGES: Readonly<Record<KeyframeProperty, readonly [number, number, number
   shapeWidth: [0, SHAPE_SIZE_MAX, 10_000],
   shapeHeight: [0, SHAPE_SIZE_MAX, 10_000],
   shapeAngle: [-KEYFRAME_ANGLE_MAX, KEYFRAME_ANGLE_MAX, 10],
+  shapeOpen: [0, 100, 1],
 };
 export const KEYFRAME_PROPERTIES = Object.keys(RANGES) as KeyframeProperty[];
 /** The settings that place a picture. */
 export const MOTION_PROPERTIES = ['zoom', 'x', 'y', 'angle'] as const;
-/** The settings that place a clip's shape. */
+/** The settings that place a clip's shape and open it. */
 export const SHAPE_PROPERTIES = [
   'shapeX',
   'shapeY',
   'shapeWidth',
   'shapeHeight',
   'shapeAngle',
+  'shapeOpen',
 ] as const;
 
 function reject(message: string): never {

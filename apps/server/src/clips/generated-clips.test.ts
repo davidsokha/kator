@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ProjectMetadata } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
+import { TITLE_FONTS, createRationalTime } from '@kator/core';
 import type { AgentMediaToolsHost } from '../agent/agent-media-tools.js';
 import { ScopedProjectToolRouter } from '../agent/tool-router.js';
 import { ProjectManager } from '../index.js';
@@ -15,6 +15,7 @@ import { LocalModelManager } from '../local-models.js';
 import { canDownload } from '../model-download.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { clipBrowserPackage, clipBrowserSources } from './clip-browser.js';
+import { pageFontScript } from './clip-fonts.js';
 import { withClipPage } from './clip-page.js';
 import { GeneratedClipMaker, MAX_CLIP_PAGE_BYTES } from './generated-clips.js';
 
@@ -95,6 +96,27 @@ describe('the browser package', () => {
   it('is not offered where Kator has no pinned browser', () => {
     expect(clipBrowserPackage('darwin', 'arm64')).toBeNull();
     expect(clipBrowserPackage('win32', 'arm64')).toBeNull();
+  });
+});
+
+describe('the fonts of a page', () => {
+  it('are only those it names, however it writes them', () => {
+    const families = (html: string) => {
+      const script = pageFontScript(html);
+      if (!script) return [];
+      const list = JSON.parse(/ of (\[.*\])\) \{\n/.exec(script)![1]!) as string[][];
+      return list.map(([family, weight]) => `${family!} ${weight!}`);
+    };
+    expect(families('<p style="font-family: sans-serif">International printer</p>')).toEqual([]);
+    expect(families('<style>p{font:800 40px inter}</style>')).toEqual([
+      'Inter 400',
+      'Inter 600',
+      'Inter 800',
+    ]);
+    expect(families('<style>p{font-family:"Noto Sans\n Khmer"}</style>')).toEqual([
+      'Noto Sans Khmer 400',
+      'Noto Sans Khmer 700',
+    ]);
   });
 });
 
@@ -310,6 +332,47 @@ describe.skipIf(!BROWSER && !DOWNLOAD)('make_clip in the sandboxed browser', () 
       status: 'completed',
     });
   }, 40_000);
+
+  it('draws words with the fonts of titles, also on a canvas and in Khmer', async () => {
+    const widthOf = (key: keyof typeof TITLE_FONTS, text: string) =>
+      [...text].reduce(
+        (sum, char) => sum + 100 * TITLE_FONTS[key]!.advance(char.codePointAt(0)!),
+        0,
+      );
+    // Letters without kerning between them, and two Khmer consonants. Linux rounds each of them
+    // to whole pixels.
+    const cases = [
+      ['800 100px Inter', 'nnnn', widthOf('sans-heavy', 'nnnn')],
+      ['400 100px Inter', 'nnnn', widthOf('sans-regular', 'nnnn')],
+      ['700 100px "Noto Serif"', 'nnnn', widthOf('serif-bold', 'nnnn')],
+      ['700 100px Inter, "Noto Sans Khmer"', 'កខ', widthOf('khmer-sans-bold', 'កខ')],
+      ['400 100px "Noto Serif Khmer"', 'កខ', widthOf('khmer-serif-regular', 'កខ')],
+    ] as const;
+    const html = `<body></body><script>
+      const pen = document.createElement('canvas').getContext('2d');
+      for (const [font, text, wanted] of ${JSON.stringify(cases)}) {
+        pen.font = font;
+        const line = document.createElement('span');
+        line.style.font = font;
+        line.textContent = text;
+        document.body.append(line);
+        const got = [pen.measureText(text).width, line.getBoundingClientRect().width];
+        if (got.some((width) => Math.abs(width - wanted) > 3)) console.error(font, wanted, ...got);
+      }
+    </script>`;
+    const measure = (fontScript: string | null) =>
+      withClipPage({ ...box, html, fontScript }, async (page) => {
+        await page.frame(0);
+        return page.messages();
+      });
+    expect(await measure(pageFontScript(html))).toEqual([]);
+    expect(await measure(null)).not.toEqual([]);
+    // The page an agent reads back does not carry them.
+    const { run } = project(new GeneratedClipMaker(undefined));
+    const made = await run('make_clip', { html, name: 'Words', seconds: 0.1 });
+    expect(made['notes']).toEqual(['Nothing moves: every frame is the same']);
+    expect(await run('get_clip_page', { mediaId: made['mediaId'] })).toMatchObject({ html });
+  }, 30_000);
 
   it('lets a long clip be waited for in several calls', async () => {
     const maker = new GeneratedClipMaker(undefined, 50);

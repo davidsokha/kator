@@ -181,6 +181,8 @@ export async function withClipPage<T>(
   input: {
     readonly executable: string;
     readonly html: string;
+    /** Runs in the page before its own scripts, to give it Kator's fonts. */
+    readonly fontScript?: string | null | undefined;
     readonly width: number;
     readonly height: number;
     /** Below 1 to draw a large page with fewer pixels. */
@@ -298,6 +300,9 @@ export async function withClipPage<T>(
       }),
       send('Emulation.setTimezoneOverride', { timezoneId: 'UTC' }),
       send('Page.addScriptToEvaluateOnNewDocument', { source: PAGE_CLOCK_SCRIPT }),
+      ...(input.fontScript
+        ? [send('Page.addScriptToEvaluateOnNewDocument', { source: input.fontScript })]
+        : []),
     ]);
 
     let timer: NodeJS.Timeout | undefined;

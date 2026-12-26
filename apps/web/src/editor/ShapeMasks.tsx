@@ -179,6 +179,7 @@ function ShapeMask({
       <g transform={transform}>
         {shape.invert ? <rect {...area} fill="white" /> : null}
         <g filter={softness > 0 ? `url("#${id}-soft")` : undefined}>{drawn}</g>
+        {shape.open ? <rect {...area} fill="white" opacity={shape.open / 100} /> : null}
       </g>
     </mask>
   );

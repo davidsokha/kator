@@ -37,7 +37,7 @@ function numberIn(value: unknown, min: number, max: number, steps: number, label
   return Math.round(value * steps) / steps || 0;
 }
 
-const COMMON = ['kind', 'x', 'y', 'width', 'angle', 'feather', 'invert'];
+const COMMON = ['kind', 'x', 'y', 'width', 'angle', 'feather', 'invert', 'open'];
 const OWN: Readonly<Record<ClipShape['kind'], readonly string[]>> = {
   rectangle: ['height', 'round'],
   ellipse: ['height'],
@@ -67,6 +67,7 @@ export function validateShape(raw: unknown): ClipShape | null {
   }
   const round = percent('round');
   const feather = percent('feather');
+  const open = percent('open');
   return {
     kind,
     x: numberIn(value['x'], min, max, 10_000, 'shape.x'),
@@ -79,6 +80,7 @@ export function validateShape(raw: unknown): ClipShape | null {
     ...(round ? { round } : {}),
     ...(feather ? { feather } : {}),
     ...(invert ? { invert } : {}),
+    ...(open ? { open } : {}),
     ...(kind === 'text' ? shapeText(value) : {}),
   };
 }
@@ -129,6 +131,7 @@ export function shapeWith(shape: ClipShape, values: KeyframeValues): ClipShape {
     width: values.shapeWidth ?? shape.width,
     ...(height === undefined ? {} : { height }),
     ...(values.shapeAngle === undefined ? {} : { angle: values.shapeAngle }),
+    ...(values.shapeOpen === undefined ? {} : { open: values.shapeOpen }),
   };
 }
 
@@ -205,12 +208,16 @@ export function shapeGeometry(
   };
 }
 
-/** Whether a point of the picture is in what a shape leaves of it. A text counts as its box. */
+/**
+ * Whether a point of the picture is in what a shape leaves of it. A text counts as its box, and
+ * what the shape hides counts once more than half of it shows.
+ */
 export function isInShape(
   shape: ClipShape,
   picture: { readonly width: number; readonly height: number },
   point: { readonly x: number; readonly y: number },
 ): boolean {
+  if ((shape.open ?? 0) > 50) return true;
   const { cx, cy, width, height, angle } = shapeGeometry(shape, picture);
   const turn = (-angle * Math.PI) / 180;
   const dx = point.x - cx;

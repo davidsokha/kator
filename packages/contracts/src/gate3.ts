@@ -113,6 +113,8 @@ export interface ClipShape {
   readonly feather?: number | undefined;
   /** Hides what is inside the shape instead of what is outside it. */
   readonly invert?: boolean | undefined;
+  /** How much of what the shape hides shows after all, 0-100. At 100 the whole picture is seen. */
+  readonly open?: number | undefined;
   readonly text?: string | undefined;
   readonly font?: 'sans' | 'serif' | undefined;
   readonly weight?: 'regular' | 'bold' | 'heavy' | undefined;
@@ -173,12 +175,13 @@ export interface KeyframeValues {
   readonly angle?: number | undefined;
   readonly opacity?: number | undefined;
   readonly volume?: number | undefined;
-  /** Place, size and angle of the clip's shape, as in `ClipShape`. */
+  /** The clip's shape: place, size, angle and how far it is open, as in `ClipShape`. */
   readonly shapeX?: number | undefined;
   readonly shapeY?: number | undefined;
   readonly shapeWidth?: number | undefined;
   readonly shapeHeight?: number | undefined;
   readonly shapeAngle?: number | undefined;
+  readonly shapeOpen?: number | undefined;
 }
 
 /** How a change runs from one keyframe to the next: `hold` jumps at the end of it. */

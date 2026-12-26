@@ -60,7 +60,7 @@ const shapeOf = (film: string) => clipShape(parse(film).tracks[0]!.clips[0]!);
 
 describe('a clip mask', () => {
   it('is saved on the clip, without parts that change nothing, and undone', () => {
-    const film = run([setShape({ ...circle, angle: 0, feather: 0, invert: false })]);
+    const film = run([setShape({ ...circle, angle: 0, feather: 0, invert: false, open: 0 })]);
     expect(shapeOf(film)).toEqual(circle);
     expect(shapeOf(run([setShape(null)], film))).toBeNull();
     const inverse = invertEditCommands(parse(film), [
@@ -78,6 +78,7 @@ describe('a clip mask', () => {
     bad({ round: 10 }, /ellipse shape has no "round"/);
     bad({ text: 'Hi' }, /ellipse shape has no "text"/);
     bad({ width: 11 }, /width/);
+    bad({ open: 101 }, /shape.open/);
     bad({ x: Number.NaN }, /shape.x/);
     bad({ kind: 'text' }, /needs a "text"/);
     bad({ kind: 'text', text: 'Hi', height: 1 }, /text shape has no "height"/);
@@ -125,11 +126,16 @@ describe('a clip mask', () => {
     expect(isInShape({ ...bar, angle: 90 }, picture, { x: 50, y: 85 })).toBe(true);
     expect(isInShape({ ...bar, invert: true }, picture, { x: 50, y: 50 })).toBe(false);
     expect(isInShape({ ...bar, kind: 'ellipse' }, picture, { x: 15, y: 42 })).toBe(false);
+    expect(isInShape({ ...bar, open: 30 }, picture, { x: 5, y: 5 })).toBe(false);
+    expect(isInShape({ ...bar, open: 80 }, picture, { x: 5, y: 5 })).toBe(true);
   });
 
   it('is moved by keyframes, which a clip without a mask is warned about', () => {
-    expect(shapeWith(circle, { shapeX: 0.1, shapeWidth: 0.4, shapeAngle: 720 })).toEqual({
+    expect(
+      shapeWith(circle, { shapeX: 0.1, shapeWidth: 0.4, shapeAngle: 720, shapeOpen: 40 }),
+    ).toEqual({
       ...circle,
+      open: 40,
       x: 0.1,
       width: 0.4,
       angle: 720,

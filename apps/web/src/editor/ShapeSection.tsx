@@ -50,6 +50,7 @@ export function changeShapeKind(
     angle,
     feather,
     invert,
+    open,
   } = now ?? {};
   const kept = {
     x,
@@ -57,6 +58,7 @@ export function changeShapeKind(
     ...(angle ? { angle } : {}),
     ...(feather ? { feather } : {}),
     ...(invert ? { invert } : {}),
+    ...(open ? { open } : {}),
   };
   const across = (part: number) => round((part * around.width) / picture.width);
   if (kind === 'text') {
@@ -131,10 +133,10 @@ export function ShapeSection({
       />
     );
   };
-  const amount = (key: 'round' | 'feather', label: string) => (
+  const amount = (key: 'round' | 'feather' | 'open', label: string) => (
     <RangeField
       label={label}
-      value={shape?.[key] ?? 0}
+      value={Math.round(shape?.[key] ?? 0)}
       min={0}
       max={100}
       step={1}
@@ -218,6 +220,7 @@ export function ShapeSection({
           )}
           {shape.kind === 'rectangle' ? amount('round', t('mask.round')) : null}
           {amount('feather', t('mask.feather'))}
+          {amount('open', t('mask.open'))}
           <SwitchField
             label={t('mask.invert')}
             checked={shape.invert ?? false}
