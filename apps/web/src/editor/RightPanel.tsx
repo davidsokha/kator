@@ -27,6 +27,7 @@ import { FadeSection } from './LookSections.js';
 import { playsSound, SharedVolumeSection } from './SharedVolumeSection.js';
 import { ClipInspector } from './ClipInspector.js';
 import { InspectorSection } from './InspectorSection.js';
+import type { KeyframeTools } from './KeyframeControls.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import { StageSettings } from './StageSettings.js';
 import { TemplateComposer } from './TemplateComposer.js';
@@ -63,6 +64,8 @@ export interface RightPanelProps {
   readonly onClosePanel?: (() => void) | undefined;
   /** Lists and chooses a video's audio track (Matroska files, ADR-M1-02). */
   readonly audioTracks?: AudioTrackApi | undefined;
+  /** Shows the keyframe buttons. Clips with keyframes are given as they are at the playhead. */
+  readonly keyframeTools?: KeyframeTools | undefined;
 }
 
 const PANEL_TITLE_KEYS = {
@@ -93,6 +96,7 @@ const InspectorBody = memo(function InspectorBody({
   onDraft,
   editingDisabled,
   audioTracks,
+  keyframeTools,
 }: Pick<
   RightPanelProps,
   | 'project'
@@ -103,6 +107,7 @@ const InspectorBody = memo(function InspectorBody({
   | 'onDraft'
   | 'editingDisabled'
   | 'audioTracks'
+  | 'keyframeTools'
 >) {
   const { t } = useI18n();
   if (!project) {
@@ -234,6 +239,7 @@ const InspectorBody = memo(function InspectorBody({
             onDraft={onDraft}
             onSubmitEdit={onSubmitEdit}
             audioTracks={audioTracks}
+            keyframeTools={keyframeTools}
           />
         ) : null}
 
@@ -389,6 +395,7 @@ export const RightPanel = memo(function RightPanel({
   editingDisabled,
   onClosePanel,
   audioTracks,
+  keyframeTools,
 }: RightPanelProps) {
   const { t } = useI18n();
   const closeLabel = activeTab === 'review' ? t('header.historyClose') : t('right.closePanel');
@@ -440,6 +447,7 @@ export const RightPanel = memo(function RightPanel({
           onDraft={onDraft}
           editingDisabled={editingDisabled}
           audioTracks={audioTracks}
+          keyframeTools={keyframeTools}
         />
       </div>
 

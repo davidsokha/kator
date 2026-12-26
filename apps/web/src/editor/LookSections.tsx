@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { ClipLook } from '@kator/contracts';
 import { DEFAULT_LOOK, FADE_MAX_MS } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
@@ -58,7 +58,10 @@ export function LookSection({
   onSend,
   onDraft,
   part,
+  children,
 }: SectionProps & {
+  /** Shown under the sliders. */
+  readonly children?: ReactNode;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
   readonly part: 'appearance' | 'color';
 }) {
@@ -96,7 +99,7 @@ export function LookSection({
         <RangeField
           key={key}
           label={t(label)}
-          value={look[key]}
+          value={Math.round(look[key])}
           min={min}
           max={100}
           step={1}
@@ -108,6 +111,7 @@ export function LookSection({
           onCommit={(value) => onSend(planLook(clip.id, withValue(key, value)))}
         />
       ))}
+      {children}
     </InspectorSection>
   );
 }

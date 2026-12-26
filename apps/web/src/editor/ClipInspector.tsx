@@ -27,6 +27,7 @@ import { planDissolve } from './look-planning.js';
 import { CropSection, PositionSection } from './PictureSections.js';
 import { TimingSection } from './TimingSection.js';
 import { InspectorSection } from './InspectorSection.js';
+import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
@@ -53,6 +54,7 @@ export interface ClipInspectorProps {
   readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
   /** Lists and chooses a video's audio track; shown for Matroska files and chosen tracks. */
   readonly audioTracks?: AudioTrackApi | undefined;
+  readonly keyframeTools?: KeyframeTools | undefined;
 }
 
 /** Framing, covered areas and sound of one media clip. */
@@ -63,11 +65,13 @@ export function ClipInspector({
   onDraft,
   onSubmitEdit,
   audioTracks,
+  keyframeTools,
 }: ClipInspectorProps) {
   const { t } = useI18n();
   const media = project.media.find((item) => item.id === clip.mediaId);
   const masks = clip.masks ?? [];
-  const volume = clip.volume ?? 100;
+  // Between two keyframes it is rarely a whole number.
+  const volume = Math.round(clip.volume ?? 100);
   const duckOthers = clip.duckOthers ?? null;
   const locked = disabled || clip.locked;
   const band = subtitleBand(media ?? {});
@@ -105,6 +109,7 @@ export function ClipInspector({
           disabled={locked}
           onSend={send}
           onDraft={onDraft}
+          keyframeTools={keyframeTools}
         />
       ) : null}
 
@@ -143,7 +148,16 @@ export function ClipInspector({
             disabled={locked}
             onSend={send}
             onDraft={onDraft}
-          />
+          >
+            <KeyframeControls
+              project={project}
+              clip={clip}
+              group="opacity"
+              tools={keyframeTools}
+              disabled={locked}
+              onSend={send}
+            />
+          </LookSection>
           <LookSection part="color" clip={clip} disabled={locked} onSend={send} onDraft={onDraft} />
         </>
       ) : null}
@@ -310,6 +324,14 @@ export function ClipInspector({
                 disabled={locked}
                 onChange={(next) => onDraft({ kind: 'clip', clipId: clip.id, volume: next })}
                 onCommit={(next) => send(planClipAudio(clip.id, next, duckOthers))}
+              />
+              <KeyframeControls
+                project={project}
+                clip={clip}
+                group="volume"
+                tools={keyframeTools}
+                disabled={locked}
+                onSend={send}
               />
               <CheckField
                 label={t('inspector.duckOthers')}

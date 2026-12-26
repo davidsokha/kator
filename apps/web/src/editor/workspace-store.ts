@@ -2,6 +2,7 @@ import type {
   CaptionStyle,
   ClipFades,
   ClipFraming,
+  ClipKeyframe,
   ClipLook,
   ClipMask,
   MediaAssetRecord,
@@ -19,6 +20,7 @@ import {
   clipTimelineDuration,
   clipFades,
   clipFraming,
+  clipKeyframes,
   clipLook,
   clipMasks,
   clipToCaptionCue,
@@ -142,6 +144,8 @@ export interface TimelineClipView {
   /** How the picture is turned and coloured; absent as recorded. */
   readonly look?: ClipLook | null | undefined;
   readonly fades?: ClipFades | null | undefined;
+  /** Settings that change over the clip, timed in its source. Absent when there are none. */
+  readonly keyframes?: readonly ClipKeyframe[] | undefined;
   /** 0-100; absent means 100. */
   readonly volume?: number | undefined;
   /** Level (0-100) the other tracks drop to while this clip plays, or null. */
@@ -362,6 +366,7 @@ export function projectSnapshotToWorkspaceView(input: {
         const masks = clipMasks(clip);
         const look = clipLook(clip);
         const fades = clipFades(clip);
+        const keyframes = clipKeyframes(clip);
         const volume = clipVolume(clip);
         const duckOthers = clipDuckOthers(clip);
         const speed = clipSpeed(clip);
@@ -399,6 +404,7 @@ export function projectSnapshotToWorkspaceView(input: {
           ...(masks.length ? { masks } : {}),
           ...(look ? { look } : {}),
           ...(fades ? { fades } : {}),
+          ...(keyframes.length ? { keyframes } : {}),
           ...(volume !== 100 ? { volume } : {}),
           ...(duckOthers !== null ? { duckOthers } : {}),
           ...(speed !== 1 ? { speed } : {}),

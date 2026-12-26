@@ -308,6 +308,9 @@ export function planSeparateAudio(project: WorkspaceProjectView, clipId: string)
   if (!track) return { ok: false, reason: 'The project has no room for another track.' };
   const soundId = `clip-${crypto.randomUUID()}`;
   const linkId = clip.linkId ?? newLinkId();
+  const soundKeyframes = (clip.keyframes ?? []).flatMap(({ atMs, ease, volume }) =>
+    volume === undefined ? [] : [{ atMs, volume, ...(ease ? { ease } : {}) }],
+  );
   return clipSettingPlan('Separate audio', [
     ...track.commands,
     {
@@ -341,6 +344,9 @@ export function planSeparateAudio(project: WorkspaceProjectView, clipId: string)
         ]
       : []),
     ...(clip.fades ? [{ kind: 'setClipFades' as const, clipId: soundId, fades: clip.fades }] : []),
+    ...(soundKeyframes.length
+      ? [{ kind: 'setKeyframes' as const, clipId: soundId, keyframes: soundKeyframes }]
+      : []),
     { kind: 'setEmbeddedAudio', clipId, enabled: false },
     ...(clip.linkId ? [] : [{ kind: 'setLink' as const, clipIds: [clipId], linkId }]),
   ]);

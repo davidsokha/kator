@@ -512,6 +512,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Turn buttons, opacity, colour and fades of the selected clip.',
   },
   {
+    name: 'KeyframeControls',
+    displayName: 'KeyframeControls',
+    source: 'apps/web/src/editor/KeyframeControls.tsx',
+    group: 'timeline',
+    summary: 'Add, remove, step through and ease the keyframes of one group of settings.',
+  },
+  {
     name: 'SharedVolumeSection',
     displayName: 'SharedVolumeSection',
     source: 'apps/web/src/editor/SharedVolumeSection.tsx',

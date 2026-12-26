@@ -3,6 +3,8 @@ import {
   clipDuckOthers,
   clipFades,
   clipFraming,
+  clipKeyframes,
+  keyframesToClipStart,
   clipLinkId,
   clipLook,
   clipMasks,
@@ -80,6 +82,7 @@ export function buildProjectSummary(input: {
     const framing = clipFraming(clip);
     const look = clipLook(clip);
     const fades = clipFades(clip);
+    const keyframes = keyframesToClipStart(clipKeyframes(clip), clip);
     const masks = clipMasks(clip);
     const volume = clipVolume(clip);
     const duckOthers = clipDuckOthers(clip);
@@ -105,6 +108,8 @@ export function buildProjectSummary(input: {
       ...(framing ? { framing } : {}),
       ...(look ? { look } : {}),
       ...(fades ? { fades } : {}),
+      // Timed from the clip's start, as an agent sends them.
+      ...(keyframes.length ? { keyframes } : {}),
       ...(masks.length ? { masks } : {}),
       ...(volume !== 100 ? { volume } : {}),
       ...(duckOthers !== null ? { duckOthers } : {}),

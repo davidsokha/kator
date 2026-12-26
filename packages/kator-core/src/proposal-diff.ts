@@ -25,6 +25,12 @@ import {
   isCaptionTrack,
 } from './captions.js';
 import {
+  KEYFRAMES_ATTR,
+  KEYFRAME_PROPERTIES,
+  clipKeyframes,
+  type KeyframeProperty,
+} from './keyframes.js';
+import {
   DUCK_ATTR,
   FADES_ATTR,
   FRAMING_ATTR,
@@ -94,7 +100,8 @@ export interface ProposalOverrideChange {
 /** A changed clip setting, in words a person reviewing the proposal can read. */
 export interface ProposalSettingChange {
   readonly clipId: string;
-  readonly setting: 'framing' | 'masks' | 'volume' | 'ducking' | 'speed' | 'look' | 'fades';
+  readonly setting:
+    'framing' | 'masks' | 'volume' | 'ducking' | 'speed' | 'look' | 'fades' | 'keyframes';
   readonly before: string;
   readonly after: string;
 }
@@ -307,6 +314,28 @@ function describeFades(clip: ParsedClip): string {
   return fades ? `In ${String(fades.inMs / 1000)} s, out ${String(fades.outMs / 1000)} s` : 'None';
 }
 
+/** What each setting does over the clip, such as "zoom 100% → 120%". */
+function describeKeyframes(clip: ParsedClip): string {
+  const keyframes = clipKeyframes(clip);
+  const names = { x: 'across', y: 'down' } as Partial<Record<KeyframeProperty, string>>;
+  const show = (key: KeyframeProperty, value: number) =>
+    key === 'angle'
+      ? `${String(value)}°`
+      : key === 'opacity' || key === 'volume'
+        ? `${String(value)}%`
+        : percent(value);
+  const parts = KEYFRAME_PROPERTIES.flatMap((key) => {
+    const values = keyframes.flatMap((item) => {
+      const value = item[key];
+      return value === undefined ? [] : [show(key, value)];
+    });
+    if (!values.length) return [];
+    const shown = values.length > 4 ? [...values.slice(0, 3), '…', values.at(-1)!] : values;
+    return [`${names[key] ?? key} ${shown.join(' → ')}`];
+  });
+  return parts.join(', ') || 'None';
+}
+
 function describeMasks(clip: ParsedClip): string {
   const masks = clipMasks(clip);
   return masks.length
@@ -317,6 +346,7 @@ function describeMasks(clip: ParsedClip): string {
 function diffSettings(before: ParsedClip | undefined, after: ParsedClip): ProposalSettingChange[] {
   const describe = {
     framing: { attr: FRAMING_ATTR, text: describeFraming, initial: 'Fit' },
+    keyframes: { attr: KEYFRAMES_ATTR, text: describeKeyframes, initial: 'None' },
     masks: { attr: MASKS_ATTR, text: describeMasks, initial: 'None' },
     look: { attr: LOOK_ATTR, text: describeLook, initial: 'As recorded' },
     fades: { attr: FADES_ATTR, text: describeFades, initial: 'None' },

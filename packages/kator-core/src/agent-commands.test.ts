@@ -99,6 +99,15 @@ const EXAMPLES: { [K in AgentCommandKind]: Extract<EditCommand, { kind: K }> } =
   },
   setClipFades: { kind: 'setClipFades', clipId: 'clip-1', fades: { inMs: 500, outMs: 0 } },
   setSpeed: { kind: 'setSpeed', clipId: 'clip-1', speed: 2 },
+  setKeyframes: {
+    kind: 'setKeyframes',
+    clipId: 'clip-1',
+    fromClipStart: true,
+    keyframes: [
+      { atMs: 0, zoom: 1 },
+      { atMs: 2000, zoom: 1.1 },
+    ],
+  },
   setMasks: {
     kind: 'setMasks',
     clipId: 'clip-1',

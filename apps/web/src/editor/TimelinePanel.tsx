@@ -92,6 +92,7 @@ import { TemplateComposer, type TemplateComposerProps } from './TemplateComposer
 import { speakerColors } from './script-lines.js';
 import { planDissolve, planFades } from './look-planning.js';
 import { shouldSuppressShortcut, type EditIntent } from './shortcuts.js';
+import { keyframeParts } from './keyframe-view.js';
 import { Filmstrip, filmstripFrameCount, filmstripSpriteUrl } from './filmstrip.js';
 import {
   buildWaveformSvgPath,
@@ -680,6 +681,7 @@ const TimelineClip = memo(function TimelineClip({
     trackKind === 'audio' && !clip.missing && !thumbUrl && decodedPeaks
       ? buildWaveformSvgPath(sliceWaveformPeaks(decodedPeaks, startRatio, endRatio, barCount))
       : '';
+  const keyframeMarks = keyframeParts(clip);
   const filmstripFrames = filmstripFrameCount(sourceDurSec);
   const embeddedAudioPath =
     trackKind === 'video' && clip.embeddedAudio !== false && !clip.missing && decodedPeaks
@@ -820,6 +822,14 @@ const TimelineClip = memo(function TimelineClip({
                 aria-hidden="true"
               />
             ) : null}
+            {keyframeMarks.map((part) => (
+              <span
+                key={part}
+                className="kator-timeline-clip__keyframe"
+                style={{ left: `${String(part * 100)}%` }}
+                aria-hidden="true"
+              />
+            ))}
             {canFade
               ? (['in', 'out'] as const).map((edge) => {
                   const ms = (edge === 'in' ? fades?.inMs : fades?.outMs) ?? 0;

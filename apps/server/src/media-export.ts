@@ -7,6 +7,8 @@ import type {
   CaptionCue,
   CaptionStyle,
   ClipFades,
+  ClipFraming,
+  ClipKeyframe,
   ClipLook,
   ClipMask,
   MediaAssetRecord,
@@ -15,12 +17,17 @@ import type {
   TemplateId,
 } from '@kator/contracts';
 import {
+  DEFAULT_FRAMING,
   DUCK_RAMP_SECONDS,
   MASK_COLOR,
   captionTrackCues,
   captionTrackStyle,
   clipFades,
   clipFraming,
+  clipKeyframes,
+  hasMotion,
+  keyframeExpression,
+  type KeyframeProperty,
   clipLook,
   fadeSeconds,
   lookColor,
@@ -157,6 +164,21 @@ export interface PlannedExportClip {
   /** Fades of the picture, and of the sound, which can come from a linked clip. */
   readonly fades?: ClipFades;
   readonly soundFades?: ClipFades;
+  /** Set when keyframes move, zoom or turn the picture. `frame` is then only its first place. */
+  readonly motion?: PictureMotion;
+  /** Keyframes of the picture, and of the sound, which can come from a linked clip. */
+  readonly keyframes?: readonly ClipKeyframe[];
+  readonly soundKeyframes?: readonly ClipKeyframe[];
+}
+
+/** What the exporter needs to draw a moving picture, by the geometry of `framingRect`. */
+interface PictureMotion {
+  readonly framing: ClipFraming | null;
+  /** The picture's size on the stage at zoom 1. */
+  readonly width: number;
+  readonly height: number;
+  readonly minZoom: number;
+  readonly maxZoom: number;
 }
 
 /** Part of the timeline to export, in seconds. */
@@ -512,6 +534,7 @@ export async function tryBuildStreamCopyArgs(
     hasOwnAudio &&
     (clip.volume ?? 1) === 1 &&
     !clip.soundFades &&
+    !clip.soundKeyframes &&
     !(clip.ducks && clip.ducks.length > 0);
   const probe = await probeStreamCopyEligibility(
     clip.sourcePath,
@@ -1047,20 +1070,33 @@ export async function buildCompositionRenderPlan(
       const masks = clip.tag === 'audio' ? [] : clipMasks(clip);
       const volume = clipVolume(linkedSound?.clip ?? clip) / 100;
       const ducks = duckSpansFor(ducking, linkedSound?.track.id ?? track.id, atSec, endSec);
+      const keyframes = clipKeyframes(clip);
+      const soundKeyframes = linkedSound ? clipKeyframes(linkedSound.clip) : keyframes;
+      const pictureKeyframes = clip.tag === 'audio' ? [] : keyframes;
+      const motion =
+        hasMotion(pictureKeyframes) && source.width > 0 && source.height > 0
+          ? pictureMotion(framing, pictureKeyframes, source, doc)
+          : null;
+      const changes = pictureKeyframes.some((item) => item.opacity !== undefined);
       const frame =
-        (framing || look || fades) && source.width > 0 && source.height > 0
+        (framing || look || fades || motion || changes) && source.width > 0 && source.height > 0
           ? framingRect(framing, source, doc)
           : null;
       clips.push({
         // A picture that is see-through or coloured is placed exactly, without black bars that
         // would cover what is below or change colour with it. The preview does the same.
         ...(frame ? { frame } : {}),
-        ...(frame && (framing?.crop || framing?.angle)
+        ...(frame && !motion && (framing?.crop || framing?.angle)
           ? { shown: shownPicture(framing, frame) }
           : {}),
         ...(look ? { look } : {}),
         ...(fades ? { fades } : {}),
         ...(soundFades ? { soundFades } : {}),
+        ...(motion ? { motion } : {}),
+        ...(motion || changes ? { keyframes: pictureKeyframes } : {}),
+        ...(sound && soundKeyframes.some((item) => item.volume !== undefined)
+          ? { soundKeyframes }
+          : {}),
         ...(masks.length
           ? {
               masks: masks.map((mask) => ({ rect: maskPixelRect(mask, source), mode: mask.mode })),
@@ -1185,8 +1221,16 @@ function gainFilter(
     ...(fade.in > 0 ? [`clip((t-(${startSec.toFixed(4)}))/${fade.in.toFixed(4)},0,1)`] : []),
     ...(fade.out > 0 ? [`clip((${endSec.toFixed(4)}-t)/${fade.out.toFixed(4)},0,1)`] : []),
   ];
-  if (volume === 1 && !ducks.length && !ramps.length) return '';
-  if (!ducks.length && !ramps.length) return `,volume=${volume.toFixed(2)}`;
+  const percent = keyframeExpression(
+    item.soundKeyframes ?? [],
+    'volume',
+    sourceTime(item, 't', -startSec),
+    item.sourceInSec,
+    item.sourceOutSec,
+  );
+  const level = percent && `${percent}/100`;
+  if (!level && volume === 1 && !ducks.length && !ramps.length) return '';
+  if (!level && !ducks.length && !ramps.length) return `,volume=${volume.toFixed(2)}`;
   const gain = ducks
     .map(({ startSec, endSec, level }) => {
       const ramp = Math.min(DUCK_RAMP_SECONDS, (endSec - startSec) / 2).toFixed(4);
@@ -1194,7 +1238,7 @@ function gainFilter(
       return `(1-${(1 - level).toFixed(2)}*${depth})`;
     })
     .reduce<string | null>((all, next) => (all ? `min(${all},${next})` : next), null);
-  const factors = [volume.toFixed(2), ...(gain ? [gain] : []), ...ramps].join('*');
+  const factors = [level ?? volume.toFixed(2), ...(gain ? [gain] : []), ...ramps].join('*');
   return `,volume=volume='${factors}':eval=frame`;
 }
 
@@ -1226,7 +1270,12 @@ function lookFilter(item: PlannedExportClip): string {
 }
 
 function hasAlpha(item: PlannedExportClip): boolean {
-  return Boolean(item.fades) || Boolean(item.shown?.angle) || (item.look?.opacity ?? 100) < 100;
+  return (
+    Boolean(item.fades) ||
+    Boolean(item.keyframes) ||
+    Boolean(item.shown?.angle) ||
+    (item.look?.opacity ?? 100) < 100
+  );
 }
 
 /**
@@ -1247,6 +1296,116 @@ function alphaFilter(item: PlannedExportClip, headTrimSec: number): string {
           `fade=t=out:st=${(item.durationSec - fade.out).toFixed(6)}:d=${fade.out.toFixed(6)}:alpha=1`,
         ]
       : []),
+  ].join(',');
+}
+
+/** Source seconds, from a clock that reads `-shiftSec` when the clip starts. */
+function sourceTime(item: PlannedExportClip, clock: string, shiftSec: number): string {
+  const elapsed = `(${clock}${shiftSec < 0 ? '-' : '+'}${Math.abs(shiftSec).toFixed(6)})`;
+  return `(${item.sourceInSec.toFixed(6)}+${elapsed}*${String(item.speed ?? 1)})`;
+}
+
+function pictureMotion(
+  framing: ClipFraming | null,
+  keyframes: readonly ClipKeyframe[],
+  source: { readonly width: number; readonly height: number },
+  stage: { readonly width: number; readonly height: number },
+): PictureMotion {
+  const zooms = keyframes.flatMap((item) => item.zoom ?? []);
+  if (!zooms.length) zooms.push(framing?.zoom ?? 1);
+  const { width, height } = framingRect(
+    { ...DEFAULT_FRAMING, mode: framing?.mode ?? 'fit' },
+    source,
+    stage,
+    true,
+  );
+  return {
+    framing,
+    width,
+    height,
+    minZoom: Math.min(...zooms),
+    maxZoom: Math.max(...zooms),
+  };
+}
+
+/** Clear space around a moving picture, so its edges blend with what is below them. */
+const MOTION_BORDER = 4;
+
+/**
+ * Moves, zooms and turns a picture on a clear canvas that covers the stage. `perspective` places
+ * it to a fraction of a pixel on every frame; `scale` and `overlay` use whole pixels, which makes a
+ * slow zoom shake. Frames must arrive on the project grid, the first one `headTrimSec` into the
+ * clip. Starts with a comma.
+ */
+function motionFilter(
+  item: PlannedExportClip,
+  motion: PictureMotion,
+  plan: ExportRenderPlan,
+  headTrimSec: number,
+): string {
+  const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
+  const { framing, minZoom, maxZoom } = motion;
+  // As large as it is ever shown, but no larger than the original: `perspective` can enlarge.
+  const largest = Math.min(maxZoom, Math.max(minZoom, (item.sourceWidth ?? 0) / motion.width));
+  const width = even(motion.width * largest);
+  const height = even(motion.height * largest);
+  // `perspective` reads too few pixels when it makes a picture much smaller, so it draws those
+  // twice as large first.
+  const detail = largest / minZoom > 2 ? 2 : 1;
+  const crop = shownPicture(framing, { x: 0, y: 0, width, height }).crop;
+  const shown = crop ?? { x: 0, y: 0, width, height };
+  const canvasWidth = Math.max(shown.width + 2 * MOTION_BORDER, plan.width * detail);
+  const canvasHeight = Math.max(shown.height + 2 * MOTION_BORDER, plan.height * detail);
+  const centerX = MOTION_BORDER + width / 2 - shown.x;
+  const centerY = MOTION_BORDER + height / 2 - shown.y;
+
+  const time = sourceTime(
+    item,
+    // `perspective` counts its first frame as 1.
+    `(on-1)*${String(plan.fpsDenominator)}/${String(plan.fpsNumerator)}`,
+    headTrimSec,
+  );
+  const value = (property: KeyframeProperty, fixed: number) =>
+    keyframeExpression(
+      item.keyframes ?? [],
+      property,
+      time,
+      item.sourceInSec + headTrimSec * (item.speed ?? 1),
+      item.sourceOutSec,
+    ) ?? `(${String(fixed)})`;
+  const zoom = value('zoom', framing?.zoom ?? 1);
+  const x = value('x', framing?.x ?? 0);
+  const y = value('y', framing?.y ?? 0);
+  const angle = value('angle', framing?.angle ?? 0);
+  const turn = `(${angle}*PI/180)`;
+  const upright = angle === '(0)';
+  // Where each corner of the canvas looks in the prepared picture. Pixels are measured at their
+  // middle, half a pixel in.
+  const corners = [
+    [0, 0],
+    [canvasWidth, 0],
+    [0, canvasHeight],
+    [canvasWidth, canvasHeight],
+  ].flatMap(([cornerX, cornerY], i) => {
+    const dx = `(${String((cornerX! + 0.5) / detail - plan.width / 2)}-${x}*${String(plan.width)})`;
+    const dy = `(${String((cornerY! + 0.5) / detail - plan.height / 2)}-${y}*${String(plan.height)})`;
+    const alongX = upright ? dx : `(${dx}*cos${turn}+${dy}*sin${turn})`;
+    const alongY = upright ? dy : `(${dy}*cos${turn}-${dx}*sin${turn})`;
+    return [
+      `x${String(i)}='${String(centerX - 0.5)}+${alongX}*${(width / motion.width).toFixed(8)}/${zoom}'`,
+      `y${String(i)}='${String(centerY - 0.5)}+${alongY}*${(height / motion.height).toFixed(8)}/${zoom}'`,
+    ];
+  });
+  return [
+    `,scale=${String(width)}:${String(height)}`,
+    ...(crop
+      ? [`crop=${[crop.width, crop.height, crop.x, crop.y].map(String).join(':')}:exact=1`]
+      : []),
+    'format=yuva420p',
+    `pad=${String(canvasWidth)}:${String(canvasHeight)}:${String(MOTION_BORDER)}:${String(MOTION_BORDER)}:color=black@0`,
+    `perspective=${corners.join(':')}:interpolation=cubic:sense=source:eval=frame`,
+    `crop=${String(plan.width * detail)}:${String(plan.height * detail)}:0:0:exact=1`,
+    ...(detail > 1 ? [`scale=${String(plan.width)}:${String(plan.height)}:flags=area`] : []),
   ].join(',');
 }
 
@@ -1276,8 +1435,8 @@ function shownFilter({ shown }: PlannedExportClip): string {
 }
 
 /** Where a clip's prepared picture is laid over the stage. */
-function overlayOrigin({ frame, shown }: PlannedExportClip): string {
-  if (!frame) return '0:0';
+function overlayOrigin({ frame, shown, motion }: PlannedExportClip): string {
+  if (!frame || motion) return '0:0';
   if (!shown?.angle) {
     return `${String(frame.x + (shown?.crop?.x ?? 0))}:${String(frame.y + (shown?.crop?.y ?? 0))}`;
   }
@@ -1475,7 +1634,36 @@ export function buildCompositionFfmpegArgs(
     return current;
   };
 
-  const fitFilterFor = (item: PlannedExportClip, isImage: boolean): string => {
+  /** Changes how solid a picture is over the clip. Frames must be on the grid and start at zero. */
+  const appendOpacity = (inputLabel: string, clip: ActiveExportClip): string => {
+    const { item, headTrim, inputIdx } = clip;
+    const opacity = keyframeExpression(
+      item.keyframes ?? [],
+      'opacity',
+      sourceTime(item, 'T', headTrim),
+      item.sourceInSec + headTrim * (item.speed ?? 1),
+      item.sourceOutSec,
+    );
+    if (!opacity) return inputLabel;
+    const box = item.motion
+      ? plan
+      : item.shown?.angle
+        ? turnedBox(item.shown)
+        : (item.shown?.crop ?? item.frame!);
+    const id = `vkey${String(inputIdx)}`;
+    // A few pixels are worked out and enlarged: doing it for every pixel is many times slower.
+    filters.push(
+      `color=c=black:s=16x16:r=${fpsExpr}:d=${(clip.effectiveDuration + 1).toFixed(6)},format=gray,geq=lum='255*${opacity}/100',scale=${String(box.width)}:${String(box.height)}:flags=neighbor[${id}m]`,
+      `[${inputLabel}]split[${id}a][${id}b]`,
+      `[${id}b]alphaextract[${id}c]`,
+      `[${id}c][${id}m]blend=all_mode=multiply:shortest=1[${id}d]`,
+      `[${id}a][${id}d]alphamerge[${id}]`,
+    );
+    return id;
+  };
+
+  const fitFilterFor = (item: PlannedExportClip, isImage: boolean, headTrim = 0): string => {
+    if (item.motion) return motionFilter(item, item.motion, plan, headTrim).slice(1);
     if (item.frame) {
       return `scale=${String(item.frame.width)}:${String(item.frame.height)}${shownFilter(item)}`;
     }
@@ -1640,13 +1828,25 @@ export function buildCompositionFfmpegArgs(
         continue;
       }
 
-      const fit = fitFilterFor(item, item.kind === 'image');
+      const fit = fitFilterFor(item, item.kind === 'image', clip.headTrim);
       const fitPart = fit ? `,${fit}` : '';
       const alpha = alphaFilter(item, clip.headTrim);
       if (item.kind === 'video') {
         // Trim FIRST so masks (gblur/drawbox) only run on kept frames, in source coordinates.
         let srcLabel = `${String(clip.inputIdx)}:v`;
-        if (item.masks?.length) {
+        if (item.keyframes) {
+          const trimmed = `vtrim${String(clip.inputIdx)}`;
+          const placed = `vplace${String(clip.inputIdx)}`;
+          filters.push(
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
+          );
+          srcLabel = appendMasks(trimmed, clip);
+          filters.push(
+            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha}${fitPart},format=yuva420p[${placed}]`,
+          );
+          srcLabel = appendOpacity(placed, clip);
+          filters.push(`[${srcLabel}]setpts=PTS-STARTPTS+${atOffsetExpr},setsar=1[${prepared}]`);
+        } else if (item.masks?.length) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           filters.push(
             `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
@@ -1673,9 +1873,19 @@ export function buildCompositionFfmpegArgs(
         const matrixPart = plan.pictureMatrix
           ? `,scale=out_color_matrix=${plan.pictureMatrix.name}:out_range=tv,format=yuva420p${plan.pictureMatrix.stated ? '' : ',setparams=colorspace=unknown'}`
           : '';
-        filters.push(
-          `[${maskedLabel}]format=rgba${alpha},setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr}${fitPart}${matrixPart},setsar=1[${prepared}]`,
-        );
+        if (item.keyframes) {
+          const placed = `vplace${String(clip.inputIdx)}`;
+          filters.push(
+            `[${maskedLabel}]format=rgba${alpha},setpts=PTS-STARTPTS,fps=${fpsExpr}${matrixPart}${fitPart},format=yuva420p[${placed}]`,
+          );
+          filters.push(
+            `[${appendOpacity(placed, clip)}]setpts=PTS-STARTPTS+${atOffsetExpr},setsar=1[${prepared}]`,
+          );
+        } else {
+          filters.push(
+            `[${maskedLabel}]format=rgba${alpha},setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr}${fitPart}${matrixPart},setsar=1[${prepared}]`,
+          );
+        }
       }
 
       const origin = overlayOrigin(item);
@@ -1843,7 +2053,32 @@ export function captureTemplateShots(
   return shots;
 }
 
-export function runExportFfmpeg(
+/** Windows takes a command of at most 32,767 characters, and Linux an argument of 131,071 bytes. */
+const MAX_INLINE_GRAPH = 24_000;
+
+/** Runs FFmpeg. A long filter graph, as many moving clips make, is given to it in a file. */
+export async function runExportFfmpeg(
+  args: readonly string[],
+  totalDurationSec: number,
+  options: Parameters<typeof spawnExportFfmpeg>[2],
+): Promise<void> {
+  const at = args.indexOf('-filter_complex');
+  const graph = args[at + 1];
+  if (at === -1 || !graph || graph.length <= MAX_INLINE_GRAPH) {
+    return spawnExportFfmpeg(args, totalDurationSec, options);
+  }
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kator-graph-'));
+  try {
+    const file = path.join(dir, 'graph.txt');
+    await fs.promises.writeFile(file, graph, { mode: 0o600 });
+    const withFile = [...args.slice(0, at), '-/filter_complex', file, ...args.slice(at + 2)];
+    await spawnExportFfmpeg(withFile, totalDurationSec, options);
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  }
+}
+
+function spawnExportFfmpeg(
   args: readonly string[],
   totalDurationSec: number,
   options: {

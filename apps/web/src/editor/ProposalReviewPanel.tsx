@@ -54,6 +54,7 @@ const SETTING_LABEL_KEYS: Record<
   | 'review.setting.speed'
   | 'review.setting.look'
   | 'review.setting.fades'
+  | 'review.setting.keyframes'
 > = {
   framing: 'review.setting.framing',
   masks: 'review.setting.masks',
@@ -62,6 +63,7 @@ const SETTING_LABEL_KEYS: Record<
   speed: 'review.setting.speed',
   look: 'review.setting.look',
   fades: 'review.setting.fades',
+  keyframes: 'review.setting.keyframes',
 };
 const MAX_CAPTION_CHANGES = 40;
 

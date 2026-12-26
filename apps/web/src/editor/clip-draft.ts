@@ -1,4 +1,5 @@
 import type { CaptionStyle, ClipFraming, ClipLook, ClipMask } from '@kator/contracts';
+import { keyframesUnder } from './keyframe-view.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 /**
@@ -32,6 +33,8 @@ export function applyDraft<T extends WorkspaceProjectView | null>(
   const { kind: _kind, clipId, ...patch } = draft;
   return {
     ...project,
-    clips: project.clips.map((clip) => (clip.id === clipId ? { ...clip, ...patch } : clip)),
+    clips: project.clips.map((clip) =>
+      clip.id === clipId ? { ...clip, ...patch, keyframes: keyframesUnder(clip, patch) } : clip,
+    ),
   };
 }

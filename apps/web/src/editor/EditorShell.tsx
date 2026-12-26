@@ -97,6 +97,8 @@ import type { ClipEditHandlers } from './PreviewTransform.js';
 import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import { SourceMonitor, type SourceControls } from './SourceMonitor.js';
+import type { KeyframeTools } from './KeyframeControls.js';
+import { keyframedPlan, projectAtTime } from './keyframe-view.js';
 import { LivePlayhead, PlaybackClock, usePlaybackTicks } from './playback-clock.js';
 import type { ProxyPreparationApi } from './proxy-preparation.js';
 import type { TemplateImageLoader } from './template-overlay.js';
@@ -1498,6 +1500,7 @@ export function EditorShell({
           c.speed,
           c.look,
           c.fades,
+          c.keyframes,
         ]);
       if (moved || resized || trimmed || settings(prev) !== settings(clip)) {
         modifiedIds.add(clip.id);
@@ -1795,15 +1798,42 @@ export function EditorShell({
   };
   const submitPlanRef = useRef(submitPlan);
   submitPlanRef.current = submitPlan;
+  /** Changes to a setting that has keyframes go into the one at the playhead. */
+  const atPlayhead = (plan: PlannedEdit) =>
+    keyframedPlan(project, plan, committedPlayheadRef.current, playheadRef.current);
+  const atPlayheadRef = useRef(atPlayhead);
+  atPlayheadRef.current = atPlayhead;
+  const submitInspectorEdit = useCallback(
+    (plan: PlannedEdit) => submitEdit(atPlayheadRef.current(plan)),
+    [submitEdit],
+  );
   const [clipEditing] = useState<ClipEditHandlers>(() => ({
     onDraftFraming: (clipId, framing) => setDraft({ kind: 'clip', clipId, framing }),
-    onCommitFraming: (clipId, framing) => submitPlanRef.current(planFraming([clipId], framing)),
+    onCommitFraming: (clipId, framing) => {
+      const plan = planFraming([clipId], framing);
+      submitPlanRef.current(plan.ok ? atPlayheadRef.current(plan) : plan);
+    },
     onDraftMasks: (clipId, masks) => setDraft({ kind: 'clip', clipId, masks }),
     onCommitMasks: (clipId, masks) => submitPlanRef.current(planMasks([clipId], masks)),
     onCancel: () => setDraft(null),
   }));
   const [voiceToolMode, setVoiceToolMode] = useState<'dub' | 'tts' | 'voices'>('dub');
   const drafted = useMemo(() => applyDraft(project, draft), [project, draft]);
+  // The same object while no selected clip has keyframes, so a moving playhead redraws nothing.
+  const inspected = useMemo(
+    () => projectAtTime(drafted, state.timelineSelection, previewPlayhead),
+    [drafted, state.timelineSelection, previewPlayhead],
+  );
+  const inspectorPlayhead = inspected === drafted ? null : previewPlayhead;
+  const keyframeTools = useMemo<KeyframeTools>(
+    () => ({
+      playhead: inspectorPlayhead,
+      readPlayhead: () => playheadRef.current,
+      onSeek: handleUserSeek,
+      isPlaying: state.isPlaying,
+    }),
+    [inspectorPlayhead, playheadRef, handleUserSeek, state.isPlaying],
+  );
   const dubClips = useMemo(
     () =>
       project?.clips.filter(
@@ -2774,7 +2804,8 @@ export function EditorShell({
                         className="kator-resizable-pane"
                       >
                         <RightPanel
-                          project={drafted}
+                          project={inspected}
+                          keyframeTools={keyframeTools}
                           activeTab={state.activeRightTab}
                           activeSelectionContext={state.activeSelectionContext}
                           mediaSelection={state.mediaSelection}
@@ -2990,7 +3021,7 @@ export function EditorShell({
                             ) : undefined
                           }
                           onDraft={setDraft}
-                          onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
+                          onSubmitEdit={onSubmitEdit ? submitInspectorEdit : undefined}
                           editingDisabled={!canSubmitEdits}
                           onClosePanel={handleClosePanel}
                         />

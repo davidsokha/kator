@@ -988,3 +988,18 @@ Owner-approved after the Kator promo, whose 21 media files stop being found when
 - **Place, not proof.** A match needs a folder and the file name, and the content is still checked by SHA-256.
 - **Kator's own files travel.** Library sounds, still frames and generated voice go to `media/kator` in the project folder instead of the machine's runtime folder. A sound or voice take that the user rejects may stay there; it is small, and Kator does not clean the project folder on its own.
 - **Not included.** Media linked from outside the project is not gathered into it. A "collect files" export can come later.
+
+## Keyframes (2026-12-26)
+
+Owner-approved after the Kator promo, whose slow zooms and moves had to be made outside Kator. It lifts "no keyframes" from [ADR-P1-01](#adr-p1-01--short-drama-reel-editing-in-the-existing-composition-and-export-path) and the later Inspector sections, only as stated here.
+
+- **What moves.** Zoom, position, angle and opacity of videos and pictures, and volume of anything with sound. A setting without keyframes stays as the clip has it.
+- **Tied to the footage.** Times are kept in the clip's source, like its trim. Cutting, moving, slipping or changing the speed of a clip needs no rewriting, and both halves of a split keep the movement they had.
+- **In the project.** One optional attribute on the clip in `film.html`; projects without keyframes do not change. Older versions of Kator open such a project but ignore the keyframes: they show and export the clip without movement.
+- **In the Inspector.** **Add keyframe** starts it. After that, changing the setting, by number or by dragging in the preview, changes the keyframe at the playhead or adds one there. Each change is one revision.
+- **On the timeline.** Diamonds mark the keyframes. They cannot be dragged or clicked yet.
+- **Same as the preview.** Preview and export take positions from the same rule in Core. A test measures a moving picture in every exported frame: within 0.15 pixel of that rule. FFmpeg's `perspective` filter does the moving, because `zoompan` and an animated `crop` jump by whole pixels.
+- **Agents.** `setKeyframes` is open to agents, with times counted from the clip's start. Review names what changes, such as "zoom 100% → 120%".
+- **Cost.** A clip that moves exports at about 30 frames per second at 1080p on a 12-core computer, measured on test footage. Other clips export as before. A clip with keyframes is always re-encoded.
+- **Limits.** FFmpeg changes volume in blocks of sound, so a jump can come up to 21 ms late. At most 60 keyframes per clip.
+- **Not included.** Keyframes for crop, covered areas, colour and titles, custom curves, motion blur, and editing keyframes on the timeline. Crop comes with masks.
