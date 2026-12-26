@@ -61,6 +61,7 @@ import {
   Tabs,
   ToggleButton,
   type ContextMenuEntry,
+  SearchField,
 } from '../ui/primitives.js';
 import {
   createKatorUiBridge,
@@ -455,7 +456,7 @@ function ProjectStatus({
   );
 }
 
-type EditorDialog = 'beats' | 'export' | 'import' | 'projects' | 'settings';
+type EditorDialog = 'beats' | 'export' | 'import' | 'settings';
 
 interface EditorHeaderProps extends Pick<
   EditorShellProps,
@@ -484,6 +485,8 @@ interface EditorHeaderProps extends Pick<
   readonly onToggleSidebar: () => void;
   readonly onToggleInspector: () => void;
   readonly showHome?: boolean | undefined;
+  readonly homeSearch: string;
+  readonly onHomeSearchChange: (value: string) => void;
   readonly onToggleHome?: (() => void) | undefined;
   readonly onOpenDialog: (dialog: EditorDialog) => void;
   /** Absent outside the desktop app. */
@@ -528,6 +531,8 @@ const EditorHeader = memo(function EditorHeader({
   onToggleSidebar,
   onToggleInspector,
   showHome,
+  homeSearch,
+  onHomeSearchChange,
   onToggleHome,
   onOpenDialog,
   updateStatus,
@@ -542,6 +547,8 @@ const EditorHeader = memo(function EditorHeader({
 }: EditorHeaderProps) {
   const { t } = useI18n();
   const desktopShell = isDesktopShell();
+  /** The home screen fills the window under this bar, which then shares its surface. */
+  const home = Boolean(projects) && (!project || Boolean(showHome));
   return (
     <ContextMenuGroup<'header'>
       items={(payload) => {
@@ -563,14 +570,11 @@ const EditorHeader = memo(function EditorHeader({
           },
           { type: 'separator', id: 'sep-header-1' },
         ];
-        if (projects) {
+        if (onToggleHome && !home) {
           entries.push({
             id: 'projects',
-            label: t('header.projects'),
-            onSelect: () => {
-              projects.onRefresh();
-              onOpenDialog('projects');
-            },
+            label: t('header.projectsTitle'),
+            onSelect: onToggleHome,
           });
         }
         if (canImport) {
@@ -604,7 +608,7 @@ const EditorHeader = memo(function EditorHeader({
     >
       <ContextMenuTrigger payload="header">
         <header
-          className={`kator-editor-header${desktopShell ? ' kator-editor-header--desktop' : ''}`}
+          className={`kator-editor-header${desktopShell ? ' kator-editor-header--desktop' : ''}${home ? ' kator-editor-header--home' : ''}`}
           {...(desktopShell ? { 'data-tauri-drag-region': 'deep' } : {})}
         >
           <div className="kator-editor-header__left">
@@ -651,18 +655,6 @@ const EditorHeader = memo(function EditorHeader({
                 </IconButton>
               </>
             ) : null}
-            {project && onToggleHome && showHome ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={t('header.backToProject', { name: project.projectName })}
-                title={t('header.backToProject', { name: project.projectName })}
-                onClick={onToggleHome}
-              >
-                <ArrowLeftIcon size={16} />
-                <span>{project.projectName}</span>
-              </Button>
-            ) : null}
             {project && onToggleHome && !showHome ? (
               <Button
                 variant="ghost"
@@ -681,23 +673,41 @@ const EditorHeader = memo(function EditorHeader({
                 <span className="kator-editor-header__title">Kator</span>
               </div>
             )}
+            {project && onToggleHome && showHome ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="kator-home-back"
+                aria-label={t('header.backToProject', { name: project.projectName })}
+                title={t('header.backToProject', { name: project.projectName })}
+                onClick={onToggleHome}
+              >
+                <ArrowLeftIcon size={16} />
+                <span>{project.projectName}</span>
+              </Button>
+            ) : null}
           </div>
 
           <div className="kator-editor-header__center">
-            <ProjectStatus
-              project={showHome ? null : project}
-              connected={connected}
-              pendingEdits={pendingEdits}
-              serverStatusLabel={serverStatusLabel}
-              onSwitchProject={
-                projects
-                  ? () => {
-                      projects.onRefresh();
-                      onOpenDialog('projects');
-                    }
-                  : undefined
-              }
-            />
+            {home ? (
+              projects?.library?.projects.length ? (
+                <SearchField
+                  className="kator-home-search"
+                  ariaLabel={t('start.searchRecentAria')}
+                  placeholder={t('start.searchProjects')}
+                  value={homeSearch}
+                  onValueChange={onHomeSearchChange}
+                />
+              ) : null
+            ) : (
+              <ProjectStatus
+                project={project}
+                connected={connected}
+                pendingEdits={pendingEdits}
+                serverStatusLabel={serverStatusLabel}
+                onSwitchProject={onToggleHome}
+              />
+            )}
           </div>
 
           <div className="kator-editor-header__right">
@@ -1579,6 +1589,7 @@ export function EditorShell({
     setOpenDialog('beats');
   }, []);
   const [showHome, setShowHome] = useState(false);
+  const [homeSearch, setHomeSearch] = useState('');
   // Media chosen before the import dialog opened: a drop on the editor, or the start screen.
   const [importInitial, setImportInitial] = useState<InitialMedia>();
   const [pendingStartMedia, setPendingStartMedia] = useState<InitialMedia>();
@@ -1623,7 +1634,10 @@ export function EditorShell({
         ? () => {
             setShowHome((prev) => {
               const next = !prev;
-              if (next) projects.onRefresh();
+              if (next) {
+                projects.onRefresh();
+                setHomeSearch('');
+              }
               return next;
             });
           }
@@ -2049,15 +2063,13 @@ export function EditorShell({
   const createWithMedia: ProjectStartProps['onCreateWithMedia'] = async (input, media) => {
     if (!projects) return;
     await projects.onCreate(input);
-    // Together, so closing the project list cannot also close the import that follows.
     setShowHome(false);
-    setOpenDialog(null);
-    setPendingStartMedia(media);
+    setPendingStartMedia({ ...media, matchShape: true });
   };
 
   // While the start screen shows, it takes the drop itself and creates a project from it.
   const handleNativeDrop = useEffectEvent((paths: readonly string[]) => {
-    if (!project || showHome || openDialog === 'projects' || openDialog === 'import') return;
+    if (!project || showHome || openDialog === 'import') return;
     if (!canImport) {
       setEditNotice(t('shell.dropUnavailable'));
       return;
@@ -2066,7 +2078,7 @@ export function EditorShell({
     setOpenDialog('import');
   });
   const handleDropRefused = useEffectEvent(() => {
-    if (project && !showHome && openDialog !== 'projects') setEditNotice(t('shell.dropFailed'));
+    if (project && !showHome) setEditNotice(t('shell.dropFailed'));
   });
   useEffect(
     () =>
@@ -2544,6 +2556,8 @@ export function EditorShell({
         onToggleSidebar={handleToggleSidebar}
         onToggleInspector={handleToggleInspector}
         showHome={showHome}
+        homeSearch={homeSearch}
+        onHomeSearchChange={setHomeSearch}
         onToggleHome={handleToggleHome}
         onOpenDialog={handleOpenDialog}
       />
@@ -2552,6 +2566,7 @@ export function EditorShell({
         <main className="kator-start-page" aria-label={t('shell.chooseProjectAria')}>
           <ProjectStart
             library={projects.library}
+            search={homeSearch}
             listFolder={projects.listFolder}
             loadCover={projects.loadCover}
             onCreate={async (input) => {
@@ -2560,7 +2575,8 @@ export function EditorShell({
             }}
             onCreateWithMedia={createWithMedia}
             onOpen={async (path) => {
-              await projects.onOpen(path);
+              // The open project is still behind this page.
+              if (!project || path !== projects.library?.projectPath) await projects.onOpen(path);
               setShowHome(false);
             }}
           />
@@ -3072,30 +3088,6 @@ export function EditorShell({
             initialMedia={importInitial}
           />
         ) : null
-      ) : null}
-      {project && projects && openDialog === 'projects' ? (
-        <Modal
-          open
-          onClose={() => setOpenDialog(null)}
-          title={t('header.projectsTitle')}
-          size="lg"
-          className="kator-projects-dialog"
-        >
-          <ProjectStart
-            library={projects.library}
-            listFolder={projects.listFolder}
-            loadCover={projects.loadCover}
-            onCreate={async (input) => {
-              await projects.onCreate(input);
-              setOpenDialog(null);
-            }}
-            onCreateWithMedia={createWithMedia}
-            onOpen={async (path) => {
-              await projects.onOpen(path);
-              setOpenDialog(null);
-            }}
-          />
-        </Modal>
       ) : null}
       {openDialog === 'settings' ? (
         <SettingsDialog

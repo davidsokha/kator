@@ -802,6 +802,20 @@ Requested by the owner. Recent projects are cards with a picture from the projec
 - **Without a picture.** An empty project, missing media or a missing folder shows an icon.
 - **Same names.** The folder path moved to the tooltip; projects that share a name also show their folder name.
 
+### New home page (2026-12-25)
+
+Requested by the owner, who approved the mockup. It amends [Project cards on the home screen](#project-cards-on-the-home-screen-2026-12-25).
+
+- **One surface.** The title bar and the page have no line between them. Project search is in the title bar.
+- **Starting from footage.** Dropping or choosing files creates the project, named after the first file. The first picture placed sets the project to the nearest of 9:16, 4:5, 1:1 and 16:9, in the same undoable edit that places the clips.
+- **Starting empty.** Clicking Reel, Feed post, Square or Widescreen, in the list or the drawing, creates the project at once, with that name. A shape is lit only while it is pointed at or focused, so it does not look selected. A taken name gets the same number as its folder, such as "Reel 2".
+- **Room.** The start area is about a third shorter once there are projects.
+- **Projects.** The open project comes first in every order, marked **Open**; clicking it goes back to it. Cards or a list, sorted by name, shape, length or last opened. The view and the order are remembered on this computer. Covers have the project's own shape instead of 16:9. `GET /api/library` also returns each project's size and length, read without opening it.
+- **Removed.** The name field, the format form, the templates on the start page and the Projects dialog. **New or open project** goes to the home page, and the open project stays one click away there.
+- **Headline.** 28 px, the only text above the 20 px page heading size.
+- **Desktop.** The app takes file drags from the web page, so it sends `kator://native-drag` when files enter or leave the window. It carries no paths.
+- **Not included yet.** Rename, Duplicate, Show in folder and Remove from list. Until then a project cannot be renamed in Kator.
+
 ### Beat markers (2026-12-25)
 
 Requested by the owner. **Add markers on beats** in a clip's menu finds the beat of its sound and adds timeline markers, so dragged clips snap to the music.

@@ -10,7 +10,7 @@ Kator is a local-first video editor for Windows. Trim clips, generate Khmer subt
 
 Download the [Windows x64 alpha installer](https://github.com/davidsokha/kator/releases/tag/v0.1.0-alpha.8). Check for updates in **Settings → About → Updates**.
 
-1. Create a project and drag in your media.
+1. Drop footage on the home page to start a project in its shape, or choose Reel, Feed post, Square or Widescreen to start empty.
 2. In **Settings → Local AI**, install Krama for Khmer transcription or VoxPocket or VoxCPM2 for speech synthesis.
 3. In the timeline toolbar, use **Transcript** for captions, or **Voice** to **Speak** narration or **Dub** a Khmer audio track.
 4. Choose **Export** to save an MP4. **Split into parts** saves a long video as numbered files of 1, 5 or 10 minutes, or a length you choose.

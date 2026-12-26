@@ -37,6 +37,15 @@ export function formatLocalizedDateTime(
   return new Intl.DateTimeFormat(intlLocaleTag(locale), options).format(date);
 }
 
+/** Calendar days from `value` until `now`, or null for an unreadable date. */
+export function calendarDaysAgo(value: Date | number | string, now = new Date()): number | null {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  // Counted in UTC so a clock change cannot shorten a day.
+  const day = (at: Date) => Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / 86_400_000;
+  return day(now) - day(date);
+}
+
 /** Formats a byte count into localized human-readable units using Western numerals. */
 export function formatLocalizedBytes(locale: SupportedLocale, bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '';

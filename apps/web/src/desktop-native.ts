@@ -51,24 +51,33 @@ export async function invokeDesktop<T>(
   return bridge.invoke<T>(command, args);
 }
 
+/** Whether files are being dragged over the desktop window. Returns a stop. */
+export function onNativeDrag(handler: (active: boolean) => void): () => void {
+  return listenDesktop<boolean>('kator://native-drag', (active) => handler(active === true));
+}
+
 /** Media files dropped on the desktop window, as paths the shell has granted. Returns a stop. */
 export function onNativeDrop(
   handler: (paths: readonly string[]) => void,
   /** The shell saw a drop but could not grant any of its files. */
   onRefused: () => void,
 ): () => void {
+  return listenDesktop<string[]>('kator://native-drop', (payload) => {
+    const paths = Array.isArray(payload) ? payload.filter((item) => typeof item === 'string') : [];
+    if (paths.length > 0) handler(paths);
+    else onRefused();
+  });
+}
+
+/** Listens to a shell event until stopped; does nothing outside the desktop app. */
+function listenDesktop<T>(name: string, handler: (payload: T) => void): () => void {
   const bridge = getDesktopBridge();
   if (!bridge) return () => {};
   let disposed = false;
   let unlisten: (() => void) | undefined;
   void bridge
-    .listen<string[]>('kator://native-drop', (event) => {
-      const paths = Array.isArray(event.payload)
-        ? event.payload.filter((item) => typeof item === 'string')
-        : [];
-      if (disposed) return;
-      if (paths.length > 0) handler(paths);
-      else onRefused();
+    .listen<T>(name, (event) => {
+      if (!disposed) handler(event.payload);
     })
     .then((stop) => {
       if (disposed) stop();

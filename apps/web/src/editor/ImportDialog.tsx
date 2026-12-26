@@ -23,10 +23,20 @@ export interface ImportDialogProps {
   /** True when the timeline has no clips, so placing the files is the likely next step. */
   readonly timelineEmpty: boolean;
   readonly progress: MediaImportProgress | null;
-  readonly onImport: (paths: readonly string[], placeOnTimeline: boolean) => Promise<ImportOutcome>;
+  /** `matchShape` gives the project the shape of the first picture placed. */
+  readonly onImport: (
+    paths: readonly string[],
+    placeOnTimeline: boolean,
+    matchShape: boolean,
+  ) => Promise<ImportOutcome>;
   /** Browser upload of files the page cannot see paths for; absent in the desktop app. */
   readonly onUpload?:
-    ((files: readonly File[], placeOnTimeline: boolean) => Promise<ImportOutcome>) | undefined;
+    | ((
+        files: readonly File[],
+        placeOnTimeline: boolean,
+        matchShape: boolean,
+      ) => Promise<ImportOutcome>)
+    | undefined;
   readonly uploadProgress?: MediaUploadProgress | null | undefined;
   readonly onCancelUpload?: (() => void) | undefined;
   /** Media chosen before the dialog opened (a drop, or the start screen), imported at once. */
@@ -53,17 +63,18 @@ export function ImportDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const matchShape = initialMedia?.matchShape ?? false;
   const placeOnTimeline = place ?? initialMedia?.place ?? timelineEmpty;
 
   async function importPaths(paths: readonly string[]) {
     if (paths.length === 0) return;
-    await run(() => onImport(paths, placeOnTimeline));
+    await run(() => onImport(paths, placeOnTimeline, matchShape));
   }
 
   async function uploadFiles(files: readonly File[]) {
     if (files.length === 0 || !onUpload) return;
     setCancelRequested(false);
-    await run(() => onUpload(files, placeOnTimeline));
+    await run(() => onUpload(files, placeOnTimeline, matchShape));
   }
 
   async function run(action: () => Promise<ImportOutcome>) {

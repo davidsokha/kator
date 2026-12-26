@@ -536,19 +536,17 @@ async function main() {
     let katorProc = await startKatorServer(mediaRoot, state1, projects1);
 
     await page.goto(`http://127.0.0.1:${String(WEB_PORT)}/`);
-    await page.getByLabel('Project name').fill('Sample Reel');
-    await page.getByRole('button', { name: 'Create project' }).click();
+    await page.getByRole('button', { name: /^Reel/ }).click();
     await page.getByText('The timeline is empty').waitFor();
 
-    // Screen 01b: Projects modal
+    // Screen 01b: Home over an open project
     await page.locator('.kator-project-status__button').click();
     await page.getByRole('button', { name: 'New or open project' }).click();
-    await page.getByRole('dialog', { name: 'Projects' }).waitFor();
-    await page.getByLabel('Project name').fill('ភាគ ១ · Khmer Drama');
-    await captureMatrix(page, captures, 1, '01b-projects-modal');
+    await page.getByRole('heading', { name: 'Projects', exact: true }).waitFor();
+    await captureMatrix(page, captures, 1, '01b-home-with-open-project');
 
     // Screen 12b: Empty timeline
-    await page.getByRole('button', { name: 'Create project' }).click();
+    await page.getByRole('button', { name: /^Reel/ }).click();
     await page.getByText('The timeline is empty').waitFor();
     await captureMatrix(page, captures, 12, '12b-empty-timeline');
 
@@ -663,7 +661,7 @@ async function main() {
     const projects1b = path.join(RUN_DIR, 'projects1b');
     katorProc = await startKatorServer(mediaRoot, state1b, projects1b);
     await page.goto(`http://127.0.0.1:${String(WEB_PORT)}/`);
-    await page.getByLabel('Project name').fill('ភាគ ១ · Khmer Reel');
+    await page.getByRole('button', { name: 'Choose files' }).waitFor();
     await captureMatrix(page, captures, 1, '01a-project-start');
     await stopProc(katorProc);
 

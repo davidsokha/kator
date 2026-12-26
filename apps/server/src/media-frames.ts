@@ -40,8 +40,8 @@ const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 export type MediaFrameRequest =
   | { readonly kind: 'thumbnail' }
-  /** A 16:9 picture for a project's card; `seconds` picks the time in a video. */
-  | { readonly kind: 'cover'; readonly seconds: number }
+  /** A picture for a project's card, `aspect` wide for its height; `seconds` picks the time. */
+  | { readonly kind: 'cover'; readonly seconds: number; readonly aspect: number }
   | { readonly kind: 'filmstrip'; readonly frames: number };
 
 type AssetRecord = ProjectMetadata['assets'][number];
@@ -111,7 +111,10 @@ export class MediaFrameService {
     if (request.kind === 'filmstrip' && !isValidFilmstripFrameCount(request.frames)) {
       throw new MediaFramesError(400, 'INVALID_FRAMES');
     }
-    if (request.kind === 'cover' && !(Number.isFinite(request.seconds) && request.seconds >= 0)) {
+    if (
+      request.kind === 'cover' &&
+      !(Number.isFinite(request.seconds) && request.seconds >= 0 && request.aspect > 0)
+    ) {
       throw new MediaFramesError(400, 'INVALID_FRAMES');
     }
     let stat: fs.Stats;
@@ -143,7 +146,9 @@ export class MediaFrameService {
           String(stat.size),
           String(stat.mtimeMs),
           variant,
-          ...(request.kind === 'cover' ? [request.seconds.toFixed(3)] : []),
+          ...(request.kind === 'cover'
+            ? [request.seconds.toFixed(3), request.aspect.toFixed(4)]
+            : []),
         ].join('\0'),
       )
       .digest('hex')
@@ -159,7 +164,7 @@ export class MediaFrameService {
         request.kind === 'filmstrip'
           ? filmstripArgs(asset.locator, request.frames, durationSeconds)
           : request.kind === 'cover'
-            ? coverArgs(asset.locator, isVideo ? request.seconds : null)
+            ? coverArgs(asset.locator, isVideo ? request.seconds : null, request.aspect)
             : thumbnailArgs(asset.locator, isVideo ? Math.min(0.5, durationSeconds / 2) : null);
       const timeout =
         request.kind === 'filmstrip' ? this.#filmstripTimeoutMs : this.#thumbnailTimeoutMs;

@@ -431,13 +431,16 @@ export class ProjectLibrary {
     }
   }
 
-  /** Creates an empty project in its own new folder; an existing folder is never reused. */
+  /**
+   * Creates an empty project in its own new folder; an existing folder is never reused. When the
+   * folder needs a number, so does the name, so two projects can be told apart.
+   */
   create(input: {
     readonly name: string;
     readonly width: number;
     readonly height: number;
   }): OpenedLibraryProject {
-    const name = input.name.replace(/\s+/g, ' ').trim();
+    let name = input.name.replace(/\s+/g, ' ').trim();
     if (!name || [...name].length > 80) {
       throw new ServerOperationError(
         'UNSUPPORTED_MUTATION',
@@ -462,6 +465,7 @@ export class ProjectLibrary {
       projectDir = path.join(this.#projectsDir, n === 1 ? folder : `${folder} ${String(n)}`);
       try {
         fs.mkdirSync(projectDir);
+        if (n > 1) name = `${name} ${String(n)}`;
         break;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || n >= 999) throw err;

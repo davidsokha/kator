@@ -49,7 +49,7 @@ test.describe('PR C workspace consolidation', () => {
     await expect(card).toBeFocused();
   });
 
-  test('Header ProjectStatus uses portaled Popover with Escape focus return, and ProjectStart matches standalone vs modal input height (F-10)', async ({
+  test('Header ProjectStatus uses portaled Popover with Escape focus return; switching projects opens the home screen', async ({
     page,
     project: _project,
   }) => {
@@ -65,17 +65,21 @@ test.describe('PR C workspace consolidation', () => {
     await expect(detailsDialog).toHaveCount(0);
     await expect(statusBtn).toBeFocused();
 
-    // Projects modal Project name input matches canonical 32px md size (F-10 parity with standalone ProjectStart).
+    // Switching projects goes to the home screen, and the open project is one click away.
     await statusBtn.click();
     await detailsDialog.getByRole('button', { name: 'New or open project' }).click();
-    const projectsDialog = page.getByRole('dialog', { name: 'Projects' });
-    await expect(projectsDialog).toBeVisible();
-    const modalNameBox = await projectsDialog
-      .getByRole('textbox', { name: 'Project name' })
-      .boundingBox();
-    expect(modalNameBox).not.toBeNull();
-    expect(Math.round(modalNameBox!.height)).toBe(32);
-    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /^Back to/ }).click();
+    await expect(statusBtn).toBeVisible();
+
+    // This project was given to the server, not opened here, and is listed all the same.
+    await statusBtn.click();
+    await detailsDialog.getByRole('button', { name: 'New or open project' }).click();
+    const card = page.locator('.kator-start__project');
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText('Open');
+    await card.click();
+    await expect(statusBtn).toBeVisible();
   });
 
   test('PR D: Preview transport uses 28px IconButtons, supports keyboard seek, and Timeline + Track uses DropdownMenu', async ({

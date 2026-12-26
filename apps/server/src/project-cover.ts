@@ -1,14 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ProjectMetadata } from '@kator/contracts';
-import { clipSpeed, parseFilmComposition, rationalTimeToSeconds } from '@kator/core';
+import {
+  clipSpeed,
+  computeCompositionDuration,
+  parseFilmComposition,
+  rationalTimeToSeconds,
+} from '@kator/core';
 import { derivableMediaType } from './media-access.js';
 import type { MediaFrameService } from './media-frames.js';
 
 /** What the home screen shows for a recent project. */
 export interface ProjectCover {
-  /** A 16:9 JPEG data URL, or null when the project has no picture Kator can read. */
+  /** A JPEG data URL in the project's shape, or null when it has no picture Kator can read. */
   readonly image: string | null;
+}
+
+/** The shape and length of a recent project, for the home screen. */
+export interface ProjectDetails {
+  readonly width: number;
+  readonly height: number;
+  readonly durationSeconds: number;
 }
 
 type AssetRecord = ProjectMetadata['assets'][number];
@@ -23,25 +35,50 @@ interface Candidate {
 const MAX_TRIES = 3;
 
 /**
- * The first picture on the timeline, else the first imported one. Reads the project folder without
- * opening the project: no lock, recovery or write. Null when the project cannot be read.
+ * Reads a project folder without opening the project: no lock, recovery or write. Throws when it
+ * cannot be read.
+ */
+async function readProject(projectDir: string) {
+  const read = (name: string) => fs.promises.readFile(path.join(projectDir, name), 'utf8');
+  const [metadata, html] = await Promise.all([read('project.json'), read('film.html')]);
+  const { assets, defaultTimebase } = JSON.parse(metadata) as ProjectMetadata;
+  return { assets, film: parseFilmComposition(html, defaultTimebase) };
+}
+
+/** Null when the project cannot be read. */
+export async function projectDetails(projectDir: string): Promise<ProjectDetails | null> {
+  try {
+    const { film } = await readProject(projectDir);
+    return {
+      width: film.width,
+      height: film.height,
+      durationSeconds: rationalTimeToSeconds(computeCompositionDuration(film)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The first picture on the timeline, else the first imported one. Null when the project cannot be
+ * read.
  */
 export async function projectCover(
   projectDir: string,
   frames: MediaFrameService,
 ): Promise<ProjectCover | null> {
   let candidates: Candidate[];
+  let aspect: number;
   try {
-    const read = (name: string) => fs.promises.readFile(path.join(projectDir, name), 'utf8');
-    const [metadata, html] = await Promise.all([read('project.json'), read('film.html')]);
-    const { assets, defaultTimebase } = JSON.parse(metadata) as ProjectMetadata;
-    candidates = coverCandidates(parseFilmComposition(html, defaultTimebase), assets);
+    const { assets, film } = await readProject(projectDir);
+    aspect = film.width / film.height;
+    candidates = coverCandidates(film, assets);
   } catch {
     return null;
   }
   for (const { asset, seconds } of candidates.slice(0, MAX_TRIES)) {
     try {
-      const jpeg = await frames.get(asset, { kind: 'cover', seconds });
+      const jpeg = await frames.get(asset, { kind: 'cover', seconds, aspect });
       return { image: `data:image/jpeg;base64,${jpeg.toString('base64')}` };
     } catch {
       // Missing or unreadable original; the next one may still work.

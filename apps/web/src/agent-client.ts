@@ -176,11 +176,15 @@ export interface LibraryProject {
   readonly openedAt: string;
   /** False when the folder was moved or deleted since it was last opened. */
   readonly available: boolean;
+  /** Frame size in pixels and length; absent when the project could not be read. */
+  readonly width?: number;
+  readonly height?: number;
+  readonly durationSeconds?: number;
 }
 
 /** The first picture of a recent project, for its card on the home screen. */
 export interface ProjectCover {
-  /** A 16:9 JPEG data URL, or null when the project has no readable picture. */
+  /** A JPEG data URL in the project's shape, or null when it has no readable picture. */
   readonly image: string | null;
 }
 

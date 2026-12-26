@@ -137,7 +137,7 @@ async function waitForWebview(debugPort) {
     for (let attempt = 0; attempt < 100; attempt += 1) {
       state = await evaluate(`({
         connection: window.__KATOR_BOOTSTRAP__ ?? null,
-        connected: document.body.innerText.includes('Create project') && document.querySelectorAll('input').length > 0
+        connected: Boolean(document.querySelector('.kator-start__drop button'))
       })`);
       if (state?.connected && state.connection?.token && state.connection?.serverUrl) break;
       await new Promise((resolve) => setTimeout(resolve, 100));

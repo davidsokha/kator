@@ -109,6 +109,24 @@ describe('placing and snapping', () => {
     ]);
   });
 
+  it('gives a project made from footage the shape of the first picture', () => {
+    const view = project();
+    const media = view.media.map((item) =>
+      item.id === 'ep' ? { ...item, width: 1080, height: 1920 } : item,
+    );
+    const kinds = (width: number, height: number) => {
+      const plan = planPlaceImported(
+        { ...view, media, stage: { width, height } },
+        ['voice', 'ep'],
+        true,
+      );
+      if (!plan.ok) throw new Error(plan.reason);
+      return plan.commands.filter((c) => c.kind === 'setStage');
+    };
+    expect(kinds(1920, 1080)).toEqual([{ kind: 'setStage', width: 1080, height: 1920 }]);
+    expect(kinds(1080, 1920)).toEqual([]);
+  });
+
   it('snaps the nearest edge within reach and leaves other drags alone', () => {
     const view = project([clip('a', 'v1', 0, 100), clip('b', 'v1', 150, 50)]);
     expect(snapDelta(view, 'b', 'move', -47, 5, 900)).toBe(-50);

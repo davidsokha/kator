@@ -669,46 +669,6 @@ describe('Dev-only ComponentGallery gating and rendering', () => {
   });
 });
 
-describe('PR C workspace consolidation parity', () => {
-  it('F-10: ProjectStart uses identical md Input and Button sizing standalone and inside Modal', () => {
-    const props = {
-      library: null,
-      listFolder: vi.fn(async () => ({
-        path: '/tmp',
-        name: 'tmp',
-        parent: null,
-        entries: [],
-        truncated: false,
-        roots: [],
-      })),
-      onCreate: vi.fn(async () => {}),
-      onCreateWithMedia: vi.fn(async () => {}),
-      onOpen: vi.fn(async () => {}),
-    };
-
-    const { unmount } = render(
-      <main className="kator-start-page">
-        <ProjectStart {...props} />
-      </main>,
-    );
-    const standaloneInputClass = screen.getByRole('textbox', { name: 'Project name' }).className;
-    const standaloneBtnClass = screen.getByRole('button', { name: 'Create project' }).className;
-    expect(standaloneInputClass).toContain('kator-input--md');
-    expect(standaloneBtnClass).toContain('kator-btn--md');
-    unmount();
-
-    render(
-      <Modal open onClose={() => {}} title="Projects">
-        <ProjectStart {...props} />
-      </Modal>,
-    );
-    const modalInputClass = screen.getByRole('textbox', { name: 'Project name' }).className;
-    const modalBtnClass = screen.getByRole('button', { name: 'Create project' }).className;
-    expect(modalInputClass).toBe(standaloneInputClass);
-    expect(modalBtnClass).toBe(standaloneBtnClass);
-  });
-});
-
 describe('PR D editing experience consolidation', () => {
   it('F-07: Segmented supports per-option disabled state with unambiguous aria-pressed selection', () => {
     const onChange = vi.fn();

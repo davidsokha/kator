@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { formatLength } from './clock.js';
 import type { SoundEffectId } from '@kator/contracts';
 import { useI18n } from '../i18n/index.js';
 import {
@@ -113,13 +114,6 @@ const MEDIA_FILTERS: readonly {
   { id: 'audio', labelKey: 'media.filter.audio' },
   { id: 'unused', labelKey: 'media.filter.unused' },
 ];
-
-function formatMediaDuration(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds));
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  return `${String(mins)}:${String(secs).padStart(2, '0')}`;
-}
 
 function getSelectionMode(event: MouseEvent<HTMLButtonElement>): SelectionMode {
   if (event.shiftKey) return 'range';
@@ -792,7 +786,7 @@ export const MediaPanel = memo(function MediaPanel({
                                   ) : null}
                                   {viewMode === 'grid' && item.status === 'ready' ? (
                                     <span className="kator-num kator-media-thumb__duration">
-                                      {formatMediaDuration(item.durationSeconds)}
+                                      {formatLength(item.durationSeconds)}
                                     </span>
                                   ) : null}
                                 </div>
@@ -806,7 +800,7 @@ export const MediaPanel = memo(function MediaPanel({
                                     </span>
                                     {viewMode === 'list' ? (
                                       <span className="kator-num kator-media-card__duration">
-                                        {formatMediaDuration(item.durationSeconds)}
+                                        {formatLength(item.durationSeconds)}
                                       </span>
                                     ) : null}
                                   </div>
