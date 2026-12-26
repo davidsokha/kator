@@ -107,8 +107,8 @@ function freshId(tracks: readonly LinkTrack[], base: string, reserved: ReadonlyS
 /**
  * The same change for the clips linked to the one a command names, so an agent that edits a
  * picture does not leave its sound behind. The editor sends every command itself and does not use
- * this. `explicit` holds `kind:clipId` for each command in the batch: a partner the batch already
- * edits that way is left to it.
+ * this. `explicit` holds `kind:clipId` for each clip the batch names: a partner the batch already
+ * edits that way is left to it. Moving and shifting count as the same edit.
  */
 export function linkedCommands(
   tracks: readonly LinkTrack[],
@@ -116,6 +116,18 @@ export function linkedCommands(
   explicit: ReadonlySet<string>,
   reservedIds: ReadonlySet<string>,
 ): EditCommand[] {
+  const placed = (id: string) => explicit.has(`move:${id}`) || explicit.has(`shiftClips:${id}`);
+  if (cmd.kind === 'shiftClips') {
+    const named = new Set(cmd.clipIds);
+    const clipIds = new Set(
+      tracks
+        .flatMap((track) => track.clips.filter((clip) => named.has(clip.id)))
+        .flatMap((clip) => linkedPartners(tracks, clip))
+        .map((partner) => partner.id)
+        .filter((id) => !placed(id)),
+    );
+    return clipIds.size ? [{ kind: 'shiftClips', clipIds: [...clipIds], delta: cmd.delta }] : [];
+  }
   if (
     cmd.kind !== 'move' &&
     cmd.kind !== 'trim' &&
@@ -129,8 +141,8 @@ export function linkedCommands(
   const all = tracks.flatMap((track) => track.clips.map((clip) => ({ clip, trackId: track.id })));
   const clip = all.find((entry) => entry.clip.id === cmd.clipId)?.clip;
   if (!clip || isCaptionClip(clip)) return [];
-  const partners = linkedPartners(tracks, clip).filter(
-    (partner) => !explicit.has(`${cmd.kind}:${partner.id}`),
+  const partners = linkedPartners(tracks, clip).filter((partner) =>
+    cmd.kind === 'move' ? !placed(partner.id) : !explicit.has(`${cmd.kind}:${partner.id}`),
   );
   if (!partners.length) return [];
   const trackOf = (id: string) => all.find((entry) => entry.clip.id === id)!.trackId;

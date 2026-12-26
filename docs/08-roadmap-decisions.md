@@ -941,3 +941,4 @@ Requested by the owner after a probe found that the proposal schema offered 18 o
 - **One check.** Every request with the actor `agent` passes it: staging, review and approval, for Kator's own agents and for `kator mcp`. It also refuses the fields only the editor sends: `linkId` and `embeddedAudio` when inserting, and crop and angle in framing. A proposal staged by an older version with such a command can no longer be approved.
 - **Always visible.** A test makes one edit with each agent command and requires that review shows it. Auto edit and Full access leave an edit that review cannot show for the user.
 - **Unchanged.** Which commands agents have. Opening more of them is a separate decision.
+- **Shifting linked clips.** Core now also takes linked sound along when an agent shifts a picture, as it does for a move, and refuses the whole edit when that sound or its track is locked. Agents cannot send `shiftClips` yet; this has to be in place first.
