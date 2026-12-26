@@ -1072,13 +1072,20 @@ Owner-approved after the same test. A word filled with footage was to grow until
 
 ## Transitions (2026-12-27)
 
-Owner-approved plan in three steps. This is the first: one shared command, with a dissolve and a fade through black, for the user and for agents.
+Owner-approved plan in three steps. The first gave one shared command, with a dissolve and a fade through black, for the user and for agents. The second added slide, push, wipe, circle and zoom.
 
-- **No new object in the film.** A transition is made of ordinary clips: their fades and, for a dissolve, an overlap on two tracks. Kator recognises it again by what it is made of. Every part can be edited like any other clip.
+- **No new object in the film.** A transition is made of ordinary clips: their fades, or an overlap on two tracks with fades, keyframes or a mask. Kator recognises it again by what it is made of. Every part can be edited like any other clip.
 - **One planner.** `planTransition` in Core works out the frames. The editor sends the commands it returns, so undo works as for any edit. Agents send `setTransition` with the second clip, a kind and a length, and Core expands it.
-- **A dissolve without unused footage.** It first uses footage that was trimmed off the end of the first clip, then off the start of the second. What is still missing comes from moving the second clip and everything after the cut earlier, so the film gets shorter. The Inspector and the timeline menu say by how much before it is chosen. Markers after the cut and linked sound move too. Music that started before the cut stays, and so do clips on locked tracks.
+- **No unused footage at the cut.** Every transition but a fade through black needs both pictures at once. It first uses footage that was trimmed off the end of the first clip, then off the start of the second. What is still missing comes from moving the second clip and everything after the cut earlier, so the film gets shorter. The Inspector and the timeline menu say by how much before it is chosen. Markers after the cut and linked sound move too. Music that started before the cut stays, and so do clips on locked tracks.
 - **Clips in the way.** Where a moved clip now begins before the last one on its track has ended, sound, titles and subtitles end earlier. A picture in the way refuses the transition.
 - **Length.** Half a second to begin with, and at most half of the shorter clip, so that a clip has room for a transition at each end.
 - **Fade through black.** The first clip fades out and the second fades in; nothing moves. It is refused where another picture lies underneath, because that would show instead of black.
-- **Limits.** Trimming or moving a clip afterwards does not adjust its transition. Taking away a dissolve that made the film shorter leaves a plain cut and does not bring the lost length back; undo does.
-- **Next.** Slide, push, wipe, circle and zoom with a Transitions section in the library, then a sound blend across the cut.
+- **Limits.** Trimming or moving a clip afterwards does not adjust its transition. Taking away a transition that made the film shorter leaves a plain cut and does not bring the lost length back; undo does.
+- **Slide, push, wipe, circle and zoom.** A slide and a push move pictures by one stage with keyframes. A wipe and a circle uncover the upper picture with its mask, or cut away the first picture where the second lies below it, which looks the same. A zoom enlarges the first picture by 1.6 while it dissolves. Slide, push and wipe come from any side.
+- **Masks only while it runs.** The mask of a transition is fully open ("Show the rest" at 100 %) before and after it, so the clip can still be moved and cropped freely. A picture that is larger than the stage gets one during a slide or push too, because otherwise the part outside the stage would come into view.
+- **Tracks.** The same transition on every cut keeps to two tracks, and one mask serves both ends of a clip. Circles cannot share a mask, so a row of them takes one more track for each.
+- **What it refuses.** A clip with a mask of its own where the transition needs one, and a clip whose own keyframes move the same setting during the transition. Movement that starts after it, or ends before it, stays.
+- **Transitions in the library.** The list puts one at the cut of the selected clip, on either side of it, and marks the one that is there. The length and the side are in the Inspector.
+- **Checked.** Tests in Core compare 30 places of the stage at several moments with what each transition should show, from every side and in both track orders, also for pictures that are turned or larger than the stage. A browser test compares the middle of each of the five in the preview with the exported frame.
+- **Cost.** Thirty seconds of 1080p with one transition exported in 9 s for a dissolve, a wipe or a circle on a 12-core computer, and in 21 to 22 s for a slide or a zoom, because a clip with movement is drawn frame by frame for its whole length. A push was not measured.
+- **Next.** A sound blend across the cut, and a live test with an agent.

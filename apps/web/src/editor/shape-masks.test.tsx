@@ -50,6 +50,7 @@ function open(film: Film, frame = 96) {
         disabled={false}
         onDraft={onDraft}
         keyframeTools={{
+          saved: null,
           playhead: t(at),
           readPlayhead: () => t(at),
           onSeek: vi.fn(),

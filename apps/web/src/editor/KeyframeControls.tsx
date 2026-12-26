@@ -15,6 +15,8 @@ import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.j
 
 /** What the keyframe buttons need from the editor. */
 export interface KeyframeTools {
+  /** The project without what its keyframes say at the playhead. */
+  readonly saved: WorkspaceProjectView | null;
   /** The playhead, for a clip that has keyframes; null for others, which need not follow it. */
   readonly playhead: RationalTime | null;
   readonly readPlayhead: () => RationalTime;

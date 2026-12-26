@@ -220,6 +220,7 @@ describe('a title in the Inspector', () => {
           disabled={false}
           onDraft={vi.fn()}
           keyframeTools={{
+            saved: null,
             playhead: t(at),
             readPlayhead: () => t(at),
             onSeek: vi.fn(),

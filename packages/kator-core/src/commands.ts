@@ -1161,7 +1161,12 @@ function applySingleCommand(
     return;
   }
   if (cmd.kind === 'setTransition') {
-    const film = { tracks, timebase: metadata.defaultTimebase, markers: [...markers.values()] };
+    const film = {
+      ...stage,
+      tracks,
+      timebase: metadata.defaultTimebase,
+      markers: [...markers.values()],
+    };
     const plan = planTransition(transitionFilm(film, metadata), cmd.clipId, cmd.transition);
     if (!plan.ok) throw new CoreValidationError('UNSUPPORTED_MUTATION', plan.reason);
     for (const part of plan.commands) {

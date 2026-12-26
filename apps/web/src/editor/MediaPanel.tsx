@@ -61,7 +61,8 @@ import {
   type AssetScopeId,
 } from './asset-library.js';
 import { SoundLibrary, type SoundLibraryApi } from './SoundLibrary.js';
-import { canInsertPart, type MediaParts } from './edit-planning.js';
+import { TransitionLibrary } from './TransitionLibrary.js';
+import { canInsertPart, type MediaParts, type PlannedEdit } from './edit-planning.js';
 import type {
   MediaItemView,
   MediaViewMode,
@@ -92,9 +93,15 @@ export interface MediaPanelProps {
     ((mediaId: string, event: ReactPointerEvent<HTMLButtonElement>) => void) | undefined;
   readonly soundLibrary?: SoundLibraryApi | undefined;
   readonly onAddSound?: ((soundId: SoundEffectId) => Promise<void>) | undefined;
+  /** Clips selected on the timeline, which transitions go to. */
+  readonly timelineSelection?: readonly string[] | undefined;
+  /** Absent while edits cannot be sent. */
+  readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
   /** Opens the import dialog. */
   readonly onImport?: (() => void) | undefined;
 }
+
+const NOTHING: readonly string[] = [];
 
 type MediaKindFilter = 'all' | 'video' | 'image' | 'audio' | 'unused';
 type MediaSortMode = 'default' | 'name' | 'duration' | 'type';
@@ -236,6 +243,8 @@ export const MediaPanel = memo(function MediaPanel({
   onMediaPointerDown,
   soundLibrary,
   onAddSound,
+  timelineSelection = NOTHING,
+  onSubmitEdit,
   onImport,
 }: MediaPanelProps) {
   const { t } = useI18n();
@@ -334,6 +343,8 @@ export const MediaPanel = memo(function MediaPanel({
   const showsSounds = Boolean(
     project && soundLibrary && category === 'sounds' && scope !== 'import',
   );
+
+  const showsTransitions = category === 'transitions' && scope === 'library';
 
   let emptyState: ReactNode = null;
   if (!project) {
@@ -543,7 +554,7 @@ export const MediaPanel = memo(function MediaPanel({
                 },
               ]}
             />
-            {showsSounds ? null : (
+            {showsSounds || showsTransitions ? null : (
               <Segmented
                 ariaLabel={t('media.viewAria')}
                 size="sm"
@@ -666,6 +677,13 @@ export const MediaPanel = memo(function MediaPanel({
                     query={searchQuery}
                     favoritesOnly={scope === 'favorites'}
                     onAdd={onAddSound}
+                  />
+                ) : project && showsTransitions ? (
+                  <TransitionLibrary
+                    project={project}
+                    selection={timelineSelection}
+                    query={searchQuery}
+                    onSubmitEdit={onSubmitEdit}
                   />
                 ) : (
                   (emptyState ??

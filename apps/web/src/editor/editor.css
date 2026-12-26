@@ -1052,6 +1052,33 @@
   white-space: nowrap;
 }
 
+.kator-transitions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+}
+
+.kator-transitions__item {
+  width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  padding: var(--kator-space-2);
+  text-align: start;
+  white-space: normal;
+}
+
+.kator-transitions__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kator-transitions__about {
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-small);
+  font-weight: 400;
+}
+
 /* Follows the pointer while dragging a media-bin item onto a timeline track lane. */
 .kator-media-drag-ghost {
   position: fixed;
