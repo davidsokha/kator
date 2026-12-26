@@ -10,6 +10,8 @@ export type OutsideAgentEnd = 'disconnected' | 'closed';
 interface Connection extends OutsideAgentCaller {
   readonly connectedAt: string;
   readonly end: (reason: OutsideAgentEnd) => void;
+  /** Ends what its tools wait for once it is gone. */
+  readonly gone: AbortController;
 }
 
 const MAX_NAME_CHARS = 60;
@@ -57,13 +59,18 @@ export class OutsideAgents {
       name: agentDisplayName(name),
       connectedAt: new Date().toISOString(),
       end,
+      gone: new AbortController(),
     });
     return agentId;
   }
 
   /** The agent went away by itself. */
   leave(agentId: string): void {
-    if (this.#connections.delete(agentId)) this.sessionManager.releaseOutsideAgent(agentId);
+    const connection = this.#connections.get(agentId);
+    if (!connection) return;
+    this.#connections.delete(agentId);
+    connection.gone.abort();
+    this.sessionManager.releaseOutsideAgent(agentId);
   }
 
   /** The user chose Disconnect. */
@@ -80,10 +87,12 @@ export class OutsideAgents {
     toolName: string,
     args: Readonly<Record<string, unknown>>,
   ): Promise<NativeToolOutcome> {
+    const connection = this.#connected(agentId);
     const outcome = await this.sessionManager.callOutsideTool(
-      this.#connected(agentId),
+      connection,
       toolName,
       args,
+      connection.gone.signal,
     );
     if (
       !outcome.isError &&

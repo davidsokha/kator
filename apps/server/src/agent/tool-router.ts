@@ -30,6 +30,7 @@ import {
   buildCaptionsPage,
   buildTranscriptPage,
   describeMediaJobError,
+  readLocalTasks,
   type AgentMediaToolsHost,
 } from './agent-media-tools.js';
 import {
@@ -250,8 +251,10 @@ export class ScopedProjectToolRouter {
     readonly toolName: string;
     readonly args: Readonly<Record<string, unknown>>;
     readonly permissionApproved?: boolean;
+    /** Ends a wait for a local job when the turn stops or the agent disconnects. */
+    readonly signal?: AbortSignal | undefined;
   }): Promise<{ readonly result: unknown; readonly stagedProposal?: ProposalRecord }> {
-    const { sessionId, args, permissionApproved = false } = input;
+    const { sessionId, args, permissionApproved = false, signal } = input;
     const rawToolName = typeof input.toolName === 'string' ? input.toolName.trim() : '';
     const normalizedTool = rawToolName.toLowerCase();
 
@@ -340,7 +343,17 @@ export class ScopedProjectToolRouter {
 
     if (normalizedTool === 'get_local_tasks') {
       const host = this.requireMediaToolsHost();
-      return { result: { tasks: host.getLocalTasks?.() ?? [] } };
+      const { taskId, waitMs } = args;
+      const tasks = await readLocalTasks({
+        list: () => host.getLocalTasks?.() ?? [],
+        taskId:
+          taskId === undefined
+            ? undefined
+            : assertBoundedString(taskId, 'get_local_tasks.taskId', 128),
+        waitMs: typeof waitMs === 'number' && Number.isFinite(waitMs) ? waitMs : undefined,
+        signal,
+      });
+      return { result: { tasks } };
     }
 
     if (normalizedTool === 'list_audio_tracks') {
@@ -713,6 +726,7 @@ export class ScopedProjectToolRouter {
           assetId: asset.assetId,
           sourceKind: 'asr',
           waitMs: host.jobWaitMs,
+          signal,
         });
         return { result };
       } catch (err) {
@@ -747,6 +761,7 @@ export class ScopedProjectToolRouter {
           assetId: asset.assetId,
           sourceKind: 'ocr',
           waitMs: host.jobWaitMs,
+          signal,
         });
         return { result };
       } catch (err) {

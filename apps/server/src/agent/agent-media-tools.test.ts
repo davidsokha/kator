@@ -320,6 +320,85 @@ describe('agent media, transcript, and editing tools', () => {
     });
   });
 
+  describe('waiting for a local task', () => {
+    const task = (taskId: string, state = 'running') => ({
+      taskId,
+      kind: 'asr',
+      assetId: 'asset-1',
+      state,
+      progress: 0.5,
+      errorCode: null,
+    });
+    function waiting(...tasks: ReturnType<typeof task>[]) {
+      const { router } = fixture(mockHost('sha', { getLocalTasks: () => tasks }));
+      const turn = new AbortController();
+      const ask = async (args: Record<string, unknown>) => {
+        const out = await router.execute({
+          sessionId: 'sess-media',
+          toolName: 'get_local_tasks',
+          args,
+          signal: turn.signal,
+        });
+        return (out.result as { tasks: typeof tasks }).tasks;
+      };
+      return { tasks, turn, ask };
+    }
+
+    it('answers at once without waitMs, or when nothing is running', async () => {
+      const running = waiting(task('t1'));
+      expect(await running.ask({})).toHaveLength(1);
+      const done = waiting(task('t1', 'completed'));
+      const started = performance.now();
+      expect(await done.ask({ waitMs: 45_000 })).toHaveLength(1);
+      expect(performance.now() - started).toBeLessThan(200);
+    });
+
+    it.each(['completed', 'failed', 'cancelled'])('answers when a task is %s', async (state) => {
+      const { tasks, ask } = waiting(task('t1'), task('t2', 'cancelling'));
+      const answer = ask({ waitMs: 45_000 });
+      setTimeout(() => (tasks[1] = task('t2', state)), 50);
+      expect((await answer).map((t) => t.state)).toEqual(['running', state]);
+    });
+
+    it('waits only for the task it was given', async () => {
+      const { tasks, ask } = waiting(task('t1'), task('t2'));
+      const answer = ask({ waitMs: 45_000, taskId: 't1' });
+      let answered = false;
+      void answer.then(() => (answered = true));
+      tasks[1] = task('t2', 'completed');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(answered).toBe(false);
+      tasks[0] = task('t1', 'completed');
+      expect(await answer).toEqual([task('t1', 'completed')]);
+      await expect(ask({ taskId: 'nope' })).rejects.toThrow('Unknown local task');
+    });
+
+    it('answers with the task still running when the time is up', async () => {
+      expect(await waiting(task('t1')).ask({ waitMs: 30 })).toEqual([task('t1')]);
+    });
+
+    it('stops waiting when the turn stops', async () => {
+      const { ask, turn } = waiting(task('t1'));
+      const answer = expect(ask({ waitMs: 45_000 })).rejects.toMatchObject({
+        code: 'SESSION_CANCELLED',
+      });
+      turn.abort();
+      await answer;
+
+      const { router } = fixture(mockHost('sha', { startAsrJob: () => new Promise(() => {}) }));
+      const transcribing = expect(
+        router.execute({
+          sessionId: 'sess-media',
+          toolName: 'transcribe_asset',
+          args: { assetId: 'asset-1' },
+          permissionApproved: true,
+          signal: turn.signal,
+        }),
+      ).rejects.toMatchObject({ code: 'SESSION_CANCELLED' });
+      await transcribing;
+    });
+  });
+
   it('reports captionTrack metadata in get_project_summary without leaking caption text', async () => {
     const { pm, router, sha } = fixture();
     router.setMediaToolsHost(mockHost(sha));
