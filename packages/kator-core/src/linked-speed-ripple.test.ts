@@ -15,6 +15,7 @@ import {
   validateAndCompileEditBatch,
   type ParsedClip,
 } from './index.js';
+import { linkedCommands } from './links.js';
 
 const f = (frames: number) => createRationalTime(frames, 30, 1);
 const asset = (assetId: string, name: string, codec: string, frames: number) => ({
@@ -299,5 +300,50 @@ describe('shiftClips', () => {
       locks: [{ clipId: 'v', property: 'move' }],
     } as ProjectMetadata;
     expect(() => run(html, shift(['v'], -1), 'human', propertyLock)).toThrow(/locked/);
+  });
+
+  describe('from an agent, with linked sound', () => {
+    const pair = run(linkedPair(), [
+      { kind: 'move', clipId: 'v', trackId: 'v1', at: f(30) },
+      { kind: 'move', clipId: 'a', trackId: 'a1', at: f(30) },
+    ]);
+    const shift = (clipIds: string[], delta: number): EditCommand => ({
+      kind: 'shiftClips',
+      clipIds,
+      delta: f(delta),
+    });
+    const added = (cmd: EditCommand, ...explicit: string[]) =>
+      linkedCommands(doc(pair).tracks, cmd, new Set(explicit), new Set());
+
+    it('takes the sound along by the same amount', () => {
+      const command = shift(['v'], -30);
+      expect(added(command, 'shiftClips:v')).toEqual([shift(['a'], -30)]);
+      const after = run(pair, [command, ...added(command)]);
+      expect(span(after, 'v')).toEqual([0, 90]);
+      expect(span(after, 'a')).toEqual([0, 90]);
+      expect(foldLinkedAudio(doc(after)).size).toBe(1);
+    });
+
+    it('moves nothing twice', () => {
+      const both = shift(['v', 'a'], -30);
+      expect(added(both, 'shiftClips:v', 'shiftClips:a')).toEqual([]);
+      // Named in another command of the same edit, as a shift or as a move.
+      expect(added(shift(['v'], -30), 'shiftClips:v', 'shiftClips:a')).toEqual([]);
+      expect(added(shift(['v'], -30), 'shiftClips:v', 'move:a')).toEqual([]);
+      const move: EditCommand = { kind: 'move', clipId: 'v', trackId: 'v1', at: f(0) };
+      expect(added(move, 'move:v', 'shiftClips:a')).toEqual([]);
+    });
+
+    it('refuses the edit when the sound or its track is locked', () => {
+      const command = shift(['v'], -30);
+      const commands = [command, ...added(command)];
+      const lockedTrack = run(pair, [{ kind: 'setTrack', trackId: 'a1', locked: true }]);
+      expect(() => run(lockedTrack, commands)).toThrow(/Track "a1" is locked/);
+      const lockedClip = {
+        ...metadata,
+        locks: [{ clipId: 'a', property: 'move' }],
+      } as ProjectMetadata;
+      expect(() => run(pair, commands, 'human', lockedClip)).toThrow(/clip "a" is manually locked/);
+    });
   });
 });

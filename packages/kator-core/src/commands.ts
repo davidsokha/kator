@@ -1593,7 +1593,11 @@ export function validateAndCompileEditBatch(input: {
   // People see and send every clip an edit touches. An agent names one clip, so the clips linked
   // to it follow here; otherwise a trimmed picture would lose its sound.
   const explicit = new Set(
-    request.commands.flatMap((cmd) => ('clipId' in cmd ? [`${cmd.kind}:${cmd.clipId}`] : [])),
+    request.commands.flatMap((cmd) =>
+      ('clipIds' in cmd ? cmd.clipIds : 'clipId' in cmd ? [cmd.clipId] : []).map(
+        (id) => `${cmd.kind}:${id}`,
+      ),
+    ),
   );
   const reservedIds = new Set(
     request.commands.flatMap((cmd) =>
