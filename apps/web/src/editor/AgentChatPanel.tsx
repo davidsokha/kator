@@ -163,7 +163,9 @@ export interface AgentChatPanelProps {
   /** Sends the last message again after a failed turn. */
   readonly onRetry?: (() => void) | undefined;
   readonly onCancelSession: () => void | Promise<void>;
-  readonly onNewChat: () => void;
+  /** Set when this chat is only shown to read, as the agent works in another one. */
+  readonly elsewhere?:
+    { readonly needsPermission: boolean; readonly onReturn: () => void } | undefined;
   readonly onApproveProposal?: ((proposalId: string) => void) | undefined;
   readonly onAcceptProposal?: (proposal: ProposalRecord) => void;
   readonly editMode?: EditMode;
@@ -605,7 +607,7 @@ export function AgentChatPanel({
   onEditQueued,
   onRetry,
   onCancelSession,
-  onNewChat,
+  elsewhere,
   onAcceptProposal,
   editMode = 'propose',
   onEditModeChange,
@@ -657,7 +659,7 @@ export function AgentChatPanel({
     (provider === 'mock' ? Boolean(model.trim()) : true) &&
     Boolean(prompt.trim());
   // Without a project or a provider there is nothing to type into, so no dead composer is shown.
-  const showComposer = connectionReady && provider !== null;
+  const showComposer = connectionReady && provider !== null && !elsewhere;
 
   // Put the cursor in the composer when the thread is new and nothing else has focus.
   useEffect(() => {
@@ -795,7 +797,7 @@ export function AgentChatPanel({
                 if (msg.role === 'user') {
                   return (
                     <Fragment key={msg.id}>
-                      <div tabIndex={-1} id={'chat-turn-' + msg.id} className="kator-chat-bubble">
+                      <div className="kator-chat-bubble">
                         <SentMedia media={msg.media ?? []} options={availableMedia} />
                         {msg.text}
                       </div>
@@ -970,6 +972,19 @@ export function AgentChatPanel({
           </Button>
         ) : null}
       </div>
+
+      {elsewhere ? (
+        <div className="kator-chat-elsewhere">
+          <p>
+            {t(
+              elsewhere.needsPermission ? 'agent.chats.asksElsewhere' : 'agent.chats.busyElsewhere',
+            )}
+          </p>
+          <Button size="sm" variant="secondary" onClick={elsewhere.onReturn}>
+            {t('agent.chats.goToWorking')}
+          </Button>
+        </div>
+      ) : null}
 
       {showComposer ? (
         <div className="kator-chat-composer">

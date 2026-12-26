@@ -650,6 +650,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Renders formatted assistant replies while keeping HTML and remote media inert.',
   },
   {
+    name: 'ChatList',
+    displayName: 'ChatList',
+    source: 'apps/web/src/editor/ChatList.tsx',
+    group: 'agent',
+    summary: "The project's chats, with search, rename and delete.",
+  },
+  {
     name: 'ChatMediaThumb',
     displayName: 'ChatMediaThumb',
     source: 'apps/web/src/editor/ChatMedia.tsx',

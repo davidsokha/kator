@@ -551,8 +551,7 @@ test('agent chat keeps long bilingual replies readable and restores drafts', asy
     await expect.poll(() => log.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   }
   await page.locator('.kator-workspace-sidebar').evaluate((el) => el.style.removeProperty('width'));
-  await page.getByRole('button', { name: 'Conversation history' }).click();
-  await page.getByRole('button', { name: /1\. Review captions/ }).click();
+  await log.evaluate((el) => el.scrollTo({ top: 0 }));
   const jump = page.getByRole('button', { name: 'Jump to latest' });
   await expect(jump).toBeVisible();
   const chat = page.getByRole('textbox', { name: 'Message the agent' });
@@ -572,14 +571,33 @@ test('agent chat keeps long bilingual replies readable and restores drafts', asy
   await expect
     .poll(() => log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
     .toBeLessThan(2);
-  const reset = page.getByRole('button', { name: 'New chat', exact: true });
-  await reset.click();
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(chat).toHaveValue('កាត់ត');
-  await reset.click();
-  await page.locator('[data-agent-confirm="Clears conversation and draft"]').click();
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
   await expect(chat).toHaveValue('');
   await expect(log.locator('strong')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Chats' }).click();
+  await page
+    .getByRole('dialog', { name: 'Chats' })
+    .getByRole('button', { name: /^Review captions/ })
+    .click();
+  await expect(chat).toHaveValue('កាត់ត');
+  await expect(log.locator('strong').first()).toHaveText('កាត់ត');
+  const chats = page.getByRole('dialog', { name: 'Chats' });
+  const choose = async (item: string) => {
+    await page.getByRole('button', { name: 'Chats' }).click();
+    await chats.getByRole('button', { name: /^Options for/ }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+  };
+  await choose('Rename…');
+  await page.getByRole('textbox', { name: 'Name' }).fill('Captions');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Chats' }).click();
+  await expect(chats.getByRole('button', { name: /^Captions/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await choose('Delete');
+  await expect(log.locator('strong').first()).toBeVisible();
+  await page.locator('[data-agent-confirm="Deletes this chat"]').click();
+  await expect(log.locator('strong')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Chats' })).toHaveCount(0);
   await expectNoRevision(project, metadata.activeRevision);
 });
 

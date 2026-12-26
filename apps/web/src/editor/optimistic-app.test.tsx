@@ -857,6 +857,77 @@ describe('a turn that is still going, stops or fails', () => {
     expect(screen.queryByText('The sign-in expired')).toBeNull();
   });
 
+  const newChat = () => screen.getByRole<HTMLButtonElement>('button', { name: 'New chat' });
+  function openList() {
+    fireEvent.click(screen.getByRole('button', { name: 'Chats' }));
+    return within(screen.getByRole('dialog', { name: 'Chats' }));
+  }
+  const openChat = (name: RegExp) => fireEvent.click(openList().getByRole('button', { name }));
+
+  it('keeps each chat with its messages, draft and session', async () => {
+    await startTurn();
+    server.endTurn('completed');
+    await waitFor(() => expect(newChat().disabled).toBe(false));
+    fireEvent.change(box(), { target: { value: 'half a thought' } });
+    fireEvent.click(newChat());
+    expect(bubbles()).toEqual([]);
+    expect(box().value).toBe('');
+    expect(newChat().disabled).toBe(true);
+
+    server.holdsTurns = false;
+    write('find the best quote');
+    await waitFor(() => expect(newChat().disabled).toBe(false));
+    expect(server.turns[1]).toMatchObject({ resumed: false });
+    expect(server.turns[1]).not.toHaveProperty('handoff');
+
+    openChat(/^make a reel/);
+    expect(bubbles()).toEqual(['make a reel']);
+    expect(box().value).toBe('half a thought');
+  });
+
+  it('shows other chats only to read while the agent works', async () => {
+    await startTurn();
+    server.endTurn('completed');
+    await waitFor(() => expect(newChat().disabled).toBe(false));
+    fireEvent.click(newChat());
+    write('find the best quote');
+    await screen.findByRole('button', { name: 'Stop the agent' });
+    expect(newChat().disabled).toBe(true);
+
+    openChat(/^make a reel/);
+    expect(bubbles()).toEqual(['make a reel']);
+    expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Go to that chat' }));
+    expect(bubbles()).toEqual(['find the best quote']);
+
+    // The chat being read can be written in once the agent is done.
+    openChat(/^make a reel/);
+    server.endTurn('completed');
+    await waitFor(() => expect(box().value).toBe(''));
+    expect(bubbles()).toEqual(['make a reel']);
+    openChat(/^find the best quote/);
+    expect(bubbles()).toEqual(['find the best quote']);
+  });
+
+  it('shows a reply that came while the project was closed', async () => {
+    await startTurn();
+    cleanup();
+    server.endTurn('completed');
+    const turns = server.turns.length;
+    render(<App />);
+    await waitFor(() => expect(clip('clip-01')).not.toBeNull());
+    fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+    expect(await screen.findByText('Reply 1')).toBeTruthy();
+    expect(bubbles()).toEqual(['make a reel']);
+    // The same session continues, and the reply is not added twice.
+    server.holdsTurns = false;
+    write('add a title');
+    await screen.findByText('Reply 2');
+    expect(server.turns).toHaveLength(turns + 1);
+    expect(server.turns.at(-1)).toMatchObject({ resumed: true });
+    expect(screen.getAllByText('Reply 1')).toHaveLength(1);
+  });
+
   it('offers to try again when the turn could not start', async () => {
     window.localStorage.clear();
     server.availableProviders = ['claude'];
