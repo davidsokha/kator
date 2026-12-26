@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import type {
   CaptionCue,
   CaptionStyle,
@@ -14,6 +15,7 @@ import { ServerOperationError } from '../project/project-manager.js';
 const MAX_PAGE_BYTES = 24 * 1024;
 /** Default wait for local ASR/OCR jobs before returning a background-running status. */
 export const AGENT_JOB_WAIT_MS = 45_000;
+const LOCAL_TASK_POLL_MS = 250;
 
 export interface AgentWorkerReadiness {
   readonly modelInstalled: boolean;
@@ -271,6 +273,8 @@ export async function awaitBoundedLocalJob(input: {
   readonly assetId: string;
   readonly sourceKind: 'asr' | 'ocr';
   readonly waitMs?: number | undefined;
+  /** Ends the wait, not the job, which the editor can cancel. */
+  readonly signal?: AbortSignal | undefined;
 }) {
   const waitMs = input.waitMs ?? AGENT_JOB_WAIT_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -289,15 +293,20 @@ export async function awaitBoundedLocalJob(input: {
     timer = setTimeout(() => resolve(timedOut), waitMs);
     timer.unref?.();
   });
+  const stopped = new AbortController();
   try {
-    const winner = await Promise.race([safeJob, timeout]);
+    const winner = await Promise.race([
+      safeJob,
+      timeout,
+      ...(input.signal ? [untilAborted(input.signal, stopped.signal)] : []),
+    ]);
     if (winner === timedOut) {
       return {
         status: 'running' as const,
         assetId: input.assetId,
         sourceKind: input.sourceKind,
         message:
-          'Local processing is still running in the background. Progress and Cancel are shown in the editor; call list_transcripts after it finishes.',
+          'Local processing is still running in the background. Progress and Cancel are shown in the editor. Call get_local_tasks with waitMs 45000 to wait for it, then list_transcripts.',
       };
     }
     return {
@@ -310,7 +319,58 @@ export async function awaitBoundedLocalJob(input: {
     };
   } finally {
     if (timer) clearTimeout(timer);
+    stopped.abort();
   }
+}
+
+const waitCancelled = () =>
+  new ServerOperationError('SESSION_CANCELLED', 'The turn was stopped while waiting', 499);
+
+/** Rejects when `signal` aborts. `done` removes the listener. */
+function untilAborted(signal: AbortSignal, done: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    if (signal.aborted) reject(waitCancelled());
+    signal.addEventListener('abort', () => reject(waitCancelled()), { once: true, signal: done });
+  });
+}
+
+const isActiveTask = (task: AgentLocalTaskSummary) =>
+  !['completed', 'failed', 'cancelled'].includes(task.state);
+
+/**
+ * The local tasks, or the one asked for. With `waitMs` the answer waits until a task that is
+ * active now ends, so an agent does not have to ask again and again. The wait is short enough for
+ * clients that allow one minute per call.
+ */
+export async function readLocalTasks(input: {
+  readonly list: () => readonly AgentLocalTaskSummary[];
+  readonly taskId?: string | undefined;
+  readonly waitMs?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<readonly AgentLocalTaskSummary[]> {
+  const { taskId, signal } = input;
+  const read = () => input.list().filter((task) => !taskId || task.taskId === taskId);
+  let tasks = read();
+  if (taskId && !tasks.length) {
+    throw new ServerOperationError('MISSING_ASSET', `Unknown local task "${taskId}"`, 404);
+  }
+  const watched = tasks.filter(isActiveTask).map((task) => task.taskId);
+  const allActive = () => {
+    const active = new Set(tasks.filter(isActiveTask).map((task) => task.taskId));
+    return watched.every((id) => active.has(id));
+  };
+  const deadline = Date.now() + Math.min(AGENT_JOB_WAIT_MS, input.waitMs ?? 0);
+  while (watched.length && allActive()) {
+    const left = deadline - Date.now();
+    if (left <= 0) break;
+    try {
+      await sleep(Math.min(LOCAL_TASK_POLL_MS, left), undefined, signal ? { signal } : {});
+    } catch {
+      throw waitCancelled();
+    }
+    tasks = read();
+  }
+  return tasks;
 }
 
 /** Maps local subtitle/ASR/OCR failure codes to concise agent-readable guidance. */

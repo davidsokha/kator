@@ -677,6 +677,7 @@ export class SessionManager {
     args: Record<string, unknown>,
     permissionApproved: boolean,
     recordToolMetric: boolean,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const by = caller.provider ? { provider: caller.provider } : {};
     const callSeq = this.emit(caller.sessionId, 'tool.called', { toolName });
@@ -695,6 +696,7 @@ export class SessionManager {
         toolName,
         args,
         permissionApproved: permissionApproved,
+        signal,
       });
     } catch (toolErr) {
       finish(false);
@@ -807,6 +809,7 @@ export class SessionManager {
     agent: OutsideAgentCaller,
     toolName: string,
     args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
   ): Promise<NativeToolOutcome> {
     const caller: ToolCaller = { sessionId: agent.agentId };
     // Edits are checked against the project the agent last read, not the one it happens to hit.
@@ -828,7 +831,7 @@ export class SessionManager {
     let refused: DiagnosticEntry | undefined;
     let reviewable: string | undefined;
     const callTool = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
-      const result = await this.runTool(caller, name, input, true, false);
+      const result = await this.runTool(caller, name, input, true, false, signal);
       if (name === 'get_project_summary' && input['cursor'] === undefined) {
         agent.readRevision = (result as { activeRevision: string }).activeRevision;
       }
@@ -932,7 +935,14 @@ export class SessionManager {
       args: Record<string, unknown>,
       recordToolMetric: boolean,
     ): Promise<unknown> =>
-      this.runTool(session, toolName, args, approvedPermissions.has(toolName), recordToolMetric);
+      this.runTool(
+        session,
+        toolName,
+        args,
+        approvedPermissions.has(toolName),
+        recordToolMetric,
+        signal,
+      );
     try {
       const providerContext: ProviderTurnContext = {
         sessionId: session.sessionId,
