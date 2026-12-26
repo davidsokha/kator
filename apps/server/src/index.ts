@@ -33,11 +33,14 @@ import {
   captionTextProblem,
   normalizeCaptionText,
   parseTemplateShot,
+  templateEntrance,
   rationalTimeToSeconds,
   inferMediaKind,
   toStageSide,
   validateCaptionStyle,
+  type ParsedFilmDocument,
   type TemplateShot,
+  type TitleEntranceSheet,
 } from '@kator/core';
 import { originalIsPresent } from './agent/media-context.js';
 import {
@@ -1062,18 +1065,31 @@ async function serveTemplatePng(
   manager: MediaProxyManager,
   shot: TemplateShot,
   durationSec: number,
-  width: number,
-  height: number,
+  doc: ParsedFilmDocument,
+  part: string | null,
 ): Promise<void> {
   let imagePath: string;
+  let sheet: TitleEntranceSheet | undefined;
   try {
-    ({ imagePath } = await manager.ensureTemplateRaster({
+    const title = {
       templateId: shot.templateId,
-      version: shot.version,
       props: shot.props,
-      width,
-      height,
-    }));
+      width: doc.width,
+      height: doc.height,
+      durationSeconds: durationSec,
+      fps: doc.timebase.rateNumerator / doc.timebase.rateDenominator,
+    };
+    sheet = templateEntrance(title)?.sheet;
+    if (part === 'entrance') {
+      const drawn = await manager.ensureTitleEntranceSheet(title);
+      if (!drawn) {
+        writeJson(res, 404, { error: 'TEMPLATE_NOT_FOUND' });
+        return;
+      }
+      ({ imagePath } = drawn);
+    } else {
+      ({ imagePath } = await manager.ensureTemplateRaster({ ...title, version: shot.version }));
+    }
   } catch (err) {
     if (err instanceof CoreValidationError) {
       writeJson(res, 422, { error: err.code, message: err.message });
@@ -1094,6 +1110,8 @@ async function serveTemplatePng(
       'cache-control': 'no-store',
       'x-kator-template-duration': String(durationSec),
       ...(shot.props.motion ? { 'x-kator-template-motion': shot.props.motion } : {}),
+      // The preview then asks for `part=entrance`, laid out as this says.
+      ...(sheet ? { 'x-kator-title-entrance': JSON.stringify(sheet) } : {}),
     });
     res.end(body);
   } finally {
@@ -2172,8 +2190,8 @@ async function handleProjectApiRequest(
         manager,
         shot,
         durationSec,
-        state.document.width,
-        state.document.height,
+        state.document,
+        url.searchParams.get('part'),
       );
     } catch (err) {
       if (err instanceof CoreValidationError) {
@@ -2405,8 +2423,8 @@ async function handleProjectApiRequest(
         manager,
         shot,
         durationSec,
-        proposedDoc.width,
-        proposedDoc.height,
+        proposedDoc,
+        url.searchParams.get('part'),
       );
     } catch (err) {
       if (err instanceof CoreValidationError) {
@@ -2485,7 +2503,7 @@ export function handleLocalRequest(
     res.setHeader('access-control-allow-headers', 'authorization, content-type, range');
     res.setHeader(
       'access-control-expose-headers',
-      'content-range, content-length, accept-ranges, x-kator-template-duration, x-kator-template-motion',
+      'content-range, content-length, accept-ranges, x-kator-template-duration, x-kator-template-motion, x-kator-title-entrance',
     );
   }
 
@@ -2498,7 +2516,7 @@ export function handleLocalRequest(
             'access-control-allow-methods': CORS_ALLOWED_METHODS,
             'access-control-allow-headers': 'authorization, content-type, range',
             'access-control-expose-headers':
-              'content-range, content-length, accept-ranges, x-kator-template-duration, x-kator-template-motion',
+              'content-range, content-length, accept-ranges, x-kator-template-duration, x-kator-template-motion, x-kator-title-entrance',
             // Without this the browser repeats the preflight every few seconds, adding a round
             // trip to most editor requests. Origins are still checked on every request.
             'access-control-max-age': '600',

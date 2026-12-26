@@ -55,6 +55,7 @@ import {
   type PixelRect,
   type ParsedClip,
   type ParsedTrack,
+  isTitleTextMotion,
   templateSlide,
   type TemplateProps,
   type TemplateSlide,
@@ -70,6 +71,7 @@ import {
   verifyFileSha256,
   mediaJobTimeoutMs,
   type MediaProxyManager,
+  type TitleEntranceInput,
 } from './media-proxy.js';
 import {
   CAPTION_FILTER,
@@ -149,6 +151,9 @@ export interface PlannedExportClip {
   /** Templates: the template's own duration and fade, so split parts fade as one. */
   readonly templateDurationSec?: number;
   readonly fadeSec?: number;
+  /** Titles that come in piece by piece: no fade in, and `sourcePath` may be their entrance. */
+  readonly fadesIn?: boolean;
+  readonly entrance?: boolean;
   readonly slide?: TemplateSlide | null;
   /** Where a reframed picture lands; absent for the default centred fit. */
   readonly frame?: PixelRect;
@@ -199,6 +204,10 @@ export interface ExportTemplateSource {
     readonly height: number;
     readonly signal?: AbortSignal;
   }) => Promise<{ readonly imagePath: string }>;
+  /** The movie of a title that comes in piece by piece, or null when it has no such entrance. */
+  readonly ensureEntrance: (
+    input: TitleEntranceInput,
+  ) => Promise<{ readonly moviePath: string } | null>;
 }
 
 export interface ExportRenderPlan {
@@ -999,18 +1008,25 @@ export async function buildCompositionRenderPlan(
         const shot = options.templates?.shots.get(clip.sourcePath);
         if (!shot) throw new Error('TEMPLATE_SHOT_MISSING');
         const timing = templateClipTiming(clip, shot);
-        const { imagePath } = await options.templates!.ensureRaster({
+        const drawing = {
           templateId: shot.templateId,
           version: shot.version,
           props: shot.props,
           width: doc.width,
           height: doc.height,
           ...(options.signal ? { signal: options.signal } : {}),
+        };
+        const entrance = await options.templates!.ensureEntrance({
+          ...drawing,
+          durationSeconds: timing.templateDurationSec,
+          fps: doc.timebase.rateNumerator / doc.timebase.rateDenominator,
         });
+        const sourcePath =
+          entrance?.moviePath ?? (await options.templates!.ensureRaster(drawing)).imagePath;
         clips.push({
           clip,
           kind: 'template',
-          sourcePath: imagePath,
+          sourcePath,
           sha256: '',
           atSec: Math.max(0, timing.atSec),
           sourceInSec: Math.max(0, timing.sourceInSec),
@@ -1021,6 +1037,8 @@ export async function buildCompositionRenderPlan(
           hasAudio: false,
           templateDurationSec: timing.templateDurationSec,
           fadeSec: timing.fadeSec,
+          fadesIn: !isTitleTextMotion(shot.props.motion),
+          entrance: entrance !== null,
           slide: templateSlide(shot.props.motion, timing.templateDurationSec, doc),
         });
         continue;
@@ -1526,16 +1544,19 @@ export function buildCompositionFfmpegArgs(
     } else if (item.kind === 'template') {
       // Frames on the project grid in the template's own time, from 0 to the clip's end.
       const length = Math.max(item.templateDurationSec ?? 0, effectiveSourceOut);
-      args.push(
-        '-loop',
-        '1',
-        '-framerate',
-        fpsExpr,
-        '-t',
-        length.toFixed(6),
-        '-i',
-        item.sourcePath,
-      );
+      // An entrance is played once and its last frame, the finished title, held in the filter.
+      if (item.entrance) args.push('-i', item.sourcePath);
+      else
+        args.push(
+          '-loop',
+          '1',
+          '-framerate',
+          fpsExpr,
+          '-t',
+          length.toFixed(6),
+          '-i',
+          item.sourcePath,
+        );
     } else {
       // Originals are untrusted containers: only the local file protocol may be opened.
       // FFmpeg's input-side `-ss` performs frame-accurate seeking by default; seeking directly to
@@ -1812,8 +1833,12 @@ export function buildCompositionFfmpegArgs(
         // its end, then cut this clip's slice and place it. Shown on the half-open [at, end).
         const fade = (item.fadeSec ?? 0).toFixed(6);
         const fadeOutStart = ((item.templateDurationSec ?? 0) - (item.fadeSec ?? 0)).toFixed(6);
+        const held = item.entrance
+          ? `settb=AVTB,setpts=N*${String(plan.fpsDenominator)}/(${String(plan.fpsNumerator)}*TB),fps=${fpsExpr},tpad=stop_mode=clone:stop_duration=${Math.max(item.templateDurationSec ?? 0, clip.localOut).toFixed(6)},`
+          : '';
+        const fadeIn = item.fadesIn === false ? '' : `fade=t=in:st=0:d=${fade}:alpha=1,`;
         filters.push(
-          `[${String(clip.inputIdx)}:v]format=rgba,fade=t=in:st=0:d=${fade}:alpha=1,fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atOffsetExpr}[${prepared}]`,
+          `[${String(clip.inputIdx)}:v]${held}format=rgba,${fadeIn}fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atOffsetExpr}[${prepared}]`,
         );
         // `templateOffset` in core, on this clip's slice of the template's own time.
         const { slide } = item;
@@ -2371,6 +2396,11 @@ export class MediaExportManager {
               const result = await media.ensureTemplateRaster(raster);
               // Hold the PNG for the rest of the export so the cache cannot evict it.
               leases.push(media.acquireLease(result.imagePath));
+              return result;
+            },
+            ensureEntrance: async (title) => {
+              const result = await media.ensureTitleEntrance(title);
+              if (result) leases.push(media.acquireLease(result.moviePath));
               return result;
             },
           }

@@ -1,5 +1,10 @@
 import { memo, type ReactNode } from 'react';
-import { TEMPLATE_MOTIONS, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import {
+  TEMPLATE_MOTIONS,
+  rationalTimeToSeconds,
+  secondsToRationalTime,
+  type FreeTitleProps,
+} from '@kator/core';
 import { useI18n, type MessageKey } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
@@ -36,6 +41,7 @@ import {
   formatTimecode,
   type RightPanelTab,
   type SelectionContext,
+  type TimelineClipView,
   type WorkspaceProjectView,
 } from './workspace-store.js';
 
@@ -84,6 +90,15 @@ function formatMediaRate(numerator: number, denominator: number, fpsTemplate: st
 
 function templateText(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+/** The look of a free-text title, for its form. */
+function freeTitleStyle(
+  template: TimelineClipView['template'],
+): Partial<FreeTitleProps> | undefined {
+  if (template?.templateId !== 'free_text') return undefined;
+  const { text: _text, motion: _motion, ...style } = template.props ?? {};
+  return style as Partial<FreeTitleProps>;
 }
 
 /** Memoized: the subtitle list redraws this panel during playback while the inspector is hidden. */
@@ -271,6 +286,7 @@ const InspectorBody = memo(function InspectorBody({
               initialMotion={TEMPLATE_MOTIONS.find(
                 (item) => item === clip.template?.props?.['motion'],
               )}
+              initialStyle={freeTitleStyle(clip.template)}
               initialDurationSeconds={clipDurationSec}
               submitLabel={t('right.updateTitle')}
               onSubmitEdit={onSubmitEdit}

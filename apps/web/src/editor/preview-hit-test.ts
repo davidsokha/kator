@@ -1,6 +1,7 @@
 import type { RationalTime } from '@kator/contracts';
 import {
   DEFAULT_CAPTION_STYLE,
+  isTemplateId,
   layoutTemplate,
   measureTemplateText,
   normalizeTemplateProps,
@@ -34,20 +35,15 @@ function contains(rect: PixelRect, x: number, y: number, slop = 0): boolean {
 /** The space a title takes up: its boxes and lines of text. */
 function templateRects(clip: TimelineClipView, stage: StageSize): PixelRect[] {
   const templateId = clip.template?.templateId;
-  if (
-    templateId !== 'editorial_title' &&
-    templateId !== 'lower_third' &&
-    templateId !== 'callout'
-  ) {
-    return [];
-  }
+  if (!isTemplateId(templateId)) return [];
   try {
     const layout = layoutTemplate(
       templateId,
       normalizeTemplateProps(templateId, 1, clip.template?.props ?? {}),
       stage,
     );
-    return layout.boxes.map((box) => ({ x: box.x, y: box.y, width: box.w, height: box.h }));
+    const boxes = layout.free ? [layout.free.box] : layout.boxes;
+    return boxes.map((box) => ({ x: box.x, y: box.y, width: box.w, height: box.h }));
   } catch {
     // Text that does not fit is not drawn either.
     return [];

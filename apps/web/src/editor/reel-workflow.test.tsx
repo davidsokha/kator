@@ -60,7 +60,7 @@ describe('Short-Drama to Reel UX workflow', () => {
     window.localStorage.clear();
   });
 
-  it('warns clearly when Khmer script is entered into a title and disables submit', () => {
+  it('points Khmer text to the style that can draw it, and disables submit until then', () => {
     const onSubmitEdit = vi.fn().mockResolvedValue(undefined);
     render(
       <TemplateComposer
@@ -74,7 +74,7 @@ describe('Short-Drama to Reel UX workflow', () => {
     const textInput = screen.getByLabelText('Title or subtitle text');
     fireEvent.input(textInput, { target: { value: 'សួស្តី' } });
 
-    expect(screen.getByRole('status').textContent).toContain('Subtitles tab');
+    expect(screen.getByRole('status').textContent).toContain('Free text');
     const submitBtn = screen.getByRole('button', { name: 'Insert at playhead' });
     expect((submitBtn as HTMLButtonElement).disabled).toBe(true);
     expect(onSubmitEdit).not.toHaveBeenCalled();
@@ -83,6 +83,58 @@ describe('Short-Drama to Reel UX workflow', () => {
     expect((submitBtn as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(submitBtn);
     expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it('designs a free-text title in Khmer, and opens one as it was left', () => {
+    const plans: PlannedEdit[] = [];
+    const form = (initial: Partial<TemplateComposerProps>) => (
+      <TemplateComposer
+        project={REEL_PROJECT}
+        frame={0}
+        initialTemplateId="free_text"
+        submitLabel="Insert"
+        onSubmitEdit={(plan) => {
+          plans.push(plan);
+          return Promise.resolve();
+        }}
+        {...initial}
+      />
+    );
+    const propsOf = (plan: PlannedEdit | undefined) => {
+      const command = plan?.commands.find((item) => item.kind === 'applyTemplate');
+      return command?.kind === 'applyTemplate' ? command.props : null;
+    };
+    const first = render(form({ initialMotion: 'words_rise' }));
+    const text = screen.getByLabelText('Title or subtitle text');
+    fireEvent.change(text, { target: { value: 'Fire 🔥' } });
+    expect(screen.getByRole('status').textContent).toContain('not emoji');
+    fireEvent.change(text, { target: { value: 'សួស្តី\nKator' } });
+    expect(screen.queryByRole('status')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Heavy' }));
+    // The serif font has no heavy weight, so choosing it steps down to bold.
+    fireEvent.click(screen.getByRole('button', { name: 'Serif' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Left' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yellow' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    expect(propsOf(plans[0])).toEqual({
+      text: 'សួស្តី\nKator',
+      font: 'serif',
+      weight: 'bold',
+      size: 9,
+      x: 50,
+      y: 50,
+      align: 'left',
+      color: 'FFE14D',
+      letterSpacing: 0,
+      lineHeight: 125,
+      shadow: true,
+      motion: 'words_rise',
+    });
+    first.unmount();
+
+    render(form({ initialText: 'Kator', initialStyle: { size: 20, shadow: false } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    expect(propsOf(plans[1])).toMatchObject({ size: 20, shadow: false });
   });
 
   it('sends a title entrance only when one is chosen', async () => {

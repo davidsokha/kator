@@ -3291,6 +3291,16 @@
   border-top: 1px solid var(--kator-border-subtle);
 }
 
+/* A long form scrolls inside its popover; what finishes it stays in reach. */
+.kator-template-composer__actions--pinned {
+  position: sticky;
+  bottom: calc(-1 * var(--kator-space-3));
+  z-index: 1;
+  margin-bottom: calc(-1 * var(--kator-space-3));
+  padding-bottom: var(--kator-space-3);
+  background-color: var(--kator-surface-menu);
+}
+
 .kator-chat-context-pill {
   align-self: flex-start;
   max-width: calc(100% - 2 * var(--kator-space-3));
@@ -4552,6 +4562,12 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  pointer-events: none;
+}
+
+.kator-preview-title-entrance {
+  position: absolute;
+  background-repeat: no-repeat;
   pointer-events: none;
 }
 

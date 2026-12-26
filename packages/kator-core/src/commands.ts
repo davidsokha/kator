@@ -53,6 +53,7 @@ import {
 import {
   TEMPLATE_DURATION_ATTR,
   templateDurationSeconds,
+  TEMPLATE_IDS,
   layoutTemplate,
   normalizeTemplateProps,
   renderTemplateShot,
@@ -98,7 +99,7 @@ const OVERRIDE_PROPERTY_RE = /^[a-zA-Z][a-zA-Z0-9-]{0,63}$/;
 const TEMPLATE_PROP_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
 const RATIONAL_TICKS_STR_RE = /^-?\d{1,40}$/;
 const UNSAFE_SCALAR_MARKUP_RE = /<script\b|javascript:|on[a-z]+\s*=|<iframe\b|<object\b/i;
-const VALID_TEMPLATE_IDS = new Set<TemplateId>(['editorial_title', 'lower_third', 'callout']);
+const VALID_TEMPLATE_IDS = new Set<TemplateId>(TEMPLATE_IDS);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;

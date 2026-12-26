@@ -6,6 +6,13 @@ import path from 'node:path';
 import type { EditCommand, KatorErrorCode, ProposalRecord, ProviderKind } from '@kator/contracts';
 import {
   CoreValidationError,
+  FREE_TITLE_ALIGNS,
+  FREE_TITLE_FONTS,
+  FREE_TITLE_LIMITS,
+  FREE_TITLE_WEIGHTS,
+  MAX_FREE_TITLE_CHARS,
+  TEMPLATE_IDS,
+  TEMPLATE_MOTIONS,
   assertAgentCommand,
   validateEditCommand,
   type AgentCommandKind,
@@ -184,15 +191,15 @@ export const PROPOSAL_JSON_SCHEMA = {
               trackId: { type: 'string' },
               at: RATIONAL_TIME_JSON_SCHEMA,
               duration: RATIONAL_TIME_JSON_SCHEMA,
-              templateId: { type: 'string', enum: ['editorial_title', 'lower_third', 'callout'] },
+              templateId: { type: 'string', enum: [...TEMPLATE_IDS] },
               version: { type: 'integer', enum: [1] },
               props: {
                 type: 'object',
                 description:
-                  'editorial_title: centred title (text up to 80 characters, optional subtitle up to 120). lower_third: name (text up to 60) and optional role (subtitle up to 80), bottom left. callout: label (text up to 60), optional note (subtitle up to 80) and anchor (default top_right). motion: omit for a fade, or slide_up, slide_down, slide_left or slide_right to also move that way into place (editorial_title: only up or down); keep the current value when changing a title. Latin script only; text that does not fit the stage is refused.',
+                  "editorial_title: centred title (text up to 80 characters, optional subtitle up to 120). lower_third: name (text up to 60) and optional role (subtitle up to 80), bottom left. callout: label (text up to 60), optional note (subtitle up to 80) and anchor (default top_right). These three draw Latin script only. free_text: any words in Khmer or Latin (text up to 200 characters; a line break starts a new line, long lines wrap) with your own design: font sans or serif; weight regular, bold or heavy (sans only); size, the letter size in % of the stage's short side (subtitle-like 5, title 9 to 14, one big word 20 or more); x and y in %, where the text is anchored: x is its left, middle or right by align, y its middle; color RRGGBB; letterSpacing in % of the letter size, Latin letters only; lineHeight in %; shadow, true over bright or busy pictures. What you leave out gets its default, so when changing a title send every prop it has. motion: omit for a fade, or slide_up, slide_down, slide_left or slide_right to also move that way into place (editorial_title: only up or down); free_text also takes words_fade, words_rise, lines_rise and typewriter, which bring it in piece by piece within 3 seconds or half its duration. Text that does not fit the stage is refused.",
                 required: ['text'],
                 properties: {
-                  text: { type: 'string', minLength: 1, maxLength: 80 },
+                  text: { type: 'string', minLength: 1, maxLength: MAX_FREE_TITLE_CHARS },
                   subtitle: { type: 'string', maxLength: 120 },
                   anchor: {
                     type: 'string',
@@ -200,8 +207,19 @@ export const PROPOSAL_JSON_SCHEMA = {
                   },
                   motion: {
                     type: 'string',
-                    enum: ['slide_up', 'slide_down', 'slide_left', 'slide_right'],
+                    enum: [...TEMPLATE_MOTIONS],
                   },
+                  font: { type: 'string', enum: [...FREE_TITLE_FONTS] },
+                  weight: { type: 'string', enum: [...FREE_TITLE_WEIGHTS] },
+                  align: { type: 'string', enum: [...FREE_TITLE_ALIGNS] },
+                  color: { type: 'string', pattern: '^#?[0-9A-Fa-f]{6}$' },
+                  shadow: { type: 'boolean' },
+                  ...Object.fromEntries(
+                    Object.entries(FREE_TITLE_LIMITS).map(([key, [minimum, maximum]]) => [
+                      key,
+                      { type: 'number', minimum, maximum },
+                    ]),
+                  ),
                 },
                 additionalProperties: false,
               },
@@ -1407,7 +1425,7 @@ export const KATOR_NATIVE_TOOLS = [
           items: {
             type: 'object',
             properties: {
-              templateId: { type: 'string', enum: ['editorial_title', 'lower_third', 'callout'] },
+              templateId: { type: 'string', enum: [...TEMPLATE_IDS] },
               props: {
                 type: 'object',
                 additionalProperties: { type: ['string', 'number', 'boolean'] },

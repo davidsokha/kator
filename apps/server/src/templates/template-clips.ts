@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import type { TemplateId } from '@kator/contracts';
 import {
+  isTemplateId,
   parseTemplateShot,
   rationalTimeToSeconds,
   resolveTemplateDurationSeconds,
@@ -12,12 +13,11 @@ import {
 import { resolveContainedPath } from '../security.js';
 
 const SHOT_PATH_RE = /^shots\/[A-Za-z0-9._-]{1,128}\.html$/;
-const TEMPLATE_IDS: readonly string[] = ['editorial_title', 'lower_third', 'callout'];
 
-/** A clip written by `applyTemplate`: an iframe naming one of the three templates. */
+/** A clip written by `applyTemplate`: an iframe naming one of the templates. */
 export function isTemplateClip(clip: ParsedClip): boolean {
   const id = clip.attrs['data-kator-template'];
-  return clip.tag === 'iframe' && typeof id === 'string' && TEMPLATE_IDS.includes(id);
+  return clip.tag === 'iframe' && isTemplateId(id);
 }
 
 /**

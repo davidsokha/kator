@@ -153,6 +153,11 @@ async function drawEditFrames(
         leases.push(input.media.acquireLease(drawn.imagePath));
         return drawn;
       },
+      ensureEntrance: async (title) => {
+        const drawn = await input.media.ensureTitleEntrance(title);
+        if (drawn) leases.push(input.media.acquireLease(drawn.moviePath));
+        return drawn;
+      },
     };
     const tiles = new Array<Record<string, unknown>>(frames.length);
     const drawOne = async (cell: number): Promise<void> => {

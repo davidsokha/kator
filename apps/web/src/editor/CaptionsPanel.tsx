@@ -21,7 +21,7 @@ import {
   parseSrt,
   type SrtParseResult,
 } from '@kator/core';
-import { useI18n, type MessageKey } from '../i18n/index.js';
+import { useI18n } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
   DownloadIcon,
@@ -46,6 +46,7 @@ import {
   ToggleButton,
 } from '../ui/primitives.js';
 import type { WorkspaceDraft } from './clip-draft.js';
+import { ColorSwatches } from './ColorSwatches.js';
 import { formatClock, parseClock } from './clock.js';
 import {
   captionCuesOf,
@@ -76,13 +77,6 @@ const NEW_CAPTION_MS = 2000;
  * playhead move then lays out only the few groups intersecting the panel viewport.
  */
 const CUE_CHUNK_SIZE = 4;
-const COLORS: readonly { readonly value: string; readonly labelKey: MessageKey }[] = [
-  { value: 'FFFFFF', labelKey: 'captions.color.white' },
-  { value: 'FFE14D', labelKey: 'captions.color.yellow' },
-  { value: '7FE3FF', labelKey: 'captions.color.blue' },
-  { value: '9CF28A', labelKey: 'captions.color.green' },
-];
-
 /**
  * Where a new subtitle goes: from the playhead, or from the end of the one already there, up to
  * the next one. Null when there is no room.
@@ -1010,29 +1004,13 @@ export function CaptionsPanel({
                 onChange={(bottom) => draftStyle({ ...style, bottom })}
                 onCommit={(bottom) => commitStyle({ ...style, bottom })}
               />
-              <div
-                className="kator-captions__colors"
-                role="group"
-                aria-label={t('captions.colorAria')}
-              >
-                <span className="kator-range-field__label">{t('captions.colorLabel')}</span>
-                {COLORS.map((color) => {
-                  const colorLabel = t(color.labelKey);
-                  return (
-                    <button
-                      key={color.value}
-                      type="button"
-                      className="kator-swatch"
-                      aria-label={colorLabel}
-                      title={colorLabel}
-                      aria-pressed={style.color.toUpperCase() === color.value}
-                      disabled={locked}
-                      style={{ backgroundColor: `#${color.value}` }}
-                      onClick={() => commitStyle({ ...style, color: color.value })}
-                    />
-                  );
-                })}
-              </div>
+              <ColorSwatches
+                label={t('captions.colorLabel')}
+                ariaLabel={t('captions.colorAria')}
+                value={style.color}
+                disabled={locked}
+                onChange={(color) => commitStyle({ ...style, color })}
+              />
             </div>
           ) : null}
           {table ? (

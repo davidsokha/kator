@@ -24,7 +24,9 @@ const STAGES = [
   { width: 640, height: 360 },
 ] as const;
 
-const SAMPLES: Record<TemplateId, Record<string, string>> = {
+/** The three fixed designs; free text has tests of its own. */
+type FixedTemplateId = Exclude<TemplateId, 'free_text'>;
+const SAMPLES: Record<FixedTemplateId, Record<string, string>> = {
   editorial_title: { text: 'The River Remembers', subtitle: 'A short film about Tonle Sap' },
   lower_third: { text: 'Sokha Chan', subtitle: 'Fisher, Kampong Chhnang' },
   callout: { text: 'Water level: 9.2 m', subtitle: 'Peak season', anchor: 'top_left' },
@@ -75,7 +77,7 @@ describe('template props', () => {
 describe('template layout', () => {
   it('lays out all three templates inside landscape, portrait and small stages', () => {
     for (const stage of STAGES) {
-      for (const id of Object.keys(SAMPLES) as TemplateId[]) {
+      for (const id of Object.keys(SAMPLES) as FixedTemplateId[]) {
         const layout = layoutTemplate(id, normalizeTemplateProps(id, 1, SAMPLES[id]), stage);
         expect(inside(layout), `${id} ${String(stage.width)}x${String(stage.height)}`).toBe(true);
         expect(layout.lines.length).toBeGreaterThanOrEqual(2);
