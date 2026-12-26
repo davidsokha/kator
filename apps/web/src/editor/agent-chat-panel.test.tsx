@@ -10,7 +10,7 @@ import {
   AgentChatPanel,
   formatWorkedDuration,
   formatUsage,
-  formatWorkedSummary,
+  formatWorkTitle,
   turnReply,
   type AgentChatPanelProps,
   type ChatTurnMessage,
@@ -24,6 +24,7 @@ const proposal = (overrides: Partial<ProposalRecord> = {}): ProposalRecord =>
     sessionId: 'sess-1',
     status: 'reviewable',
     baseRevision: 'rev-0003',
+    summary: 'Tighten the intro',
     diff: {
       baseRevision: 'rev-0003',
       affectedClipIds: ['clip-01', 'clip-02'],
@@ -41,9 +42,16 @@ const MESSAGES: ChatTurnMessage[] = [
     id: 'a1',
     role: 'assistant',
     text: 'I trimmed the intro to 5 seconds.',
-    toolCalls: [
-      { name: 'get_project_summary', seq: 2, timestamp: '2026-12-09T10:00:01Z' },
-      { name: 'propose_revision', seq: 3, timestamp: '2026-12-09T10:00:02Z' },
+    activity: [
+      {
+        kind: 'tools',
+        seq: 2,
+        calls: [
+          { name: 'get_project_summary', seq: 2, state: 'done' },
+          { name: 'propose_revision', seq: 3, state: 'failed' },
+          { name: 'propose_revision', seq: 4, state: 'done' },
+        ],
+      },
     ],
     durationMs: 3100,
     proposalId: 'prop-1',
@@ -90,8 +98,9 @@ describe('worked summary', () => {
     expect(formatWorkedDuration(41_200)).toBe('41s');
     expect(formatWorkedDuration(186_000)).toBe('3m 06s');
     expect(formatWorkedDuration(undefined)).toBeNull();
-    expect(formatWorkedSummary(undefined, 3)).toBe('Worked · 3 steps');
-    expect(formatWorkedSummary(3100, 1)).toBe('Worked 3s · 1 step');
+    expect(formatWorkTitle('worked', undefined)).toBe('Worked');
+    expect(formatWorkTitle('worked', 63_000)).toBe('Worked for 1m 03s');
+    expect(formatWorkTitle('working', 200)).toBe('Working');
   });
 
   it('shows cached prompt tokens apart from new ones, compactly', () => {
@@ -131,9 +140,11 @@ describe('turn reply', () => {
       text: 'b',
       failed: false,
     });
-    expect(turnReply({ status: 'cancelled', completionText: '', notes: [] }).notice).toBe(
-      'agent.sessionCancelled',
-    );
+    expect(turnReply({ status: 'cancelled', completionText: '', notes: ['Half a'] })).toEqual({
+      text: '',
+      failed: false,
+      notice: 'agent.sessionCancelled',
+    });
     expect(turnReply({ status: 'completed', completionText: ' ', notes: [] })).toEqual({
       text: '',
       failed: false,
@@ -186,13 +197,13 @@ describe('turn reply', () => {
           role: 'assistant',
           text: 'Tool "bash" is not allowed',
           failed: true,
-          thinkingSteps: ['Inspected project summary and revision state.'],
+          activity: [{ kind: 'note', seq: 1, text: 'Inspected project summary.' }],
           timestamp: '2026-12-09T10:00:05Z',
         },
       ],
     });
     const error = screen.getByText('Tool "bash" is not allowed');
-    expect(error.className).toContain('kator-chat-error');
+    expect(error.parentElement?.textContent).toContain('The agent could not finish.');
   });
 });
 
@@ -201,20 +212,18 @@ describe('AgentChatPanel', () => {
     renderPanel({ messages: MESSAGES });
     expect(screen.getByText('Trim the intro', { selector: '.kator-chat-bubble' })).toBeTruthy();
     expect(screen.getByText('I trimmed the intro to 5 seconds.')).toBeTruthy();
-    expect(screen.getByText('Worked 3s · 2 steps')).toBeTruthy();
-    // Tool steps read as actions; the raw tool name is only a tooltip.
-    expect(screen.getByText('Read the project').closest('li')?.getAttribute('title')).toBe(
-      'get_project_summary',
-    );
+    const work = screen.getByText('Worked for 3s').closest('details')!;
+    expect(work.open).toBe(false);
+    expect(work.textContent).toContain('Read the project, proposed an edit · 1 failed');
   });
 
   it('presents a proposal in plain words and routes review or rejection', () => {
     const props = renderPanel({ messages: MESSAGES });
     const card = screen.getByRole('region', { name: 'Proposed edit' });
-    expect(card.textContent).toContain('Ready to review');
+    expect(card.textContent).toContain('Tighten the intro');
     expect(card.textContent).toContain('Changes 2 clips · length −1.2s');
     expect(card.textContent).not.toContain('prop-1');
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(props.onReviewProposal).toHaveBeenCalledWith('prop-1');
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
     expect(props.onRejectProposal).toHaveBeenCalledWith('prop-1');
@@ -245,7 +254,7 @@ describe('AgentChatPanel', () => {
       ],
     });
     expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Review changes' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeTruthy();
   });
 
   it('prevents duplicate decisions while a request is pending', () => {
@@ -262,9 +271,9 @@ describe('AgentChatPanel', () => {
     expect(card.textContent).toContain('Out of date');
     expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
     expect(card.textContent).toContain('The project changed after this was proposed');
-    expect(
-      (screen.getByRole('button', { name: 'Review changes' }) as HTMLButtonElement).disabled,
-    ).toBe(false);
+    expect((screen.getByRole('button', { name: 'Review' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 
   it('says why an invalid proposal cannot be applied instead of counting warnings', () => {
@@ -285,7 +294,7 @@ describe('AgentChatPanel', () => {
     expect(card.textContent).toContain('Not valid');
     expect(card.textContent).toContain("goes past the end of a clip's source media");
     expect(card.textContent).not.toContain('warning');
-    expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
   });
 
   it('offers Allow and Decline when a tool permission request is pending', () => {
@@ -331,29 +340,62 @@ describe('AgentChatPanel', () => {
     expect(props.onSendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it('shows real progress while the agent works and offers Stop instead of Send', () => {
+  describe('while the agent works', () => {
     const running = {
       session: { status: 'running', usage: { available: false } },
     } as unknown as SessionSnapshotResponse;
-    const props = renderPanel({
-      messages: [MESSAGES[0]!],
-      sessionSnap: running,
-      turnStartedAtMs: Date.now() - 2000,
-      liveEvents: [
-        {
-          seq: 1,
-          type: 'tool.called',
-          payload: { toolName: 'find_shots' },
-          timestamp: '2026-12-09T10:00:00Z',
-        } as never,
-      ],
+    const events = (...list: [string, Record<string, unknown>][]) =>
+      list.map(([type, payload], index) => ({ seq: index + 1, type, payload }) as never);
+    const called = (toolName: string): [string, Record<string, unknown>] => [
+      'tool.called',
+      { toolName },
+    ];
+
+    it('says what it is doing now and offers Stop instead of Send', () => {
+      const props = renderPanel({
+        messages: [MESSAGES[0]!],
+        sessionSnap: running,
+        turnStartedAtMs: Date.now() - 2000,
+        liveEvents: events(called('find_shots')),
+      });
+      expect(screen.getByText('Working for 2s')).toBeTruthy();
+      expect(screen.getByRole('status').textContent).toBe('Looking through the shots');
+      expect(screen.queryByText('Looked through the shots')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
+      expect(props.onCancelSession).toHaveBeenCalled();
+      expect(screen.getByRole('status').textContent).toBe('Stopping…');
     });
-    const status = screen.getByRole('status');
-    expect(status.textContent).toMatch(/Working 2s · 1 step/);
-    expect(status.textContent).toContain('Looked through the shots');
-    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
-    expect(props.onCancelSession).toHaveBeenCalled();
+
+    it('thinks between actions and keeps the whole sentence it streamed', () => {
+      renderPanel({
+        messages: [MESSAGES[0]!],
+        sessionSnap: running,
+        liveEvents: events(
+          ['assistant.delta', { text: "I'll look " }],
+          ['assistant.delta', { text: 'at the footage.' }],
+          called('find_shots'),
+          ['tool.finished', { toolName: 'find_shots', callSeq: 3, ok: true }],
+        ),
+      });
+      expect(screen.getByText("I'll look at the footage.")).toBeTruthy();
+      expect(screen.getByText('Looked through the shots')).toBeTruthy();
+      expect(screen.getByRole('status').textContent).toBe('Thinking');
+    });
+
+    it('thinks as soon as a message is sent', () => {
+      renderPanel({ messages: [MESSAGES[0]!], turnStartedAtMs: Date.now() });
+      expect(screen.getByRole('status').textContent).toBe('Thinking');
+    });
+
+    it('says a failed action failed and names an unknown tool', () => {
+      renderPanel({
+        messages: [MESSAGES[0]!],
+        sessionSnap: running,
+        liveEvents: events(called('bash'), ['tool.finished', { callSeq: 1, ok: false }]),
+      });
+      expect(screen.getByText('Using bash · failed')).toBeTruthy();
+    });
   });
 
   it('offers suggestions only when connected, and fills the composer with one', () => {
@@ -412,23 +454,35 @@ describe('AgentChatPanel', () => {
     expect(props.onModelChange).toHaveBeenCalledWith('claude-opus-4-1');
   });
 
-  it('sends attached project media as name and ID references', () => {
+  it('attaches project media and shows what was sent', () => {
+    const mediaOptions = [
+      { id: 'asset-1', name: 'intro.mp4', kind: 'video' as const, thumbnailUrl: 'http://k/1' },
+      { id: 'asset-2', name: 'outro.mp4', kind: 'video' as const },
+    ];
     const props = renderPanel({
-      prompt: 'Cut this down',
-      mediaOptions: [
-        { id: 'asset-1', name: 'intro.mp4' },
-        { id: 'asset-2', name: 'outro.mp4' },
-      ],
+      mediaOptions,
+      attachedIds: ['asset-2'],
+      onAttachedChange: vi.fn(),
+      messages: [{ ...MESSAGES[0]!, media: [{ id: 'asset-1', name: 'intro.mp4' }] }],
     });
+    const sent = document.querySelector('.kator-chat-bubble')!;
+    expect(sent.textContent).toBe('intro.mp4Trim the intro');
+    expect(sent.querySelector('img')?.getAttribute('src')).toBe('http://k/1');
     fireEvent.click(screen.getByRole('button', { name: 'Attach project media' }));
     fireEvent.click(screen.getByRole('button', { name: 'intro.mp4' }));
-    fireEvent.click(screen.getByRole('button', { name: 'outro.mp4' }));
+    expect(props.onAttachedChange).toHaveBeenLastCalledWith(['asset-2', 'asset-1']);
     fireEvent.click(screen.getByRole('button', { name: 'Remove outro.mp4' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(props.onSendMessage).toHaveBeenCalledWith(
-      'Cut this down\n\nAttached project media:\n- intro.mp4 (asset-1)',
-    );
-    expect(screen.queryByRole('list', { name: 'Attached media' })).toBeNull();
+    expect(props.onAttachedChange).toHaveBeenLastCalledWith([]);
+  });
+
+  it('names the clips an edit changes, or counts them when a name is missing', () => {
+    const clipNames = new Map([['clip-01', 'beach']]);
+    const card = () => screen.getByRole('region', { name: 'Proposed edit' }).textContent;
+    renderPanel({ messages: MESSAGES, clipNames });
+    expect(card()).toContain('Changes 2 clips');
+    cleanup();
+    renderPanel({ messages: MESSAGES, clipNames: clipNames.set('clip-02', 'harbour') });
+    expect(card()).toContain('Changes beach, harbour · length −1.2s');
   });
 
   it('says so when there is no project media to attach', () => {
@@ -540,7 +594,7 @@ describe('conversation presentation', () => {
   it('requires user confirmation before an agent can raise edit permissions', async () => {
     const onEditModeChange = vi.fn();
     renderPanel({ onEditModeChange });
-    fireEvent.click(screen.getByRole('button', { name: 'Model: mock-v1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit mode: Propose edits' }));
     for (const ref of ['Auto edit', 'Full access']) {
       expect(agent.snapshot().some((item) => item.label === ref)).toBe(true);
       expect((await agent.act({ steps: [{ ref, action: 'press' }] })).ok).toBe(false);

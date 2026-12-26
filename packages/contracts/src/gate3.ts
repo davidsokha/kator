@@ -480,6 +480,7 @@ export type AgentEventType =
   | 'session.started'
   | 'assistant.delta'
   | 'tool.called'
+  | 'tool.finished'
   | 'permission.requested'
   | 'permission.resolved'
   | 'proposal.staged'

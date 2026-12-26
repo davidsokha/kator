@@ -598,9 +598,8 @@ test('accepts a staged edit directly in chat with one revision', async ({ page, 
   await page
     .locator('.kator-workspace-sidebar')
     .screenshot({ path: test.info().outputPath('proposal.png') });
-  await page.getByRole('button', { name: /Model: mock-v1/ }).click();
+  await page.getByRole('button', { name: /^Edit mode: / }).click();
   await page.getByRole('button', { name: 'Auto edit', exact: true }).click();
-  await page.keyboard.press('Escape');
   await expectNoRevision(project, before);
   await accept.click();
   await expect(
@@ -614,15 +613,14 @@ test('auto edit applies only new turns and persists on reload', async ({ page, p
   await openEditor(page);
   const before = await project.revision();
   await page.getByRole('tab', { name: /^Agent/ }).click();
-  const model = page.getByRole('button', { name: /Model: mock-v1/ });
-  await model.click();
-  await expect(page.getByRole('button', { name: 'Propose edits' })).toHaveAttribute(
+  const mode = page.getByRole('button', { name: /^Edit mode: / });
+  await mode.click();
+  await expect(page.getByRole('button', { name: 'Propose edits', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
   await page.getByRole('button', { name: 'Auto edit', exact: true }).click();
-  await page.keyboard.press('Escape');
-  await expect(model).toContainText('Auto edit');
+  await expect(mode).toContainText('Auto edit');
   await page.getByRole('textbox', { name: 'Message the agent' }).fill('Trim clip-01');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const accepted = page
@@ -635,7 +633,7 @@ test('auto edit applies only new turns and persists on reload', async ({ page, p
   await expectExactlyOneRevision(project, before);
   await page.reload();
   await page.getByRole('tab', { name: /^Agent/ }).click();
-  await model.click();
+  await mode.click();
   await expect(page.getByRole('button', { name: 'Auto edit', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -656,18 +654,17 @@ test('edit mode settings and chat share global permissions', async ({ page, proj
   await dialog.screenshot({ path: test.info().outputPath('edit-mode.png') });
   await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: /^Agent/ }).click();
-  const model = page.getByRole('button', { name: /Model: mock-v1/ });
-  await expect(model).toContainText('Full access');
+  const mode = page.getByRole('button', { name: /^Edit mode: / });
+  await expect(mode).toContainText('Full access');
   const other = await page.context().newPage();
   await openEditor(other);
   await other.getByRole('tab', { name: /^Agent/ }).click();
-  const otherModel = other.getByRole('button', { name: /Model: mock-v1/ });
-  await expect(otherModel).toContainText('Full access');
-  await model.click();
+  const otherMode = other.getByRole('button', { name: /^Edit mode: / });
+  await expect(otherMode).toContainText('Full access');
+  await mode.click();
   await page.getByRole('button', { name: 'Propose edits', exact: true }).click();
-  await page.keyboard.press('Escape');
-  await expect(model).not.toContainText('Full access');
-  await expect(otherModel).not.toContainText('Full access');
+  await expect(mode).not.toContainText('Full access');
+  await expect(otherMode).not.toContainText('Full access');
   await other.close();
   await expectNoRevision(project, before);
 });
@@ -685,16 +682,16 @@ test('compact Khmer edit mode keeps choices and active access visible', async ({
   });
   await openEditor(page, { expectProject: false, stabilize: false });
   await page.locator('#tab-agent').click();
-  const trigger = page.locator('.kator-chat-model');
+  const trigger = page.locator('.kator-chat-mode--elevated');
   await trigger.click();
-  const popup = page.locator('.kator-chat-model-popover');
+  const popup = page.locator('.kator-chat-mode-popover');
   await expect(popup).toBeVisible();
   await popup.screenshot({ path: test.info().outputPath('picker.png') });
   await page.keyboard.press('Escape');
   await page
     .locator('.kator-workspace-sidebar')
     .screenshot({ path: test.info().outputPath('composer.png') });
-  const badge = trigger.locator('.kator-chat-model__mode');
+  const badge = trigger.locator('span').last();
   expect.soft(await badge.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   await page.getByRole('button', { name: 'ការកំណត់', exact: true }).click();
   await page.getByRole('button', { name: 'របៀបកែសម្រួល', exact: true }).click();
@@ -705,7 +702,7 @@ test('compact Khmer edit mode keeps choices and active access visible', async ({
     expect(await el.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
 });
 
-test('pending agent launch prevents overlapping sends', async ({ page, project }) => {
+test('a message sent while the agent starts waits for its turn', async ({ page, project }) => {
   await project.revision();
   await openEditor(page);
   await page.getByRole('tab', { name: /^Agent/ }).click();
@@ -726,13 +723,15 @@ test('pending agent launch prevents overlapping sends', async ({ page, project }
   await send.click();
   await request;
   try {
-    await chat.fill('Next draft');
-    await expect(send).toBeDisabled();
+    await chat.fill('Trim it again');
     await chat.press('Enter');
-    await expect(chat).toHaveValue('Next draft');
+    await expect(page.getByRole('group', { name: 'Sends next' })).toContainText('Trim it again');
+    await expect(chat).toHaveValue('');
+    await chat.fill('Next draft');
   } finally {
     release();
   }
-  await expect(page.getByRole('button', { name: 'Accept', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(2);
+  await expect(page.locator('.kator-chat-bubble')).toHaveText(['Trim clip-01', 'Trim it again']);
   await expect(chat).toHaveValue('Next draft');
 });

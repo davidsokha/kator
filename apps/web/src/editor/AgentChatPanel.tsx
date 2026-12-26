@@ -1,6 +1,9 @@
-import { EditModePicker } from './EditModePicker.js';
+import { summarizeCalls, ToolIcon, toolLabel } from './agent-tools.js';
+import { buildTurnActivity, type TurnActivity } from './turn-activity.js';
+import { ChatMediaThumb, type AttachableMedia, type ChatMediaRef } from './ChatMedia.js';
+import { EditModeMenu } from './EditModePicker.js';
 import type { EditMode } from './auto-edit.js';
-import { ChatMarkdown } from './ChatMarkdown.js';
+import { ChatMarkdown, closeMarkdown } from './ChatMarkdown.js';
 import { providerName } from './provider-options.js';
 import { useChatScroll } from './useChatScroll.js';
 import {
@@ -11,6 +14,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import type {
   AgentEventRecord,
@@ -31,6 +35,7 @@ import {
 import {
   ArrowRightIcon,
   ArrowUpIcon,
+  BrainIcon,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -52,18 +57,14 @@ import {
   type SelectOption,
 } from '../ui/primitives.js';
 
-export interface ChatToolCallSummary {
-  readonly name: string;
-  readonly seq: number;
-  readonly timestamp: string;
-}
-
 export interface ChatTurnMessage {
   readonly id: string;
   readonly role: 'user' | 'assistant';
   readonly text: string;
-  readonly thinkingSteps?: readonly string[];
-  readonly toolCalls?: readonly ChatToolCallSummary[];
+  /** Project media sent along with a message of the person. */
+  readonly media?: readonly ChatMediaRef[];
+  /** What the agent said and did on the way to `text`. */
+  readonly activity?: readonly TurnActivity[];
   readonly durationMs?: number | undefined;
   readonly proposalId?: string;
   readonly timestamp: string;
@@ -97,29 +98,15 @@ export function turnReply(input: {
   readonly notes: readonly string[];
 }): { readonly text: string; readonly failed: boolean; readonly notice?: TurnNotice } {
   const failed = input.status === 'failed';
+  // What was said before a stop is kept with the work; as the reply it would look finished.
+  if (input.status === 'cancelled') {
+    return { text: '', failed: false, notice: 'agent.sessionCancelled' };
+  }
   const text = failed
     ? (input.errorMessage ?? '')
     : input.completionText || input.notes[input.notes.length - 1] || '';
   if (text.trim()) return { text, failed };
-  const notice = failed
-    ? 'agent.turnFailed'
-    : input.status === 'cancelled'
-      ? 'agent.sessionCancelled'
-      : 'agent.turnWithoutReply';
-  return { text: '', failed, notice };
-}
-
-/** A project media item that can be attached to a message by name and ID. */
-export interface AttachableMedia {
-  readonly id: string;
-  readonly name: string;
-}
-
-/** Turns are text-only, so attached media travel as references the agent's tools can resolve. */
-export function withAttachedMedia(text: string, media: readonly AttachableMedia[]): string {
-  if (media.length === 0) return text;
-  const lines = media.map((item) => `- ${item.name} (${item.id})`);
-  return `${text}\n\nAttached project media:\n${lines.join('\n')}`;
+  return { text: '', failed, notice: failed ? 'agent.turnFailed' : 'agent.turnWithoutReply' };
 }
 
 export interface PendingPermissionRequest {
@@ -145,6 +132,11 @@ export interface AgentChatPanelProps {
   readonly prompt: string;
   readonly selectionContextLabel?: string | null | undefined;
   readonly mediaOptions?: readonly AttachableMedia[] | undefined;
+  /** Media chosen for the message being written. */
+  readonly attachedIds?: readonly string[];
+  readonly onAttachedChange?: ((ids: readonly string[]) => void) | undefined;
+  /** Clip names by ID, to say which clips an edit changes. */
+  readonly clipNames?: ReadonlyMap<string, string> | undefined;
   readonly connected: boolean;
   readonly activeRevision: string;
   readonly hasUnreconciled: boolean;
@@ -162,7 +154,14 @@ export interface AgentChatPanelProps {
   readonly onProjectIdChange?: ((id: string) => void) | undefined;
   readonly onTokenChange?: ((token: string) => void) | undefined;
   readonly onRefreshProject?: (() => void) | undefined;
-  readonly onSendMessage: (overridePrompt?: string) => void;
+  readonly onSendMessage: () => void;
+  /** Written while the agent works, waiting for the turn to end. */
+  readonly queuedMessage?:
+    { readonly text: string; readonly media: readonly ChatMediaRef[] } | null | undefined;
+  /** Puts the waiting message back in the composer. */
+  readonly onEditQueued?: (() => void) | undefined;
+  /** Sends the last message again after a failed turn. */
+  readonly onRetry?: (() => void) | undefined;
   readonly onCancelSession: () => void | Promise<void>;
   readonly onNewChat: () => void;
   readonly onApproveProposal?: ((proposalId: string) => void) | undefined;
@@ -180,27 +179,7 @@ const SUGGESTION_KEYS = [
   'agent.suggestion.cut15',
 ] as const;
 
-const TOOL_LABEL_KEYS = {
-  get_project_summary: 'agent.tool.get_project_summary',
-  find_shots: 'agent.tool.find_shots',
-  get_contact_sheet: 'agent.tool.get_contact_sheet',
-  propose_revision: 'agent.tool.propose_revision',
-  assemble_rough_cut: 'agent.tool.assemble_rough_cut',
-  apply_template: 'agent.tool.apply_template',
-  lint_sequence: 'agent.tool.lint_sequence',
-  get_revision: 'agent.tool.get_revision',
-  seek_preview: 'agent.tool.seek_preview',
-  select_clip: 'agent.tool.select_clip',
-  select_media: 'agent.tool.select_media',
-  open_panel: 'agent.tool.open_panel',
-} as const;
-
 const COMPOSER_MAX_HEIGHT_PX = 160;
-
-function describeToolName(toolName: string, locale: SupportedLocale): string {
-  const key = TOOL_LABEL_KEYS[toolName as keyof typeof TOOL_LABEL_KEYS];
-  return key ? translate(locale, key) : toolName;
-}
 
 /** "41s", "3m 06s"; null when the duration is unknown, so nothing is shown instead of 0. */
 export function formatWorkedDuration(
@@ -210,23 +189,17 @@ export function formatWorkedDuration(
   return formatLocalizedDuration(locale, ms);
 }
 
-export function formatWorkedSummary(
+/** "Working for 12s" and "Worked for 12s"; the time is left out while it rounds to nothing. */
+export function formatWorkTitle(
+  phase: 'working' | 'worked',
   durationMs: number | undefined,
-  steps: number,
   locale: SupportedLocale = 'en',
 ): string {
-  const duration = formatWorkedDuration(durationMs, locale);
-  const stepText = steps > 0 ? translatePlural(locale, 'agent.stepCount', steps) : '';
-  if (duration && stepText) {
-    return translate(locale, 'agent.workedWithDuration', { duration, steps: stepText });
-  }
-  if (duration) {
-    return locale === 'km' ? `បានធ្វើការ ${duration}` : `Worked ${duration}`;
-  }
-  if (stepText) {
-    return translate(locale, 'agent.workedNoDuration', { steps: stepText });
-  }
-  return locale === 'km' ? 'បានធ្វើការ' : 'Worked';
+  const duration =
+    durationMs !== undefined && durationMs >= 500 ? formatWorkedDuration(durationMs, locale) : null;
+  return duration
+    ? translate(locale, `agent.${phase}For`, { duration })
+    : translate(locale, `agent.${phase}`);
 }
 
 function formatTokenCount(n: number | null | undefined, locale: SupportedLocale): string {
@@ -315,7 +288,10 @@ function blockedReason(
   return null;
 }
 
+const MAX_NAMED_CLIPS = 3;
+
 function ProposalCard({
+  clipNames,
   proposal,
   activeRevision,
   hasUnreconciled,
@@ -324,6 +300,7 @@ function ProposalCard({
   onReview,
   onReject,
 }: {
+  readonly clipNames: ReadonlyMap<string, string> | undefined;
   readonly proposal: ProposalRecord;
   readonly activeRevision: string;
   readonly hasUnreconciled: boolean;
@@ -334,6 +311,7 @@ function ProposalCard({
 }) {
   const { locale, t, tPlural } = useI18n();
   const clipCount = proposal.diff.affectedClipIds.length;
+  const names = [...new Set(proposal.diff.affectedClipIds.map((id) => clipNames?.get(id) ?? ''))];
   const repairs = proposal.diff.diagnostics.filter(
     (d) => d.code === 'REPAIR_APPLIED' || d.severity === 'info',
   ).length;
@@ -342,12 +320,20 @@ function ProposalCard({
   const status = proposal.status === 'reviewable' && blocked ? 'stale' : proposal.status;
 
   const summary = t('agent.proposalSummary', {
-    clips: tPlural('agent.clipCount', clipCount),
+    clips:
+      names.length > 0 && names.length <= MAX_NAMED_CLIPS && names.every(Boolean)
+        ? names.join(', ')
+        : tPlural('agent.clipCount', clipCount),
     length: describeLengthChange(proposal.diff.deltaSeconds, locale),
     warnings: warnings > 0 ? ' · ' + tPlural('agent.warningCount', warnings) : '',
     repairs: repairs > 0 ? ' · ' + tPlural('agent.repairCount', repairs) : '',
   });
   const quickAccept = onAccept && !blocked && warnings === 0;
+  const reviewButton = (
+    <Button size="sm" variant={quickAccept ? 'ghost' : 'primary'} onClick={onReview}>
+      {t('agent.reviewChanges')}
+    </Button>
+  );
   if (status === 'applied' || status === 'rejected') {
     return (
       <details className="chat-receipt">
@@ -367,17 +353,13 @@ function ProposalCard({
   return (
     <section className="kator-chat-proposal" aria-label={t('agent.proposedEdit')}>
       <div className="kator-chat-proposal__head">
-        <strong>{t('agent.proposedEdit')}</strong>
-        <StatusBadge
-          tone={
-            status === 'stale' || status === 'invalid'
-              ? 'warning'
-              : status === 'reviewable'
-                ? 'info'
-                : 'neutral'
-          }
-          label={t(PROPOSAL_STATUS_KEYS[status])}
-        />
+        <strong>{proposal.summary || t('agent.proposedEdit')}</strong>
+        {status === 'reviewable' ? null : (
+          <StatusBadge
+            tone={status === 'stale' || status === 'invalid' ? 'warning' : 'neutral'}
+            label={t(PROPOSAL_STATUS_KEYS[status])}
+          />
+        )}
       </div>
       {proposal.status === 'invalid' ? (
         <p className="kator-chat-proposal__note">{invalidReason(proposal, locale)}</p>
@@ -398,9 +380,7 @@ function ProposalCard({
               {t('agent.accept')}
             </Button>
           )}
-          <Button size="sm" variant={quickAccept ? 'ghost' : 'primary'} onClick={onReview}>
-            {t('agent.reviewChanges')}
-          </Button>
+          {quickAccept ? null : reviewButton}
           <Button
             size="sm"
             variant="secondary"
@@ -410,6 +390,7 @@ function ProposalCard({
           >
             {t('review.reject')}
           </Button>
+          {quickAccept ? reviewButton : null}
         </div>
       ) : null}
       {proposal.status !== 'reviewable' && (
@@ -421,47 +402,150 @@ function ProposalCard({
   );
 }
 
-function WorkTrace({
-  steps,
-  tools,
-  summary,
-  usage,
-  live = false,
+function ActivityRow({
+  icon,
+  children,
 }: {
-  readonly live?: boolean;
-  readonly steps: readonly string[];
-  readonly tools: readonly Pick<ChatToolCallSummary, 'name' | 'seq'>[];
-  readonly summary: string;
+  readonly icon: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="kator-chat-work__row">
+      {icon}
+      {children}
+    </div>
+  );
+}
+
+/** What the agent said and did, in order. Actions still running are left to the live line. */
+function ActivityBlocks({ activity }: { readonly activity: readonly TurnActivity[] }) {
+  const { locale } = useI18n();
+  return activity.map((block) => {
+    if (block.kind === 'note') {
+      return (
+        <div key={block.seq} className="kator-chat-work__note">
+          <ChatMarkdown text={block.text} />
+        </div>
+      );
+    }
+    const summary = summarizeCalls(block.calls, locale);
+    return summary ? (
+      <ActivityRow key={block.seq} icon={summary.icon}>
+        <span>{summary.text}</span>
+      </ActivityRow>
+    ) : null;
+  });
+}
+
+/** The finished turn's work, folded behind how long it took. */
+function WorkTrace({
+  activity,
+  durationMs,
+  usage,
+  open,
+}: {
+  /** Shown opened, for a stopped turn whose words are only here. */
+  readonly open: boolean;
+  readonly activity: readonly TurnActivity[];
+  readonly durationMs: number | undefined;
   readonly usage: string | null;
 }) {
-  const { locale, t } = useI18n();
+  const { locale } = useI18n();
   return (
-    <details className="kator-chat-trace">
+    <details className="kator-chat-trace" open={open}>
       <summary className="kator-chat-trace__summary">
-        <span>{summary}</span>
+        <span>{formatWorkTitle('worked', durationMs, locale)}</span>
         <ChevronDownIcon size={12} className="kator-chat-trace__chevron" />
       </summary>
       <div className="kator-chat-trace__body">
-        {tools.length > 0 ? (
-          <ul className="kator-chat-trace__list" aria-label={t('agent.stepsAria')}>
-            {tools.map((tool) => (
-              <li key={tool.seq} title={tool.name}>
-                {!live && <CheckIcon size={12} className="kator-chat-trace__done" />}
-                {describeToolName(tool.name, locale)}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {steps.length > 0 ? (
-          <ul className="kator-chat-trace__notes" aria-label={t('agent.notesAria')}>
-            {steps.map((step, idx) => (
-              <li key={idx}>{step}</li>
-            ))}
-          </ul>
-        ) : null}
+        <ActivityBlocks activity={activity} />
         {usage ? <p className="kator-chat-trace__usage">{usage}</p> : null}
       </div>
     </details>
+  );
+}
+
+const WRITING_PAUSE_MS = 1200;
+
+/** The turn in progress. The last line says what is happening now, and light passes over it. */
+function LiveWork({
+  events,
+  startedAtMs,
+  waiting,
+}: {
+  readonly events: readonly AgentEventRecord[];
+  readonly startedAtMs: number | null;
+  /** Shown in place of the work when the agent is stopping or needs the person. */
+  readonly waiting: string | null;
+}) {
+  const { locale, t } = useI18n();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const lastSeq = events.at(-1)?.seq;
+  const [quiet, setQuiet] = useState(true);
+  useEffect(() => {
+    setQuiet(false);
+    const timer = window.setTimeout(() => setQuiet(true), WRITING_PAUSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [lastSeq]);
+  const activity = buildTurnActivity(events);
+  const last = activity.at(-1);
+  // While words are arriving they are the progress; Thinking returns once they stop.
+  const writing = last?.kind === 'note' && !quiet;
+  const shown =
+    last?.kind === 'note'
+      ? [...activity.slice(0, -1), { ...last, text: closeMarkdown(last.text) }]
+      : activity;
+  const running = activity
+    .flatMap((block) => (block.kind === 'tools' ? block.calls : []))
+    .filter(({ state }) => state === 'running')
+    .at(-1);
+  const current = running ? toolLabel(running.name, 'now', locale) : t('agent.thinking');
+  const elapsedMs = startedAtMs === null ? undefined : Math.max(0, now - startedAtMs);
+  return (
+    <div className="kator-chat-reply kator-chat-work">
+      <p className="kator-chat-work__title">
+        {waiting ?? formatWorkTitle('working', elapsedMs, locale)}
+      </p>
+      <ActivityBlocks activity={shown} />
+      {waiting || (writing && !running) ? null : (
+        <div aria-hidden="true">
+          <ActivityRow icon={running ? <ToolIcon name={running.name} /> : <BrainIcon size={14} />}>
+            <span className="kator-chat-work__now" data-text={current}>
+              {current}
+            </span>
+          </ActivityRow>
+        </div>
+      )}
+      <span className="kator-sr-only" role="status">
+        {waiting ?? current}
+      </span>
+    </div>
+  );
+}
+
+/** The media sent with a message. Media removed from the project keeps its name. */
+function SentMedia({
+  media,
+  options,
+}: {
+  readonly media: readonly ChatMediaRef[];
+  readonly options: readonly AttachableMedia[];
+}) {
+  const { t } = useI18n();
+  if (media.length === 0) return null;
+  return (
+    <ul className="kator-chat-sent-media" aria-label={t('agent.attach.listAria')}>
+      {media.map((ref) => (
+        <li key={ref.id} title={ref.name}>
+          <ChatMediaThumb item={options.find(({ id }) => id === ref.id) ?? ref} />
+          <span className="kator-chat-attachment__name">{ref.name}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -499,6 +583,9 @@ export function AgentChatPanel({
   prompt,
   selectionContextLabel,
   mediaOptions,
+  attachedIds = [],
+  onAttachedChange,
+  clipNames,
   connected,
   activeRevision,
   hasUnreconciled,
@@ -514,6 +601,9 @@ export function AgentChatPanel({
   onPromptChange,
   onRefreshProject: _onRefreshProject,
   onSendMessage,
+  queuedMessage,
+  onEditQueued,
+  onRetry,
   onCancelSession,
   onNewChat,
   onAcceptProposal,
@@ -526,10 +616,8 @@ export function AgentChatPanel({
 }: AgentChatPanelProps) {
   const { locale, t, tPlural } = useI18n();
   const [stopping, setStopping] = useState(false);
-  const [elapsedMs, setElapsedMs] = useState(0);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [attachQuery, setAttachQuery] = useState('');
-  const [attachedIds, setAttachedIds] = useState<readonly string[]>([]);
   const [copyState, setCopyState] = useState<{ id: string; ok: boolean } | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const scroll = useChatScroll(messages[0]?.id);
@@ -541,18 +629,6 @@ export function AgentChatPanel({
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
   const awaitingPermission = sessionSnap?.session.status === 'awaiting_permission';
-
-  useEffect(() => {
-    if (!isRunning || turnStartedAtMs === null) {
-      setElapsedMs(0);
-      return undefined;
-    }
-    setElapsedMs(Math.max(0, Date.now() - turnStartedAtMs));
-    const timer = window.setInterval(() => {
-      setElapsedMs(Math.max(0, Date.now() - turnStartedAtMs));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [isRunning, turnStartedAtMs]);
 
   useEffect(
     () => () => {
@@ -572,14 +648,14 @@ export function AgentChatPanel({
   // The app connects itself; a connected project is all the chat needs.
   const connectionReady = connected;
   const starting = turnStartedAtMs !== null && !isRunning;
+  const working = isRunning || starting;
+  // A message written while the agent works waits for the turn to end.
   const canSend =
-    !starting &&
-    !decisionBusy &&
+    (working || !decisionBusy) &&
     connectionReady &&
     provider !== null &&
     (provider === 'mock' ? Boolean(model.trim()) : true) &&
-    Boolean(prompt.trim()) &&
-    !isRunning;
+    Boolean(prompt.trim());
   // Without a project or a provider there is nothing to type into, so no dead composer is shown.
   const showComposer = connectionReady && provider !== null;
 
@@ -594,17 +670,6 @@ export function AgentChatPanel({
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
   const usageText = sessionSnap ? formatUsage(sessionSnap.session.usage, locale) : null;
 
-  const liveNotes = liveEvents
-    .filter((evt) => evt.type === 'assistant.delta' && typeof evt.payload['text'] === 'string')
-    .map((evt) => String(evt.payload['text']));
-  const liveTools = liveEvents
-    .filter((evt) => evt.type === 'tool.called' && typeof evt.payload['toolName'] === 'string')
-    .map((evt) => ({ seq: evt.seq, name: String(evt.payload['toolName']) }));
-  const latestActivity =
-    liveTools.length > 0
-      ? describeToolName(liveTools[liveTools.length - 1]!.name, locale)
-      : liveNotes[liveNotes.length - 1];
-
   const availableMedia = mediaOptions ?? [];
   // Read from the current media list, so an item removed from the project drops out.
   const attachedMedia = availableMedia.filter((item) => attachedIds.includes(item.id));
@@ -614,19 +679,13 @@ export function AgentChatPanel({
     : availableMedia;
 
   function toggleAttached(id: string) {
-    setAttachedIds((ids) =>
-      ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id],
+    onAttachedChange?.(
+      attachedIds.includes(id) ? attachedIds.filter((other) => other !== id) : [...attachedIds, id],
     );
   }
 
   function send() {
-    if (!canSend) return;
-    if (attachedMedia.length === 0) {
-      onSendMessage();
-      return;
-    }
-    onSendMessage(withAttachedMedia(prompt.trim(), attachedMedia));
-    setAttachedIds([]);
+    if (canSend) onSendMessage();
   }
 
   async function copyReply(message: ChatTurnMessage) {
@@ -737,6 +796,7 @@ export function AgentChatPanel({
                   return (
                     <Fragment key={msg.id}>
                       <div tabIndex={-1} id={'chat-turn-' + msg.id} className="kator-chat-bubble">
+                        <SentMedia media={msg.media ?? []} options={availableMedia} />
                         {msg.text}
                       </div>
                       {msg.sharedHistory ? <SharedHistory shared={msg.sharedHistory} /> : null}
@@ -744,28 +804,48 @@ export function AgentChatPanel({
                   );
                 }
                 const proposal = msg.proposalId ? proposalById.get(msg.proposalId) : undefined;
-                const tools = msg.toolCalls ?? [];
-                const notes = msg.thinkingSteps ?? [];
-                const stepCount = tools.length > 0 ? tools.length : notes.length;
+                const activity = msg.activity ?? [];
                 const isLast = msg.id === lastAssistantId;
-                const text = msg.notice ? t(msg.notice) : msg.text;
-                const showTrace = stepCount > 0 || (isLast && usageText !== null);
+                const stopped = msg.notice === 'agent.sessionCancelled';
+                const showTrace = activity.length > 0 || (isLast && usageText !== null);
                 return (
                   <div key={msg.id} className="kator-chat-reply">
                     {showTrace ? (
                       <WorkTrace
-                        steps={notes}
-                        tools={tools}
-                        summary={formatWorkedSummary(msg.durationMs, stepCount, locale)}
+                        activity={activity}
+                        durationMs={msg.durationMs}
                         usage={isLast ? usageText : null}
+                        open={stopped}
                       />
-                    ) : null}
-                    {msg.failed ? (
-                      <p className="kator-chat-reply__text kator-chat-error">{text}</p>
-                    ) : (
-                      <ChatMarkdown text={text} />
+                    ) : msg.failed || msg.notice ? null : (
+                      <p className="kator-chat-reply__title">
+                        {formatWorkTitle('worked', msg.durationMs, locale)}
+                      </p>
                     )}
-                    {msg.text.trim() ? (
+                    {msg.failed ? (
+                      <div className="kator-chat-failed">
+                        <p>{t('agent.turnFailed')}</p>
+                        {msg.text.trim() ? (
+                          <p className="kator-chat-failed__detail">{msg.text}</p>
+                        ) : null}
+                        {onRetry && msg === messages.at(-1) && !working ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={decisionBusy || !connected || !provider}
+                            data-agent-confirm="Sends the last message to the agent provider again"
+                            onClick={onRetry}
+                          >
+                            {t('agent.retry')}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : msg.notice ? (
+                      <p className="kator-chat-reply__notice">{t(msg.notice)}</p>
+                    ) : (
+                      <ChatMarkdown text={msg.text} />
+                    )}
+                    {msg.text.trim() && !msg.failed ? (
                       <div className="kator-chat-reply__actions">
                         <IconButton
                           aria-label={t('agent.copyReply')}
@@ -774,10 +854,19 @@ export function AgentChatPanel({
                           className="kator-chat-reply__copy"
                           onClick={() => void copyReply(msg)}
                         >
-                          <CopyIcon size={13} />
+                          {copyState?.id === msg.id && copyState.ok ? (
+                            <CheckIcon size={13} />
+                          ) : (
+                            <CopyIcon size={13} />
+                          )}
                         </IconButton>
                         {copyState?.id === msg.id ? (
-                          <span className="kator-chat-reply__copy-status" role="status">
+                          <span
+                            className={
+                              copyState.ok ? 'kator-sr-only' : 'kator-chat-reply__copy-status'
+                            }
+                            role="status"
+                          >
                             {copyState.ok ? t('agent.copied') : t('agent.copyFailed')}
                           </span>
                         ) : null}
@@ -785,6 +874,7 @@ export function AgentChatPanel({
                     ) : null}
                     {proposal ? (
                       <ProposalCard
+                        clipNames={clipNames}
                         proposal={proposal}
                         activeRevision={activeRevision}
                         hasUnreconciled={hasUnreconciled}
@@ -837,33 +927,32 @@ export function AgentChatPanel({
               </div>
             ) : null}
 
-            {isRunning ? (
-              <div className="kator-chat-reply kator-chat-live" role="status">
-                <div className="kator-chat-live__line">
-                  <span className="kator-chat-live__dot" aria-hidden="true" />
-                  <span>
-                    {stopping
-                      ? t('agent.stopping')
-                      : awaitingPermission
-                        ? t('agent.awaitingPermission')
-                        : t('agent.working')}
-                    {formatWorkedDuration(elapsedMs, locale)
-                      ? ` ${formatWorkedDuration(elapsedMs, locale)!}`
-                      : ''}
-                    {liveTools.length > 0
-                      ? ` · ${tPlural('agent.stepCount', liveTools.length)}`
-                      : ''}
-                  </span>
+            {isRunning || starting ? (
+              <LiveWork
+                events={liveEvents}
+                startedAtMs={turnStartedAtMs}
+                waiting={
+                  stopping
+                    ? t('agent.stopping')
+                    : awaitingPermission
+                      ? t('agent.awaitingPermission')
+                      : null
+                }
+              />
+            ) : null}
+
+            {queuedMessage ? (
+              <div className="kator-chat-queued" role="group" aria-label={t('agent.queued')}>
+                <div className="kator-chat-queued__head">
+                  <span>{t('agent.queued')}</span>
+                  <Button size="sm" variant="ghost" onClick={onEditQueued}>
+                    {t('agent.editQueued')}
+                  </Button>
                 </div>
-                {latestActivity ? (
-                  <WorkTrace
-                    live
-                    steps={liveNotes}
-                    tools={liveTools}
-                    summary={latestActivity}
-                    usage={null}
-                  />
-                ) : null}
+                <div className="kator-chat-bubble">
+                  <SentMedia media={queuedMessage.media} options={availableMedia} />
+                  {queuedMessage.text}
+                </div>
               </div>
             ) : null}
 
@@ -903,6 +992,7 @@ export function AgentChatPanel({
                     className={chipClassName('bold', 'gray', 'kator-chat-attachment')}
                     title={item.name}
                   >
+                    <ChatMediaThumb item={item} />
                     <span className="kator-chat-attachment__name">{item.name}</span>
                     <IconButton
                       aria-label={t('agent.attach.removeItem', { name: item.name })}
@@ -970,6 +1060,7 @@ export function AgentChatPanel({
                           title={item.name}
                           onClick={() => toggleAttached(item.id)}
                         >
+                          <ChatMediaThumb item={item} />
                           <span className="kator-chat-model-row__label">{item.name}</span>
                           {attachedIds.includes(item.id) ? (
                             <CheckIcon size={12} className="kator-chat-model-row__check" />
@@ -985,10 +1076,15 @@ export function AgentChatPanel({
                   </div>
                 )}
               </Popover>
+              {onEditModeChange ? (
+                <EditModeMenu
+                  mode={editMode}
+                  onChange={onEditModeChange}
+                  disabled={working || decisionBusy}
+                />
+              ) : null}
               {provider ? (
                 <ModelPicker
-                  editMode={editMode}
-                  onEditModeChange={onEditModeChange}
                   provider={provider}
                   isRunning={isRunning || starting || decisionBusy}
                   providerOptions={providerOptions}
@@ -1000,6 +1096,20 @@ export function AgentChatPanel({
                   onReasoningChange={onReasoningChange}
                   onOpenAgentSettings={onOpenAgentSettings}
                 />
+              ) : null}
+              {!isRunning || prompt.trim() ? (
+                <IconButton
+                  aria-label={t(working ? 'agent.sendNext' : 'agent.send')}
+                  title={t(working ? 'agent.sendNextTitle' : 'agent.sendTitle')}
+                  variant={working ? 'secondary' : 'primary'}
+                  size="md"
+                  className="kator-chat-send"
+                  disabled={!canSend}
+                  data-agent-confirm="Sends the prompt to the selected agent provider"
+                  onClick={send}
+                >
+                  <ArrowUpIcon size={16} />
+                </IconButton>
               ) : null}
               {isRunning ? (
                 <IconButton
@@ -1021,20 +1131,7 @@ export function AgentChatPanel({
                 >
                   <StopIcon size={16} />
                 </IconButton>
-              ) : (
-                <IconButton
-                  aria-label={t('agent.send')}
-                  title={t('agent.sendTitle')}
-                  variant="primary"
-                  size="md"
-                  className="kator-chat-send"
-                  disabled={!canSend}
-                  data-agent-confirm="Sends the prompt to the selected agent provider"
-                  onClick={send}
-                >
-                  <ArrowUpIcon size={16} />
-                </IconButton>
-              )}
+              ) : null}
             </div>
           </div>
         </div>
@@ -1044,8 +1141,6 @@ export function AgentChatPanel({
 }
 
 export function ModelPicker({
-  editMode = 'propose',
-  onEditModeChange,
   provider,
   settingsRow = false,
   isRunning,
@@ -1060,8 +1155,6 @@ export function ModelPicker({
   onOpenAgentSettings,
 }: Pick<
   AgentChatPanelProps,
-  | 'editMode'
-  | 'onEditModeChange'
   | 'providerOptions'
   | 'model'
   | 'modelOptions'
@@ -1155,11 +1248,7 @@ export function ModelPicker({
             <span className="kator-chat-model__value">
               {hasCatalog || model ? modelDisplayLabel : providerLabel(provider)}
             </span>
-            {editMode !== 'propose' ? (
-              <span className="kator-chat-model__mode">
-                {t(editMode === 'full' ? 'agent.fullAccess' : 'agent.autoEdit')}
-              </span>
-            ) : hasCatalog && activeReasoningLabel ? (
+            {hasCatalog && activeReasoningLabel ? (
               <span className="kator-chat-model__reasoning">{activeReasoningLabel}</span>
             ) : null}
             {settingsRow ? (
@@ -1169,13 +1258,7 @@ export function ModelPicker({
             ) : null}
           </>
         }
-        triggerAriaLabel={
-          editMode !== 'propose'
-            ? modelTriggerAriaLabel +
-              ', ' +
-              t(editMode === 'full' ? 'agent.fullAccess' : 'agent.autoEdit')
-            : modelTriggerAriaLabel
-        }
+        triggerAriaLabel={modelTriggerAriaLabel}
         triggerTitle={
           hasCatalog
             ? t('agent.model.chooseAll', { provider: providerLabel(provider) })
@@ -1194,9 +1277,6 @@ export function ModelPicker({
         side="top"
         className="kator-chat-model-popover"
       >
-        {onEditModeChange && (
-          <EditModePicker mode={editMode} onChange={onEditModeChange} disabled={isRunning} />
-        )}
         <div className="kator-chat-model-layout">
           <div className="kator-chat-model-rail" role="group" aria-label={t('agent.providerAria')}>
             {providerOptions.map((option) => (

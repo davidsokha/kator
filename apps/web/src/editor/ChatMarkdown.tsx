@@ -96,6 +96,21 @@ function renderToken(token: Token): ReactNode {
   }
 }
 
+/** Closes marks the agent has opened but not finished, so half-written text does not show them. */
+export function closeMarkdown(text: string): string {
+  if ((text.match(/^```/gm)?.length ?? 0) % 2 === 1) return text;
+  const start = text.lastIndexOf('\n') + 1;
+  let line = text
+    .slice(start)
+    .replace(/\[([^\]]*)\]\([^)]*$/, '$1')
+    .trimEnd();
+  for (const mark of ['`', '**']) {
+    if (line.split(mark).length % 2 === 1) continue;
+    line = line.endsWith(mark) ? line.slice(0, -mark.length) : line + mark;
+  }
+  return (text.slice(0, start) + line).trimEnd();
+}
+
 export const ChatMarkdown = memo(function ChatMarkdown({ text }: { text: string }) {
   let content: ReactNode = text;
   try {

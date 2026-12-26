@@ -56,12 +56,6 @@
   /* The dashes of a drop area, at 3:1 or more against the page. */
   --kator-drop-edge: color-mix(in srgb, var(--kator-text-muted) 50%, var(--kator-surface-base));
   --kator-focus-ring: var(--kator-accent);
-  /* The chat composer shows focus as its own 1px outline, at 3:1 or more against the panel. */
-  --kator-composer-focus-border: color-mix(
-    in srgb,
-    var(--kator-text-muted) 65%,
-    var(--kator-surface-control)
-  );
   --kator-focus-offset: 2px;
   /* Form fields: the ring sits on the 1px border, so no gap or second line shows. */
   --kator-field-focus-offset: -1px;

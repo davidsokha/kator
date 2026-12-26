@@ -39,6 +39,7 @@ import { UserSound } from '@phosphor-icons/react/dist/ssr/UserSound';
 import { Microphone } from '@phosphor-icons/react/dist/ssr/Microphone';
 import { MusicNotes } from '@phosphor-icons/react/dist/ssr/MusicNotes';
 import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
+import { Brain } from '@phosphor-icons/react/dist/ssr/Brain';
 import { Translate } from '@phosphor-icons/react/dist/ssr/Translate';
 import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { MagnetStraight } from '@phosphor-icons/react/dist/ssr/MagnetStraight';
@@ -1310,6 +1311,18 @@ export function MicrophoneIcon({ size = 16, className, style }: IconProps) {
 export function PencilIcon({ size = 16, className, style }: IconProps) {
   return (
     <PencilSimple
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function BrainIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Brain
       size={size}
       weight={ICON_WEIGHT}
       className={className}

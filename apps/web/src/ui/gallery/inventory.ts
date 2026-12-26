@@ -636,11 +636,25 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
       'Agent chat thread, suggestions, composer, provider/model picker, live steps and attachment chips.',
   },
   {
+    name: 'ToolIcon',
+    displayName: 'ToolIcon',
+    source: 'apps/web/src/editor/agent-tools.tsx',
+    group: 'agent',
+    summary: 'Icon and plain words for what each agent tool does, while it runs and afterwards.',
+  },
+  {
     name: 'ChatMarkdown',
     displayName: 'ChatMarkdown',
     source: 'apps/web/src/editor/ChatMarkdown.tsx',
     group: 'agent',
     summary: 'Renders formatted assistant replies while keeping HTML and remote media inert.',
+  },
+  {
+    name: 'ChatMediaThumb',
+    displayName: 'ChatMediaThumb',
+    source: 'apps/web/src/editor/ChatMedia.tsx',
+    group: 'agent',
+    summary: 'Small picture or kind icon of media attached to a chat message.',
   },
   {
     name: 'EditModePicker',

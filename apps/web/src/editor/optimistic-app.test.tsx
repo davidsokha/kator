@@ -60,6 +60,10 @@ class FakeServer {
   /** Bodies of new and resumed sessions. When `answersAgent`, each settles at once. */
   readonly turns: (Record<string, unknown> & { readonly resumed: boolean })[] = [];
   answersAgent = false;
+  /** Keeps turns running until `endTurn`. */
+  holdsTurns = false;
+  /** Status checks to refuse before answering again. */
+  failingChecks = 0;
   /** Edits of outside agents, and the notices the open window has not collected yet. */
   readonly proposals: ProposalRecord[] = [];
   readonly notices: string[] = [];
@@ -183,8 +187,8 @@ class FakeServer {
         ...(resumed ? {} : { provider: body['provider'], model: body['model'] }),
         sessionId,
         projectId: 'proj-1',
-        status: 'completed',
-        lastSeq: seq + 2,
+        status: this.holdsTurns ? 'running' : 'completed',
+        lastSeq: seq + (this.holdsTurns ? 1 : 2),
         usage: { available: false },
         updatedAt: timestamp,
       },
@@ -200,12 +204,39 @@ class FakeServer {
               }
             : {}),
         }),
-        event(2, 'session.completed', { message: `Reply ${String(n)}` }),
+        ...(this.holdsTurns
+          ? []
+          : [event(2, 'session.completed', { message: `Reply ${String(n)}` })]),
       ],
       pendingPermissions: [],
       continuity: { canResumeProvider: true },
     } as unknown as SessionSnapshotResponse;
     return this.session;
+  }
+
+  /** Ends the running turn the way a real one would. */
+  endTurn(status: 'completed' | 'failed' | 'cancelled') {
+    const { session, events } = this.session!;
+    const seq = session.lastSeq + 1;
+    this.session = {
+      ...this.session!,
+      session: {
+        ...session,
+        status,
+        lastSeq: seq,
+        ...(status === 'failed' ? { errorMessage: 'The sign-in expired' } : {}),
+      },
+      events: [
+        ...events,
+        {
+          seq,
+          sessionId: session.sessionId,
+          type: `session.${status}`,
+          payload: status === 'completed' ? { message: `Reply ${String(this.turns.length)}` } : {},
+          timestamp: session.updatedAt,
+        },
+      ],
+    };
   }
 
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -248,7 +279,17 @@ class FakeServer {
     if (/\/sessions\/[^/]+\/resume$/.test(url)) {
       return json(this.runTurn(init?.body, this.session).session);
     }
-    if (/\/sessions\/[^/?]+\?sinceSeq=/.test(url)) return json(this.session);
+    if (/\/sessions\/[^/]+\/cancel$/.test(url)) {
+      this.endTurn('cancelled');
+      return json({ session: this.session?.session });
+    }
+    if (/\/sessions\/[^/?]+\?sinceSeq=/.test(url)) {
+      if (this.session?.session.status === 'running' && this.failingChecks > 0) {
+        this.failingChecks -= 1;
+        return json({ error: 'TEST', message: 'Connection lost' }, 500);
+      }
+      return json(this.session);
+    }
     if (url.endsWith('/api/projects/proj-1') && (init?.method ?? 'GET') === 'GET') {
       return json(this.snapshot());
     }
@@ -756,5 +797,83 @@ describe('earlier messages when the provider or model changes', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
     expect(await send('make a teaser')).not.toHaveProperty('handoff');
+  });
+});
+
+describe('a turn that is still going, stops or fails', () => {
+  const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' });
+  function write(text: string) {
+    fireEvent.change(box(), { target: { value: text } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+  }
+  const bubbles = () =>
+    [...document.querySelectorAll('.kator-chat-bubble')].map(({ textContent }) => textContent);
+
+  async function startTurn() {
+    window.localStorage.clear();
+    server.answersAgent = true;
+    server.holdsTurns = true;
+    server.availableProviders = ['claude'];
+    render(<App />);
+    await waitFor(() => expect(clip('clip-01')).not.toBeNull());
+    fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+    write('make a reel');
+    await screen.findByRole('button', { name: 'Stop the agent' });
+  }
+
+  it('sends a waiting message when the turn ends, and keeps the next draft', async () => {
+    await startTurn();
+    write('add a title');
+    write('in blue');
+    expect(screen.getByRole('group', { name: 'Sends next' }).textContent).toContain('add a title');
+    expect(server.turns).toHaveLength(1);
+    fireEvent.change(box(), { target: { value: 'half a thought' } });
+    server.endTurn('completed');
+    await waitFor(() => expect(server.turns).toHaveLength(2));
+    expect(server.turns[1]).toMatchObject({ prompt: 'add a title\n\nin blue' });
+    await waitFor(() => expect(bubbles()).toEqual(['make a reel', 'add a title\n\nin blue']));
+    expect(screen.queryByRole('group', { name: 'Sends next' })).toBeNull();
+    expect(box().value).toBe('half a thought');
+  });
+
+  it('says it was stopped and gives the waiting message back', async () => {
+    await startTurn();
+    write('add a title');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
+    expect(await screen.findByText('Stopped.')).toBeTruthy();
+    await waitFor(() => expect(box().value).toBe('add a title'));
+    expect(server.turns).toHaveLength(1);
+  });
+
+  it('tries a failed message again in its place', async () => {
+    await startTurn();
+    server.endTurn('failed');
+    expect(await screen.findByText('The sign-in expired')).toBeTruthy();
+    server.holdsTurns = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Reply 2')).toBeTruthy();
+    expect(server.turns[1]).toMatchObject({ prompt: 'make a reel' });
+    expect(bubbles()).toEqual(['make a reel']);
+    expect(screen.queryByText('The sign-in expired')).toBeNull();
+  });
+
+  it('offers to try again when the turn could not start', async () => {
+    window.localStorage.clear();
+    server.availableProviders = ['claude'];
+    render(<App />);
+    await waitFor(() => expect(clip('clip-01')).not.toBeNull());
+    fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+    write('make a reel');
+    expect(await screen.findByText('TEST: captured')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
+  it('shows a lost connection only while it lasts', async () => {
+    await startTurn();
+    server.failingChecks = 9;
+    expect((await screen.findByRole('alert', {}, { timeout: 3000 })).textContent).toBe(
+      'TEST: Connection lost',
+    );
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull(), { timeout: 3000 });
   });
 });

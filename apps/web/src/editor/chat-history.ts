@@ -1,6 +1,8 @@
 import type { ProviderKind } from '@kator/contracts';
 import { parseChatHandoffReceipt } from './chat-handoff.js';
 import { TURN_NOTICES, type ChatTurnMessage } from './AgentChatPanel.js';
+import { splitAttachedMedia } from './ChatMedia.js';
+import { parseTurnActivity } from './turn-activity.js';
 
 const STORAGE_PREFIX = 'kator.chat.history.';
 const MAX_STORED_MESSAGES = 160;
@@ -33,27 +35,14 @@ function parseMessage(raw: unknown): ChatTurnMessage | null {
   ) {
     return null;
   }
-  const thinkingSteps = Array.isArray(record['thinkingSteps'])
-    ? record['thinkingSteps'].filter((step): step is string => typeof step === 'string')
-    : undefined;
-  const toolCalls = Array.isArray(record['toolCalls'])
-    ? (record['toolCalls'] as unknown[])
-        .map((entry) => {
-          if (!entry || typeof entry !== 'object') return null;
-          const tool = entry as Record<string, unknown>;
-          if (
-            typeof tool['name'] !== 'string' ||
-            typeof tool['seq'] !== 'number' ||
-            typeof tool['timestamp'] !== 'string'
-          ) {
-            return null;
-          }
-          return { name: tool['name'], seq: tool['seq'], timestamp: tool['timestamp'] };
-        })
-        .filter(
-          (entry): entry is { name: string; seq: number; timestamp: string } => entry !== null,
-        )
-    : undefined;
+  const activity = parseTurnActivity(record);
+  const legacy = role === 'user' ? splitAttachedMedia(text) : { text, media: [] };
+  const media = Array.isArray(record['media'])
+    ? (record['media'] as unknown[]).flatMap((entry) => {
+        const { id, name } = (entry ?? {}) as Record<string, unknown>;
+        return typeof id === 'string' && typeof name === 'string' ? [{ id, name }] : [];
+      })
+    : legacy.media;
   const shared = parseChatHandoffReceipt(record['sharedHistory']);
   const sharedWith = shared && (record['sharedHistory'] as Record<string, unknown>)['provider'];
   const notice = TURN_NOTICES.find((key) => key === record['notice']);
@@ -64,15 +53,15 @@ function parseMessage(raw: unknown): ChatTurnMessage | null {
   return {
     id,
     role,
-    text: text.slice(0, MAX_MESSAGE_TEXT),
+    text: legacy.text.slice(0, MAX_MESSAGE_TEXT),
     timestamp,
+    ...(media.length > 0 ? { media } : {}),
     ...(record['failed'] === true ? { failed: true } : {}),
     ...(notice ? { notice } : {}),
     ...(shared && typeof sharedWith === 'string'
       ? { sharedHistory: { ...shared, provider: sharedWith as ProviderKind } }
       : {}),
-    ...(thinkingSteps && thinkingSteps.length > 0 ? { thinkingSteps } : {}),
-    ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(activity.length > 0 ? { activity } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
     ...(typeof record['proposalId'] === 'string' ? { proposalId: record['proposalId'] } : {}),
   };
