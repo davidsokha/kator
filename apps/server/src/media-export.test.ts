@@ -579,6 +579,47 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
     }
   }, 60_000);
 
+  it('exports whole frames when a caption ends a fraction of a millisecond after the video', async () => {
+    const dir = makeTempDir('kator-export-caption-end-');
+    const mediaDir = path.join(dir, 'media');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    synthesizeClip(path.join(mediaDir, 'clip.mp4'), 2, 440);
+    const created = createProjectFromMedia({
+      projectDir: path.join(dir, 'project'),
+      mediaDir,
+      stateDir: path.join(dir, 'state'),
+    });
+    try {
+      const { filmHtml, metadata } = created.manager.readState();
+      // 44 frames are 1.46666… s; the caption's end is rounded up to 1.467 s.
+      const html = filmHtml
+        .replace(/(clip\.mp4#t=0,)[\d.]+/, '$11.467')
+        .replace(
+          '</body>',
+          '<section id="t-captions" data-kator-caption-style="{&quot;preset&quot;:&quot;box&quot;,&quot;size&quot;:7,&quot;bottom&quot;:12,&quot;color&quot;:&quot;FFFFFF&quot;}">\n  <iframe id="cap-01" src="kator:caption#t=0,1.467" at="0" data-kator-caption="Hello"></iframe>\n</section>\n</body>',
+        );
+      const plan = await buildCompositionRenderPlan(html, metadata);
+      expect(plan.captionSpec?.cues[0]?.endMs).toBe(1467);
+      expect(plan.totalDurationSec).toBeCloseTo(44 / 30, 9);
+      const pastTheEnd = await buildCompositionRenderPlan(html, metadata, {
+        range: { startSec: 1, endSec: 5 },
+      });
+      expect(pastTheEnd.totalDurationSec).toBeCloseTo(14 / 30, 9);
+
+      const manager = new MediaExportManager({ exportDir: path.join(dir, 'exports') });
+      const job = manager.startExport({
+        filmHtml: html,
+        metadata,
+        baseRevision: metadata.activeRevision,
+        outputFilename: 'caption-end.mp4',
+      });
+      const done = await manager.waitForJob(job.jobId);
+      expect(done?.status, done?.error).toBe('completed');
+    } finally {
+      created.manager.close();
+    }
+  }, 25_000);
+
   it('uses input seeking, range-local composition, trim-before-mask, concat base layer, and software encoder override', async () => {
     const dir = makeTempDir('kator-export-fast-');
     const mediaDir = path.join(dir, 'media');

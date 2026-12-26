@@ -915,7 +915,12 @@ OpenCode 2.6.7 with `opencode-go/deepseek-v4.1-flash` at low reasoning, and the 
 - **No tools.** Kator's deny-all setting also hid Kator's own tools from the model, so OpenCode could not edit at all. The model wrote its tool call as text and the chat showed that as the reply. Kator's tools are now set to `ask` by name; each call still passes Kator's own check, and all other tools stay denied.
 - **After.** The right edit on the first try in 14 seconds.
 - **Second message.** Each turn ran in a new empty folder, and OpenCode refuses to continue a conversation from another one, so every second message failed. A conversation now keeps its folder.
-- **Antigravity.** Not tested: `agy` is not installed on this computer.
+
+Antigravity (`agy` 1.6.4 on Windows) with Gemini Helium at medium reasoning, and the same request:
+
+- **Edits.** The right edit on the first try in 19 seconds, with no refused edits. A second message in the same chat changed the title in 12 seconds.
+- **Permission.** It asked before each of the 19 Kator tool calls. Every request named `call_mcp_tool` with the server and the tool, which Kator's check already accepts.
+- **Files.** It reads the descriptions of Kator's tools, which it keeps in its own folder, with its built-in `read_file` and does not ask first. Whether it would also read other files without asking is not known: asked to read a test file elsewhere, the model declined.
 
 A whole job, once with each agent: cut a 37-second made-up interview with three coffee clips into a vertical reel of about 15 seconds, without the mistakes, with an opening title and English subtitles.
 
@@ -924,4 +929,6 @@ A whole job, once with each agent: cut a 37-second made-up interview with three 
 - **Half an edit.** `assemble_rough_cut` uses the only proposal of a turn, so OpenCode's first try had no subtitles, coffee clips or vertical stage. The instructions now say to put such a job in one `propose_revision`.
 - **Uncovered edges.** Codex filled the frame at a zoom of 0.51, so the interview showed above and below the coffee clips. The framing command now says that a zoom below 1 leaves the edges uncovered.
 - **Long replies.** Claude described a large edit in several paragraphs. The instructions now ask for one or two short sentences whatever the size.
+- **Antigravity.** A similar 41-second interview on Windows. Helium finished in 42 seconds with four of the five good lines, the vertical stage, full-frame coffee clips, a title and subtitles in one edit, at 17.5 seconds. Its second message took 22 seconds.
+- **Export of that second edit.** It failed with `EXPORT_OUTPUT_PLAN_MISMATCH`. Captions end on a millisecond, so one that ends with the video could end just after the last frame, and FFmpeg wrote one frame too many. The planned length is now a whole number of frames. This was not specific to Antigravity.
 - **Second message.** Claude and Codex each shortened the accepted reel, changed its title and enlarged its subtitles in about 25 seconds.

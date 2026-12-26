@@ -52,7 +52,8 @@ Following T3 Code's established local-CLI model ([gate-3-evidence.md](gate-3-evi
    - Auto-approve was on by default. With a readable reply it would have let `agy`, which runs under the user's account and has no deny-all tool configuration, run any shell command. It is removed. Tools are matched by whole name; an unknown name is refused.
    - Every ACP turn now carries the Kator instructions that Codex and Claude get. A turn that ends normally with no text and no proposal is asked to continue once. If it stays silent, it fails, and the next message starts a new conversation. The same applies when the provider refuses to resume one.
    - `refusal`, `max_tokens`, `max_turn_requests` and an unrequested `cancelled` without a reply fail with their own explanation, which names a refused tool, and are not retried.
-   - Not verified: a live `agy` turn with this change, and the names `agy` uses for Kator's tools in permission requests. Refusal also depends on the CLI asking: a built-in tool that `agy` runs without asking is not stopped by Kator.
+   - Verified on 2026-12-26 with `agy` 1.6.4 on Windows: live turns edit, and every Kator tool call asks as `call_mcp_tool` with `ServerName` and `ToolName` ([results](08-roadmap-decisions.md#findings-from-real-agent-turns-2026-12-26)).
+   - Refusal depends on the CLI asking: a built-in tool that `agy` runs without asking is not stopped by Kator. In those turns `agy` used `read_file` without asking, only on the tool descriptions in its own folder. Not verified: whether it asks before reading other files.
 
 ## Delivery Sequence
 
