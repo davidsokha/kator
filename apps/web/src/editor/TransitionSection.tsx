@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import type { TransitionType } from '@kator/contracts';
-import { TRANSITION_MIN_MS, TRANSITION_TYPES } from '@kator/core';
+import type { TransitionSide, TransitionType } from '@kator/contracts';
+import { TRANSITION_MIN_MS, TRANSITION_SIDES, TRANSITION_TYPES } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
-import { InlineError, NumberField, Select } from '../ui/primitives.js';
+import { InlineError, NumberField, Segmented, Select } from '../ui/primitives.js';
 import type { PlannedEdit } from './edit-planning.js';
 import { InspectorSection } from './InspectorSection.js';
 import {
   cutTransition,
   planCutTransition,
   planTransitionType,
+  transitionWarning,
   type TransitionEdit,
 } from './transition-planning.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
@@ -20,6 +21,7 @@ export function TransitionSection({
   disabled,
   onSend,
 }: {
+  /** As it is saved, not as it is at the playhead. */
   readonly project: WorkspaceProjectView;
   readonly clip: TimelineClipView;
   readonly disabled: boolean;
@@ -34,19 +36,7 @@ export function TransitionSection({
     if (plan.ok) onSend(plan);
   };
 
-  // Said before it happens: without unused footage a dissolve moves everything after the cut.
-  const seconds = (ms: number) => (ms / 1000).toFixed(2);
-  const shorterBy = (plan: TransitionEdit) => (plan.ok ? plan.shorterMs : 0);
-  let warning: string | null = null;
-  if (cut && now?.type === 'dissolve') {
-    const longer = Math.min(cut.maxMs, now.durationMs + TRANSITION_MIN_MS);
-    if (shorterBy(planCutTransition(project, clip.id, { ...now, durationMs: longer }))) {
-      warning = t('transition.longerShortens');
-    }
-  } else if (cut) {
-    const ms = shorterBy(planTransitionType(project, clip.id, 'dissolve'));
-    if (ms) warning = t('transition.dissolveShortens', { seconds: seconds(ms) });
-  }
+  const warning = transitionWarning(project, clip.id);
 
   return (
     <InspectorSection title={t('transition.title')}>
@@ -66,6 +56,19 @@ export function TransitionSection({
               send(planTransitionType(project, clip.id, value === 'none' ? null : value));
             }}
           />
+          {now?.from ? (
+            <Segmented<TransitionSide>
+              ariaLabel={t('transition.fromAria')}
+              size="sm"
+              value={now.from}
+              options={TRANSITION_SIDES.map((value) => ({
+                value,
+                label: t(`transition.from.${value}`),
+              }))}
+              disabled={disabled}
+              onChange={(side) => send(planTransitionType(project, clip.id, now.type, side))}
+            />
+          ) : null}
           {now ? (
             <NumberField
               label={t('transition.length')}
@@ -87,7 +90,9 @@ export function TransitionSection({
               }
             />
           ) : null}
-          {warning ? <p className="kator-inspector-hint">{warning}</p> : null}
+          {warning ? (
+            <p className="kator-inspector-hint">{t(warning.key, { seconds: warning.seconds })}</p>
+          ) : null}
         </>
       ) : (
         <p className="kator-inspector-hint">{t('transition.noCut')}</p>

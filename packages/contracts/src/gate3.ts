@@ -166,12 +166,17 @@ export interface ClipFades {
   readonly outMs: number;
 }
 
-export type TransitionType = 'dissolve' | 'fade_black';
+export type TransitionType =
+  'dissolve' | 'fade_black' | 'slide' | 'push' | 'wipe' | 'circle' | 'zoom';
+/** The side the second picture comes from. */
+export type TransitionSide = 'right' | 'left' | 'bottom' | 'top';
 
 /** How one picture changes into the next. */
 export interface ClipTransition {
   readonly type: TransitionType;
   readonly durationMs: number;
+  /** For a slide, a push and a wipe; `right` when left out. */
+  readonly from?: TransitionSide | undefined;
 }
 
 /** Settings a keyframe can give, each meaning what it does on the whole clip. */

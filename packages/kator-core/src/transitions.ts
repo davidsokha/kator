@@ -1,11 +1,15 @@
 import type {
   CaptionCue,
   ClipFades,
+  ClipFraming,
+  ClipKeyframe,
+  ClipShape,
   ClipTransition,
   EditCommand,
   ProjectMetadata,
   RationalTime,
   TimelineMarker,
+  TransitionSide,
   TransitionType,
 } from '@kator/contracts';
 import { MIN_CAPTION_MS, clipToCaptionCue, isCaptionClip, isCaptionTrack } from './captions.js';
@@ -18,17 +22,44 @@ import {
   type TimebaseSpec,
 } from './film.js';
 import { clipLinkId } from './links.js';
+import { clipKeyframes } from './keyframes.js';
 import { inferTrackKind } from './media-kind.js';
-import { FADE_MAX_MS, clipFades } from './reel.js';
+import { FADE_MAX_MS, clipFades, clipFraming, clipLook, turnedSize } from './reel.js';
+import { clipShape } from './shape.js';
 import { CoreValidationError, createRationalTime, rationalTimeToSeconds } from './timing.js';
+import {
+  applyEffect,
+  readEffect,
+  withoutEffect,
+  type EffectResult,
+  type PictureEdge,
+  type PictureSettings,
+} from './transition-effects.js';
 
 /**
  * Transitions between two pictures. A film holds no transition as an object: one is a pair of
- * fades, and for a dissolve an overlap of the two clips on two tracks, so everything it is made of
+ * fades, or an overlap of the two clips on two tracks with fades, movement or a mask, so everything it is made of
  * can be edited like any other clip. It is planned here once, for the editor and for agents, and
  * recognised again by what it is made of.
  */
-export const TRANSITION_TYPES = ['dissolve', 'fade_black'] as const satisfies TransitionType[];
+export const TRANSITION_TYPES = [
+  'dissolve',
+  'fade_black',
+  'slide',
+  'push',
+  'wipe',
+  'circle',
+  'zoom',
+] as const satisfies TransitionType[];
+export const TRANSITION_SIDES = [
+  'right',
+  'left',
+  'bottom',
+  'top',
+] as const satisfies TransitionSide[];
+/** Whether the second picture comes from a side that can be chosen. */
+export const transitionHasSide = (type: TransitionType): boolean =>
+  type === 'slide' || type === 'push' || type === 'wipe';
 export const TRANSITION_MIN_MS = 100;
 export const TRANSITION_MAX_MS = FADE_MAX_MS;
 export const DEFAULT_TRANSITION_MS = 500;
@@ -44,7 +75,9 @@ export function validateTransition(raw: unknown): ClipTransition | null {
     return reject('transition must be an object or null');
   }
   const value = raw as Readonly<Record<string, unknown>>;
-  const extra = Object.keys(value).find((key) => key !== 'type' && key !== 'durationMs');
+  const extra = Object.keys(value).find(
+    (key) => key !== 'type' && key !== 'durationMs' && key !== 'from',
+  );
   if (extra) reject(`Unexpected property "${extra}" in transition`);
   const type = TRANSITION_TYPES.find((item) => item === value['type']);
   if (!type) return reject(`transition.type must be one of ${TRANSITION_TYPES.join(', ')}`);
@@ -57,7 +90,13 @@ export function validateTransition(raw: unknown): ClipTransition | null {
       `transition.durationMs must be from ${String(TRANSITION_MIN_MS)} to ${String(TRANSITION_MAX_MS)}`,
     );
   }
-  return { type, durationMs: Math.round(durationMs) };
+  if (!transitionHasSide(type)) {
+    if (value['from'] !== undefined) reject(`A ${type} transition has no "from"`);
+    return { type, durationMs: Math.round(durationMs) };
+  }
+  const from = TRANSITION_SIDES.find((item) => item === (value['from'] ?? 'right'));
+  if (!from) return reject(`transition.from must be one of ${TRANSITION_SIDES.join(', ')}`);
+  return { type, durationMs: Math.round(durationMs), from };
 }
 
 export interface TransitionTrack {
@@ -84,9 +123,15 @@ export interface TransitionClip {
   readonly linkId: string | null;
   readonly lockedProperties: readonly string[];
   readonly caption?: CaptionCue | undefined;
+  readonly framing: ClipFraming | null;
+  readonly shape: ClipShape | null;
+  readonly keyframes: readonly ClipKeyframe[];
+  /** Of the picture as it is shown, once turned; null when it is not known. */
+  readonly size: { readonly width: number; readonly height: number } | null;
 }
 
 export interface TransitionFilm {
+  readonly stage: { readonly width: number; readonly height: number };
   readonly timebase: TimebaseSpec;
   /** In drawing order, lowest first. */
   readonly tracks: readonly TransitionTrack[];
@@ -113,10 +158,13 @@ export type TransitionPlan =
   | { readonly ok: false; readonly reason: string };
 
 export function transitionFilm(
-  document: Pick<ParsedFilmDocument, 'tracks' | 'timebase' | 'markers'>,
+  document: Pick<ParsedFilmDocument, 'tracks' | 'timebase' | 'markers' | 'width' | 'height'>,
   metadata: Pick<ProjectMetadata, 'assets' | 'locks'>,
 ): TransitionFilm {
+  const assetOf = (sourcePath: string) =>
+    metadata.assets.find((asset) => asset.aliasPath === sourcePath || asset.locator === sourcePath);
   return {
+    stage: { width: document.width, height: document.height },
     timebase: document.timebase,
     markers: document.markers ?? [],
     tracks: document.tracks.map((track) => ({
@@ -130,6 +178,8 @@ export function transitionFilm(
         .filter((clip) => !clip.disabled)
         .map((clip): TransitionClip => {
           const caption = isCaptionClip(clip) ? clipToCaptionCue(clip) : undefined;
+          const asset = assetOf(clip.sourcePath);
+          const picture = clip.tag === 'video' || clip.tag === 'img';
           return {
             id: clip.id,
             trackId: track.id,
@@ -145,19 +195,20 @@ export function transitionFilm(
             duration: clipTimelineDuration(clip),
             sourceIn: clip.sourceIn,
             sourceOut: clip.sourceOut,
-            sourceDuration:
-              clip.tag === 'img'
-                ? null
-                : (metadata.assets.find(
-                    (asset) =>
-                      asset.aliasPath === clip.sourcePath || asset.locator === clip.sourcePath,
-                  )?.duration ?? clip.sourceOut),
+            sourceDuration: clip.tag === 'img' ? null : (asset?.duration ?? clip.sourceOut),
             speed: clip.tag === 'video' || clip.tag === 'audio' ? clipSpeed(clip) : 1,
             fades: clip.tag === 'iframe' ? null : clipFades(clip),
             linkId: clipLinkId(clip),
             lockedProperties: metadata.locks
               .filter((lock) => lock.clipId === clip.id)
               .map((lock) => lock.property),
+            framing: picture ? clipFraming(clip) : null,
+            shape: picture ? clipShape(clip) : null,
+            keyframes: picture ? clipKeyframes(clip) : [],
+            size:
+              picture && asset?.width && asset.height
+                ? turnedSize({ width: asset.width, height: asset.height }, clipLook(clip))
+                : null,
             ...(caption ? { caption } : {}),
           };
         }),
@@ -191,6 +242,7 @@ class Frames {
 interface Cut {
   readonly before: TransitionClip;
   readonly type: TransitionType | null;
+  readonly from?: TransitionSide | undefined;
   /** Frames both pictures are on screen for. */
   readonly overlap: number;
   /** Frames the transition takes. */
@@ -201,6 +253,38 @@ const levelsOf = (film: TransitionFilm) => {
   const picture = film.tracks.filter(({ kind }) => kind !== 'audio' && kind !== 'captions');
   return new Map(picture.map((track, index) => [track.id, index]));
 };
+
+/** One end of a clip, from and to frames counted from the clip's start. */
+function edgeOf(
+  frames: Frames,
+  clip: TransitionClip,
+  edge: 'start' | 'end',
+  from: number,
+  to: number,
+): PictureEdge {
+  const frameMs = (1000 / frames.perSecond) * clip.speed;
+  const startMs = seconds(clip.sourceIn) * 1000;
+  return {
+    ...{ name: clip.name, edge, frameMs, framing: clip.framing, size: clip.size },
+    ...{ shape: clip.shape, keyframes: clip.keyframes },
+    startMs: startMs + from * frameMs,
+    endMs: startMs + to * frameMs,
+  };
+}
+
+/** The two ends that meet at a cut whose pictures overlap by some frames. */
+function edgesOf(
+  frames: Frames,
+  clip: TransitionClip,
+  before: TransitionClip,
+  overlap: number,
+): readonly [PictureEdge, PictureEdge] {
+  const length = frames.of(before.duration);
+  return [
+    edgeOf(frames, clip, 'start', 0, overlap),
+    edgeOf(frames, before, 'end', length - overlap, length),
+  ];
+}
 
 /** The clip a picture follows, and the transition between them. */
 function cutBefore(film: TransitionFilm, clip: TransitionClip): Cut | null {
@@ -219,11 +303,13 @@ function cutBefore(film: TransitionFilm, clip: TransitionClip): Cut | null {
     .sort((a, b) => Math.abs(level(a.item) - level(clip)) - Math.abs(level(b.item) - level(clip)));
   for (const { item, from, to } of near) {
     if (from >= start || to <= start || to >= end || item.trackId === clip.trackId) continue;
-    const faded = level(clip) > level(item) ? clip.fades?.inMs : item.fades?.outMs;
+    const onTop = level(clip) > level(item);
+    const fade = onTop ? clip.fades?.inMs : item.fades?.outMs;
+    const overlap = to - start;
     // Trimmed since by a frame, it is still the same transition.
-    if (faded && Math.abs(frames.fromMs(faded) - (to - start)) <= 1) {
-      return { before: item, type: 'dissolve', overlap: to - start, length: to - start };
-    }
+    const faded = Boolean(fade) && Math.abs(frames.fromMs(fade!) - overlap) <= 1;
+    const effect = readEffect(...edgesOf(frames, clip, item, overlap), onTop, faded, film.stage);
+    if (effect) return { before: item, ...effect, overlap, length: overlap };
   }
   const touching = near.find(({ to }) => to === start)?.item;
   if (!touching) return null;
@@ -248,7 +334,13 @@ export function transitionAt(film: TransitionFilm, clipId: string): CutTransitio
   const frames = new Frames(film.timebase);
   return {
     beforeId: cut.before.id,
-    transition: cut.type ? { type: cut.type, durationMs: frames.ms(cut.length) } : null,
+    transition: cut.type
+      ? {
+          type: cut.type,
+          durationMs: frames.ms(cut.length),
+          ...(cut.from ? { from: cut.from } : {}),
+        }
+      : null,
     maxMs: frames.ms(longest(frames, clip, cut)),
   };
 }
@@ -262,6 +354,12 @@ function spareFrames(frames: Frames, clip: TransitionClip, edge: 'start' | 'end'
       : seconds(clip.sourceDuration!) - seconds(clip.sourceOut);
   return Math.max(0, Math.floor((unused / clip.speed) * frames.perSecond + 1e-6));
 }
+
+/** Where in its source a clip is, some timeline frames after its start. */
+const sourceAt = (frames: Frames, clip: TransitionClip, by: number): RationalTime =>
+  by
+    ? sourceTimeAtOffset(clip.sourceIn, frames.time(by), clip.speed, frames.timebase)
+    : clip.sourceIn;
 
 /** Moves the ends of a clip by whole timeline frames; positive is later. */
 function retrim(frames: Frames, clip: TransitionClip, first: number, last: number): EditCommand[] {
@@ -298,6 +396,20 @@ function fadeCommand(clip: TransitionClip, change: Partial<ClipFades>): EditComm
       clipId: clip.id,
       fades: next.inMs || next.outMs ? next : null,
     },
+  ];
+}
+
+/** Replaces the mask and keyframes of a clip where a transition changed them. */
+function settingsCommands(clip: TransitionClip, next: PictureSettings): EditCommand[] {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const { id: clipId } = clip;
+  return [
+    ...(same(next.shape, clip.shape)
+      ? []
+      : [{ kind: 'setShape' as const, clipId, shape: next.shape }]),
+    ...(same(next.keyframes, clip.keyframes)
+      ? []
+      : [{ kind: 'setKeyframes' as const, clipId, keyframes: next.keyframes }]),
   ];
 }
 
@@ -396,7 +508,7 @@ function clearTracks(
 
 /**
  * The commands that put a transition between a picture and the one before it, change the one that
- * is there, or with null take it away. A dissolve needs both pictures at once: it uses footage
+ * is there, or with null take it away. All but a fade through black need both pictures at once: it uses footage
  * that was trimmed off at the cut, and where there is not enough, the clips are moved over each
  * other and everything after the cut comes earlier with them.
  */
@@ -420,17 +532,28 @@ export function planTransition(
     }
   }
   // Every plan starts from a plain cut where the second clip begins.
-  const plainCut = retrim(frames, before, 0, -cut.overlap);
+  const [clipEdge, beforeEdge] = edgesOf(frames, clip, before, cut.overlap);
+  const [plainClip, plainBefore] =
+    cut.overlap && cut.type
+      ? [withoutEffect(clipEdge), withoutEffect(beforeEdge)]
+      : [clipEdge, beforeEdge];
+  const plainCut = [
+    ...retrim(frames, before, 0, -cut.overlap),
+    ...settingsCommands(before, plainBefore),
+    ...settingsCommands(clip, plainClip),
+  ];
   const done = (commands: readonly EditCommand[], shorter = 0): TransitionPlan =>
     commands.length ? { ok: true, commands, shorterMs: frames.ms(shorter) } : refuse('No change.');
   if (!transition) {
     if (!cut.type) return refuse('There is no transition between these clips.');
-    const levels = levelsOf(film);
-    const upperIsClip = levels.get(clip.trackId)! > levels.get(before.trackId)!;
+    // Only the fades that make the transition go; others were set by hand.
+    const upperIsClip = levelsOf(film).get(clip.trackId)! > levelsOf(film).get(before.trackId)!;
+    const faded = cut.type === 'dissolve' || cut.type === 'zoom';
+    const through = cut.type === 'fade_black';
     return done([
       ...plainCut,
-      ...(cut.type === 'fade_black' || !upperIsClip ? fadeCommand(before, { outMs: 0 }) : []),
-      ...(cut.type === 'fade_black' || upperIsClip ? fadeCommand(clip, { inMs: 0 }) : []),
+      ...(through || (faded && !upperIsClip) ? fadeCommand(before, { outMs: 0 }) : []),
+      ...(through || (faded && upperIsClip) ? fadeCommand(clip, { inMs: 0 }) : []),
     ]);
   }
 
@@ -502,9 +625,36 @@ export function planTransition(
     commands.push(...cleared);
   }
 
+  // As the clips are once they overlap, where movement and masks are timed.
+  const nextClip = { ...clip, ...plainClip, sourceIn: sourceAt(frames, clip, -head) };
+  const nextBefore = {
+    ...before,
+    ...plainBefore,
+    duration: frames.time(frames.of(before.duration) + tail - cut.overlap),
+  };
+  const effectWith = (onTop: boolean): EffectResult =>
+    applyEffect(
+      { type: transition.type as Exclude<TransitionType, 'fade_black'>, from: transition.from },
+      ...edgesOf(frames, nextClip, nextBefore, length),
+      onTop,
+      film.stage,
+    );
   let { trackId } = clip;
-  if (before.trackId === clip.trackId) {
-    const own = film.tracks.findIndex((track) => track.id === clip.trackId);
+  const sameTrack = before.trackId === clip.trackId;
+  if (!sameTrack && !isFree(trackId, newStart, newEnd)) {
+    return refuse(`Another clip on track "${trackId}" is in the way.`);
+  }
+  let clipOnTop = sameTrack || levels.get(trackId)! > levels.get(before.trackId)!;
+  let effect = effectWith(clipOnTop);
+  // Where the first clip cannot be changed for it, the second one can come in above it.
+  const raised = sameTrack || (!effect.ok && !clipOnTop);
+  if (raised) {
+    clipOnTop = true;
+    effect = effectWith(true);
+  }
+  if (!effect.ok) return refuse(effect.reason);
+  if (raised) {
+    const own = film.tracks.findIndex((track) => track.id === before.trackId);
     const above = film.tracks
       .slice(own + 1)
       .find(
@@ -522,8 +672,6 @@ export function planTransition(
       trackId = `v${String(n)}`;
       commands.push({ kind: 'addTrack', trackId, trackKind: 'video' });
     }
-  } else if (!isFree(trackId, newStart, newEnd)) {
-    return refuse(`Another clip on track "${trackId}" is in the way.`);
   }
   if (!isFree(before.trackId, frames.of(before.at), start + tail, before)) {
     return refuse(`Another clip on track "${before.trackId}" is in the way.`);
@@ -534,9 +682,10 @@ export function planTransition(
     ...(trackId !== clip.trackId || head
       ? [{ kind: 'move' as const, clipId, trackId, at: frames.time(newStart) }]
       : []),
+    ...settingsCommands(before, effect.before),
+    ...settingsCommands(clip, effect.clip),
   );
-  const clipOnTop = trackId !== clip.trackId || levels.get(trackId)! > levels.get(before.trackId)!;
-  const durationMs = frames.ms(length);
+  const durationMs = effect.fades ? frames.ms(length) : 0;
   commands.push(
     ...fadeCommand(before, { outMs: clipOnTop ? 0 : durationMs }),
     ...fadeCommand(clip, { inMs: clipOnTop ? durationMs : 0 }),

@@ -16,6 +16,7 @@ import {
   TEMPLATE_MOTIONS,
   TRANSITION_MAX_MS,
   TRANSITION_MIN_MS,
+  TRANSITION_SIDES,
   TRANSITION_TYPES,
   assertAgentCommand,
   validateEditCommand,
@@ -464,7 +465,7 @@ export const PROPOSAL_JSON_SCHEMA = {
             additionalProperties: false,
             required: ['kind', 'clipId', 'transition'],
             description:
-              'Puts a transition between a video or photo and the one that ends right where it starts; clipId is the second of them. Kator works out tracks, overlap and fades. A dissolve uses footage trimmed off at the cut. Where there is not enough, the second clip and everything after it come earlier by what is missing and the film gets shorter, so put this after the commands that place clips, and tell the user. Music on its own track that started before the cut stays. At most half of the shorter clip; 500 ms suits most cuts. Sending another replaces it, and null removes it.',
+              'Puts a transition between a video or photo and the one that ends right where it starts; clipId is the second of them. Kator works out tracks, overlap, fades, movement and masks. dissolve blends them; fade_black goes dark and back and moves nothing; slide brings the second in over the first; push also moves the first out; wipe uncovers it behind a moving edge; circle opens it in a growing circle; zoom grows the first while it blends. All but fade_black use footage trimmed off at the cut. Where there is not enough, the second clip and everything after it come earlier by what is missing and the film gets shorter, so put this after the commands that place clips, and tell the user. Music on its own track that started before the cut stays. At most half of the shorter clip; 500 ms suits most cuts. Sending another replaces it, and null removes it.',
             properties: {
               kind: { type: 'string', enum: ['setTransition'] },
               clipId: { type: 'string' },
@@ -481,6 +482,12 @@ export const PROPOSAL_JSON_SCHEMA = {
                         type: 'integer',
                         minimum: TRANSITION_MIN_MS,
                         maximum: TRANSITION_MAX_MS,
+                      },
+                      from: {
+                        type: 'string',
+                        enum: [...TRANSITION_SIDES],
+                        description:
+                          'Only for slide, push and wipe: the side the second picture comes from; right when left out.',
                       },
                     },
                   },

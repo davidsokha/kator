@@ -523,7 +523,7 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     displayName: 'TransitionSection',
     source: 'apps/web/src/editor/TransitionSection.tsx',
     group: 'timeline',
-    summary: 'Kind and length of the transition from the clip before the selected one.',
+    summary: 'Kind, side and length of the transition from the clip before the selected one.',
   },
   {
     name: 'KeyframeControls',
@@ -566,6 +566,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     source: 'apps/web/src/editor/SoundLibrary.tsx',
     group: 'media',
     summary: 'Built-in sound effects to play, star and place at the playhead.',
+  },
+  {
+    name: 'TransitionLibrary',
+    displayName: 'TransitionLibrary',
+    source: 'apps/web/src/editor/TransitionLibrary.tsx',
+    group: 'media',
+    summary: 'The transitions, to put at the cut of the selected clip.',
   },
   {
     name: 'BeatMarkersDialog',

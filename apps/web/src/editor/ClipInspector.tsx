@@ -119,7 +119,7 @@ export function ClipInspector({
       {hasPicture ? (
         <TransitionSection
           key={`transition-${clip.id}`}
-          project={project}
+          project={keyframeTools?.saved ?? project}
           clip={clip}
           disabled={locked}
           onSend={send}

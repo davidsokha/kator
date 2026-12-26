@@ -1835,12 +1835,13 @@ export function EditorShell({
   const inspectorPlayhead = inspected === drafted ? null : previewPlayhead;
   const keyframeTools = useMemo<KeyframeTools>(
     () => ({
+      saved: project,
       playhead: inspectorPlayhead,
       readPlayhead: () => playheadRef.current,
       onSeek: handleUserSeek,
       isPlaying: state.isPlaying,
     }),
-    [inspectorPlayhead, playheadRef, handleUserSeek, state.isPlaying],
+    [project, inspectorPlayhead, playheadRef, handleUserSeek, state.isPlaying],
   );
   const dubClips = useMemo(
     () =>
@@ -2684,6 +2685,8 @@ export function EditorShell({
                     onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
                     soundLibrary={soundLibrary}
                     onAddSound={canSubmitEdits && soundLibrary ? handleAddSound : undefined}
+                    timelineSelection={state.timelineSelection}
+                    onSubmitEdit={canSubmitEdits ? submitEdit : undefined}
                     onPreviewMedia={previewProject ? undefined : handlePreviewMedia}
                     onMediaPointerDown={
                       canSubmitEdits ? mediaTimelineDrag.onMediaPointerDown : undefined

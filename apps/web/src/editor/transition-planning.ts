@@ -1,14 +1,18 @@
-import type { ClipTransition, TransitionType } from '@kator/contracts';
+import type { ClipTransition, TransitionSide, TransitionType } from '@kator/contracts';
 import {
   DEFAULT_TRANSITION_MS,
+  TRANSITION_MIN_MS,
+  compareRationalTime,
   planTransition,
   transitionAt,
+  transitionHasSide,
   type CutTransition,
   type TransitionClip,
   type TransitionFilm,
 } from '@kator/core';
 import { clipSettingPlan, type PlannedEdit, type RefusedEdit } from './edit-planning.js';
-import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
+import { shownSize } from './picture-layout.js';
+import { stageOf, type TimelineClipView, type WorkspaceProjectView } from './workspace-store.js';
 
 function filmOf(project: WorkspaceProjectView): TransitionFilm {
   const kinds = new Map(project.tracks.map((track) => [track.id, track.kind]));
@@ -24,7 +28,9 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
         : kinds.get(clip.trackId) === 'audio'
           ? 'sound'
           : 'picture';
+  const mediaOf = new Map(project.media.map((media) => [media.id, media]));
   return {
+    stage: stageOf(project),
     timebase,
     markers: project.markers ?? [],
     tracks: project.tracks.map(({ id, kind, locked, hidden }) => ({
@@ -41,6 +47,9 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
         speed: clip.speed ?? 1,
         fades: clip.fades ?? null,
         linkId: clip.linkId ?? null,
+        ...{ framing: clip.framing ?? null, shape: clip.shape ?? null },
+        keyframes: clip.keyframes ?? [],
+        size: shownSize(clip, mediaOf.get(clip.mediaId)),
         // A locked track has its own rule: it stays where it is.
         lockedProperties: (clip.lockedProperties ?? []).filter(
           () => !project.tracks.find((track) => track.id === clip.trackId)?.locked,
@@ -74,14 +83,67 @@ export function planCutTransition(
   return edit.ok ? { ...edit, shorterMs: plan.shorterMs } : edit;
 }
 
-/** Another kind of transition at this cut, as long as the one that is there. */
+/** Another kind of transition at this cut, as long as the one there and from the same side. */
 export function planTransitionType(
   project: WorkspaceProjectView,
   clipId: string,
   type: TransitionType | null,
+  side?: TransitionSide,
 ): TransitionEdit {
   const cut = cutTransition(project, clipId);
-  const durationMs =
-    cut?.transition?.durationMs ?? Math.min(DEFAULT_TRANSITION_MS, cut?.maxMs ?? Infinity);
-  return planCutTransition(project, clipId, type && { type, durationMs });
+  const now = cut?.transition;
+  const durationMs = now?.durationMs ?? Math.min(DEFAULT_TRANSITION_MS, cut?.maxMs ?? Infinity);
+  const from = side ?? now?.from;
+  return planCutTransition(
+    project,
+    clipId,
+    type && { type, durationMs, ...(from && transitionHasSide(type) ? { from } : {}) },
+  );
+}
+
+/**
+ * What to say before a transition is chosen: without unused footage the two clips are laid over
+ * each other, and everything after the cut comes earlier.
+ */
+export function transitionWarning(
+  project: WorkspaceProjectView,
+  clipId: string,
+): {
+  readonly key: 'transition.shortens' | 'transition.longerShortens';
+  readonly seconds: string;
+} | null {
+  const cut = cutTransition(project, clipId);
+  if (!cut) return null;
+  const now = cut.transition;
+  const overlaps = now !== null && now.type !== 'fade_black';
+  const plan = overlaps
+    ? planCutTransition(project, clipId, {
+        ...now,
+        durationMs: Math.min(cut.maxMs, now.durationMs + TRANSITION_MIN_MS),
+      })
+    : planTransitionType(project, clipId, 'dissolve');
+  if (!plan.ok || !plan.shorterMs) return null;
+  return {
+    key: overlaps ? 'transition.longerShortens' : 'transition.shortens',
+    seconds: (plan.shorterMs / 1000).toFixed(2),
+  };
+}
+
+/** The clip whose cut a selection means: the last one that follows a picture, or what follows it. */
+export function selectedCut(
+  project: WorkspaceProjectView,
+  selection: readonly string[],
+): string | null {
+  if (!selection.length) return null;
+  const film = filmOf(project);
+  const cuts = project.clips
+    .flatMap((clip) => {
+      const cut = transitionAt(film, clip.id);
+      return cut ? [{ clip, beforeId: cut.beforeId }] : [];
+    })
+    .sort((a, b) => compareRationalTime(b.clip.startTime, a.clip.startTime));
+  const found =
+    cuts.find(({ clip }) => selection.includes(clip.id)) ??
+    cuts.find(({ beforeId }) => selection.includes(beforeId));
+  return found?.clip.id ?? null;
 }
