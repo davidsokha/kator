@@ -64,6 +64,7 @@ const EXAMPLES: { [K in AgentCommandKind]: Extract<EditCommand, { kind: K }> } =
   split: { kind: 'split', clipId: 'clip-1', at: f(30), newClipId: 'clip-1b' },
   join: { kind: 'join', clipId: 'clip-1', nextClipId: 'clip-2' },
   move: { kind: 'move', clipId: 'clip-2', trackId: 'v1', at: f(90) },
+  shiftClips: { kind: 'shiftClips', clipIds: ['clip-2'], delta: f(30) },
   applyTemplate: {
     kind: 'applyTemplate',
     clipId: 'title-1',

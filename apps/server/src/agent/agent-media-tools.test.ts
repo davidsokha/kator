@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectMetadata, SourceTranscript } from '@kator/contracts';
 import { DIAGNOSTIC_ALLOWED_TOOL_NAMES } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
+import { COMMAND_ACCESS, createRationalTime } from '@kator/core';
 import { ProjectManager, sha256Hex } from '../index.js';
 import { SubtitleAcquisitionError } from '../subtitle-acquisition.js';
 import { buildCaptionsPage, type AgentMediaToolsHost } from './agent-media-tools.js';
@@ -189,7 +189,8 @@ describe('agent media, transcript, and editing tools', () => {
     const kinds = PROPOSAL_JSON_SCHEMA.properties.commands.items.anyOf.map(
       (v) => v.properties.kind.enum[0],
     );
-    expect(kinds).toHaveLength(18);
+    const allowed = Object.entries(COMMAND_ACCESS).filter(([, who]) => who === 'agent');
+    expect([...kinds].sort()).toEqual(allowed.map(([kind]) => kind).sort());
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('get_capabilities');
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('so that no gap is left');
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('put the whole edit in one propose_revision');
