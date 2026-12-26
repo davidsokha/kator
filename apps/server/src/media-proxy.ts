@@ -4,12 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { ProjectMetadata, TemplateId } from '@kator/contracts';
+import type { ClipShape, ProjectMetadata, TemplateId } from '@kator/contracts';
 import {
   TEMPLATE_FONT,
   CAPTION_RENDERER_VERSION,
   TEMPLATE_RENDERER_VERSION,
   layoutTemplate,
+  shapeTextPreviewLayout,
   templateEntrance,
   type FreeTitleLayout,
   type TitleEntrance,
@@ -2388,6 +2389,32 @@ export class MediaProxyManager {
       },
     });
     return { key, imagePath: finalPath };
+  }
+
+  /** The text of a clip's mask, white on nothing, for the preview. Export draws its own. */
+  async ensureShapeText(
+    input: Pick<ClipShape, 'text' | 'font' | 'weight'> & { readonly signal?: AbortSignal },
+  ): Promise<{ readonly imagePath: string }> {
+    const layout = shapeTextPreviewLayout(input);
+    const size = { width: layout.box.w, height: layout.box.h };
+    const key = buildDerivedCacheKey({
+      fingerprint: freeTitleFingerprint(layout, size),
+      profile: 'shape-text',
+      algorithmVersion: TEMPLATE_RENDERER_VERSION,
+    });
+    const imagePath = path.join(this.#cacheDir, `kator-title-${key}.png`);
+    await this.#generateDerivedAtomically({
+      finalPath: imagePath,
+      tmpPrefix: `kator-title-${key}`,
+      ext: 'png',
+      kind: 'title-card',
+      ...titleFontSource(layout),
+      signal: input.signal,
+      interactive: true,
+      produce: (tmpPath, jobSignal, remaining) =>
+        this.#drawFreeTitle(layout, size, tmpPath, jobSignal, remaining),
+    });
+    return { imagePath };
   }
 
   /** Draws a free-text title: the finished picture, or its whole entrance as a lossless movie. */

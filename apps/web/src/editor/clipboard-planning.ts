@@ -93,6 +93,7 @@ function clipCommands(
       : []),
     ...(clip.framing ? [{ kind: 'setFraming' as const, clipId, framing: clip.framing }] : []),
     ...(clip.masks?.length ? [{ kind: 'setMasks' as const, clipId, masks: clip.masks }] : []),
+    ...(clip.shape ? [{ kind: 'setShape' as const, clipId, shape: clip.shape }] : []),
     ...(clip.look ? [{ kind: 'setClipLook' as const, clipId, look: clip.look }] : []),
     ...(clip.fades ? [{ kind: 'setClipFades' as const, clipId, fades: clip.fades }] : []),
     ...(clip.keyframes

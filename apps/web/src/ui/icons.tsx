@@ -23,6 +23,7 @@ import { Keyboard } from '@phosphor-icons/react/dist/ssr/Keyboard';
 import { FlipHorizontal } from '@phosphor-icons/react/dist/ssr/FlipHorizontal';
 import { FlipVertical } from '@phosphor-icons/react/dist/ssr/FlipVertical';
 import { ArrowLineLeft } from '@phosphor-icons/react/dist/ssr/ArrowLineLeft';
+import { ArrowsOutCardinal } from '@phosphor-icons/react/dist/ssr/ArrowsOutCardinal';
 import { ArrowsOutLineHorizontal } from '@phosphor-icons/react/dist/ssr/ArrowsOutLineHorizontal';
 import { ArrowsInLineHorizontal } from '@phosphor-icons/react/dist/ssr/ArrowsInLineHorizontal';
 import { LinkSimple } from '@phosphor-icons/react/dist/ssr/LinkSimple';
@@ -1544,6 +1545,18 @@ export function AlignMiddleIcon({ size = 16, className, style }: IconProps) {
 export function AlignBottomIcon({ size = 16, className, style }: IconProps) {
   return (
     <AlignBottom
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function MoveIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowsOutCardinal
       size={size}
       weight={ICON_WEIGHT}
       className={className}

@@ -90,6 +90,32 @@ export interface ClipMask {
   readonly mode: 'blur' | 'solid';
 }
 
+/**
+ * The one shape a clip's picture is seen through: its mask. Places and sizes are fractions of the
+ * picture as it is shown (turned and flipped, before its crop), so the shape moves with it.
+ */
+export interface ClipShape {
+  readonly kind: 'rectangle' | 'ellipse' | 'text';
+  /** The shape's middle: 0.5, 0.5 is the middle of the picture. */
+  readonly x: number;
+  readonly y: number;
+  /** Fraction of the picture's width. For a text, the width of its longest line. */
+  readonly width: number;
+  /** Fraction of the picture's height. Absent makes a square or a circle. Not for a text. */
+  readonly height?: number | undefined;
+  /** Degrees clockwise. */
+  readonly angle?: number | undefined;
+  /** How round a rectangle's corners are, 0-100. */
+  readonly round?: number | undefined;
+  /** How soft the edge is, 0-100. */
+  readonly feather?: number | undefined;
+  /** Hides what is inside the shape instead of what is outside it. */
+  readonly invert?: boolean | undefined;
+  readonly text?: string | undefined;
+  readonly font?: 'sans' | 'serif' | undefined;
+  readonly weight?: 'regular' | 'bold' | 'heavy' | undefined;
+}
+
 export type CaptionPreset = 'outline' | 'box';
 
 /** One style for a whole caption track. Sizes and positions are percentages of the stage. */
@@ -145,6 +171,12 @@ export interface KeyframeValues {
   readonly angle?: number | undefined;
   readonly opacity?: number | undefined;
   readonly volume?: number | undefined;
+  /** Place, size and angle of the clip's shape, as in `ClipShape`. */
+  readonly shapeX?: number | undefined;
+  readonly shapeY?: number | undefined;
+  readonly shapeWidth?: number | undefined;
+  readonly shapeHeight?: number | undefined;
+  readonly shapeAngle?: number | undefined;
 }
 
 /** How a change runs from one keyframe to the next: `hold` jumps at the end of it. */
@@ -290,6 +322,12 @@ export type EditCommand =
       readonly kind: 'setMasks';
       readonly clipId: string;
       readonly masks: readonly ClipMask[];
+    }
+  | {
+      /** Shows the clip only inside a shape or text; null shows all of it. */
+      readonly kind: 'setShape';
+      readonly clipId: string;
+      readonly shape: ClipShape | null;
     }
   | {
       /**

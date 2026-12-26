@@ -413,6 +413,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Blur or black masks covering burned-in subtitles.',
   },
   {
+    name: 'ShapeMasks',
+    displayName: 'ShapeMasks',
+    source: 'apps/web/src/editor/ShapeMasks.tsx',
+    group: 'preview',
+    summary: 'The box, circle or text that a clip is seen through in the preview.',
+  },
+  {
     name: 'OcrRegionOverlay',
     displayName: 'OcrRegionOverlay',
     source: 'apps/web/src/editor/OcrRegionOverlay.tsx',
@@ -519,6 +526,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Add, remove, step through and ease the keyframes of one group of settings.',
   },
   {
+    name: 'ShapeSection',
+    displayName: 'ShapeSection',
+    source: 'apps/web/src/editor/ShapeSection.tsx',
+    group: 'timeline',
+    summary: 'Mask of the selected clip: kind, place, size, soft edge and keyframes.',
+  },
+  {
     name: 'SharedVolumeSection',
     displayName: 'SharedVolumeSection',
     source: 'apps/web/src/editor/SharedVolumeSection.tsx',
@@ -580,6 +594,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     source: 'apps/web/src/editor/FreeTitleFields.tsx',
     group: 'timeline',
     summary: 'Font, size, position, colour and spacing of a free-text title.',
+  },
+  {
+    name: 'FontFields',
+    displayName: 'FontFields',
+    source: 'apps/web/src/editor/FontFields.tsx',
+    group: 'timeline',
+    summary: 'Font and weight of a title or of a text mask.',
   },
   {
     name: 'ColorSwatches',

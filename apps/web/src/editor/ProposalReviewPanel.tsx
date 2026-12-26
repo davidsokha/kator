@@ -49,6 +49,7 @@ const SETTING_LABEL_KEYS: Record<
   ProposalComparison['settingChanges'][number]['setting'],
   | 'review.setting.framing'
   | 'review.setting.masks'
+  | 'review.setting.shape'
   | 'review.setting.volume'
   | 'review.setting.ducking'
   | 'review.setting.speed'
@@ -58,6 +59,7 @@ const SETTING_LABEL_KEYS: Record<
 > = {
   framing: 'review.setting.framing',
   masks: 'review.setting.masks',
+  shape: 'review.setting.shape',
   volume: 'review.setting.volume',
   ducking: 'review.setting.ducking',
   speed: 'review.setting.speed',

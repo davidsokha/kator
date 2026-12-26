@@ -1,8 +1,9 @@
 import type { DiagnosticEntry, ProjectMetadata } from '@kator/contracts';
 import { clipTimelineDuration, type ParsedClip, type ParsedFilmDocument } from './film.js';
 import { inferTrackKind } from './media-kind.js';
-import { clipKeyframes, hasMotion } from './keyframes.js';
+import { clipKeyframes, hasMotion, hasShapeMotion } from './keyframes.js';
 import { clipFraming, clipLook, framingRect, turnedSize } from './reel.js';
+import { clipShape } from './shape.js';
 import { rationalTimeToSeconds } from './timing.js';
 
 /** Shorter gaps come from rounding to milliseconds, and the rough-cut lint ignores them too. */
@@ -65,6 +66,8 @@ function unfilledClips(
     if (clip.tag === 'iframe') return [];
     // A picture that moves can leave the edges on purpose.
     if (hasMotion(clipKeyframes(clip))) return [];
+    // So does one that is only seen inside a shape.
+    if (clipShape(clip)) return [];
     const framing = clipFraming(clip);
     if (framing?.mode !== 'fill' || framing.crop || framing.angle) return [];
     if (framing.zoom < 1 && (framing.x !== 0 || framing.y !== 0)) return [];
@@ -127,6 +130,23 @@ export function lintEdit(
       code: 'TIMELINE_GAP',
       clipId: gap.nextClipId,
       message: `Nothing is shown for ${gap.seconds.toFixed(2)}s from ${gap.start.toFixed(2)}s`,
+      severity: 'warning',
+    });
+  }
+
+  const shapeless = (shown: readonly Shown[]) =>
+    new Map(
+      shown
+        .filter(({ clip }) => hasShapeMotion(clipKeyframes(clip)) && !clipShape(clip))
+        .map(({ clip, start }) => [clip.id, start]),
+    );
+  const shapelessBefore = shapeless(shownBefore);
+  for (const [clipId, start] of shapeless(shownAfter)) {
+    if (shapelessBefore.has(clipId)) continue;
+    warnings.push({
+      code: 'SHAPE_MISSING',
+      clipId,
+      message: `Keyframes of the clip at ${start.toFixed(2)}s move a shape it does not have; add one with setShape`,
       severity: 'warning',
     });
   }

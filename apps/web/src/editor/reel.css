@@ -1371,6 +1371,11 @@
   container-type: inline-size;
 }
 
+.kator-preview-shapes {
+  position: absolute;
+  pointer-events: none;
+}
+
 .kator-preview-mask {
   position: absolute;
   pointer-events: none;
@@ -1566,6 +1571,7 @@
   display: block;
 }
 
+.kator-transform__shape .kator-transform__size,
 .kator-transform__mask .kator-transform__size {
   top: calc(100% + 6px);
   bottom: auto;
@@ -1574,6 +1580,33 @@
 .kator-transform__mask {
   position: absolute;
   border: 1px dashed var(--kator-transform);
+  cursor: move;
+}
+
+/* The clip's mask. Only its grip and corners take part, so the picture still drags inside it. */
+.kator-transform__shape {
+  position: absolute;
+  border: 1px dashed var(--kator-transform);
+  pointer-events: none;
+}
+
+.kator-transform__shape > .kator-transform__corner,
+.kator-transform__grip {
+  pointer-events: auto;
+}
+
+.kator-transform__grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background-color: var(--kator-transform);
+  color: var(--kator-on-transform);
   cursor: move;
 }
 

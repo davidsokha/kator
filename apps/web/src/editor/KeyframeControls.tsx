@@ -34,6 +34,7 @@ const GROUP_LABELS = {
   motion: 'inspector.position',
   opacity: 'inspector.opacity',
   volume: 'inspector.volume',
+  shape: 'mask.title',
 } as const satisfies Record<KeyframeGroup, string>;
 
 /** Adds, removes and steps through the keyframes of one group of settings. */

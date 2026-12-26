@@ -5,6 +5,7 @@ import type {
   ClipKeyframe,
   ClipLook,
   ClipMask,
+  ClipShape,
   MediaAssetRecord,
   ProjectMetadata,
   RationalTime,
@@ -23,6 +24,7 @@ import {
   clipKeyframes,
   clipLook,
   clipMasks,
+  clipShape,
   clipToCaptionCue,
   clipVolume,
   duckSpans,
@@ -141,6 +143,8 @@ export interface TimelineClipView {
   /** Reframing inside the stage; null or absent shows the whole picture. */
   readonly framing?: ClipFraming | null | undefined;
   readonly masks?: readonly ClipMask[] | undefined;
+  /** The mask: the picture is seen only inside it. Absent when all of it is. */
+  readonly shape?: ClipShape | null | undefined;
   /** How the picture is turned and coloured; absent as recorded. */
   readonly look?: ClipLook | null | undefined;
   readonly fades?: ClipFades | null | undefined;
@@ -364,6 +368,7 @@ export function projectSnapshotToWorkspaceView(input: {
               clip.id);
         const framing = clipFraming(clip);
         const masks = clipMasks(clip);
+        const shape = clipShape(clip);
         const look = clipLook(clip);
         const fades = clipFades(clip);
         const keyframes = clipKeyframes(clip);
@@ -402,6 +407,7 @@ export function projectSnapshotToWorkspaceView(input: {
             : {}),
           ...(framing ? { framing } : {}),
           ...(masks.length ? { masks } : {}),
+          ...(shape ? { shape } : {}),
           ...(look ? { look } : {}),
           ...(fades ? { fades } : {}),
           ...(keyframes.length ? { keyframes } : {}),

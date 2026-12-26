@@ -22,6 +22,7 @@ export const COMMAND_ACCESS = {
   setFraming: 'agent',
   setKeyframes: 'agent',
   setMasks: 'agent',
+  setShape: 'agent',
   setClipAudio: 'agent',
   setCaptions: 'agent',
   setCaption: 'agent',

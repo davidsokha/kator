@@ -10,12 +10,10 @@ import {
   parseTemplateShot,
   rationalTimeToSeconds,
 } from '@kator/core';
-import { assertCaptionFilterAvailable, writeCaptionScratch } from '../captions/caption-render.js';
 import {
-  buildCompositionFfmpegArgs,
   buildCompositionRenderPlan,
   captureTemplateShots,
-  runExportFfmpeg,
+  renderComposition,
   type ExportTemplateSource,
 } from '../media-export.js';
 import type { MediaProxyManager } from '../media-proxy.js';
@@ -172,21 +170,12 @@ async function drawEditFrames(
       assertOriginalsPresent(
         visible.filter((item) => item.kind !== 'template').map((item) => item.sourcePath),
       );
-      const cwd = path.join(work, `c${String(cell)}`);
-      if (plan.captionAss) {
-        await assertCaptionFilterAvailable();
-        writeCaptionScratch(cwd, plan.captionAss);
-      }
-      const args = buildCompositionFfmpegArgs(
+      await renderComposition(
         plan,
         path.join(work, `${String(cell).padStart(2, '0')}.png`),
         { threads: 2, still: { width: grid.tileWidth, height: grid.tileHeight } },
+        { signal, onProgress: () => undefined },
       );
-      await runExportFfmpeg(args, plan.totalDurationSec, {
-        signal,
-        onProgress: () => undefined,
-        cwd: plan.captionAss ? cwd : undefined,
-      });
       tiles[cell] = {
         cell,
         row: Math.floor(cell / grid.cols),

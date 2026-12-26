@@ -7,6 +7,7 @@ import {
   FRAMING_ZOOM_MIN,
   VOLUME_MAX,
 } from './reel.js';
+import { SHAPE_POSITION_RANGE, SHAPE_SIZE_MAX } from './shape.js';
 import { CoreValidationError, rationalTimeToSeconds } from './timing.js';
 
 /**
@@ -34,10 +35,23 @@ const RANGES: Readonly<Record<KeyframeProperty, readonly [number, number, number
   angle: [-KEYFRAME_ANGLE_MAX, KEYFRAME_ANGLE_MAX, 10],
   opacity: [0, 100, 1],
   volume: [0, VOLUME_MAX, 1],
+  shapeX: [...SHAPE_POSITION_RANGE, 10_000],
+  shapeY: [...SHAPE_POSITION_RANGE, 10_000],
+  shapeWidth: [0, SHAPE_SIZE_MAX, 10_000],
+  shapeHeight: [0, SHAPE_SIZE_MAX, 10_000],
+  shapeAngle: [-KEYFRAME_ANGLE_MAX, KEYFRAME_ANGLE_MAX, 10],
 };
 export const KEYFRAME_PROPERTIES = Object.keys(RANGES) as KeyframeProperty[];
 /** The settings that place a picture. */
 export const MOTION_PROPERTIES = ['zoom', 'x', 'y', 'angle'] as const;
+/** The settings that place a clip's shape. */
+export const SHAPE_PROPERTIES = [
+  'shapeX',
+  'shapeY',
+  'shapeWidth',
+  'shapeHeight',
+  'shapeAngle',
+] as const;
 
 function reject(message: string): never {
   throw new CoreValidationError('UNSUPPORTED_MUTATION', message);
@@ -187,6 +201,10 @@ export function keyframeValuesAt(
 
 export function hasMotion(keyframes: readonly ClipKeyframe[]): boolean {
   return keyframes.some((keyframe) => MOTION_PROPERTIES.some((key) => keyframe[key] !== undefined));
+}
+
+export function hasShapeMotion(keyframes: readonly ClipKeyframe[]): boolean {
+  return keyframes.some((keyframe) => SHAPE_PROPERTIES.some((key) => keyframe[key] !== undefined));
 }
 
 /** The framing with what the keyframes say at one moment. */

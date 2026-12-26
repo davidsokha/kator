@@ -113,6 +113,11 @@ const EXAMPLES: { [K in AgentCommandKind]: Extract<EditCommand, { kind: K }> } =
     clipId: 'clip-1',
     masks: [{ x: 0, y: 0.8, width: 1, height: 0.2, mode: 'blur' }],
   },
+  setShape: {
+    kind: 'setShape',
+    clipId: 'clip-1',
+    shape: { kind: 'ellipse', x: 0.5, y: 0.5, width: 0.4 },
+  },
   setClipAudio: { kind: 'setClipAudio', clipId: 'clip-1', volume: 50, duckOthers: null },
   setCaptions: { ...setCaptions, cues: [{ ...cue, text: 'Bye' }] },
   setCaption: {

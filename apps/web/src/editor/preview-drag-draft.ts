@@ -50,6 +50,14 @@ export function usePreviewDragDraft(
         setDraft({ kind: 'clip', clipId, masks });
         follow(() => editing.onDraftMasks(clipId, masks));
       },
+      onDraftShape: (clipId, shape) => {
+        setDraft({ kind: 'clip', clipId, shape });
+        follow(() => editing.onDraftShape(clipId, shape));
+      },
+      onCommitShape: (clipId, shape) => {
+        end();
+        editing.onCommitShape(clipId, shape);
+      },
       onCommitFraming: (clipId, framing) => {
         end();
         editing.onCommitFraming(clipId, framing);

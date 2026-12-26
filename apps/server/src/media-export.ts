@@ -11,6 +11,7 @@ import type {
   ClipKeyframe,
   ClipLook,
   ClipMask,
+  ClipShape,
   MediaAssetRecord,
   ProjectMetadata,
   StreamInventory,
@@ -26,6 +27,8 @@ import {
   clipFraming,
   clipKeyframes,
   hasMotion,
+  hasShapeMotion,
+  clipShape,
   keyframeExpression,
   type KeyframeProperty,
   clipLook,
@@ -84,6 +87,12 @@ import {
   readTemplateShot,
   templateClipTiming,
 } from './templates/template-clips.js';
+import { writeTitleFonts } from './templates/free-title-render.js';
+import {
+  SHAPE_FONTS_DIRNAME,
+  drawShapeMask,
+  type ShapeMaskDrawing,
+} from './templates/shape-mask-render.js';
 
 /**
  * Gate 6 — Kator authoritative FFmpeg export engine (ADR-G6-01).
@@ -159,6 +168,8 @@ export interface PlannedExportClip {
   readonly frame?: PixelRect;
   /** What a crop and an angle leave of it; absent when it is shown whole and upright. */
   readonly shown?: ShownPicture;
+  /** The mask the picture is seen through. It moves with `keyframes`. */
+  readonly shape?: ClipShape;
   readonly masks?: readonly { readonly rect: PixelRect; readonly mode: ClipMask['mode'] }[];
   readonly maskSigma?: number;
   /** 0-1 clip volume and the spans in which other tracks lower it; absent when unchanged. */
@@ -1095,9 +1106,14 @@ export async function buildCompositionRenderPlan(
         hasMotion(pictureKeyframes) && source.width > 0 && source.height > 0
           ? pictureMotion(framing, pictureKeyframes, source, doc)
           : null;
-      const changes = pictureKeyframes.some((item) => item.opacity !== undefined);
+      const shape = clip.tag === 'audio' ? null : clipShape(clip);
+      const changes =
+        pictureKeyframes.some((item) => item.opacity !== undefined) ||
+        (shape !== null && hasShapeMotion(pictureKeyframes));
       const frame =
-        (framing || look || fades || motion || changes) && source.width > 0 && source.height > 0
+        (framing || look || fades || motion || changes || shape) &&
+        source.width > 0 &&
+        source.height > 0
           ? framingRect(framing, source, doc)
           : null;
       clips.push({
@@ -1107,6 +1123,7 @@ export async function buildCompositionRenderPlan(
         ...(frame && !motion && (framing?.crop || framing?.angle)
           ? { shown: shownPicture(framing, frame) }
           : {}),
+        ...(frame && shape ? { shape } : {}),
         ...(look ? { look } : {}),
         ...(fades ? { fades } : {}),
         ...(soundFades ? { soundFades } : {}),
@@ -1291,6 +1308,7 @@ function hasAlpha(item: PlannedExportClip): boolean {
   return (
     Boolean(item.fades) ||
     Boolean(item.keyframes) ||
+    Boolean(item.shape) ||
     Boolean(item.shown?.angle) ||
     (item.look?.opacity ?? 100) < 100
   );
@@ -1360,6 +1378,7 @@ function motionFilter(
   motion: PictureMotion,
   plan: ExportRenderPlan,
   headTrimSec: number,
+  shapeFor: (size: { readonly width: number; readonly height: number }) => string,
 ): string {
   const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
   const { framing, minZoom, maxZoom } = motion;
@@ -1415,7 +1434,7 @@ function motionFilter(
     ];
   });
   return [
-    `,scale=${String(width)}:${String(height)}`,
+    `,scale=${String(width)}:${String(height)}${shapeFor({ width, height })}`,
     ...(crop
       ? [`crop=${[crop.width, crop.height, crop.x, crop.y].map(String).join(':')}:exact=1`]
       : []),
@@ -1488,15 +1507,30 @@ interface ActiveExportClip {
 export function buildCompositionFfmpegArgs(
   plan: ExportRenderPlan,
   outputPath: string,
-  options: {
-    readonly videoEncoder?: ExportVideoEncoder;
-    readonly mode?: 'both' | 'video' | 'audio';
-    readonly threads?: number;
-    readonly videoTrackTimescale?: number;
-    /** Writes the first frame as a PNG of this size instead of a video. */
-    readonly still?: { readonly width: number; readonly height: number };
-  } = {},
+  options: CompositionOptions = {},
 ): string[] {
+  return buildComposition(plan, outputPath, options).args;
+}
+
+interface CompositionOptions {
+  readonly videoEncoder?: ExportVideoEncoder;
+  readonly mode?: 'both' | 'video' | 'audio';
+  readonly threads?: number;
+  readonly videoTrackTimescale?: number;
+  /** Writes the first frame as a PNG of this size instead of a video. */
+  readonly still?: { readonly width: number; readonly height: number };
+}
+
+function buildComposition(
+  plan: ExportRenderPlan,
+  outputPath: string,
+  options: CompositionOptions,
+): {
+  readonly args: string[];
+  /** Mask drawings the filters read, by file name. */
+  readonly shapes: ReadonlyMap<string, ShapeMaskDrawing>;
+} {
+  const shapes = new Map<string, ShapeMaskDrawing>();
   const mode = options.still ? 'video' : (options.mode ?? 'both');
   const includeVideo = mode !== 'audio';
   const includeAudio = mode !== 'video';
@@ -1655,6 +1689,43 @@ export function buildCompositionFfmpegArgs(
     return current;
   };
 
+  /** Multiplies how solid a picture is by a grey one. Both must have the project's frames. */
+  const seenThrough = (inputLabel: string, maskLabel: string, id: string): readonly string[] => [
+    `[${inputLabel}]split[${id}a][${id}b]`,
+    `[${id}b]alphaextract[${id}c]`,
+    `[${id}c][${maskLabel}]blend=all_mode=multiply:shortest=1[${id}d]`,
+    `[${id}a][${id}d]alphamerge`,
+  ];
+
+  /**
+   * Puts a clip's mask on its picture, which has the given size and frames that are on the grid and
+   * start at zero. The result goes on a chain of filters: it starts with a comma, and continues in
+   * chains of its own.
+   */
+  const shapePart = (
+    clip: ActiveExportClip,
+    picture: { readonly width: number; readonly height: number },
+  ): string => {
+    const { item, headTrim, inputIdx } = clip;
+    if (!item.shape) return '';
+    const id = `vshape${String(inputIdx)}`;
+    const fileName = `shape-${String(inputIdx)}.ass`;
+    const drawing = drawShapeMask({
+      shape: item.shape,
+      keyframes: item.keyframes ?? [],
+      picture,
+      frames: Math.ceil(clip.effectiveDuration * fps - 1e-3),
+      sourceMsAt: (frame) =>
+        (item.sourceInSec + (headTrim + frame / fps) * (item.speed ?? 1)) * 1000,
+      fpsNumerator: plan.fpsNumerator,
+      fpsDenominator: plan.fpsDenominator,
+      fileName,
+    });
+    shapes.set(fileName, drawing);
+    const [split, ...rest] = seenThrough(`${id}p`, `${id}m`, id);
+    return `,format=yuva420p[${id}p];${[`${drawing.filter}[${id}m]`, split!, ...rest].join(';')}`;
+  };
+
   /** Changes how solid a picture is over the clip. Frames must be on the grid and start at zero. */
   const appendOpacity = (inputLabel: string, clip: ActiveExportClip): string => {
     const { item, headTrim, inputIdx } = clip;
@@ -1675,18 +1746,22 @@ export function buildCompositionFfmpegArgs(
     // A few pixels are worked out and enlarged: doing it for every pixel is many times slower.
     filters.push(
       `color=c=black:s=16x16:r=${fpsExpr}:d=${(clip.effectiveDuration + 1).toFixed(6)},format=gray,geq=lum='255*${opacity}/100',scale=${String(box.width)}:${String(box.height)}:flags=neighbor[${id}m]`,
-      `[${inputLabel}]split[${id}a][${id}b]`,
-      `[${id}b]alphaextract[${id}c]`,
-      `[${id}c][${id}m]blend=all_mode=multiply:shortest=1[${id}d]`,
-      `[${id}a][${id}d]alphamerge[${id}]`,
     );
+    const parts = seenThrough(inputLabel, `${id}m`, id);
+    filters.push(...parts.slice(0, -1), `${parts.at(-1)!}[${id}]`);
     return id;
   };
 
-  const fitFilterFor = (item: PlannedExportClip, isImage: boolean, headTrim = 0): string => {
-    if (item.motion) return motionFilter(item, item.motion, plan, headTrim).slice(1);
+  const fitFilterFor = (clip: ActiveExportClip): string => {
+    const { item } = clip;
+    const isImage = item.kind === 'image';
+    if (item.motion) {
+      const shapeFor = (size: Parameters<typeof shapePart>[1]) => shapePart(clip, size);
+      return motionFilter(item, item.motion, plan, clip.headTrim, shapeFor).slice(1);
+    }
     if (item.frame) {
-      return `scale=${String(item.frame.width)}:${String(item.frame.height)}${shownFilter(item)}`;
+      const { width, height } = item.frame;
+      return `scale=${String(width)}:${String(height)}${shapePart(clip, item.frame)}${shownFilter(item)}`;
     }
     if (!isImage && item.sourceWidth === plan.width && item.sourceHeight === plan.height) {
       return '';
@@ -1772,7 +1847,7 @@ export function buildCompositionFfmpegArgs(
           );
           srcLabel = appendMasks(trimmed, clip);
         }
-        const fit = fitFilterFor(clip.item, false);
+        const fit = fitFilterFor(clip);
         const fitPart = fit ? `,${fit}` : '';
         const label = `vseg${String(segIdx++)}`;
         const filterIdx = filters.length;
@@ -1853,13 +1928,15 @@ export function buildCompositionFfmpegArgs(
         continue;
       }
 
-      const fit = fitFilterFor(item, item.kind === 'image', clip.headTrim);
+      const fit = fitFilterFor(clip);
       const fitPart = fit ? `,${fit}` : '';
       const alpha = alphaFilter(item, clip.headTrim);
+      // What changes frame by frame is put on frames that start at zero, before they are placed.
+      const framewise = Boolean(item.keyframes) || Boolean(item.shape);
       if (item.kind === 'video') {
         // Trim FIRST so masks (gblur/drawbox) only run on kept frames, in source coordinates.
         let srcLabel = `${String(clip.inputIdx)}:v`;
-        if (item.keyframes) {
+        if (framewise) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           const placed = `vplace${String(clip.inputIdx)}`;
           filters.push(
@@ -1867,7 +1944,7 @@ export function buildCompositionFfmpegArgs(
           );
           srcLabel = appendMasks(trimmed, clip);
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha}${fitPart},format=yuva420p[${placed}]`,
+            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha}${item.fades ? ',setpts=PTS-STARTPTS' : ''}${fitPart},format=yuva420p[${placed}]`,
           );
           srcLabel = appendOpacity(placed, clip);
           filters.push(`[${srcLabel}]setpts=PTS-STARTPTS+${atOffsetExpr},setsar=1[${prepared}]`);
@@ -1898,7 +1975,7 @@ export function buildCompositionFfmpegArgs(
         const matrixPart = plan.pictureMatrix
           ? `,scale=out_color_matrix=${plan.pictureMatrix.name}:out_range=tv,format=yuva420p${plan.pictureMatrix.stated ? '' : ',setparams=colorspace=unknown'}`
           : '';
-        if (item.keyframes) {
+        if (framewise) {
           const placed = `vplace${String(clip.inputIdx)}`;
           filters.push(
             `[${maskedLabel}]format=rgba${alpha},setpts=PTS-STARTPTS,fps=${fpsExpr}${matrixPart}${fitPart},format=yuva420p[${placed}]`,
@@ -2034,7 +2111,7 @@ export function buildCompositionFfmpegArgs(
     args.push('-filter_complex', filters.join(';'), '-map', '[still]', '-frames:v', '1');
     args.push('-threads', String(threads), '-c:v', 'png', '-f', 'image2', '-update', '1');
     args.push(outputPath);
-    return args;
+    return { args, shapes };
   }
   const videoEncoder = options.videoEncoder ?? 'libx264';
   args.push('-filter_complex', filters.join(';'));
@@ -2058,7 +2135,7 @@ export function buildCompositionFfmpegArgs(
     args.push('-movflags', '+faststart');
   }
   args.push('-f', 'mp4', outputPath);
-  return args;
+  return { args, shapes };
 }
 
 /** The shots of every title that is drawn, by clip `sourcePath`. */
@@ -2100,6 +2177,38 @@ export async function runExportFfmpeg(
     await spawnExportFfmpeg(withFile, totalDurationSec, options);
   } finally {
     await fs.promises.rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Renders a plan with FFmpeg. The scripts and fonts that its caption and mask filters read are in a
+ * folder of their own while it runs.
+ */
+export async function renderComposition(
+  plan: ExportRenderPlan,
+  outputPath: string,
+  options: CompositionOptions,
+  run: Omit<Parameters<typeof spawnExportFfmpeg>[2], 'cwd'>,
+): Promise<void> {
+  const { args, shapes } = buildComposition(plan, outputPath, options);
+  const captions = options.mode === 'audio' ? undefined : plan.captionAss;
+  if (!captions && !shapes.size) {
+    return runExportFfmpeg(args, plan.totalDurationSec, run);
+  }
+  await assertCaptionFilterAvailable(run.ffmpegBin);
+  const cwd = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kator-render-'));
+  try {
+    if (captions) writeCaptionScratch(cwd, captions);
+    if (shapes.size) {
+      writeTitleFonts(
+        path.join(cwd, SHAPE_FONTS_DIRNAME),
+        [...shapes.values()].flatMap((shape) => shape.fonts),
+      );
+      for (const [name, { ass }] of shapes) await fs.promises.writeFile(path.join(cwd, name), ass);
+    }
+    await runExportFfmpeg(args, plan.totalDurationSec, { ...run, cwd });
+  } finally {
+    await fs.promises.rm(cwd, { recursive: true, force: true });
   }
 }
 
@@ -2440,7 +2549,8 @@ export class MediaExportManager {
             ),
           );
         }
-        if (fullPlan.captionAss) await assertCaptionFilterAvailable(this.#ffmpegBin);
+        if (fullPlan.captionAss || fullPlan.clips.some((clip) => clip.shape))
+          await assertCaptionFilterAvailable(this.#ffmpegBin);
 
         // Pre-export original-media SHA-256 verification (originals only, never proxies) in
         // parallel with hardware encoder resolution.
@@ -2469,17 +2579,19 @@ export class MediaExportManager {
         const renderFile = async (
           plan: ExportRenderPlan,
           tmpPath: string,
-          captionScratch: string | undefined,
           updateProgress: (progress: number) => void,
         ): Promise<boolean> => {
           const runSinglePass = async (encoder: ExportVideoEncoder) => {
-            const args = buildCompositionFfmpegArgs(plan, tmpPath, { videoEncoder: encoder });
-            await runExportFfmpeg(args, plan.totalDurationSec, {
-              ffmpegBin: this.#ffmpegBin,
-              signal: controller.signal,
-              cwd: captionScratch,
-              onProgress: updateProgress,
-            });
+            await renderComposition(
+              plan,
+              tmpPath,
+              { videoEncoder: encoder },
+              {
+                ffmpegBin: this.#ffmpegBin,
+                signal: controller.signal,
+                onProgress: updateProgress,
+              },
+            );
           };
 
           const runParallelChunked = async (encoder: ExportVideoEncoder, chunkCount: number) => {
@@ -2556,7 +2668,6 @@ export class MediaExportManager {
                 chunkDurations.push(chunkDurSec);
 
                 let chunkCaptionAss: string | undefined;
-                let chunkCaptionDir: string | undefined;
                 if (plan.captionSpec) {
                   const offsetMs = Math.round(offsetSec * 1000);
                   const endMs = Math.round((offsetSec + chunkDurSec) * 1000);
@@ -2575,8 +2686,6 @@ export class MediaExportManager {
                       height: plan.height,
                       fps,
                     });
-                    chunkCaptionDir = path.join(chunkDir, `cap-${String(k)}`);
-                    writeCaptionScratch(chunkCaptionDir, chunkCaptionAss);
                   }
                 }
 
@@ -2592,40 +2701,39 @@ export class MediaExportManager {
                   ...(plan.pictureMatrix ? { pictureMatrix: plan.pictureMatrix } : {}),
                 };
 
-                const chunkArgs = buildCompositionFfmpegArgs(chunkPlan, chunkPath, {
-                  videoEncoder: encoder,
-                  mode: 'video',
-                  threads: perChunkThreads,
-                  videoTrackTimescale: timescale,
-                });
-
                 const idx = k;
                 chunkTasks.push(
-                  runExportFfmpeg(chunkArgs, chunkDurSec, {
-                    ffmpegBin: this.#ffmpegBin,
-                    signal: controller.signal,
-                    cwd: chunkCaptionDir,
-                    onProgress: (p) => {
-                      chunkProgress[idx] = p;
-                      reportAggregateProgress();
+                  renderComposition(
+                    chunkPlan,
+                    chunkPath,
+                    {
+                      videoEncoder: encoder,
+                      mode: 'video',
+                      threads: perChunkThreads,
+                      videoTrackTimescale: timescale,
                     },
-                  }),
+                    {
+                      ffmpegBin: this.#ffmpegBin,
+                      signal: controller.signal,
+                      onProgress: (p) => {
+                        chunkProgress[idx] = p;
+                        reportAggregateProgress();
+                      },
+                    },
+                  ),
                 );
               }
 
               // Encode one continuous AAC audio track in parallel so chunk boundaries have zero
               // AAC priming drift or audio glitches.
               const audioPath = path.join(chunkDir, 'audio.m4a');
-              const audioArgs = buildCompositionFfmpegArgs(plan, audioPath, {
-                mode: 'audio',
-                threads: 2,
-              });
               chunkTasks.push(
-                runExportFfmpeg(audioArgs, plan.totalDurationSec, {
-                  ffmpegBin: this.#ffmpegBin,
-                  signal: controller.signal,
-                  onProgress: () => {},
-                }),
+                renderComposition(
+                  plan,
+                  audioPath,
+                  { mode: 'audio', threads: 2 },
+                  { ffmpegBin: this.#ffmpegBin, signal: controller.signal, onProgress: () => {} },
+                ),
               );
 
               await Promise.all(chunkTasks);
@@ -2753,28 +2861,19 @@ export class MediaExportManager {
             };
           }
           const plan = split ? await planRange(parts[index]) : fullPlan;
-          let captionScratch: string | undefined;
-          try {
-            if (plan.captionAss) {
-              captionScratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-export-captions-'));
-              writeCaptionScratch(captionScratch, plan.captionAss);
-            }
-            const validated = await renderFile(plan, tmpPath, captionScratch, (progress) => {
-              if (record.state.status !== 'running') return;
-              const overall = split
-                ? (doneSec + progress * plan.totalDurationSec) / fullPlan.totalDurationSec
-                : progress;
-              record.state = { ...record.state, progress: Math.min(1, overall) };
-            });
-            if (validated) {
-              // Already checked.
-            } else if (index < tmpPaths.length - 1) {
-              await validateExportedMp4(tmpPath, plan, { signal: controller.signal });
-            } else {
-              unchecked = { path: tmpPath, plan };
-            }
-          } finally {
-            if (captionScratch) fs.rmSync(captionScratch, { recursive: true, force: true });
+          const validated = await renderFile(plan, tmpPath, (progress) => {
+            if (record.state.status !== 'running') return;
+            const overall = split
+              ? (doneSec + progress * plan.totalDurationSec) / fullPlan.totalDurationSec
+              : progress;
+            record.state = { ...record.state, progress: Math.min(1, overall) };
+          });
+          if (validated) {
+            // Already checked.
+          } else if (index < tmpPaths.length - 1) {
+            await validateExportedMp4(tmpPath, plan, { signal: controller.signal });
+          } else {
+            unchecked = { path: tmpPath, plan };
           }
           doneSec += plan.totalDurationSec;
         }
