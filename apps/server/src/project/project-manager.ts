@@ -1244,6 +1244,36 @@ export class ProjectManager {
     });
   }
 
+  /**
+   * The composition as it would be with a session's newest edit that still waits for the user, or
+   * null when there is none for the current revision. Nothing is written.
+   */
+  async waitingEdit(sessionId: string): Promise<{
+    readonly metadata: ProjectMetadata;
+    readonly filmHtml: string;
+    readonly shotFiles: Readonly<Record<string, string>>;
+  } | null> {
+    const { metadata, filmHtml } = this.readState();
+    const proposal = this.store
+      .listProposals(metadata.projectId)
+      .find(
+        (item) =>
+          item.sessionId === sessionId &&
+          item.status === 'reviewable' &&
+          item.baseRevision === metadata.activeRevision,
+      );
+    if (!proposal) return null;
+    const known = await this.proposalMetadata(metadata, proposal);
+    const compiled = this.compileWithServerErrors(filmHtml, known, {
+      projectId: known.projectId,
+      baseRevision: proposal.baseRevision,
+      requestId: proposal.requestId,
+      actor: 'agent',
+      commands: proposal.commands,
+    });
+    return { metadata: known, filmHtml: compiled.nextHtml, shotFiles: compiled.shotFiles };
+  }
+
   private compileWithServerErrors(
     filmHtml: string,
     metadata: ProjectMetadata,

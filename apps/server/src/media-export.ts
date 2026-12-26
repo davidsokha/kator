@@ -863,6 +863,8 @@ export async function buildCompositionRenderPlan(
     readonly signal?: AbortSignal;
     readonly templates?: ExportTemplateSource;
     readonly range?: ExportRange;
+    /** Leaves out all sound, so that a question about it cannot stop a single frame. */
+    readonly pictureOnly?: boolean;
     /** Stream inventories for the audio choice; probes the file directly when omitted. */
     readonly inventories?: {
       get(asset: { sha256: string; locator: string }): Promise<StreamInventory>;
@@ -1024,7 +1026,9 @@ export async function buildCompositionRenderPlan(
       const linkedSound = folded.get(clip.id);
       const isVideoAsset = inferMediaKind(asset.codec, asset.aliasPath) === 'video';
       let sound: { audioStreamIndex?: number; audioDelayMs?: number } | null = null;
-      if (clip.tag === 'audio') {
+      if (options.pictureOnly) {
+        // No sound to look up.
+      } else if (clip.tag === 'audio') {
         // An audio clip can play the sound of a video.
         sound = isVideoAsset ? await resolveVideoSound(asset) : {};
       } else if (clip.tag === 'video' && (linkedSound || clipPlaysEmbeddedAudio(clip))) {
@@ -1312,9 +1316,11 @@ export function buildCompositionFfmpegArgs(
     readonly mode?: 'both' | 'video' | 'audio';
     readonly threads?: number;
     readonly videoTrackTimescale?: number;
+    /** Writes the first frame as a PNG of this size instead of a video. */
+    readonly still?: { readonly width: number; readonly height: number };
   } = {},
 ): string[] {
-  const mode = options.mode ?? 'both';
+  const mode = options.still ? 'video' : (options.mode ?? 'both');
   const includeVideo = mode !== 'audio';
   const includeAudio = mode !== 'video';
   const args: string[] = ['-v', 'error', '-nostdin', '-y', '-progress', 'pipe:1'];
@@ -1784,8 +1790,18 @@ export function buildCompositionFfmpegArgs(
     }
   }
 
-  const videoEncoder = options.videoEncoder ?? 'libx264';
   const threads = options.threads ?? exportThreadCount();
+  if (options.still) {
+    const { width, height } = options.still;
+    filters.push(
+      `[${currentVideoLabel}]scale=${String(width)}:${String(height)}:flags=area,format=rgb24[still]`,
+    );
+    args.push('-filter_complex', filters.join(';'), '-map', '[still]', '-frames:v', '1');
+    args.push('-threads', String(threads), '-c:v', 'png', '-f', 'image2', '-update', '1');
+    args.push(outputPath);
+    return args;
+  }
+  const videoEncoder = options.videoEncoder ?? 'libx264';
   args.push('-filter_complex', filters.join(';'));
   if (includeVideo) args.push('-map', `[${currentVideoLabel}]`);
   if (includeAudio) args.push('-map', `[${finalAudioLabel}]`);
@@ -1810,7 +1826,24 @@ export function buildCompositionFfmpegArgs(
   return args;
 }
 
-function runExportFfmpeg(
+/** The shots of every title that is drawn, by clip `sourcePath`. */
+export function captureTemplateShots(
+  filmHtml: string,
+  metadata: ProjectMetadata,
+  read: (clip: ParsedClip) => TemplateShot,
+): Map<string, TemplateShot> {
+  const shots = new Map<string, TemplateShot>();
+  for (const track of parseFilmComposition(filmHtml, metadata.defaultTimebase).tracks) {
+    if (track.attrs['hidden'] === true || track.attrs['hidden'] === 'true') continue;
+    for (const clip of track.clips) {
+      if (clip.disabled || !isTemplateClip(clip) || shots.has(clip.sourcePath)) continue;
+      shots.set(clip.sourcePath, read(clip));
+    }
+  }
+  return shots;
+}
+
+export function runExportFfmpeg(
   args: readonly string[],
   totalDurationSec: number,
   options: {
@@ -2048,7 +2081,10 @@ export class MediaExportManager {
     }
 
     // Template shot files are read now, with the revision being exported, not later.
-    const shots = this.#captureTemplateShots(input.filmHtml, input.metadata);
+    const shots = captureTemplateShots(input.filmHtml, input.metadata, (clip) => {
+      if (!this.#projectDir || !this.#media) throw new Error('TEMPLATE_RENDERER_UNAVAILABLE');
+      return readTemplateShot(this.#projectDir, clip);
+    });
 
     const jobId = `exp-${randomUUID().slice(0, 8)}`;
     const requestedName =
@@ -2564,20 +2600,6 @@ export class MediaExportManager {
     record.promise = run;
     this.#jobs.set(jobId, record);
     return initialState;
-  }
-
-  #captureTemplateShots(filmHtml: string, metadata: ProjectMetadata): Map<string, TemplateShot> {
-    const shots = new Map<string, TemplateShot>();
-    const doc = parseFilmComposition(filmHtml, metadata.defaultTimebase);
-    for (const track of doc.tracks) {
-      if (track.attrs['hidden'] === true || track.attrs['hidden'] === 'true') continue;
-      for (const clip of track.clips) {
-        if (clip.disabled || !isTemplateClip(clip) || shots.has(clip.sourcePath)) continue;
-        if (!this.#projectDir || !this.#media) throw new Error('TEMPLATE_RENDERER_UNAVAILABLE');
-        shots.set(clip.sourcePath, readTemplateShot(this.#projectDir, clip));
-      }
-    }
-    return shots;
   }
 
   async waitForJob(jobId: string): Promise<ExportJobState | undefined> {

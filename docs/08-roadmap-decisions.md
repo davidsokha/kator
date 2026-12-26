@@ -957,3 +957,15 @@ Requested by the owner. `propose_revision` returned no warnings, and an agent th
 - **Bounded.** One edit and two corrections per turn. Refused edits do not count, but they do count as tool calls.
 - **Refused edits.** The agent now gets the reason. A refused correction leaves the earlier edit as it was.
 - **Not for `kator mcp`.** Those calls belong to no turn, so their proposals still wait side by side. They do get the warnings.
+
+## Agents see the finished picture (2026-12-26)
+
+Owner-approved after the Kator promo, whose agent could edit but had to export test videos to see what it had made.
+
+- **What.** `get_edit_frames` returns one JPEG with 1 to 12 frames of the finished picture and a legend with each frame's time and clips. Without times, six frames are spread over the timeline. Fewer frames are shown larger.
+- **Which version.** The agent's own edit that still waits for the user, or the project when there is none. A waiting edit is worked out again in memory; nothing is saved. An agent never sees another conversation's waiting edit.
+- **Same as the export.** The frames use the exporter's render plan and filters, so titles, captions, masks, framing, look and fades match. A test compares a waiting edit's frame with the exported video.
+- **Sent to the provider.** The same kind of data, under the same conditions, as `get_contact_sheet`. Nothing is sent unless the agent asks for it. Captions on the timeline are visible in the frames.
+- **Originals.** They are only read and must be present, but their fingerprint is not checked again for each look, which would read whole files. Export still checks it.
+- **Bounded.** One request is drawn at a time, with three FFmpeg processes, a 60-second limit and the size limit of a contact sheet. Its temporary folder is always removed.
+- **Not included.** Sound, moving pictures, and pictures for models that cannot see images; those still get the legend.
