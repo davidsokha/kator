@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import type { DrawnShapeKind } from '@kator/core';
 import { formatLength } from './clock.js';
 import type { SoundEffectId } from '@kator/contracts';
 import { useI18n } from '../i18n/index.js';
@@ -32,6 +33,7 @@ import {
   StarFilledIcon,
   StarIcon,
   TextTIcon,
+  ShapesIcon,
   TransitionsIcon,
 } from '../ui/icons.js';
 import {
@@ -61,6 +63,7 @@ import {
   type AssetScopeId,
 } from './asset-library.js';
 import { SoundLibrary, type SoundLibraryApi } from './SoundLibrary.js';
+import { ShapeLibrary } from './ShapeLibrary.js';
 import { TransitionLibrary } from './TransitionLibrary.js';
 import { canInsertPart, type MediaParts, type PlannedEdit } from './edit-planning.js';
 import type {
@@ -93,6 +96,7 @@ export interface MediaPanelProps {
     ((mediaId: string, event: ReactPointerEvent<HTMLButtonElement>) => void) | undefined;
   readonly soundLibrary?: SoundLibraryApi | undefined;
   readonly onAddSound?: ((soundId: SoundEffectId) => Promise<void>) | undefined;
+  readonly onAddShape?: ((kind: DrawnShapeKind) => void) | undefined;
   /** Clips selected on the timeline, which transitions go to. */
   readonly timelineSelection?: readonly string[] | undefined;
   /** Absent while edits cannot be sent. */
@@ -169,6 +173,8 @@ function CategoryIcon({ category }: { readonly category: AssetCategoryId }) {
       return <MusicIcon size={14} />;
     case 'text':
       return <TextTIcon size={14} />;
+    case 'shapes':
+      return <ShapesIcon size={14} />;
     case 'stickers':
       return <ImageIcon size={14} />;
     case 'filters':
@@ -243,6 +249,7 @@ export const MediaPanel = memo(function MediaPanel({
   onMediaPointerDown,
   soundLibrary,
   onAddSound,
+  onAddShape,
   timelineSelection = NOTHING,
   onSubmitEdit,
   onImport,
@@ -344,6 +351,7 @@ export const MediaPanel = memo(function MediaPanel({
     project && soundLibrary && category === 'sounds' && scope !== 'import',
   );
 
+  const showsShapes = category === 'shapes' && scope === 'library';
   const showsTransitions = category === 'transitions' && scope === 'library';
 
   let emptyState: ReactNode = null;
@@ -678,6 +686,8 @@ export const MediaPanel = memo(function MediaPanel({
                     favoritesOnly={scope === 'favorites'}
                     onAdd={onAddSound}
                   />
+                ) : project && showsShapes ? (
+                  <ShapeLibrary query={searchQuery} onAdd={onAddShape} />
                 ) : project && showsTransitions ? (
                   <TransitionLibrary
                     project={project}

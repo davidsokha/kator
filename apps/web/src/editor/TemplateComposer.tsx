@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import type { TemplateId } from '@kator/contracts';
 import {
   FREE_TITLE_DEFAULTS,
   MAX_FREE_TITLE_CHARS,
@@ -8,6 +7,7 @@ import {
   templateMotionsFor,
   type FreeTitleProps,
   type TemplateMotion,
+  type TitleTemplateId,
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import {
@@ -35,7 +35,7 @@ function checkUnsupportedText(value: string): 'khmer' | 'other' | null {
 
 export interface TemplateComposerProps {
   readonly project: WorkspaceProjectView;
-  readonly initialTemplateId?: TemplateId | undefined;
+  readonly initialTemplateId?: TitleTemplateId | undefined;
   readonly initialText?: string | undefined;
   readonly initialSubtitle?: string | undefined;
   readonly initialAnchor?: string | undefined;
@@ -57,7 +57,7 @@ export interface TemplateComposerProps {
 }
 
 const TEMPLATE_OPTION_DEFS: readonly {
-  readonly value: TemplateId;
+  readonly value: TitleTemplateId;
   readonly key:
     'template.lowerThird' | 'template.editorialTitle' | 'template.callout' | 'template.freeText';
 }[] = [
@@ -83,7 +83,7 @@ const ANCHOR_OPTION_DEFS: readonly {
   { value: 'bottom_right', key: 'template.anchor.bottom_right' },
 ];
 
-const TEXT_LIMITS: Record<TemplateId, { readonly text: number; readonly subtitle: number }> = {
+const TEXT_LIMITS: Record<TitleTemplateId, { readonly text: number; readonly subtitle: number }> = {
   editorial_title: { text: 80, subtitle: 120 },
   lower_third: { text: 60, subtitle: 80 },
   callout: { text: 60, subtitle: 80 },
@@ -110,7 +110,7 @@ export function TemplateComposer({
   disabled = false,
 }: TemplateComposerProps) {
   const { t } = useI18n();
-  const [templateId, setTemplateId] = useState<TemplateId>(initialTemplateId);
+  const [templateId, setTemplateId] = useState<TitleTemplateId>(initialTemplateId);
   const [text, setText] = useState(initialText);
   const [subtitle, setSubtitle] = useState(initialSubtitle);
   const [anchor, setAnchor] = useState(initialAnchor);
@@ -143,7 +143,7 @@ export function TemplateComposer({
         : scriptWarning === 'free'
           ? t('template.free.textNotice')
           : null;
-  const templateOptions: SelectOption<TemplateId>[] = TEMPLATE_OPTION_DEFS.map((o) => ({
+  const templateOptions: SelectOption<TitleTemplateId>[] = TEMPLATE_OPTION_DEFS.map((o) => ({
     value: o.value,
     label: t(o.key),
   }));

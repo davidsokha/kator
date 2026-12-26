@@ -12,8 +12,10 @@ import {
 import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon } from '../ui/icons.js';
 import { StatusBadge } from '../ui/primitives.js';
+import { DrawnShape } from './DrawnShape.js';
+import { isDrawnShape } from './drawn-shape-planning.js';
 import { clipAtSource } from './keyframe-view.js';
-import { isPlaced, isPlacedTitle, placedTitleStyle } from './picture-layout.js';
+import { isPlaced, isPlacedTitle, placedTitleStyle, titleLayout } from './picture-layout.js';
 import {
   clipCoversTime,
   stageOf,
@@ -179,6 +181,33 @@ function entranceStyle(sheet: TitleEntranceSheet, frame: number, stage: StageSiz
   };
 }
 
+/** How a title or shape is shown at a moment of its own time, by the rules the export uses. */
+function settingsAt(
+  clip: TimelineClipView,
+  stage: StageSize,
+  design: { readonly durationSeconds: number; readonly motion?: TemplateMotion | undefined },
+  localSeconds: number,
+) {
+  const { durationSeconds, motion } = design;
+  const offset = templateOffset(templateSlide(motion, durationSeconds, stage), localSeconds);
+  // Keyframes of the opacity say all of it, so they replace the title's own fades.
+  const opacity =
+    (clip.keyframes?.some((keyframe) => keyframe.opacity !== undefined)
+      ? 1
+      : templateOpacity(localSeconds, durationSeconds, motion)) *
+    ((clip.look?.opacity ?? 100) / 100);
+  const placed = isPlacedTitle(clip) ? placedTitleStyle(clip, stage, offset) : null;
+  return { opacity, offset, placed };
+}
+
+/** The element covers the stage, so its own size turns stage pixels into percent. */
+function movedStyle(offset: { readonly x: number; readonly y: number }, stage: StageSize) {
+  if (!offset.x && !offset.y) return {};
+  return {
+    transform: `translate(${String((offset.x / stage.width) * 100)}%, ${String((offset.y / stage.height) * 100)}%)`,
+  };
+}
+
 function errorCode(err: unknown): string {
   if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
     return err.code;
@@ -230,9 +259,16 @@ export function TemplateOverlays({
   projectRef.current = project;
   const revision = project.revision;
   const active = activeTemplates(project, playhead);
-  // The topmost templates are drawn when more overlap than can be held.
-  const drawn = active.slice(-MAX_LOADED_TEMPLATES);
-  const activeKey = drawn.map((entry) => entry.clip.id).join('\n');
+  // Shapes are drawn here, so only the others need a picture. The topmost are drawn when more
+  // overlap than can be held.
+  const loaded = active.filter(({ clip }) => !isDrawnShape(clip));
+  const omitted = Math.max(0, loaded.length - MAX_LOADED_TEMPLATES);
+  const left = new Set(loaded.slice(0, omitted));
+  const drawn = active.filter((entry) => !left.has(entry));
+  const activeKey = loaded
+    .slice(omitted)
+    .map((entry) => entry.clip.id)
+    .join('\n');
   const playheadSeconds = rationalTimeToSeconds(playhead);
   // Coarse playhead buckets keep the nearest set current without refetching every frame.
   const playheadBucket = Math.floor(playheadSeconds / 5);
@@ -243,7 +279,7 @@ export function TemplateOverlays({
     const taken = new Set(onScreen);
     const bucketStart = playheadBucket * 5;
     const others = project.clips
-      .filter((clip) => clip.template && !taken.has(clip.id))
+      .filter((clip) => clip.template && !isDrawnShape(clip) && !taken.has(clip.id))
       .map((clip) => {
         const start = rationalTimeToSeconds(clip.startTime);
         const end = start + rationalTimeToSeconds(clip.durationTime);
@@ -374,6 +410,27 @@ export function TemplateOverlays({
   let failure: { label: string; message: string } | null = null;
   const layers = drawn.map(({ clip, localSeconds }) => {
     const stage = stageOf(project);
+    const zIndex = zIndexByClipId?.get(clip.id);
+    if (isDrawnShape(clip)) {
+      const layout = titleLayout(clip, stage)?.shape;
+      const { durationSeconds = rationalTimeToSeconds(clip.durationTime), props } = clip.template!;
+      const motion = props?.['motion'] as TemplateMotion | undefined;
+      const { opacity, offset, placed } = settingsAt(
+        clip,
+        stage,
+        { durationSeconds, motion },
+        localSeconds,
+      );
+      return layout ? (
+        <DrawnShape
+          key={clip.id}
+          clipId={clip.id}
+          layout={layout}
+          stage={stage}
+          style={{ opacity, zIndex, ...(placed ?? movedStyle(offset, stage)) }}
+        />
+      ) : null;
+    }
     const current = images.get(`${clip.id}@${revision}`);
     // Until the new revision is asked for, the entry of the one before is still there.
     const known = current ?? [...images].find(([key]) => key.startsWith(`${clip.id}@`))?.[1];
@@ -394,18 +451,7 @@ export function TemplateOverlays({
       failure ??= { label: clip.label, message: entry.message };
       return null;
     }
-    const offset = templateOffset(
-      templateSlide(entry.motion, entry.durationSeconds, stage),
-      localSeconds,
-    );
-    // Keyframes of the opacity say all of it, so they replace the title's own fades.
-    const opacity =
-      (clip.keyframes?.some((keyframe) => keyframe.opacity !== undefined)
-        ? 1
-        : templateOpacity(localSeconds, entry.durationSeconds, entry.motion)) *
-      ((clip.look?.opacity ?? 100) / 100);
-    const placed = isPlacedTitle(clip) ? placedTitleStyle(clip, stage, offset) : null;
-    const zIndex = zIndexByClipId?.get(clip.id);
+    const { opacity, offset, placed } = settingsAt(clip, stage, entry, localSeconds);
     const entering = entranceFrame(entry.entrance?.sheet, localSeconds);
     if (entry.entrance && entering !== null) {
       const frame = (
@@ -446,19 +492,12 @@ export function TemplateOverlays({
         style={{
           opacity,
           zIndex,
-          // The image covers the stage, so its own size turns stage pixels into percent.
-          ...(placed ??
-            (offset.x || offset.y
-              ? {
-                  transform: `translate(${String((offset.x / stage.width) * 100)}%, ${String((offset.y / stage.height) * 100)}%)`,
-                }
-              : {})),
+          ...(placed ?? movedStyle(offset, stage)),
         }}
       />
     );
   });
   const status = failure as { label: string; message: string } | null;
-  const omitted = active.length - drawn.length;
   return (
     <>
       {layers}
@@ -476,7 +515,7 @@ export function TemplateOverlays({
             tone="warning"
             label={t('overlay.templatesCapped', {
               limit: MAX_LOADED_TEMPLATES,
-              total: active.length,
+              total: loaded.length,
             })}
           />
         </div>

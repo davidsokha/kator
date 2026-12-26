@@ -1,6 +1,11 @@
 import type { ReactNode } from 'react';
 import type { DiagnosticEntry, ProposalRecord, RationalTime, SafeScalar } from '@kator/contracts';
-import { hasVisibleChanges, rationalTimeToSeconds, type ProposalComparison } from '@kator/core';
+import {
+  hasVisibleChanges,
+  isDrawnShapeKind,
+  rationalTimeToSeconds,
+  type ProposalComparison,
+} from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon, ChevronDownIcon } from '../ui/icons.js';
 import { Button, EmptyState, Segmented, StatusBadge } from '../ui/primitives.js';
@@ -149,6 +154,11 @@ export function ProposalReviewPanel({
   disabled = false,
 }: ProposalReviewPanelProps) {
   const { t, tPlural } = useI18n();
+  /** The kind of a drawn shape; titles go by the name of their design. */
+  const templateName = (change: ProposalComparison['templateChanges'][number]) => {
+    const kind = (change.afterProps ?? change.beforeProps)?.['shape'];
+    return isDrawnShapeKind(kind) ? t(`shape.${kind}`) : change.templateId;
+  };
   if (!proposal) {
     return <EmptyState title={t('review.emptyTitle')} description={t('review.emptyDesc')} />;
   }
@@ -382,7 +392,7 @@ export function ProposalReviewPanel({
               {comparison.templateChanges.map((tc) => (
                 <li key={`tpl-${tc.clipId}-${tc.kind}`} className="kator-num">
                   {t(`review.change.template.${tc.kind}`, {
-                    template: tc.templateId,
+                    template: templateName(tc),
                     clip: tc.clipId,
                   })}
                   {tc.kind === 'updated' && tc.beforeProps

@@ -105,6 +105,7 @@ import {
 import {
   MAX_QUEUED_EDITS,
   predictEdit,
+  predictTemplateProps,
   replayPendingEdits,
   type ProjectState,
   type QueuedEdit,
@@ -1578,10 +1579,18 @@ export function App() {
   }
 
   /** Puts a project state on screen and marks it newer than any refresh already in flight. */
-  function showProjectState(metadata: ProjectMetadata, document: ParsedFilmDocument) {
+  function showProjectState(
+    metadata: ProjectMetadata,
+    document: ParsedFilmDocument,
+    designs: NonNullable<ProjectSnapshotResponse['templateProps']> = {},
+  ) {
     displayRef.current = { metadata, document };
     snapVersionRef.current += 1;
-    setProjectSnap((prev) => (prev ? { ...prev, metadata, document } : prev));
+    setProjectSnap((prev) =>
+      prev
+        ? { ...prev, metadata, document, templateProps: { ...prev.templateProps, ...designs } }
+        : prev,
+    );
   }
 
   /** Restores a checkpoint chosen from the checkpoint list; undo restores the one before it. */
@@ -1659,7 +1668,7 @@ export function App() {
     });
     setPendingEdits(editQueueRef.current.length);
     setEditError(null);
-    showProjectState(shown.metadata, prediction.document);
+    showProjectState(shown.metadata, prediction.document, predictTemplateProps(commands));
     void processEditQueue();
     return true;
   }
@@ -2200,7 +2209,14 @@ export function App() {
           projectSnapshotToWorkspaceView({
             metadata: snapMetadata,
             document: activeComparison.proposedDocument,
-            ...(snapTemplateProps ? { templateProps: snapTemplateProps } : {}),
+            templateProps: {
+              ...snapTemplateProps,
+              ...Object.fromEntries(
+                activeComparison.templateChanges.flatMap(({ clipId, afterProps }) =>
+                  afterProps ? [[clipId, afterProps]] : [],
+                ),
+              ),
+            },
           }),
           serverMediaUrls,
         ),

@@ -120,11 +120,28 @@ export {
   type TitleTextMotion,
 } from './free-title.js';
 export {
+  DRAWN_SHAPES,
+  DRAWN_SHAPE_DEFAULTS,
+  DRAWN_SHAPE_LIMITS,
+  DRAWN_SHAPE_SHADOW_OPACITY,
+  areaOutline,
+  drawnShapeKeys,
+  isDrawnShapeKind,
+  isOnDrawnShape,
+  type DrawnShapeKind,
+  type DrawnShapeLayout,
+  type DrawnShapeProps,
+  type ShapeContours,
+  type ShapePoint,
+} from './drawn-shape.js';
+export {
   DEFAULT_CALLOUT_ANCHOR,
   TEMPLATE_ANCHORS,
   TEMPLATE_DURATION_ATTR,
   TEMPLATE_FADE_SECONDS,
   TEMPLATE_IDS,
+  TITLE_TEMPLATE_IDS,
+  type TitleTemplateId,
   TEMPLATE_MOTIONS,
   TEMPLATE_SLIDE_SECONDS,
   TEMPLATE_MIN_STAGE_SIDE,

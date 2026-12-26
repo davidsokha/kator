@@ -4,6 +4,7 @@ import {
   rationalTimeToSeconds,
   secondsToRationalTime,
   type FreeTitleProps,
+  type TitleTemplateId,
 } from '@kator/core';
 import { useI18n, type MessageKey } from '../i18n/index.js';
 import {
@@ -15,6 +16,7 @@ import {
   ImageIcon,
   ListIcon,
   LockIcon,
+  ShapesIcon,
 } from '../ui/icons.js';
 import {
   EmptyState,
@@ -36,8 +38,9 @@ import type { KeyframeTools } from './KeyframeControls.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import { StageSettings } from './StageSettings.js';
 import { TemplateComposer } from './TemplateComposer.js';
+import { DrawnShapeSection } from './DrawnShapeSection.js';
+import { isDrawnShape } from './drawn-shape-planning.js';
 import { TitleSections } from './TitleSections.js';
-import type { TemplateId } from '@kator/contracts';
 import {
   formatTimecode,
   type RightPanelTab,
@@ -215,7 +218,9 @@ const InspectorBody = memo(function InspectorBody({
         ? AudioWaveformIcon
         : clipMediaKind === 'image'
           ? ImageIcon
-          : FilmIcon;
+          : isDrawnShape(clip)
+            ? ShapesIcon
+            : FilmIcon;
     const clipStartSec = rationalTimeToSeconds(clip.startTime);
     const clipDurationSec = Number(rationalTimeToSeconds(clip.durationTime).toFixed(3));
     const clipEndTime = secondsToRationalTime(
@@ -272,7 +277,16 @@ const InspectorBody = memo(function InspectorBody({
           </InspectorSection>
         )}
 
-        {clip.template && onSubmitEdit ? (
+        {isDrawnShape(clip) && onSubmitEdit && onDraft ? (
+          <DrawnShapeSection
+            key={`shape-${clip.id}`}
+            project={project}
+            clip={clip}
+            disabled={Boolean(editingDisabled) || clip.locked}
+            onSubmitEdit={onSubmitEdit}
+            onDraft={onDraft}
+          />
+        ) : clip.template && onSubmitEdit ? (
           <InspectorSection title={t('right.titleSection')}>
             <TemplateComposer
               key={`${clip.id}:${JSON.stringify(clip.template.props ?? null)}`}
@@ -280,7 +294,7 @@ const InspectorBody = memo(function InspectorBody({
               clipId={clip.id}
               trackId={clip.trackId}
               frame={toFrames(clip.startTime, project)}
-              initialTemplateId={clip.template.templateId as TemplateId}
+              initialTemplateId={clip.template.templateId as TitleTemplateId}
               initialText={templateText(clip.template.props?.['text'])}
               initialSubtitle={templateText(clip.template.props?.['subtitle'])}
               initialAnchor={templateText(clip.template.props?.['anchor']) || undefined}

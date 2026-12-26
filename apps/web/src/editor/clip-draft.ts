@@ -1,6 +1,6 @@
 import type { CaptionStyle, ClipFraming, ClipLook, ClipMask, ClipShape } from '@kator/contracts';
 import { keyframesUnder } from './keyframe-view.js';
-import type { WorkspaceProjectView } from './workspace-store.js';
+import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
 /**
  * A change being dragged or slid but not saved yet. It is drawn over the project in this window
@@ -15,6 +15,8 @@ export type WorkspaceDraft =
       readonly shape?: ClipShape | null;
       readonly look?: ClipLook | null;
       readonly volume?: number;
+      /** A drawn shape with other settings. */
+      readonly template?: NonNullable<TimelineClipView['template']>;
     }
   | { readonly kind: 'captionStyle'; readonly style: CaptionStyle };
 

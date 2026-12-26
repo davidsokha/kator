@@ -1090,3 +1090,16 @@ Owner-approved plan in three steps. The first gave one shared command, with a di
 - **Transitions in the library.** The list puts one at the cut of the selected clip, on either side of it, and marks the one that is there. The length and the side are in the Inspector.
 - **Checked.** Tests in Core compare 30 places of the stage at several moments with what each transition should show, from every side and in both track orders, also for pictures that are turned or larger than the stage. A browser test compares the middle of each of the five in the preview with the exported frame. Export tests measure the sound of both clips over the overlap. In a live test with Claude on generated footage, one request gave a slide from the left, a wipe from the bottom and a circle, and a second one in a new session changed the circle to a fade through black and took the wipe away; each took one proposal.
 - **Cost.** Thirty seconds of 1080p with one transition exported in 9 s for a dissolve, a wipe or a circle on a 12-core computer, and in 21 to 22 s for a slide or a zoom, because a clip with movement is drawn frame by frame for its whole length. A push was not measured.
+
+## Shapes (2026-12-27)
+
+Owner-approved plan for logos and shapes in three steps. This is the first: a box, a circle, a line and an arrow. Shapes that draw themselves and SVG logos follow.
+
+- **What it is.** A shape has a colour, and a box or circle also an outline, of which either may be left out. A box can have round corners, and every shape a soft shadow. The library has a section for them, and the Inspector their settings.
+- **Its own kind, on the title system.** For people and agents a shape is something other than a title. Underneath it is one more design of the titles, placed with the same command, so slides, fades, position, angle, opacity, masks, keyframes, locks and undo work without a second set of rules. Kator versions from before this cannot open a project that contains a shape.
+- **Names.** In the code, "shape" already means a clip's mask. The new ones are called drawn shapes there.
+- **Same as the preview.** Core works out the outlines once. The preview draws them itself, so a slider shows its effect at once, and the export draws them with libass. A browser test compares the two for filled and hollow shapes, with and without a shadow. Titles and shapes fade in and out one frame longer in the export where a quarter of a second is not a whole number of frames, because FFmpeg rounds up; that was so for titles before.
+- **Sizes.** In % of the short side of the stage, so that a circle stays round when the stage changes. A shape is kept on the picture. To let it run over an edge, move or grow it.
+- **Longer and shorter.** The end of a shape can be pulled past its first length on the timeline, unlike that of a title.
+- **Tried with an agent.** In a live test, Claude put words on a see-through card with round corners, underlined one of them and let an arrow point to the middle. On a second request it made the card blue with a white outline and turned the arrow into a ring, and changed nothing else.
+- **Not included.** Drawing by hand, single points, gradients, ready-made icons and stickers, and joining a box to its words so that they move as one.

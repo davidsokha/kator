@@ -17,6 +17,7 @@ import {
   type FreeTitleLayout,
   type PixelRect,
   type TitleEntrance,
+  type TitleFontKey,
   type TemplateProps,
 } from '@kator/core';
 import {
@@ -29,6 +30,7 @@ import { type MediaGrantSigner, parseByteRange } from './media-access.js';
 import { withSharedMediaJobSlot, type MediaJobKind } from './media-job-slot.js';
 import { audioKeySuffix, type PlaybackAudio } from './playback-audio.js';
 import { resolveRuntimeTool } from './runtime-tools.js';
+import { drawnShapeAss, drawnShapeFingerprint } from './templates/drawn-shape-render.js';
 import {
   entranceSheetArgs,
   freeTitleAss,
@@ -36,7 +38,7 @@ import {
   freeTitleFingerprint,
   FREE_TITLE_RENDERER_VERSION,
   titleFontSource,
-  writeFreeTitleScratch,
+  writeTitleScratch,
 } from './templates/free-title-render.js';
 import { TEMPLATE_FONT_PATH, verifyTemplateFont } from './templates/font-file.js';
 import {
@@ -2351,10 +2353,14 @@ export class MediaProxyManager {
     const whole = layoutTemplate(input.templateId, input.props, input);
     const { detail } = input;
     const layout = detail ? titleDetail(whole, detail.window, detail.scale) : whole;
-    const { free, width, height } = layout;
+    const { free, shape, width, height } = layout;
     const size = { width, height };
     const key = buildDerivedCacheKey({
-      fingerprint: free ? freeTitleFingerprint(free, size) : templateRasterFingerprint(input),
+      fingerprint: shape
+        ? drawnShapeFingerprint(shape, size)
+        : free
+          ? freeTitleFingerprint(free, size)
+          : templateRasterFingerprint(input),
       profile: `template-${String(width)}x${String(height)}${detail ? `-${canonicalJson(detail)}` : ''}`,
       algorithmVersion: TEMPLATE_RENDERER_VERSION,
     });
@@ -2371,6 +2377,11 @@ export class MediaProxyManager {
       produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
         if (free) {
           await this.#drawFreeTitle(free, size, tmpPath, jobSignal, remainingCapacityBytes);
+          return;
+        }
+        if (shape) {
+          const script = { ass: drawnShapeAss(shape, size), fonts: [] };
+          await this.#drawScript(script, size, 1, tmpPath, jobSignal, remainingCapacityBytes);
           return;
         }
         await assertDrawtextAvailable(this.#ffmpegBin);
@@ -2434,14 +2445,37 @@ export class MediaProxyManager {
     maxOutputBytes: number,
     entrance?: TitleEntrance,
   ): Promise<void> {
+    await this.#drawScript(
+      {
+        ass: freeTitleAss(layout, stage, entrance),
+        fonts: Object.values(layout.fonts),
+      },
+      stage,
+      (entrance?.frames ?? 0) + 1,
+      tmpPath,
+      signal,
+      maxOutputBytes,
+    );
+  }
+
+  /** Draws the frames of a script on nothing: a picture for one, a lossless movie for more. */
+  async #drawScript(
+    script: { readonly ass: string; readonly fonts: readonly TitleFontKey[] },
+    stage: { readonly width: number; readonly height: number },
+    frames: number,
+    tmpPath: string,
+    signal: AbortSignal,
+    maxOutputBytes: number,
+  ): Promise<void> {
     await assertCaptionFilterAvailable(this.#ffmpegBin);
+    const movie = !tmpPath.endsWith('.png');
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-title-'));
     try {
-      writeFreeTitleScratch(scratch, layout, freeTitleAss(layout, stage, entrance));
-      await runFfmpeg(freeTitleDrawArgs(stage, (entrance?.frames ?? 0) + 1, tmpPath), {
+      writeTitleScratch(scratch, script);
+      await runFfmpeg(freeTitleDrawArgs(stage, frames, tmpPath), {
         ffmpegBin: this.#ffmpegBin,
         signal,
-        timeoutMs: entrance ? 120_000 : 30_000,
+        timeoutMs: movie ? 120_000 : 30_000,
         maxOutputPath: tmpPath,
         maxOutputBytes,
         cwd: scratch,
@@ -2449,7 +2483,7 @@ export class MediaProxyManager {
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
-    if (entrance) return;
+    if (movie) return;
     const png = readPngHeader(tmpPath);
     if (!png || !png.rgba || png.width !== stage.width || png.height !== stage.height) {
       throw new Error('TEMPLATE_RASTER_INVALID');

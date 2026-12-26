@@ -35,6 +35,7 @@ import {
   CloseIcon,
   MarkerIcon,
   ScissorsIcon,
+  ShapesIcon,
   TextTIcon,
   UnlinkIcon,
   UnlockIcon,
@@ -88,6 +89,7 @@ import {
 import { clipBeatsUrl } from './beat-markers.js';
 import { TimelineMarkers } from './TimelineMarkers.js';
 import { planRippleTrim } from './ripple-planning.js';
+import { isDrawnShape } from './drawn-shape-planning.js';
 import { TemplateComposer, type TemplateComposerProps } from './TemplateComposer.js';
 import { speakerColors } from './script-lines.js';
 import { planFades } from './look-planning.js';
@@ -766,7 +768,9 @@ const TimelineClip = memo(function TimelineClip({
               aria-hidden="true"
             />
             <span className="kator-timeline-clip__header">
-              {clip.template ? (
+              {isDrawnShape(clip) ? (
+                <ShapesIcon size={11} className="kator-timeline-clip__kind-icon" />
+              ) : clip.template ? (
                 <TextTIcon size={11} className="kator-timeline-clip__kind-icon" />
               ) : null}
               <span className="kator-timeline-clip__label">{clip.label}</span>

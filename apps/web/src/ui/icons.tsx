@@ -49,6 +49,11 @@ import { CaretUp } from '@phosphor-icons/react/dist/ssr/CaretUp';
 import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { ArrowsLeftRight } from '@phosphor-icons/react/dist/ssr/ArrowsLeftRight';
+import { ArrowUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUpRight';
+import { Circle } from '@phosphor-icons/react/dist/ssr/Circle';
+import { LineSegment } from '@phosphor-icons/react/dist/ssr/LineSegment';
+import { Rectangle } from '@phosphor-icons/react/dist/ssr/Rectangle';
+import { Shapes } from '@phosphor-icons/react/dist/ssr/Shapes';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
 import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
 import { ArrowUUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUUpRight';
@@ -1403,6 +1408,66 @@ export function MusicIcon({ size = 16, className, style }: IconProps) {
 export function TransitionsIcon({ size = 16, className, style }: IconProps) {
   return (
     <ArrowsLeftRight
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function ShapesIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Shapes
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function RectangleIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Rectangle
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function CircleIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Circle
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function LineIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <LineSegment
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function ArrowUpRightIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowUpRight
       size={size}
       weight={ICON_WEIGHT}
       className={className}

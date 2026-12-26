@@ -1,5 +1,15 @@
 import type { ClipFraming, SafeScalar, TemplateId } from '@kator/contracts';
 import {
+  DRAWN_SHAPE_DEFAULTS,
+  DRAWN_SHAPE_KEYS,
+  drawnShapeRoom,
+  layoutDrawnShape,
+  normalizeDrawnShape,
+  scaleDrawnShape,
+  type DrawnShapeLayout,
+  type DrawnShapeProps,
+} from './drawn-shape.js';
+import {
   FREE_TITLE_DEFAULTS,
   TITLE_TEXT_MOTIONS,
   isTitleTextMotion,
@@ -23,15 +33,24 @@ export const TEMPLATE_IDS = [
   'lower_third',
   'callout',
   'free_text',
+  'shape',
 ] as const satisfies readonly TemplateId[];
+/** The designs that show words. */
+export const TITLE_TEMPLATE_IDS = [
+  'editorial_title',
+  'lower_third',
+  'callout',
+  'free_text',
+] as const satisfies readonly TemplateId[];
+export type TitleTemplateId = (typeof TITLE_TEMPLATE_IDS)[number];
 
 export function isTemplateId(value: unknown): value is TemplateId {
   return (TEMPLATE_IDS as readonly unknown[]).includes(value);
 }
 
 /**
- * The three Phase 0 templates (D12), and free text (`free-title.ts`), which shares their clips,
- * shot files, slides and fades. For the three: one schema, one layout and one fade per template. Core
+ * The three Phase 0 templates (D12), and free text (`free-title.ts`) and drawn shapes
+ * (`drawn-shape.ts`), which share their clips, shot files, slides and fades. For the three: one schema, one layout and one fade per template. Core
  * owns the authoritative layout: every box and text line, in stage pixels, is computed here
  * from the stage size and the pinned font's metrics. The server only rasterizes that layout
  * (FFmpeg `drawbox`/`drawtext` into a transparent PNG), and preview and export both show that
@@ -72,8 +91,9 @@ export function templateMotionsFor(templateId: TemplateId): readonly TemplateMot
 /** Longest slide, in seconds, at the start of a template. */
 export const TEMPLATE_SLIDE_SECONDS = 0.4;
 
-export interface TemplateProps extends Partial<FreeTitleProps> {
-  readonly text: string;
+export interface TemplateProps extends Partial<FreeTitleProps>, Partial<DrawnShapeProps> {
+  /** All but drawn shapes. */
+  readonly text?: string;
   readonly subtitle?: string;
   /** Callout only. */
   readonly anchor?: TemplateAnchor;
@@ -87,7 +107,7 @@ interface TemplateSchema {
 }
 
 /** v1 keeps the existing `text` and `subtitle` props; the callout adds an optional `anchor`. All take `motion`. */
-const SCHEMAS: Readonly<Record<Exclude<TemplateId, 'free_text'>, TemplateSchema>> = {
+const SCHEMAS: Readonly<Record<Exclude<TemplateId, 'free_text' | 'shape'>, TemplateSchema>> = {
   editorial_title: { textMaxChars: 80, subtitleMaxChars: 120, anchor: false },
   lower_third: { textMaxChars: 60, subtitleMaxChars: 80, anchor: false },
   callout: { textMaxChars: 60, subtitleMaxChars: 80, anchor: true },
@@ -97,6 +117,12 @@ export const DEFAULT_CALLOUT_ANCHOR: TemplateAnchor = 'top_right';
 
 /** Style props of free text, as they are named in its shot file. */
 const FREE_STYLE_KEYS = Object.keys(FREE_TITLE_DEFAULTS) as readonly (keyof FreeTitleProps)[];
+/** Every prop that is an attribute of a shot file, with a value of the type it has. */
+const STYLE_SAMPLES: Readonly<Record<string, SafeScalar>> = {
+  ...FREE_TITLE_DEFAULTS,
+  ...DRAWN_SHAPE_DEFAULTS.rectangle,
+};
+const STYLE_KEYS = [...new Set([...FREE_STYLE_KEYS, ...DRAWN_SHAPE_KEYS])];
 
 // Kept from the first template implementation: these never reach a renderer, but a prop that
 // looks like markup or script is refused rather than drawn as text.
@@ -164,11 +190,20 @@ export function normalizeTemplateProps(
   props: Readonly<Record<string, SafeScalar>>,
 ): TemplateProps {
   const free = templateId === 'free_text';
-  const schema: TemplateSchema | undefined = free ? undefined : SCHEMAS[templateId];
-  if (!schema && !free) invalid(`Unsupported templateId "${String(templateId)}"`);
+  const schema: TemplateSchema | undefined =
+    templateId === 'free_text' || templateId === 'shape' ? undefined : SCHEMAS[templateId];
+  if (!schema && !free && templateId !== 'shape')
+    invalid(`Unsupported templateId "${String(templateId)}"`);
   if (version !== 1) {
     invalid(`Unsupported version ${String(version)} for template "${templateId}"`);
   }
+  const motion = props['motion'];
+  const motions = templateMotionsFor(templateId);
+  if (motion !== undefined && !(motions as readonly unknown[]).includes(motion)) {
+    invalid(`Template "${templateId}" prop "motion" must be one of ${motions.join(', ')}`);
+  }
+  const entrance = motion !== undefined ? { motion: motion as TemplateMotion } : {};
+  if (templateId === 'shape') return { ...normalizeDrawnShape(props), ...entrance };
   const allowed = schema
     ? ['text', 'subtitle', ...(schema.anchor ? ['anchor'] : []), 'motion']
     : ['text', ...FREE_STYLE_KEYS, 'motion'];
@@ -179,12 +214,6 @@ export function normalizeTemplateProps(
       );
     }
   }
-  const motion = props['motion'];
-  const motions = templateMotionsFor(templateId);
-  if (motion !== undefined && !(motions as readonly unknown[]).includes(motion)) {
-    invalid(`Template "${templateId}" prop "motion" must be one of ${motions.join(', ')}`);
-  }
-  const entrance = motion !== undefined ? { motion: motion as TemplateMotion } : {};
   if (!schema) {
     return {
       text: normalizeFreeTitleText(props['text']),
@@ -256,6 +285,8 @@ export interface TemplateLayout {
   readonly lines: readonly TemplateTextLine[];
   /** Free text only, which has no boxes or lines of the other kind. */
   readonly free?: FreeTitleLayout;
+  /** Drawn shapes only, which have nothing else. */
+  readonly shape?: DrawnShapeLayout;
 }
 
 /** Advance width of `text` at `size` px. Kerning is not applied; Inter's kerning only tightens. */
@@ -358,6 +389,17 @@ export function layoutTemplate(
       `Templates need a stage at least ${String(TEMPLATE_MIN_STAGE_SIDE)} px on its short side`,
     );
   }
+  if (templateId === 'shape') {
+    const shape = props.shape ?? invalid('Template "shape" requires prop "shape"');
+    return {
+      width: W,
+      height: H,
+      boxes: [],
+      lines: [],
+      shape: layoutDrawnShape({ ...props, shape }, stage),
+    };
+  }
+  const { text = '' } = props;
   if (templateId === 'free_text') {
     const style = { ...FREE_TITLE_DEFAULTS, ...props };
     return {
@@ -365,7 +407,7 @@ export function layoutTemplate(
       height: H,
       boxes: [],
       lines: [],
-      free: layoutFreeTitle(props.text, style, stage),
+      free: layoutFreeTitle(text, style, stage),
     };
   }
   const unit = Math.min(W, H) / 1080;
@@ -378,7 +420,7 @@ export function layoutTemplate(
 
   if (templateId === 'editorial_title') {
     const maxWidth = Math.round(portrait ? W - 2 * mx : W * 0.76);
-    const heading = fit('text', props.text, px(88), 1.12, maxWidth, 3);
+    const heading = fit('text', text, px(88), 1.12, maxWidth, 3);
     const sub = props.subtitle ? fit('subtitle', props.subtitle, px(40), 1.3, maxWidth, 2) : null;
     const rule = { w: px(96), h: Math.max(2, px(6)), gap: px(28) };
     const pad = px(56);
@@ -404,7 +446,7 @@ export function layoutTemplate(
   } else if (templateId === 'lower_third') {
     const padX = px(28);
     const maxWidth = Math.round(portrait ? W - 2 * mx - 2 * padX : W * 0.5);
-    const name = fit('text', props.text, px(52), 1.2, maxWidth, 2);
+    const name = fit('text', text, px(52), 1.2, maxWidth, 2);
     const role = props.subtitle ? fit('subtitle', props.subtitle, px(32), 1.25, maxWidth, 2) : null;
     const namePadY = px(16);
     const rolePadY = px(10);
@@ -438,7 +480,7 @@ export function layoutTemplate(
     const marker = px(14);
     const indent = marker + px(16);
     const maxWidth = Math.round(portrait ? W * 0.62 : W * 0.32);
-    const label = fit('text', props.text, px(40), 1.2, maxWidth, 2);
+    const label = fit('text', text, px(40), 1.2, maxWidth, 2);
     const sub = props.subtitle ? fit('subtitle', props.subtitle, px(28), 1.3, maxWidth, 2) : null;
     const gap = sub ? px(6) : 0;
     const contentHeight =
@@ -509,7 +551,8 @@ export function templateEntrance(input: {
  * The space a title takes up on the stage where its design puts it. Its middle is the middle of the
  * capital letters, which is where the design is placed by, so a centred title grows from the centre.
  */
-export function titleBox({ free, boxes }: TemplateLayout): PixelRect {
+export function titleBox({ free, shape, boxes }: TemplateLayout): PixelRect {
+  if (shape) return { x: shape.box.x, y: shape.box.y, width: shape.box.w, height: shape.box.h };
   if (free) {
     const { x, y, w, h } = free.box;
     const middle = (free.lines[0]!.baseline + free.lines.at(-1)!.baseline) / 2 - free.size * 0.36;
@@ -552,7 +595,7 @@ export function placedTitleBox(
 export function titleWindow(layout: TemplateLayout): PixelRect {
   const box = titleBox(layout);
   // For the shadow, and for widths the renderer sees differently.
-  const pad = layout.free ? layout.free.size : 2;
+  const pad = layout.shape ? drawnShapeRoom(layout.shape) : layout.free ? layout.free.size : 2;
   const x = Math.max(0, Math.floor((box.x - pad) / 2) * 2);
   const y = Math.max(0, Math.floor((box.y - pad) / 2) * 2);
   const even = (from: number, to: number, limit: number) =>
@@ -583,12 +626,13 @@ export function titleDetail(
   window: PixelRect,
   scale: number,
 ): TemplateLayout {
-  const { free } = layout;
+  const { free, shape } = layout;
   const x = (value: number) => (value - window.x) * scale;
   const y = (value: number) => (value - window.y) * scale;
   return {
     width: window.width * scale,
     height: window.height * scale,
+    ...(shape ? { shape: scaleDrawnShape(shape, window, scale) } : {}),
     boxes: layout.boxes.map((box) => ({
       ...box,
       x: x(box.x),
@@ -769,20 +813,23 @@ export function renderTemplateShot(
 ): string {
   const anchor = props.anchor ? ` data-anchor="${props.anchor}"` : '';
   const motion = props.motion ? ` data-motion="${props.motion}"` : '';
-  const style = FREE_STYLE_KEYS.map((key) =>
+  const style = STYLE_KEYS.map((key) =>
     props[key] === undefined ? '' : ` data-${styleAttr(key)}="${String(props[key])}"`,
   ).join('');
   const subtitle = props.subtitle
     ? `\n    <div id="subtitle" data-frame-id="subtitle">${escapeText(props.subtitle)}</div>`
     : '';
+  const headline =
+    props.text === undefined
+      ? ''
+      : `\n    <div id="headline" data-frame-id="headline">${escapeText(props.text)}</div>`;
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
 </head>
 <body data-template-id="${templateId}" data-template-version="${String(version)}"${anchor}${style}${motion}>
-  <div id="primary" data-frame-id="primary">
-    <div id="headline" data-frame-id="headline">${escapeText(props.text)}</div>${subtitle}
+  <div id="primary" data-frame-id="primary">${headline}${subtitle}
   </div>
 </body>
 </html>
@@ -821,11 +868,11 @@ export function parseTemplateShot(html: string): TemplateShot {
   const motion = attr('data-motion');
   if (motion !== undefined) raw['motion'] = motion;
   const id = templateId;
-  if (id === 'free_text') {
-    for (const key of FREE_STYLE_KEYS) {
+  if (id === 'free_text' || id === 'shape') {
+    for (const key of STYLE_KEYS) {
       const value = attr(`data-${styleAttr(key)}`);
       if (value === undefined) continue;
-      const kind = typeof FREE_TITLE_DEFAULTS[key];
+      const kind = typeof STYLE_SAMPLES[key];
       raw[key] = kind === 'number' ? Number(value) : kind === 'boolean' ? value === 'true' : value;
     }
   }

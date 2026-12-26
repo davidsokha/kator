@@ -26,6 +26,7 @@ import {
   createRationalTime,
   rationalTimeToSeconds,
   secondsToRationalTime,
+  type DrawnShapeKind,
 } from '@kator/core';
 import {
   AlertTriangleIcon,
@@ -161,6 +162,7 @@ import {
   type SourceRange,
 } from './edit-planning.js';
 import type { SoundLibraryApi } from './SoundLibrary.js';
+import { planAddShape } from './drawn-shape-planning.js';
 import type { TemplateComposerProps } from './TemplateComposer.js';
 import { BeatMarkersDialog } from './BeatMarkersDialog.js';
 import { markerAt, nextMarkerFrame, planAddMarker } from './marker-planning.js';
@@ -1751,6 +1753,30 @@ export function EditorShell({
     },
     [project, soundLibrary],
   );
+  // What to select, or where to put the playhead, once an edit shows in the project.
+  const afterEditRef = useRef<{
+    readonly arrived: (project: WorkspaceProjectView) => boolean;
+    readonly select?: readonly string[];
+    readonly playheadFrame?: number;
+  } | null>(null);
+  const handleAddShape = useCallback(
+    (kind: DrawnShapeKind) => {
+      if (!project) return;
+      const plan = planAddShape(project, kind, toFrames(playheadRef.current, project));
+      if (!plan.ok) {
+        setEditNotice(plan.reason);
+        return;
+      }
+      const { clipId } = plan;
+      // Its settings open beside the preview.
+      afterEditRef.current = {
+        arrived: (next) => next.clips.some((clip) => clip.id === clipId),
+        select: clipId ? [clipId] : [],
+      };
+      void submitEdit(plan);
+    },
+    [project, submitEdit],
+  );
   const handleTitleWithWhoosh = useCallback<
     NonNullable<TemplateComposerProps['onSubmitWithWhoosh']>
   >(
@@ -2131,12 +2157,6 @@ export function EditorShell({
     [],
   );
 
-  // What to select, or where to put the playhead, once an edit shows in the project.
-  const afterEditRef = useRef<{
-    readonly arrived: (project: WorkspaceProjectView) => boolean;
-    readonly select?: readonly string[];
-    readonly playheadFrame?: number;
-  } | null>(null);
   useEffect(() => {
     const after = afterEditRef.current;
     if (!project || !after?.arrived(project)) return;
@@ -2685,6 +2705,7 @@ export function EditorShell({
                     onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
                     soundLibrary={soundLibrary}
                     onAddSound={canSubmitEdits && soundLibrary ? handleAddSound : undefined}
+                    onAddShape={canSubmitEdits ? handleAddShape : undefined}
                     timelineSelection={state.timelineSelection}
                     onSubmitEdit={canSubmitEdits ? submitEdit : undefined}
                     onPreviewMedia={previewProject ? undefined : handlePreviewMedia}

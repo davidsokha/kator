@@ -181,10 +181,13 @@ export function writeTitleFonts(fontsDir: string, keys: readonly TitleFontKey[])
   }
 }
 
-/** Writes the script and the title's own fonts where the filter looks for them. */
-export function writeFreeTitleScratch(dir: string, layout: FreeTitleLayout, ass: string): void {
-  writeTitleFonts(path.join(dir, CAPTION_FONTS_DIRNAME), Object.values(layout.fonts));
-  fs.writeFileSync(path.join(dir, CAPTION_ASS_FILENAME), ass, 'utf8');
+/** Writes a script and the fonts it uses where the filter looks for them. */
+export function writeTitleScratch(
+  dir: string,
+  script: { readonly ass: string; readonly fonts: readonly TitleFontKey[] },
+): void {
+  writeTitleFonts(path.join(dir, CAPTION_FONTS_DIRNAME), script.fonts);
+  fs.writeFileSync(path.join(dir, CAPTION_ASS_FILENAME), script.ass, 'utf8');
 }
 
 const QUIET = ['-hide_banner', '-v', 'error', '-nostdin', '-y'];

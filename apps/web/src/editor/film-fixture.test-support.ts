@@ -1,6 +1,7 @@
 import type { EditCommand, ProjectMetadata } from '@kator/contracts';
 import { createRationalTime, parseFilmComposition, validateAndCompileEditBatch } from '@kator/core';
 import { toFrames, type EditPlan } from './edit-planning.js';
+import { predictTemplateProps } from './optimistic-edit.js';
 import { projectSnapshotToWorkspaceView, type WorkspaceProjectView } from './workspace-store.js';
 
 const timebase = { rateNumerator: 24, rateDenominator: 1 };
@@ -29,6 +30,8 @@ export class Film {
   html: string;
   view: WorkspaceProjectView;
   private readonly metadata: ProjectMetadata;
+  /** What titles and shapes look like, which the server reads from their files. */
+  private designs: ReturnType<typeof predictTemplateProps> = {};
 
   constructor(html = FILM, locks: ProjectMetadata['locks'] = []) {
     const asset = (assetId: string, name: string, seconds: number, hasAudio = true) => ({
@@ -64,6 +67,7 @@ export class Film {
     return projectSnapshotToWorkspaceView({
       metadata: this.metadata,
       document: parseFilmComposition(this.html, timebase),
+      templateProps: this.designs,
     });
   }
 
@@ -87,6 +91,7 @@ export class Film {
       },
     });
     this.html = result.nextHtml;
+    this.designs = { ...this.designs, ...predictTemplateProps(commands) };
     this.view = this.read();
   }
 
