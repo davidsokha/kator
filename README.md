@@ -27,6 +27,8 @@ To make a picture or sound change over time, move the playhead and press **Add k
 
 Add a title, lower third or callout with the **T** button in the timeline toolbar. Under **Entrance**, choose **Fade in** or a direction to slide in from, with a soft whoosh if you like. Full-screen titles slide up or down only.
 
+Ask an agent for footage you do not have, such as an animated background or chart. It writes the picture as a page, and Kator draws it into a clip on your computer. Download the browser this needs once under **Settings → Local AI → Generated clips** (Windows and Linux; see [Generated clips](docs/generated-clips.md)).
+
 Switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Speech you add goes straight onto the timeline, and **Ctrl+Z** takes it off again. Approve a dub in **Version history** (the clock button in the title bar).
 
 **Export** saves an MP4 in `Kator Projects/Exports` in your home folder unless you choose another folder. Kator remembers your choice and tells you when the finished sound is too loud.

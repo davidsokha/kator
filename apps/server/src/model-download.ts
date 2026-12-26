@@ -5,6 +5,7 @@ import { createReadStream } from 'node:fs';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createInflateRaw } from 'node:zlib';
+import { CLIP_BROWSER_ID, clipBrowserSources } from './clips/clip-browser.js';
 import type { LocalModelArtifact, LocalModelPackage } from '@kator/contracts';
 
 const whisper =
@@ -23,11 +24,13 @@ export interface ArchiveMember {
 export type DownloadSource = string | ArchiveMember;
 
 const NVIDIA_HOST = 'developer.download.nvidia.com';
+const CHROME_HOST = 'storage.googleapis.com';
 function allowedHost(hostname: string, source: string) {
   if (new URL(source).hostname === 'raw.githubusercontent.com')
     return hostname === 'raw.githubusercontent.com';
   // A download may only move between hosts of the service it started at.
   if (new URL(source).hostname === NVIDIA_HOST) return hostname === NVIDIA_HOST;
+  if (new URL(source).hostname === CHROME_HOST) return hostname === CHROME_HOST;
   return (
     hostname === 'huggingface.co' ||
     hostname.endsWith('.huggingface.co') ||
@@ -82,6 +85,7 @@ const cublas = {
 const krama =
   'https://huggingface.co/Nukthean/krama-asr-khmer-onnx/resolve/babc41ecce6157039fe5e74bb24fac81bbca19d2/';
 const sources: DownloadSources = {
+  [CLIP_BROWSER_ID]: clipBrowserSources(),
   'krama-km': {
     ...Object.fromEntries(
       ['encoder.int8.onnx', 'logmel_params.npz', 'config.json', 'vocab.json'].map((file) => [

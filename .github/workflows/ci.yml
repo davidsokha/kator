@@ -93,6 +93,9 @@ jobs:
         run: pnpm --filter @kator/web test
       - if: matrix.job.suite == 'server'
         run: pnpm --filter @kator/server test --shard=${{ matrix.job.shard }}
+        env:
+          # Draws generated clips in the real sandboxed browser. Ubuntu runners block its sandbox.
+          KATOR_TEST_CLIP_BROWSER: ${{ runner.os == 'Windows' && 'download' || '' }}
 
   # Preserve the required GitHub status context for the entire matrix.
   workspace:

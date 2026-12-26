@@ -46,6 +46,7 @@ const NAMES: Partial<Record<LocalModelId, string>> = {
   voxcpm2: 'VoxCPM2',
   'voxpocket-v6.3': 'VoxPocket v6.3',
   'voxpocket-cuda': 'NVIDIA acceleration',
+  'clip-browser': 'Chrome Headless Shell',
 };
 
 export const localModelName = (pkg: LocalModelPackage): string => NAMES[pkg.id] ?? pkg.model;

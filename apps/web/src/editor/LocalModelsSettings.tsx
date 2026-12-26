@@ -14,6 +14,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CpuIcon,
+  FilmIcon,
   FolderIcon,
   LightningIcon,
   MicrophoneIcon,
@@ -82,6 +83,11 @@ const MODEL_COPY: Readonly<Record<LocalModelId, ModelCopy>> = {
     about: 'settings.localAi.cudaVoiceHint',
     icon: <CpuIcon size={18} />,
   },
+  'clip-browser': {
+    purpose: 'settings.localAi.clips',
+    about: 'settings.localAi.clipsAbout',
+    icon: <FilmIcon size={18} />,
+  },
   htdemucs: {
     purpose: 'settings.localAi.separation',
     about: 'settings.localAi.separationAbout',
@@ -105,6 +111,10 @@ const GROUPS: readonly { readonly title: MessageKey; readonly ids: readonly Loca
     title: 'settings.localAi.group.voices',
     ids: ['voxcpm2', 'voxpocket-v6.3', 'voxpocket-cuda', 'htdemucs'],
   },
+  {
+    title: 'settings.localAi.group.clips',
+    ids: ['clip-browser'],
+  },
 ];
 
 const DEFAULT_HOST = 'Hugging Face';
@@ -113,6 +123,7 @@ const DEFAULT_HOST = 'Hugging Face';
 function downloadHosts(id: LocalModelId): string {
   if (id === 'krama-km') return 'Hugging Face, GitHub';
   if (id === 'voxpocket-cuda') return 'Hugging Face, NVIDIA';
+  if (id === 'clip-browser') return 'Google';
   return DEFAULT_HOST;
 }
 

@@ -19,7 +19,7 @@ Import policy explicitly distinguishes linking existing media versus copying to 
 `project.json` records full paths. When a registered file is not at its path, Kator looks for it at the same place inside the project folder: the last folders of the recorded path, longest first, with at least one folder and the file name, never the name alone, and never outside the project folder. Paths written on Windows are understood. A file that is found is used from there, and the next saved edit records the new path; opening a project writes nothing.
 
 - Only the place is looked up. Content is still checked against the recorded SHA-256, so a different file at that place is reported as changed and is not exported.
-- Files Kator makes for a project (library sounds, still frames, generated voice) are kept in `media/kator` in the project folder, so they move with it. New projects leave `media/` out of their Git history. Files that older versions kept in the runtime folder still work where they are, but do not move.
+- Files Kator makes for a project (library sounds, still frames, generated voice, generated clips and their pages) are kept in `media/kator` in the project folder, so they move with it. New projects leave `media/` out of their Git history. Files that older versions kept in the runtime folder still work where they are, but do not move.
 - Media linked from outside the project folder stays where it is. On another computer it is missing until the person finds it.
 - A copied project keeps using the first project's files while they exist at the recorded paths.
 

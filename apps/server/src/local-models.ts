@@ -1,3 +1,4 @@
+import { clipBrowserPackage } from './clips/clip-browser.js';
 import { kramaPackage, pythonPreviewConfigured } from './krama.js';
 import {
   canDownload,
@@ -164,14 +165,15 @@ export class LocalModelManager {
 
   constructor(options: LocalModelManagerOptions) {
     this.modelsDir = path.resolve(options.modelsDir);
-    this.#inventory =
-      options.inventory ??
+    this.#inventory = options.inventory ?? [
       // The Python preview reads its own folder, so there is no package to manage.
-      (pythonPreviewConfigured()
+      ...(pythonPreviewConfigured()
         ? LOCAL_MODEL_INVENTORY
         : LOCAL_MODEL_INVENTORY.flatMap((pkg) =>
             pkg.id === 'whisper-large-v3-turbo' ? [pkg, kramaPackage] : [pkg],
-          ));
+          )),
+      ...[clipBrowserPackage()].filter((pkg) => pkg !== null),
+    ];
     this.#downloadSources = options.downloadSources;
     this.#byId = new Map(this.#inventory.map((model) => [model.id, model]));
   }

@@ -1,3 +1,4 @@
+import type { GeneratedClipMaker } from '../clips/generated-clips.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
   CaptionCue,
@@ -39,6 +40,8 @@ export interface AgentCapabilitiesSnapshot {
   readonly ocr: AgentWorkerReadiness;
   readonly tts: AgentWorkerReadiness;
   readonly translationProviderAvailable: boolean;
+  /** Whether `make_clip` can draw a page on this computer now. */
+  readonly generatedClipsAvailable?: boolean;
 }
 
 export interface AgentSubtitleStreamInfo {
@@ -122,6 +125,7 @@ export interface AgentMediaToolsHost {
     readonly minDurationSec?: number | undefined;
   }): Promise<readonly { readonly startMs: number; readonly endMs: number }[]>;
   findBeats?(asset: MediaAssetRecord): Promise<MediaBeats>;
+  readonly generatedClips?: GeneratedClipMaker | undefined;
   sampleOcr?(input: {
     readonly asset: MediaAssetRecord;
     readonly atMs: number;

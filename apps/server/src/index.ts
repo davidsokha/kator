@@ -46,6 +46,7 @@ import {
   resolvePlaybackAudio,
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
+import { GeneratedClipMaker } from './clips/generated-clips.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
 import { OutsideAgents } from './agent/outside-agents.js';
 import { mcpCommandLine } from './mcp-launch.js';
@@ -3980,6 +3981,7 @@ function createAgentMediaToolsHost(
   runtime: ServerProjectRuntime,
   localModels: LocalModelManager,
   localTasks: LocalTaskSupervisor | undefined,
+  generatedClips: GeneratedClipMaker,
 ): AgentMediaToolsHost {
   const store = transcriptStoreFor(runtime);
   const currentAssets = () => runtime.projectManager.readState().metadata.assets;
@@ -4038,8 +4040,10 @@ function createAgentMediaToolsHost(
           ...(ttsWorker.problem ? { workerProblem: ttsWorker.problem } : {}),
         },
         translationProviderAvailable: runtime.sessionManager.hasLiveTranslationProvider(),
+        generatedClipsAvailable: (await generatedClips.browser()) !== null,
       };
     },
+    generatedClips,
     getLocalTasks: () =>
       (localTasks?.list().tasks ?? []).map((task) => ({
         taskId: task.taskId,
@@ -4273,10 +4277,11 @@ export async function startLocalServer(
   const localModels =
     libraryOptions?.localModels ??
     new LocalModelManager({ modelsDir: path.join(resolveStateDir(), 'models') });
+  const generatedClips = new GeneratedClipMaker(localModels);
 
   if (runtime) {
     runtime.sessionManager.setMediaToolsHost(
-      createAgentMediaToolsHost(runtime, localModels, localTasks),
+      createAgentMediaToolsHost(runtime, localModels, localTasks, generatedClips),
     );
   }
 
@@ -4291,12 +4296,13 @@ export async function startLocalServer(
             sessionManager: libraryOptions.createSessionManager(opened.manager),
           };
           next.sessionManager.setMediaToolsHost(
-            createAgentMediaToolsHost(next, localModels, localTasks),
+            createAgentMediaToolsHost(next, localModels, localTasks, generatedClips),
           );
           runtime = next;
           runtime.sessionManager.diagnostics.startIdleRetention();
           libraryOptions.onProjectOpened?.(opened);
           if (previous) {
+            generatedClips.close();
             await stopRuntime(previous);
             // As on shutdown: a provider that will not stop cannot keep the old project open.
             await previous.sessionManager.cancelActiveSessions().catch(() => undefined);
@@ -4356,6 +4362,7 @@ export async function startLocalServer(
         coverFrameServices.delete(libraryOptions.library);
       }
       if (runtime) await stopRuntime(runtime);
+      generatedClips.close();
       await localTasks?.close();
       await new Promise<void>((resolve, reject) => {
         const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
