@@ -6,6 +6,7 @@ import type { ProjectMetadata } from '@kator/contracts';
 import { buildProposalComparison, createRationalTime, parseFilmComposition } from '@kator/core';
 import {
   callNativeKatorTool,
+  EDIT_COMMAND_REFERENCE,
   KATOR_NATIVE_INSTRUCTIONS,
   PROPOSAL_JSON_SCHEMA,
   type NativeTurnState,
@@ -782,6 +783,34 @@ describe('native agent captions', () => {
     expect(setTrackVariant?.properties).not.toHaveProperty('locked');
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('never invent dialogue');
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('transcribe_asset');
+  });
+
+  it('says which edit commands exist when one is refused', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const propose = (command: unknown) =>
+      callNativeKatorTool(
+        nativeContext(router, pm.readState().metadata.activeRevision),
+        { toolCalls: 0 },
+        'propose_revision',
+        { summary: 'Add a title', commands: [command] },
+      );
+    for (const variant of PROPOSAL_JSON_SCHEMA.properties.commands.items.anyOf) {
+      expect(EDIT_COMMAND_REFERENCE).toContain(`{kind: "${variant.properties.kind.enum[0]}"`);
+    }
+    expect(EDIT_COMMAND_REFERENCE).toContain('{kind: "trim", clipId: string, sourceIn: TIME,');
+    expect(EDIT_COMMAND_REFERENCE).toContain('editorial_title: centred title');
+
+    const guessed = await propose({ kind: 'addTitle', text: 'Hello' });
+    expect(guessed.isError).toBe(true);
+    expect(guessed.text).toContain(EDIT_COMMAND_REFERENCE);
+    const extra = await propose({
+      kind: 'addTrack',
+      trackId: 'v2',
+      trackKind: 'video',
+      aboveTrackId: 'v1',
+    });
+    expect(extra.text).toContain('Expected: {kind: "addTrack", trackId: string, trackKind:');
+    expect(extra.text).not.toContain('"trim"');
   });
 
   it('stages a caption track and a subtitle for review without changing the project', async () => {
