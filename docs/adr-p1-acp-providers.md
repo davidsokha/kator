@@ -53,7 +53,11 @@ Following T3 Code's established local-CLI model ([gate-3-evidence.md](gate-3-evi
    - Every ACP turn now carries the Kator instructions that Codex and Claude get. A turn that ends normally with no text and no proposal is asked to continue once. If it stays silent, it fails, and the next message starts a new conversation. The same applies when the provider refuses to resume one.
    - `refusal`, `max_tokens`, `max_turn_requests` and an unrequested `cancelled` without a reply fail with their own explanation, which names a refused tool, and are not retried.
    - Verified on 2026-12-26 with `agy` 1.6.4 on Windows: live turns edit, and every Kator tool call asks as `call_mcp_tool` with `ServerName` and `ToolName` ([results](08-roadmap-decisions.md#findings-from-real-agent-turns-2026-12-26)).
-   - Refusal depends on the CLI asking: a built-in tool that `agy` runs without asking is not stopped by Kator. In those turns `agy` used `read_file` without asking, only on the tool descriptions in its own folder. Not verified: whether it asks before reading other files.
+   - Refusal depends on the CLI asking: a built-in tool that `agy` runs without asking is not stopped by Kator. Checked on 2026-12-26 with Kator's arguments and environment, Gemini Helium at low reasoning, one try each, every request refused: `read_file` outside its folders (also from a subagent), `write_file` and `run_command` asked first, and nothing was read, written or run. `search_web`, `invoke_subagent` and `read_file` on the tool descriptions in its own folder ran without asking. The owner allowed the first two (item 8). Not verified: the rest of its own folder, which also holds its earlier conversations, and a user's saved `allow` rules.
+
+8. **Antigravity web search and subagents (owner decision, 2026-12-26):**
+   - Allowed for Antigravity, which runs both without asking. This replaces the web and subagent part of item 2 for this provider. Reads outside its own folders, file writes and shell commands must still ask, also from a subagent, and Kator still refuses them.
+   - Accepted risk: text in untrusted media, such as a transcript, could make the agent put project text in a search. Google already receives that text as the model provider. Settings says that Antigravity can search the web without asking.
 
 ## Delivery Sequence
 

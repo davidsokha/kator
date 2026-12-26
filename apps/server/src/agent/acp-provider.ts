@@ -10,6 +10,8 @@ import { KATOR_MCP_RELAY_SOURCE, startKatorMcpSocket } from './claude-mcp-socket
 import {
   KATOR_CHAT_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
+  DEFAULT_MAX_LINE_BYTES,
+  DEFAULT_MAX_STDOUT_BYTES,
   DEFAULT_TURN_TIMEOUT_MS,
   TRANSLATION_INSTRUCTIONS,
   callNativeKatorTool,
@@ -24,9 +26,7 @@ import {
 } from './provider-adapter.js';
 import { getLiveProviderDescriptor } from './provider-descriptors.js';
 
-export const DEFAULT_ACP_MAX_STDOUT_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_ACP_MAX_STDERR_BYTES = 64 * 1024;
-export const DEFAULT_ACP_MAX_LINE_BYTES = 256 * 1024;
 export const DEFAULT_ACP_CANCEL_GRACE_MS = 1_000;
 
 /** Asks once more after a turn that ended without a word, which some models do. */
@@ -186,9 +186,9 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
   }
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
-  const maxStdoutBytes = options.maxStdoutBytes ?? DEFAULT_ACP_MAX_STDOUT_BYTES;
+  const maxStdoutBytes = options.maxStdoutBytes ?? DEFAULT_MAX_STDOUT_BYTES;
   const maxStderrBytes = options.maxStderrBytes ?? DEFAULT_ACP_MAX_STDERR_BYTES;
-  const maxLineBytes = options.maxLineBytes ?? DEFAULT_ACP_MAX_LINE_BYTES;
+  const maxLineBytes = options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES;
   const cancelGraceMs = options.cancelGraceMs ?? DEFAULT_ACP_CANCEL_GRACE_MS;
 
   const child: ChildProcessWithoutNullStreams = spawn(options.command, [...options.args], {

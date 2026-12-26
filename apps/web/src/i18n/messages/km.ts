@@ -1752,7 +1752,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'provider.summary.claude': 'គណនី Anthropic របស់អ្នក',
   'provider.summary.opencode':
     'ការចូលគណនី ឬកូនសោ API របស់ OpenCode។ ជៀសវាងកម្មវិធីជំនួយ Antigravity ក្រៅផ្លូវការ។',
-  'provider.summary.antigravity': 'គណនី Google របស់អ្នក។ Kator មិនដែលអានព័ត៌មានសម្ងាត់របស់អ្នកទេ។',
+  'provider.summary.antigravity':
+    'គណនី Google របស់អ្នក។ Kator មិនដែលអានព័ត៌មានសម្ងាត់របស់អ្នកទេ។ Antigravity អាចស្វែងរកលើអ៊ីនធឺណិតដោយមិនសួរជាមុន។',
   'agent.reasoning': 'កម្រិតគិត',
   'agent.suggestionsAria': 'សំណើគំរូ',
   'agent.noSignedInCli':

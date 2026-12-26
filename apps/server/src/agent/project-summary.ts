@@ -1,9 +1,15 @@
 import type { ProjectMetadata, RationalTime } from '@kator/contracts';
 import {
+  clipDuckOthers,
+  clipFades,
+  clipFraming,
   clipLinkId,
+  clipLook,
+  clipMasks,
   clipPlaysEmbeddedAudio,
   clipSpeed,
   clipTimelineDuration,
+  clipVolume,
   compareRationalTime,
   findCaptionTrack,
   isCaptionClip,
@@ -21,6 +27,8 @@ type ParsedClip = ParsedFilmDocument['tracks'][number]['clips'][number];
 function seconds(time: RationalTime): number {
   return Math.round(rationalTimeToSeconds(time) * 1000) / 1000;
 }
+
+const flagOn = (value: string | true | undefined) => value === true || value === 'true';
 
 function clipKind(clip: ParsedClip): string {
   if (isCaptionClip(clip)) return 'subtitle';
@@ -69,6 +77,12 @@ export function buildProjectSummary(input: {
     const duration = clipTimelineDuration(clip);
     const speed = clipSpeed(clip);
     const linkId = clipLinkId(clip);
+    const framing = clipFraming(clip);
+    const look = clipLook(clip);
+    const fades = clipFades(clip);
+    const masks = clipMasks(clip);
+    const volume = clipVolume(clip);
+    const duckOthers = clipDuckOthers(clip);
     return {
       id: clip.id,
       trackId,
@@ -87,6 +101,13 @@ export function buildProjectSummary(input: {
       // Clips with the same link are edited together: naming one of them is enough.
       ...(linkId ? { linkId } : {}),
       ...(clipPlaysEmbeddedAudio(clip) ? {} : { ownSound: false }),
+      // An edit command replaces a whole setting, so the agent has to see what is there.
+      ...(framing ? { framing } : {}),
+      ...(look ? { look } : {}),
+      ...(fades ? { fades } : {}),
+      ...(masks.length ? { masks } : {}),
+      ...(volume !== 100 ? { volume } : {}),
+      ...(duckOthers !== null ? { duckOthers } : {}),
       ...(clip.disabled ? { disabled: true } : {}),
     };
   };
@@ -118,9 +139,16 @@ export function buildProjectSummary(input: {
     tracks: document.tracks.map((t) => ({
       id: t.id,
       locked: t.locked,
+      ...(flagOn(t.attrs['muted']) ? { muted: true } : {}),
+      ...(flagOn(t.attrs['hidden']) ? { hidden: true } : {}),
       clipCount: t.clips.length,
     })),
     locks: metadata.locks,
+    // Bounded like the clips, and the same on every page, so only the first one has them.
+    ...(offset === 0 && document.markers ? { markers: document.markers.slice(0, 50) } : {}),
+    ...(offset === 0 && (document.markers?.length ?? 0) > 50
+      ? { markerCount: document.markers?.length }
+      : {}),
     clips,
     ...(next < ordered.length ? { nextCursor: String(next) } : {}),
   };

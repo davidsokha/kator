@@ -83,7 +83,7 @@ Before adding `opencode` or `antigravity` to `ProviderKind`, refactor existing b
 ### 5.1 Fail-Closed Built-In Tool Denial
 Because ACP permission prompts are optional and OpenCode defaults to `* -> allow` (dropping invalid policy statements with only a warning), Kator must:
 - Generate an isolated provider config per session that denies built-in file, shell, web, subagent, plugin, hook, and external MCP tools by default.
-- Run a startup/preflight self-check verifying that built-in read, write, shell, web, subagent, and plugin attempts are actually refused. If any succeeds, refuse to register the provider.
+- Run a startup/preflight self-check verifying that built-in read, write, shell, web, subagent, and plugin attempts are actually refused. If any succeeds, refuse to register the provider. Exception: Antigravity's web search and subagents are allowed ([ADR-P1-ACP](adr-p1-acp-providers.md), decision 8).
 
 ### 5.2 Preflight Diagnostics
 - **Binary Resolution:** Resolve from `PATH` or an environment-variable override (with Windows shim-to-`.exe` resolution). Do **not** accept arbitrary executable paths over HTTP from Settings in v1 (native file-picker grants may be added later under ADR-D01).
@@ -141,7 +141,7 @@ Follow [BRAND.md](../BRAND.md) and [docs/09-ux-ui-guidelines.md](09-ux-ui-guidel
 
 ## 9. Acceptance Criteria
 
-- **Write & Tool Containment:** Built-in read, write, shell, web, subagent, and plugin attempts are refused; the canonical `.kator` project remains byte-identical until human approval of a `ProposalRecord`.
+- **Write & Tool Containment:** Built-in read, write, shell, web, subagent, and plugin attempts are refused, except Antigravity's web search and subagents (ADR-P1-ACP, decision 8); the canonical `.kator` project remains byte-identical until human approval of a `ProposalRecord`.
 - **Path Isolation:** ACP `cwd` can never be, or be inside, the canonical project directory.
 - **Revision & Lock Integrity:** Stale revisions and locked tracks/clips/properties are rejected through the ACP path.
 - **Zero Secret Leakage:** Secret canaries never appear in logs, session events, or diagnostic exports; user CLI configs remain unchanged after a run.

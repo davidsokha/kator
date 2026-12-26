@@ -5,7 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ProjectMetadata } from '@kator/contracts';
 import { createRationalTime, parseFilmComposition } from '@kator/core';
 import { ProjectManager, sha256Hex } from '../index.js';
-import { callNativeKatorTool, type NativeTurnState } from './cli-runner.js';
+import {
+  DEFAULT_MAX_LINE_BYTES,
+  MAX_TOOL_CALLS_PER_TURN,
+  callNativeKatorTool,
+  validateProposalPayload,
+  type NativeTurnState,
+} from './cli-runner.js';
+import { MAX_SHEET_BYTES } from './media-context.js';
 import type { ProviderTurnContext } from './provider-adapter.js';
 import { buildProjectSummary } from './project-summary.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
@@ -199,6 +206,109 @@ describe('get_project_summary', () => {
     expect(() =>
       buildProjectSummary({ projectDir: pm.projectDir, metadata, document, cursor: 'nope' }),
     ).toThrow(/nextCursor/);
+  });
+
+  it('lets an agent change how a clip plays and looks, and then shows it what is set', async () => {
+    const { pm, router } = fixture();
+    const framing = {
+      mode: 'fill',
+      zoom: 1,
+      x: 0,
+      y: 0,
+      angle: 5,
+      crop: { top: 0.1, right: 0, bottom: 0, left: 0 },
+    };
+    const look = {
+      rotate: 0,
+      flipX: true,
+      flipY: false,
+      opacity: 100,
+      brightness: 0,
+      contrast: 10,
+      saturation: -100,
+    };
+    const { summary, commands } = validateProposalPayload({
+      summary: 'Restyle the clip',
+      commands: [
+        { kind: 'setSpeed', clipId: 'clip-01', speed: 2 },
+        { kind: 'setClipFades', clipId: 'clip-01', fades: { inMs: 500, outMs: 250 } },
+        { kind: 'setClipLook', clipId: 'clip-01', look },
+        { kind: 'setFraming', clipId: 'clip-01', framing },
+        { kind: 'setClipAudio', clipId: 'clip-01', volume: 150, duckOthers: 20 },
+        { kind: 'setTrack', trackId: 'v2', hidden: true },
+      ],
+    });
+    const staged = await router.execute({
+      sessionId: 'sess-1',
+      toolName: 'propose_revision',
+      permissionApproved: true,
+      args: { summary, commands, requestId: 'req-all' },
+    });
+    await pm.approveProposal(staged.stagedProposal!.proposalId, 'rev-0001');
+
+    const marker = { markerId: 'm1', at: f(30), name: 'Beat' };
+    await pm.applyHumanEdit({
+      projectId: 'proj-summary',
+      baseRevision: pm.readState().metadata.activeRevision,
+      requestId: 'req-marker',
+      actor: 'human',
+      commands: [{ kind: 'setMarkers', markers: [marker] }],
+    });
+
+    expect(await summaryOf(router)).toMatchObject({
+      tracks: [{ id: 'v1' }, { id: 'v2', hidden: true }],
+      markers: [{ markerId: 'm1', name: 'Beat' }],
+      clips: [
+        {
+          id: 'clip-01',
+          startSeconds: 0,
+          durationSeconds: 2,
+          speed: 2,
+          fades: { inMs: 500, outMs: 250 },
+          look,
+          framing,
+          volume: 150,
+          duckOthers: 20,
+        },
+      ],
+    });
+  });
+
+  it('says how to make an edit with too many commands fit', () => {
+    const commands = Array.from({ length: 101 }, (_, i) => ({
+      kind: 'removeClip',
+      clipId: `c${String(i)}`,
+    }));
+    expect(() => validateProposalPayload({ summary: 'Clear', commands })).toThrow(
+      /up to 100 commands, and this one has 101/,
+    );
+  });
+
+  it('can still stage the edit when a turn has used up its tool calls', async () => {
+    const ctx = {
+      provider: 'codex',
+      baseRevision: 'rev-0001',
+      sessionId: 'sess-1',
+      callTool: async () => ({
+        proposalId: 'prop-1',
+        status: 'reviewable',
+        diff: { diagnostics: [] },
+      }),
+      requestPermission: async () => true,
+      recordToolAttempt: () => undefined,
+    } as unknown as ProviderTurnContext;
+    const state: NativeTurnState = { toolCalls: MAX_TOOL_CALLS_PER_TURN };
+    const read = await callNativeKatorTool(ctx, state, 'get_project_summary', {});
+    expect(read).toMatchObject({ isError: true, text: expect.stringContaining('Stage the edit') });
+    const staged = await callNativeKatorTool(ctx, state, 'propose_revision', {
+      summary: 'Remove it',
+      commands: [{ kind: 'removeClip', clipId: 'clip-01' }],
+    });
+    expect(staged.isError).toBe(false);
+  });
+
+  it('accepts an agent output line that repeats the largest contact sheet', () => {
+    expect(DEFAULT_MAX_LINE_BYTES).toBeGreaterThan(2 * Math.ceil((MAX_SHEET_BYTES * 4) / 3));
   });
 
   it('passes the cursor through the native tool call', async () => {

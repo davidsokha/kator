@@ -26,9 +26,9 @@ export const COMMAND_ACCESS = {
   setCaption: 'agent',
   setCaptionStyle: 'agent',
   setOverride: 'agent',
-  setClipLook: 'manual_only',
-  setClipFades: 'manual_only',
-  setSpeed: 'manual_only',
+  setClipLook: 'agent',
+  setClipFades: 'agent',
+  setSpeed: 'agent',
   setLink: 'manual_only',
   setEmbeddedAudio: 'manual_only',
   setMarkers: 'manual_only',
@@ -58,11 +58,5 @@ export function assertAgentCommand(raw: unknown): void {
   if (COMMAND_ACCESS[kind as EditCommand['kind']] !== 'agent') refuse(kind);
   for (const field of MANUAL_ONLY_FIELDS[kind as AgentCommandKind] ?? []) {
     if (command[field] !== undefined) refuse(`${kind}.${field}`);
-  }
-  if (kind === 'setFraming') {
-    const framing = command['framing'] as Readonly<Record<string, unknown>> | null | undefined;
-    for (const field of ['crop', 'angle']) {
-      if (framing?.[field] !== undefined) refuse(`setFraming.${field}`);
-    }
   }
 }

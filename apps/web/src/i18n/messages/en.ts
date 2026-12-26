@@ -1812,7 +1812,8 @@ export const EN_MESSAGES = {
   'provider.summary.claude': 'Your Anthropic account',
   'provider.summary.opencode':
     'Your OpenCode sign-in or API keys. Avoid unofficial Antigravity plugins.',
-  'provider.summary.antigravity': 'Your Google account. Kator never reads your credentials.',
+  'provider.summary.antigravity':
+    'Your Google account. Kator never reads your credentials. Antigravity can search the web without asking.',
   'agent.reasoning': 'Reasoning',
   'agent.suggestionsAria': 'Suggested prompts',
   'agent.noSignedInCli':

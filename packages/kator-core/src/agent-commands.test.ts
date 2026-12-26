@@ -84,6 +84,21 @@ const EXAMPLES: { [K in AgentCommandKind]: Extract<EditCommand, { kind: K }> } =
     clipId: 'clip-1',
     framing: { mode: 'fill', zoom: 1, x: 0, y: 0 },
   },
+  setClipLook: {
+    kind: 'setClipLook',
+    clipId: 'clip-1',
+    look: {
+      rotate: 0,
+      flipX: false,
+      flipY: false,
+      opacity: 100,
+      brightness: 0,
+      contrast: 0,
+      saturation: -100,
+    },
+  },
+  setClipFades: { kind: 'setClipFades', clipId: 'clip-1', fades: { inMs: 500, outMs: 0 } },
+  setSpeed: { kind: 'setSpeed', clipId: 'clip-1', speed: 2 },
   setMasks: {
     kind: 'setMasks',
     clipId: 'clip-1',
@@ -150,6 +165,15 @@ describe('what an agent may send', () => {
     expect(hasVisibleChanges(comparison)).toBe(true);
   });
 
+  it.each([
+    ['crop', { crop: { top: 0.1, right: 0, bottom: 0, left: 0 } }],
+    ['angle', { angle: 5 }],
+  ])('shows a new framing %s in proposal review', (_name, change) => {
+    const framing = { mode: 'fit', zoom: 1, x: 0, y: 0, ...change } as const;
+    const comparison = review([{ kind: 'setFraming', clipId: 'clip-1', framing }]);
+    expect(hasVisibleChanges(comparison)).toBe(true);
+  });
+
   it('has nothing to show for an edit that changes nothing', () => {
     expect(hasVisibleChanges(review([{ kind: 'setStage', width: 1920, height: 1080 }]))).toBe(
       false,
@@ -167,20 +191,6 @@ describe('what an agent may send', () => {
   it.each([
     ['insertClip.linkId', { ...EXAMPLES.insertClip, linkId: 'link-1' }],
     ['insertClip.embeddedAudio', { ...EXAMPLES.insertClip, embeddedAudio: false }],
-    [
-      'setFraming.crop',
-      {
-        kind: 'setFraming',
-        clipId: 'clip-1',
-        framing: {
-          mode: 'fit',
-          zoom: 1,
-          x: 0,
-          y: 0,
-          crop: { top: 0, right: 0, bottom: 0, left: 0 },
-        },
-      },
-    ],
   ])('refuses the editor-only field %s', (field, command) => {
     expect(() => validateEditRequest(request([command]))).toThrow(
       `${field} is not available to agents`,
