@@ -9,6 +9,7 @@ import {
 } from '@kator/core';
 import { derivableMediaType } from './media-access.js';
 import type { MediaFrameService } from './media-frames.js';
+import { locateMedia, withLocatedMedia } from './project/locate-media.js';
 
 /** What the home screen shows for a recent project. */
 export interface ProjectCover {
@@ -41,7 +42,10 @@ const MAX_TRIES = 3;
 async function readProject(projectDir: string) {
   const read = (name: string) => fs.promises.readFile(path.join(projectDir, name), 'utf8');
   const [metadata, html] = await Promise.all([read('project.json'), read('film.html')]);
-  const { assets, defaultTimebase } = JSON.parse(metadata) as ProjectMetadata;
+  const { assets, defaultTimebase } = withLocatedMedia(
+    JSON.parse(metadata) as ProjectMetadata,
+    (locator) => locateMedia(projectDir, locator),
+  );
   return { assets, film: parseFilmComposition(html, defaultTimebase) };
 }
 

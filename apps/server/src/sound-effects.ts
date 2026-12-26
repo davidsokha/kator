@@ -10,7 +10,7 @@ import { resolveRuntimeTool } from './runtime-tools.js';
 const run = promisify(execFile);
 const TIMEOUT_MS = 30_000;
 
-/** Folder in the project's runtime directory that keeps the sound effects a project uses. */
+/** Folder in the project's own media that keeps the sound effects a project uses. */
 export const PROJECT_SOUNDS_DIR = 'sound-effects';
 
 const MEDIA_ID_PREFIX = 'sound-';
@@ -50,19 +50,19 @@ export function soundEffectFile(id: SoundEffectId): string {
 }
 
 /** Where a project keeps its copy of a bundled sound, whether or not it has one yet. */
-export function keptSoundEffect(id: SoundEffectId, runtimeDir: string): string {
+export function keptSoundEffect(id: SoundEffectId, mediaDir: string): string {
   const hash = sha256FileContents(soundEffectFile(id));
-  return path.join(runtimeDir, PROJECT_SOUNDS_DIR, `${hash}.wav`);
+  return path.join(mediaDir, PROJECT_SOUNDS_DIR, `${hash}.wav`);
 }
 
 /**
- * Keeps a bundled sound in the project's runtime folder as WAV, a format projects accept, and
+ * Keeps a bundled sound in the project's own media as WAV, a format projects accept, and
  * returns its path. Projects never point into the installed app, which an update replaces. The
  * same sound is stored once, under the hash of the bundled file.
  */
-export async function keepSoundEffect(id: SoundEffectId, runtimeDir: string): Promise<string> {
+export async function keepSoundEffect(id: SoundEffectId, mediaDir: string): Promise<string> {
   const source = soundEffectFile(id);
-  const kept = keptSoundEffect(id, runtimeDir);
+  const kept = keptSoundEffect(id, mediaDir);
   const dir = path.dirname(kept);
   if (fs.existsSync(kept)) return kept;
   fs.mkdirSync(dir, { recursive: true });

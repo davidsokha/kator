@@ -643,37 +643,41 @@ describe('beats and library sounds', () => {
     ).toMatchObject({ status: 'invalid', diff: { diagnostics: [{ code: 'MISSING_ASSET' }] } });
   }, 60_000);
 
-  it('uses the copy the user already added from the library', async () => {
-    const { pm, router } = fixture();
-    const file = await keepSoundEffect('pop', pm.runtimeDir);
-    const { probeFileForImport } = await import('../media-import.js');
-    const probed = (await probeFileForImport(file))!;
-    const { importedIds } = await pm.importMedia({
-      requestId: 'user-sound',
-      assets: [{ ...probed, name: 'pop.wav' }],
-    });
-    const { result } = await router.execute({
-      sessionId: 's',
-      toolName: 'propose_revision',
-      permissionApproved: true,
-      args: {
-        summary: 'Pop',
-        commands: [
-          { kind: 'addTrack', trackId: 'a1', trackKind: 'audio' },
-          {
-            kind: 'insertClip',
-            clipId: 'fx',
-            mediaId: 'sound-pop',
-            trackId: 'a1',
-            at: f(0),
-            sourceIn: f(0),
-            sourceOut: f(5),
-          },
-        ],
-      },
-    });
-    expect((result as { commands: unknown[] }).commands[1]).toMatchObject({
-      mediaId: importedIds[0],
-    });
-  }, 30_000);
+  it.each(['madeMediaDir', 'runtimeDir'] as const)(
+    'uses the copy already in %s',
+    async (dir) => {
+      const { pm, router } = fixture();
+      const file = await keepSoundEffect('pop', pm[dir]);
+      const { probeFileForImport } = await import('../media-import.js');
+      const probed = (await probeFileForImport(file))!;
+      const { importedIds } = await pm.importMedia({
+        requestId: 'user-sound',
+        assets: [{ ...probed, name: 'pop.wav' }],
+      });
+      const { result } = await router.execute({
+        sessionId: 's',
+        toolName: 'propose_revision',
+        permissionApproved: true,
+        args: {
+          summary: 'Pop',
+          commands: [
+            { kind: 'addTrack', trackId: 'a1', trackKind: 'audio' },
+            {
+              kind: 'insertClip',
+              clipId: 'fx',
+              mediaId: 'sound-pop',
+              trackId: 'a1',
+              at: f(0),
+              sourceIn: f(0),
+              sourceOut: f(5),
+            },
+          ],
+        },
+      });
+      expect((result as { commands: unknown[] }).commands[1]).toMatchObject({
+        mediaId: importedIds[0],
+      });
+    },
+    30_000,
+  );
 });

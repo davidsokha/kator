@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseFilmComposition } from '@kator/core';
-import { sha256FileContents } from './media-import.js';
+import { probeFileForImport, sha256FileContents } from './media-import.js';
+import { locateMedia } from './project/locate-media.js';
+import { keepSoundEffect } from './sound-effects.js';
 import {
   ProjectLaunchError,
   assertNewProjectTarget,
@@ -190,6 +192,80 @@ describe.skipIf(!hasFfmpeg())('creating and reopening a project from real media'
     } finally {
       afterChange.manager.close();
     }
+  });
+
+  it('finds media inside a project folder that was moved, and records where it is', async () => {
+    const first = path.join(scratch, 'Before');
+    const started = createProjectFromMedia({ projectDir: first, mediaDir, stateDir });
+    // Two files kept in the project, one of them made by Kator, and two that stay outside.
+    const inside = path.join(first, 'media', 'b_second.mp4');
+    fs.mkdirSync(path.dirname(inside), { recursive: true });
+    fs.copyFileSync(path.join(mediaDir, 'b_second.mp4'), inside);
+    const sound = await keepSoundEffect('pop', started.manager.madeMediaDir);
+    const probed = (await probeFileForImport(sound))!;
+    await started.manager.importMedia({
+      requestId: 'sound',
+      assets: [{ ...probed, name: 'pop.wav' }],
+    });
+    started.manager.close();
+    const json = path.join(first, 'project.json');
+    const outside = path.join(mediaDir, 'b_second.mp4');
+    const text = fs
+      .readFileSync(json, 'utf8')
+      .replace(JSON.stringify(outside), JSON.stringify(inside));
+    fs.writeFileSync(json, text);
+
+    const projectDir = path.join(scratch, 'Moved', 'រឿង After');
+    fs.mkdirSync(path.dirname(projectDir));
+    fs.renameSync(first, projectDir);
+    const moved = openExistingProject({ projectDir, stateDir });
+    try {
+      expect(moved.originals).toEqual({ available: 5, missing: 0, changed: 0 });
+      const { metadata } = moved.manager.readState();
+      expect(metadata.assets.filter((a) => a.locator.startsWith(projectDir))).toHaveLength(2);
+      // Opening writes nothing; the next saved change does.
+      expect(fs.readFileSync(path.join(projectDir, 'project.json'), 'utf8')).toBe(text);
+      await moved.manager.applyHumanEdit({
+        projectId: metadata.projectId,
+        baseRevision: metadata.activeRevision,
+        requestId: 'mark',
+        actor: 'human',
+        commands: [{ kind: 'setStage', width: 640, height: 360 }],
+      });
+      expect(fs.readFileSync(path.join(projectDir, 'project.json'), 'utf8')).not.toContain(
+        JSON.stringify(first).slice(1, -1) + path.sep,
+      );
+    } finally {
+      moved.manager.close();
+    }
+
+    // Another file at the same place is reported, not taken for the original.
+    fs.appendFileSync(path.join(projectDir, 'media', 'b_second.mp4'), 'x');
+    const changed = openExistingProject({ projectDir, stateDir });
+    changed.manager.close();
+    expect(changed.originals).toEqual({ available: 4, missing: 0, changed: 1 });
+  });
+
+  it('looks for moved media only by its folders, and only inside the project', () => {
+    const projectDir = path.join(scratch, 'Folder');
+    fs.mkdirSync(path.join(projectDir, 'media', 'day 1'), { recursive: true });
+    for (const name of ['clip.mp4', 'media/clip.mp4', 'media/day 1/clip.mp4'])
+      fs.writeFileSync(path.join(projectDir, name), name);
+    const inProject = (name: string) => path.join(projectDir, name);
+    expect(locateMedia(projectDir, '/gone/Film/media/day 1/clip.mp4')).toBe(
+      inProject('media/day 1/clip.mp4'),
+    );
+    expect(locateMedia(projectDir, 'D:\\Work\\Film\\media\\clip.mp4')).toBe(
+      inProject('media/clip.mp4'),
+    );
+    // The same name alone proves nothing.
+    expect(locateMedia(projectDir, '/gone/Videos/clip.mp4')).toBe('/gone/Videos/clip.mp4');
+    fs.writeFileSync(path.join(scratch, 'secret.mp4'), 'x');
+    fs.symlinkSync(scratch, inProject('out'));
+    expect(locateMedia(projectDir, '/gone/out/secret.mp4')).toBe('/gone/out/secret.mp4');
+    expect(locateMedia(projectDir, '/gone/x/../secret.mp4')).toBe('/gone/x/../secret.mp4');
+    const present = path.join(mediaDir, 'b_second.mp4');
+    expect(locateMedia(projectDir, present)).toBe(present);
   });
 
   it('refuses to create a project over an existing one or without visual media', () => {
