@@ -36,7 +36,9 @@ import {
   validateLook,
   MASKS_ATTR,
   VOLUME_ATTR,
-  validateFraming,
+  applyFramingEdit,
+  clipFraming,
+  validateFramingEdit,
   validateMasks,
   VOLUME_MAX,
   validatePercent,
@@ -539,7 +541,7 @@ export function validateEditCommand(raw: unknown): EditCommand {
     return {
       kind,
       clipId: assertSafeIdentifier(raw['clipId'], 'setFraming.clipId'),
-      framing: raw['framing'] === null ? null : validateFraming(raw['framing']),
+      framing: raw['framing'] === null ? null : validateFramingEdit(raw['framing']),
     };
   }
   if (kind === 'setMasks') {
@@ -786,6 +788,13 @@ function assertClipSourceBounds(
   assertWithinSourceBounds(sourceIn, sourceOut, asset.duration);
 }
 
+/** An agent that only zooms a clip does not mean to undo its crop or angle. */
+function keepFraming(tracks: readonly MutableTrack[], cmd: EditCommand): EditCommand {
+  if (cmd.kind !== 'setFraming' || !cmd.framing) return cmd;
+  const clip = tracks.flatMap((track) => track.clips).find(({ id }) => id === cmd.clipId);
+  return clip ? { ...cmd, framing: applyFramingEdit(cmd.framing, clipFraming(clip)) } : cmd;
+}
+
 function canonicalSortValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(canonicalSortValue);
@@ -993,7 +1002,7 @@ function applySingleCommand(
   }
   if (cmd.kind === 'setFraming') {
     setClipAttrs(tracks, metadata, cmd.clipId, 'setFraming', ['video', 'img'], {
-      [FRAMING_ATTR]: cmd.framing ? canonicalJson(cmd.framing) : null,
+      [FRAMING_ATTR]: cmd.framing ? canonicalJson(applyFramingEdit(cmd.framing, null)) : null,
     });
     affected.add(cmd.clipId);
     return;
@@ -1604,7 +1613,8 @@ export function validateAndCompileEditBatch(input: {
       cmd.kind === 'split' ? [cmd.newClipId] : 'clipId' in cmd ? [cmd.clipId] : [],
     ),
   );
-  for (const cmd of request.commands) {
+  for (const sent of request.commands) {
+    const cmd = request.actor === 'agent' ? keepFraming(mutableTracks, sent) : sent;
     const linked =
       request.actor === 'agent' ? linkedCommands(mutableTracks, cmd, explicit, reservedIds) : [];
     applySingleCommand(mutableTracks, metadata, cmd, shotFiles, affected, stage, markers);

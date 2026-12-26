@@ -60,6 +60,14 @@ export interface ClipFraming {
   readonly crop?: ClipCrop | undefined;
 }
 
+/**
+ * Framing as an edit sends it. The editor always sends all of it. When an agent leaves out the crop
+ * or the angle, the clip keeps the one it has; `crop: null` and `angle: 0` remove them.
+ */
+export interface ClipFramingEdit extends Omit<ClipFraming, 'crop'> {
+  readonly crop?: ClipCrop | null | undefined;
+}
+
 /** Parts hidden at each edge, as fractions of the picture as it is shown before `angle`. */
 export interface ClipCrop {
   readonly top: number;
@@ -227,7 +235,7 @@ export type EditCommand =
       /** Null returns the clip to the default: whole picture, centred. */
       readonly kind: 'setFraming';
       readonly clipId: string;
-      readonly framing: ClipFraming | null;
+      readonly framing: ClipFramingEdit | null;
     }
   | {
       /** Null returns the picture to how it was recorded. */

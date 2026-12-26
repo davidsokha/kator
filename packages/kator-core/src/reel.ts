@@ -1,4 +1,11 @@
-import type { ClipCrop, ClipFades, ClipFraming, ClipLook, ClipMask } from '@kator/contracts';
+import type {
+  ClipCrop,
+  ClipFades,
+  ClipFraming,
+  ClipFramingEdit,
+  ClipLook,
+  ClipMask,
+} from '@kator/contracts';
 import { clipTimelineDuration, type ParsedClip, type ParsedFilmDocument } from './film.js';
 import { clipPlaysEmbeddedAudio } from './links.js';
 import { CoreValidationError, rationalTimeToSeconds } from './timing.js';
@@ -81,6 +88,23 @@ export function validateFraming(raw: unknown): ClipFraming {
     ...(angle ? { angle } : {}),
     ...(crop ? { crop } : {}),
   };
+}
+
+/** Like `validateFraming`, but an edit that removes the crop or the angle still says so. */
+export function validateFramingEdit(raw: unknown): ClipFramingEdit {
+  const { crop, angle } = (raw ?? {}) as Readonly<Record<string, unknown>>;
+  const framing = validateFraming(crop === null ? { ...(raw as object), crop: undefined } : raw);
+  return {
+    ...framing,
+    ...(angle === undefined ? {} : { angle: framing.angle ?? 0 }),
+    ...(crop === undefined ? {} : { crop: framing.crop ?? null }),
+  };
+}
+
+/** The framing to save. What the edit leaves out stays as it is in `kept`. */
+export function applyFramingEdit(edit: ClipFramingEdit, kept: ClipFraming | null): ClipFraming {
+  const { crop = kept?.crop, angle = kept?.angle, ...rest } = edit;
+  return { ...rest, ...(angle ? { angle } : {}), ...(crop ? { crop } : {}) };
 }
 
 /** A valid crop, or null when it hides nothing. */

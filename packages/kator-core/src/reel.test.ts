@@ -19,6 +19,7 @@ import {
   parseFilmComposition,
   parseSrt,
   validateAndCompileEditBatch,
+  validateEditCommand,
 } from './index.js';
 
 const t = (seconds: number) => createRationalTime(seconds * 1000, 1000, 1);
@@ -392,5 +393,64 @@ describe('SubRip', () => {
     const cues = [{ startMs: 3_723_004, endMs: 3_725_000, text: 'ក\nខ' }];
     expect(formatSrt(cues)).toContain('01:02:03,004 --> 01:02:05,000');
     expect(parseSrt(formatSrt(cues)).cues).toEqual(cues);
+  });
+});
+
+describe('reframing a cropped and turned clip', () => {
+  const crop = { top: 0.1, right: 0, bottom: 0.2, left: 0 };
+  const plain = { mode: 'fit', zoom: 1, x: 0, y: 0 } as const;
+  const zoomed = { ...plain, zoom: 1.5 };
+  const set = (framing: unknown) =>
+    validateEditCommand({ kind: 'setFraming', clipId: 'clip-01', framing });
+  const base = run(EMPTY, [
+    {
+      kind: 'insertClip',
+      clipId: 'clip-01',
+      mediaId: 'asset-01',
+      trackId: 'v1',
+      at: t(0),
+      sourceIn: t(0),
+      sourceOut: t(4),
+    },
+    set({ ...plain, crop, angle: 5 }),
+  ]).nextHtml;
+  const framingAfter = (actor: 'agent' | 'human', ...framings: unknown[]) => {
+    const { document } = validateAndCompileEditBatch({
+      html: base,
+      metadata,
+      currentRevision: 'rev-0001',
+      request: {
+        projectId: 'p',
+        baseRevision: 'rev-0001',
+        requestId: 'reframe',
+        actor,
+        commands: framings.map(set),
+      },
+    });
+    return clipFraming(document.tracks.flatMap((track) => track.clips)[0]!);
+  };
+
+  it('keeps what an agent leaves out', () => {
+    expect(framingAfter('agent', zoomed)).toEqual({ ...zoomed, crop, angle: 5 });
+    const turned = { ...zoomed, angle: -10 };
+    expect(framingAfter('agent', turned)).toEqual({ ...turned, crop });
+  });
+
+  it('removes what an agent removes', () => {
+    expect(framingAfter('agent', { ...zoomed, crop: null })).toEqual({ ...zoomed, angle: 5 });
+    const none = { top: 0, right: 0, bottom: 0, left: 0 };
+    expect(framingAfter('agent', { ...zoomed, crop: none, angle: 0 })).toEqual(zoomed);
+    expect(framingAfter('agent', null)).toBeNull();
+    // Each change starts from the one before it.
+    expect(framingAfter('agent', { ...plain, crop: null, angle: 0 }, zoomed)).toEqual(zoomed);
+  });
+
+  it('takes the framing of the editor as it is', () => {
+    expect(framingAfter('human', zoomed)).toEqual(zoomed);
+  });
+
+  it('says the same after it is checked again', () => {
+    const command = set({ ...plain, crop: null, angle: 0 });
+    expect(validateEditCommand(command)).toEqual(command);
   });
 });
