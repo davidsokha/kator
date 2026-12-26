@@ -651,6 +651,7 @@ export const EN_MESSAGES = {
   'inspector.fadeOut': 'Out',
   'inspector.fadeOutAria': 'Fade out, seconds',
   'timeline.ctx.pasteSettings': 'Paste settings',
+  'review.setting.transition': 'Transition from the clip before',
   'review.setting.look': 'Look',
   'review.setting.fades': 'Fades',
   'review.setting.keyframes': 'Keyframes',

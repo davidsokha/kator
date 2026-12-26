@@ -37,7 +37,7 @@ describe('transitions in the editor', () => {
     film.run(edit);
     expect(film.spans()).toMatchObject({
       p1: 'v1 0-108',
-      s1: 'a1 0-96',
+      s1: 'a1 0-108',
       p2: 'v2 96-144',
       music: 'a2 168-192',
     });

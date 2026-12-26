@@ -6,6 +6,7 @@ import type {
   RationalTime,
   SafeScalar,
   TemplateId,
+  TransitionType,
 } from '@kator/contracts';
 import { validateAndCompileEditBatch } from './commands.js';
 import {
@@ -46,6 +47,7 @@ import {
 } from './reel.js';
 import { SHAPE_ATTR, clipShape } from './shape.js';
 import { parseTemplateShot } from './templates.js';
+import { transitionAt, transitionFilm, type TransitionFilm } from './transitions.js';
 import { CoreValidationError, compareRationalTime, rationalTimeToSeconds } from './timing.js';
 
 export interface ProposalClipSummary {
@@ -102,7 +104,16 @@ export interface ProposalOverrideChange {
 export interface ProposalSettingChange {
   readonly clipId: string;
   readonly setting:
-    'framing' | 'masks' | 'shape' | 'volume' | 'ducking' | 'speed' | 'look' | 'fades' | 'keyframes';
+    | 'transition'
+    | 'framing'
+    | 'masks'
+    | 'shape'
+    | 'volume'
+    | 'ducking'
+    | 'speed'
+    | 'look'
+    | 'fades'
+    | 'keyframes';
   readonly before: string;
   readonly after: string;
 }
@@ -420,6 +431,24 @@ function diffSettings(before: ParsedClip | undefined, after: ParsedClip): Propos
   );
 }
 
+const TRANSITION_NAMES: Readonly<Record<TransitionType, string>> = {
+  dissolve: 'Dissolve',
+  fade_black: 'Fade through black',
+  slide: 'Slide',
+  push: 'Push',
+  wipe: 'Wipe',
+  circle: 'Circle',
+  zoom: 'Zoom',
+};
+
+/** What is between a clip and the one before it, in words. */
+function describeTransition(film: TransitionFilm, clipId: string): string {
+  const transition = transitionAt(film, clipId)?.transition;
+  if (!transition) return 'None';
+  const { type, from, durationMs } = transition;
+  return `${TRANSITION_NAMES[type]}${from ? ` from the ${from}` : ''}, ${String(Number((durationMs / 1000).toFixed(2)))} s`;
+}
+
 function findLockConflicts(
   doc: ParsedFilmDocument,
   metadata: ProjectMetadata,
@@ -658,6 +687,10 @@ export function buildProposalComparison(input: {
 
   const baseMap = indexClips(baseDoc);
   const nextMap = indexClips(proposedDoc);
+  const [baseFilm, nextFilm] = [
+    transitionFilm(baseDoc, metadata),
+    transitionFilm(proposedDoc, metadata),
+  ];
 
   const addedClips: ProposalClipSummary[] = [];
   const removedClips: ProposalClipSummary[] = [];
@@ -672,6 +705,11 @@ export function buildProposalComparison(input: {
   for (const [clipId, nextEntry] of nextMap) {
     if (isCaptionClip(nextEntry.clip)) continue;
     const baseEntry = baseMap.get(clipId);
+    // Named first; the settings it is made of follow.
+    const [before, after] = [baseFilm, nextFilm].map((film) => describeTransition(film, clipId));
+    if (before !== after) {
+      settingChanges.push({ clipId, setting: 'transition', before: before!, after: after! });
+    }
     settingChanges.push(...diffSettings(baseEntry?.clip, nextEntry.clip));
     if (!baseEntry) {
       const summary = toClipSummary(nextEntry.trackId, nextEntry.clip);

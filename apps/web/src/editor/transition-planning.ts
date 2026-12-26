@@ -28,14 +28,19 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
         : kinds.get(clip.trackId) === 'audio'
           ? 'sound'
           : 'picture';
+  const playsOwnSound = (clip: TimelineClipView) => {
+    const media = mediaOf.get(clip.mediaId);
+    return media?.kind === 'video' && media.hasAudio !== false && clip.embeddedAudio !== false;
+  };
   const mediaOf = new Map(project.media.map((media) => [media.id, media]));
   return {
     stage: stageOf(project),
     timebase,
     markers: project.markers ?? [],
-    tracks: project.tracks.map(({ id, kind, locked, hidden }) => ({
+    tracks: project.tracks.map(({ id, kind, locked, hidden, muted }) => ({
       ...{ id, kind, locked },
       hidden: hidden === true,
+      muted: muted === true,
     })),
     clips: project.clips.map((clip) => {
       const sourceIn = clip.sourceIn ?? { ticks: '0', ...timebase };
@@ -47,6 +52,8 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
         speed: clip.speed ?? 1,
         fades: clip.fades ?? null,
         linkId: clip.linkId ?? null,
+        source: clip.mediaId,
+        volume: playsOwnSound(clip) ? (clip.volume ?? 100) : null,
         ...{ framing: clip.framing ?? null, shape: clip.shape ?? null },
         keyframes: clip.keyframes ?? [],
         size: shownSize(clip, mediaOf.get(clip.mediaId)),

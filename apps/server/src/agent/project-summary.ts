@@ -18,6 +18,8 @@ import {
   isCaptionClip,
   rationalTimeToSeconds,
   type ParsedFilmDocument,
+  transitionAt,
+  transitionFilm,
 } from '@kator/core';
 import { ServerOperationError } from '../project/project-manager.js';
 import { readTemplateProps } from '../templates/template-clips.js';
@@ -69,6 +71,7 @@ export function buildProjectSummary(input: {
   const ordered = document.tracks
     .flatMap((track) => track.clips.map((clip) => ({ trackId: track.id, clip })))
     .sort((a, b) => compareRationalTime(a.clip.at, b.clip.at));
+  const film = transitionFilm(document, metadata);
   const templateProps = readTemplateProps(input.projectDir, document);
 
   const describe = ({ trackId, clip }: (typeof ordered)[number]) => {
@@ -88,6 +91,7 @@ export function buildProjectSummary(input: {
     const shape = clipShape(clip);
     const volume = clipVolume(clip);
     const duckOthers = clipDuckOthers(clip);
+    const transition = transitionAt(film, clip.id)?.transition;
     return {
       id: clip.id,
       trackId,
@@ -106,6 +110,8 @@ export function buildProjectSummary(input: {
       // Clips with the same link are edited together: naming one of them is enough.
       ...(linkId ? { linkId } : {}),
       ...(clipPlaysEmbeddedAudio(clip) ? {} : { ownSound: false }),
+      // From the clip before; made of the fades, keyframes and mask that follow.
+      ...(transition ? { transition } : {}),
       // An edit command replaces a whole setting, so the agent has to see what is there.
       ...(framing ? { framing } : {}),
       ...(look ? { look } : {}),
