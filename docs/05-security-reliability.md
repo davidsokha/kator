@@ -8,7 +8,7 @@ Kator executes media parsers, external agent processes and potentially agent-gen
 | --- | --- |
 | Source media modified or deleted | Brokered/read-only access; separate writable staging/cache/output directories; test original fingerprints |
 | Agent overwrites accepted project or user edits | Scoped staged proposal; server-only canonical mutation; base revision check and lock validation |
-| Generated shot reads credentials or host files | Isolated renderer/process and OS-level access restrictions appropriate to threat model; no privileged APIs or credential inheritance |
+| Generated shot reads credentials or host files | [ADR-GC-01](08-roadmap-decisions.md#adr-gc-01--generated-clips-drawn-by-a-sandboxed-browser-owner-approved-2026-12-26); isolated renderer/process and OS-level access restrictions appropriate to threat model; no privileged APIs or credential inheritance |
 | Local RPC hijack or cross-project access | Loopback binding, authenticated session/capability, origin checks and project authorization for all RPC/MCP/job operations |
 | Path traversal, symlink escape, asset substitution | Canonical path checks, approved roots/IDs, containment at open, reject unexpected link targets; test symlink/junction races |
 | Provider prompt injection from content | Separate instructions from untrusted media-derived text; enforce permissions at tool execution |
