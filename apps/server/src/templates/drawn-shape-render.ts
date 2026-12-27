@@ -28,48 +28,52 @@ export function assOutline(contours: ShapeContours, down = 0): string {
 
 const bgr = (color: string) => `${color.slice(4, 6)}${color.slice(2, 4)}${color.slice(0, 2)}`;
 
-/** The ASS script of one frame. */
-export function drawnShapeAss(
-  { parts, silhouette, shadow }: DrawnShapeLayout,
-  stage: { readonly width: number; readonly height: number },
-): string {
-  const time = `${drawTime(0)},${drawTime(1)}`;
-  const line = (layer: number, tags: string, outline: string) =>
-    `Dialogue: ${String(layer)},${time},S,,0,0,0,,{\\an7\\pos(0,0)${tags}}${outline}`;
-  const clear = Math.round(255 * (1 - DRAWN_SHAPE_SHADOW_OPACITY))
+const alpha = (opacity: number) =>
+  `\\1a&H${Math.round(255 * (1 - opacity))
     .toString(16)
     .toUpperCase()
-    .padStart(2, '0');
+    .padStart(2, '0')}&`;
+
+/** The ASS script: the shape in each frame of the drawing job, which is one for a still shape. */
+export function drawnShapeAss(
+  frames: readonly DrawnShapeLayout[],
+  stage: { readonly width: number; readonly height: number },
+): string {
   return assScript(
     stage,
     'Style: S,Inter,20,&H00FFFFFF,&H00FFFFFF,&HFF000000,&HFF000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1',
-    [
-      ...(shadow
-        ? [
-            line(
-              0,
-              `\\1c&H000000&\\1a&H${clear}&\\blur${(shadow.blur / BLUR_SIGMA).toFixed(2)}`,
-              assOutline(silhouette, shadow.down),
-            ),
-          ]
-        : []),
-      ...parts.map(({ color, contours }, index) =>
-        line(index + 1, `\\1c&H${bgr(color)}&`, assOutline(contours)),
-      ),
-    ],
+    frames.flatMap(({ parts, silhouette, shadow }, frame) => {
+      const time = `${drawTime(frame)},${drawTime(frame + 1)}`;
+      const line = (layer: number, tags: string, outline: string) =>
+        `Dialogue: ${String(layer)},${time},S,,0,0,0,,{\\an7\\pos(0,0)${tags}}${outline}`;
+      return [
+        ...(shadow
+          ? [
+              line(
+                0,
+                `\\1c&H000000&${alpha(DRAWN_SHAPE_SHADOW_OPACITY * (shadow.strength ?? 1))}\\blur${(shadow.blur / BLUR_SIGMA).toFixed(2)}`,
+                assOutline(silhouette, shadow.down),
+              ),
+            ]
+          : []),
+        ...parts.map(({ color, contours, opacity = 1 }, index) =>
+          line(index + 1, `\\1c&H${bgr(color)}&${alpha(opacity)}`, assOutline(contours)),
+        ),
+      ];
+    }),
   );
 }
 
 /** Names what a drawing depends on, for the cache. */
 export function drawnShapeFingerprint(
-  layout: DrawnShapeLayout,
+  frames: readonly DrawnShapeLayout[],
   stage: { readonly width: number; readonly height: number },
 ): string {
   return createHash('sha256')
     .update(
       canonicalJson({
         renderer: DRAWN_SHAPE_RENDERER_VERSION,
-        layout,
+        frames,
         stage: [stage.width, stage.height],
       }),
     )

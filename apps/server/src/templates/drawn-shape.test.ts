@@ -104,4 +104,39 @@ describe('drawn shapes', () => {
     const { covered } = await draw(props, 4);
     expect(covered / (16 * Math.PI * 54 ** 2)).toBeCloseTo(1, 2);
   });
+
+  it.each([undefined, 2])(
+    'plays its entrance and ends as the finished shape (%s)',
+    async (scale) => {
+      const props = normalizeTemplateProps('shape', 1, {
+        ...{ shape: 'rectangle', width: 60, height: 40, round: 40, color: 'D3EF8D' },
+        ...{ outline: 4, outlineColor: '171916', shadow: true, motion: 'draw' },
+      });
+      const window = titleWindow(layoutTemplate('shape', props, STAGE));
+      const detail = scale ? { detail: { window, scale } } : {};
+      const input = { templateId: 'shape' as const, props, ...STAGE, ...detail };
+      const movie = (await media.ensureTitleEntrance({ ...input, durationSeconds: 2, fps: 30 }))!;
+      expect(movie).toMatchObject({ frames: 24, detailed: scale !== undefined });
+      const still = await media.ensureTemplateRaster({ ...input, version: 1 });
+      const read = (file: string) =>
+        execFileSync(
+          'ffmpeg',
+          ['-v', 'error', '-i', file, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'],
+          {
+            maxBuffer: 1 << 28,
+          },
+        );
+      const done = read(still.imagePath);
+      const frames = read(movie.moviePath);
+      expect(frames.length).toBe(done.length * 25);
+      expect(frames.subarray(done.length * 24).equals(done)).toBe(true);
+      const covered = Array.from({ length: 25 }, (_, frame) => {
+        let sum = 0;
+        for (let i = 3; i < done.length; i += 4) sum += frames[frame * done.length + i]!;
+        return sum;
+      });
+      expect(covered).toEqual([...covered].sort((a, b) => a - b));
+      expect(covered[0]).toBeGreaterThan(0);
+    },
+  );
 });

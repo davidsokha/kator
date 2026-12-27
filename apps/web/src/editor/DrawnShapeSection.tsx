@@ -2,7 +2,6 @@ import {
   DRAWN_SHAPES,
   DRAWN_SHAPE_LIMITS,
   rationalTimeToSeconds,
-  templateMotionsFor,
   type TemplateMotion,
 } from '@kator/core';
 import { useState } from 'react';
@@ -22,6 +21,7 @@ import {
   changeDrawnShape,
   planShapeDesign,
   shapeDesign,
+  shapeEntrances,
   shapeProps,
   type ShapeDesign,
 } from './drawn-shape-planning.js';
@@ -104,7 +104,6 @@ export function DrawnShapeSection({
   );
   const across = Math.round((stage.width / short) * 100);
   const down = Math.round((stage.height / short) * 100);
-  const motions = templateMotionsFor('shape');
   const from = clip.sourceIn ? toFrames(clip.sourceIn, project) : 0;
 
   return (
@@ -169,7 +168,14 @@ export function DrawnShapeSection({
           value={design.motion ?? 'fade'}
           options={[
             { value: 'fade', label: t('template.motion.fade') },
-            ...motions.map((value) => ({ value, label: t(`template.motion.${value}`) })),
+            ...shapeEntrances(design).map((value) => ({
+              value,
+              label: t(
+                value === 'draw' && !isLine
+                  ? 'template.motion.drawOutline'
+                  : `template.motion.${value}`,
+              ),
+            })),
           ]}
           onChange={(motion) => commit({ motion: motion === 'fade' ? undefined : motion })}
           disabled={disabled}

@@ -58,6 +58,7 @@ import {
   type PixelRect,
   type ParsedClip,
   type ParsedTrack,
+  hasOwnEntrance,
   isTitleTextMotion,
   layoutTemplate,
   templateSlide,
@@ -167,6 +168,8 @@ export interface PlannedExportClip {
   /** Titles that come in piece by piece: no fade in, and `sourcePath` may be their entrance. */
   readonly fadesIn?: boolean;
   readonly entrance?: boolean;
+  /** The entrance shows the whole stage, of which a placed title takes its part. */
+  readonly entranceWhole?: boolean;
   readonly slide?: TemplateSlide | null;
   /** Set when a title is framed, keyframed or masked: what its picture shows of the stage. */
   readonly title?: PlacedTitle;
@@ -236,7 +239,7 @@ export interface ExportTemplateSource {
   /** The movie of a title that comes in piece by piece, or null when it has no such entrance. */
   readonly ensureEntrance: (
     input: TitleEntranceInput,
-  ) => Promise<{ readonly moviePath: string } | null>;
+  ) => Promise<{ readonly moviePath: string; readonly detailed: boolean } | null>;
 }
 
 export interface ExportRenderPlan {
@@ -1045,11 +1048,6 @@ export async function buildCompositionRenderPlan(
           height: doc.height,
           ...(options.signal ? { signal: options.signal } : {}),
         };
-        const entrance = await options.templates!.ensureEntrance({
-          ...drawing,
-          durationSeconds: timing.templateDurationSec,
-          fps: doc.timebase.rateNumerator / doc.timebase.rateDenominator,
-        });
         const keyframes = clipKeyframes(clip);
         const framing = clipFraming(clip);
         const look = clipLook(clip);
@@ -1067,10 +1065,18 @@ export async function buildCompositionRenderPlan(
             window,
             middle,
             place: motion ? titleReach({ window, middle }, framing, keyframes, slide, doc) : window,
-            // An entrance is a movie of the whole stage, which is not drawn larger.
-            scale: entrance ? 1 : titleDrawScale(window, motion?.maxZoom ?? 1),
+            // The entrance of a title is a movie of the whole stage, which is not drawn larger.
+            scale: isTitleTextMotion(shot.props.motion)
+              ? 1
+              : titleDrawScale(window, motion?.maxZoom ?? 1),
           };
         }
+        const entrance = await options.templates!.ensureEntrance({
+          ...drawing,
+          durationSeconds: timing.templateDurationSec,
+          fps: doc.timebase.rateNumerator / doc.timebase.rateDenominator,
+          ...(title ? { detail: title } : {}),
+        });
         const sourcePath =
           entrance?.moviePath ??
           (
@@ -1093,8 +1099,9 @@ export async function buildCompositionRenderPlan(
           hasAudio: false,
           templateDurationSec: timing.templateDurationSec,
           fadeSec: timing.fadeSec,
-          fadesIn: !isTitleTextMotion(shot.props.motion),
+          fadesIn: !hasOwnEntrance(shot.props.motion),
           entrance: entrance !== null,
+          entranceWhole: entrance?.detailed === false,
           slide: templateSlide(shot.props.motion, timing.templateDurationSec, doc),
           ...(title ? { title, keyframes } : {}),
           ...(motion ? { motion } : {}),
@@ -2123,7 +2130,7 @@ function buildComposition(
           filters.push(
             [
               slice,
-              ...(item.entrance ? [`,crop=${cut}`] : []),
+              ...(item.entranceWhole ? [`,crop=${cut}`] : []),
               ...(opacity < 1 ? [`,colorchannelmixer=aa=${opacity.toFixed(2)}`] : []),
               shapePart(clip, stage, drawn),
               ...(motion

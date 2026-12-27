@@ -873,6 +873,13 @@ export const EN_MESSAGES = {
   'template.motion.words_rise': 'Rise word by word',
   'template.motion.lines_rise': 'Rise line by line',
   'template.motion.typewriter': 'Typewriter',
+  'template.motion.draw': 'Draw from start to end',
+  'template.motion.drawOutline': 'Draw the outline',
+  'template.motion.open': 'Open from the middle',
+  'template.motion.open_right': 'Open from the left',
+  'template.motion.open_left': 'Open from the right',
+  'template.motion.open_down': 'Open from the top',
+  'template.motion.open_up': 'Open from the bottom',
   'template.whoosh': 'Add a soft whoosh',
   'template.whooshFailed':
     'The whoosh could not be added, so the title was not added either. Try again, or turn the whoosh off.',

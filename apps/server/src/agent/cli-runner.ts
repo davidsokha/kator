@@ -15,7 +15,6 @@ import {
   FREE_TITLE_WEIGHTS,
   MAX_FREE_TITLE_CHARS,
   TITLE_TEMPLATE_IDS,
-  TEMPLATE_MOTIONS,
   TRANSITION_MAX_MS,
   TRANSITION_MIN_MS,
   TRANSITION_SIDES,
@@ -215,7 +214,7 @@ export const PROPOSAL_JSON_SCHEMA = {
                   },
                   motion: {
                     type: 'string',
-                    enum: [...TEMPLATE_MOTIONS],
+                    enum: [...templateMotionsFor('free_text')],
                   },
                   font: { type: 'string', enum: [...FREE_TITLE_FONTS] },
                   weight: { type: 'string', enum: [...FREE_TITLE_WEIGHTS] },
@@ -259,7 +258,7 @@ export const PROPOSAL_JSON_SCHEMA = {
               props: {
                 type: 'object',
                 description:
-                  "Every shape has color (RRGGBB), shadow, and x and y, a place in % of the stage's width and height. Sizes are in % of the stage's short side, like the size of free_text, so equal width and height make a square or a round circle. rectangle and ellipse: x and y are the middle; width and height (one larger than the picture fills it, so 1000 is the whole width); filled false leaves only the outline; outline, its thickness inside the edge, 0 for none; outlineColor; and round (rectangle only), 0 for square corners to 100. line and arrow: x and y are the start, toX and toY the end, where an arrow has its head; thickness. A shape has no props of the other kinds. What you leave out gets its default, so when changing a shape send every prop it has. A shape is kept on the picture; to let it run over an edge, move or grow it with setFraming. motion: omit for a fade, or slide_up, slide_down, slide_left or slide_right. setFraming, setShape (a mask), setClipLook (opacity) and setKeyframes work on it as on a title, and it keeps them when it is changed.",
+                  "Every shape has color (RRGGBB), shadow, and x and y, a place in % of the stage's width and height. Sizes are in % of the stage's short side, like the size of free_text, so equal width and height make a square or a round circle. rectangle and ellipse: x and y are the middle; width and height (one larger than the picture fills it, so 1000 is the whole width); filled false leaves only the outline; outline, its thickness inside the edge, 0 for none; outlineColor; and round (rectangle only), 0 for square corners to 100. line and arrow: x and y are the start, toX and toY the end, where an arrow has its head; thickness. A shape has no props of the other kinds. What you leave out gets its default, so when changing a shape send every prop it has. A shape is kept on the picture; to let it run over an edge, move or grow it with setFraming. motion: omit for a fade, or slide_up, slide_down, slide_left or slide_right. draw makes a line or arrow draw itself from start to end, or an outline draw itself around a rectangle or ellipse, which needs an outline, while the inside fades in. open makes a rectangle or ellipse grow from its middle; open_right, open_left, open_down and open_up make a rectangle grow that way from its opposite side. draw takes 0.8 seconds and open 0.5, or half the duration if that is shorter, and neither fades in. setFraming, setShape (a mask), setClipLook (opacity) and setKeyframes work on it as on a title, and it keeps them when it is changed.",
                 required: ['shape'],
                 properties: {
                   shape: { type: 'string', enum: [...DRAWN_SHAPES] },

@@ -31,7 +31,7 @@ Titles have the same **Position and size**, **Mask** and **Opacity** controls. D
 
 Add a title, lower third or callout with the **T** button in the timeline toolbar. Under **Entrance**, choose **Fade in** or a direction to slide in from, with a soft whoosh if you like. Full-screen titles slide up or down only. For a design of your own, or for Khmer, choose **Free text**: set the font, weight, size, position, color and spacing, and let it come in word by word, line by line or like a typewriter.
 
-For a bar or card behind words, an underline, a frame or an arrow, open **Assets → Shapes** and click **Box**, **Circle**, **Line** or **Arrow**. The shape appears at the playhead on an overlay track; drag it in the preview, and set its size, colors, outline, corners and shadow in the Inspector. Shapes move, turn, fade and take masks and keyframes like titles.
+For a bar or card behind words, an underline, a frame or an arrow, open **Assets → Shapes** and click **Box**, **Circle**, **Line** or **Arrow**. The shape appears at the playhead on an overlay track; drag it in the preview, and set its size, colors, outline, corners and shadow in the Inspector. Shapes move, turn, fade and take masks and keyframes like titles. Under **Entrance**, a line, an arrow or an outline can also draw itself, and a box or circle can open from its middle; a box also from one side.
 
 Ask an agent for footage you do not have, such as an animated background or chart. It writes the picture as a page, and Kator draws it into a clip on your computer. Download the browser this needs once under **Settings → Local AI → Generated clips** (Windows and Linux; see [Generated clips](docs/generated-clips.md)).
 

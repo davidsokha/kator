@@ -5,6 +5,8 @@ import {
   DRAWN_SHAPE_DEFAULTS,
   drawnShapeKeys,
   isOnDrawnShape,
+  shapeEntrance,
+  shapeMotionsFor,
   type ShapeContours,
 } from './drawn-shape.js';
 import {
@@ -12,6 +14,8 @@ import {
   normalizeTemplateProps,
   parseTemplateShot,
   renderTemplateShot,
+  templateOpacity,
+  templateSlide,
   titleBox,
   titleDetail,
   titleWindow,
@@ -154,5 +158,104 @@ describe('shape layout', () => {
     const line = draw({ shape: 'line', x: 0, y: 0, toX: 100, toY: 100, thickness: 0.2 }).shape!;
     expect(isOnDrawnShape(line, { x: 960, y: 548 }, 11)).toBe(true);
     expect(isOnDrawnShape(line, { x: 1500, y: 200 }, 11)).toBe(false);
+  });
+});
+
+describe('entrances of shapes', () => {
+  const enter = (props: Record<string, SafeScalar>, durationSeconds = 3) => {
+    const p = normalizeTemplateProps('shape', 1, props);
+    const entrance = shapeEntrance({ ...p, shape: p.shape! }, p.motion, STAGE, {
+      durationSeconds,
+      fps: 30,
+    })!;
+    const frames = Array.from({ length: entrance.frames }, (_, i) => entrance.at(i));
+    return { frames, done: draw(props).shape! };
+  };
+  const covers = (layout: { silhouette: ShapeContours }, x: number, y: number) =>
+    isOnDrawnShape(layout as never, { x, y }, 0);
+
+  it('are offered and accepted only where they can be drawn', () => {
+    expect(shapeMotionsFor({ shape: 'arrow', outline: 0 })).toEqual(['draw']);
+    expect(shapeMotionsFor({ shape: 'ellipse', outline: 0 })).toEqual(['open']);
+    expect(shapeMotionsFor({ shape: 'rectangle', outline: 1 })).toHaveLength(6);
+    const refused = (props: Record<string, SafeScalar>) => () =>
+      normalizeTemplateProps('shape', 1, props);
+    expect(refused({ shape: 'rectangle', motion: 'draw' })).toThrow('needs an "outline"');
+    expect(refused({ shape: 'line', motion: 'open' })).toThrow('it can have draw');
+    expect(refused({ shape: 'ellipse', motion: 'open_left' })).toThrow('it can have open');
+    expect(() => normalizeTemplateProps('free_text', 1, { text: 'A', motion: 'draw' })).toThrow();
+    const kept = normalizeTemplateProps('shape', 1, { shape: 'arrow', motion: 'draw' });
+    expect(parseTemplateShot(renderTemplateShot('shape', 1, kept)).props).toEqual(kept);
+  });
+
+  it('replace the fade in, but not the fade out, and do not slide', () => {
+    expect(templateOpacity(0, 3, 'draw')).toBe(1);
+    expect(templateOpacity(2.9, 3, 'open')).toBeLessThan(1);
+    expect(templateSlide('open_left', 3, STAGE)).toBeNull();
+  });
+
+  it('draw an arrow from its start, with its head in front', () => {
+    const { frames, done } = enter({ shape: 'arrow', x: 25, toX: 75, motion: 'draw' });
+    expect(frames).toHaveLength(24);
+    const tips = frames.map(({ silhouette }) => Math.max(...silhouette[0]!.map(([x]) => x)));
+    expect(tips).toEqual([...tips].sort((a, b) => a - b));
+    expect(tips[0]).toBeGreaterThan(480);
+    expect(tips.at(-1)).toBeGreaterThan(1430);
+    for (const frame of frames) {
+      expect(Math.min(...frame.silhouette[0]!.map(([x]) => x))).toBeCloseTo(480);
+      expect(frame.box).toEqual(done.box);
+    }
+    // A short clip has half its time for it.
+    expect(enter({ shape: 'line', motion: 'draw' }, 1).frames).toHaveLength(15);
+  });
+
+  it.each([{ shape: 'ellipse' }, { shape: 'rectangle' }, { shape: 'rectangle', round: 60 }])(
+    'draw an outline clockwise from the top: %o',
+    (kind) => {
+      const { frames, done } = enter({
+        ...{ ...kind, width: 50, height: 50, filled: false, outline: 4, motion: 'draw' },
+      });
+      const whole = area(done.silhouette);
+      const shares = frames.map(({ silhouette }) => area(silhouette) / whole);
+      expect(shares).toEqual([...shares].sort((a, b) => a - b));
+      const grown = (i: number) => 1 - (1 - (i + 1) / 25) ** 3;
+      shares.forEach((share, i) => expect(Math.abs(share - grown(i))).toBeLessThan(0.02));
+      // Nearly a third of the way: past the top, and not yet at the left.
+      const early = frames[2]!;
+      expect(covers(early, 960 + 100, 540 - 258)).toBe(kind.shape === 'rectangle');
+      expect(covers(early, 960 - 265, 540)).toBe(false);
+      expect(covers(done, 960 - 265, 540)).toBe(true);
+    },
+  );
+
+  it('fade the inside and the shadow in while the outline is drawn', () => {
+    const { frames, done } = enter({
+      shape: 'rectangle',
+      outline: 2,
+      shadow: true,
+      motion: 'draw',
+    });
+    expect(frames[0]!.parts[0]!.opacity).toBeCloseTo(0.04);
+    expect(frames.at(-1)!.parts[0]!.opacity).toBeCloseTo(0.96);
+    expect(frames.at(-1)!.shadow!.strength).toBeCloseTo(0.96);
+    expect(done.parts[0]!.opacity).toBeUndefined();
+  });
+
+  it('open a box from its middle or from one side', () => {
+    const extent = (motion: string) => {
+      const { frames } = enter({ shape: 'rectangle', width: 40, height: 40, round: 50, motion });
+      expect(frames).toHaveLength(15);
+      const points = frames[2]!.silhouette[0]!;
+      const [xs, ys] = [points.map(([x]) => x), points.map(([, y]) => y)];
+      return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].map(Math.round);
+    };
+    const [left, right, top, bottom] = [744, 1176, 324, 756];
+    const [x0, x1, y0, y1] = extent('open');
+    expect([x0! + x1!, y0! + y1!]).toEqual([1920, 1080]);
+    expect(x1! - x0!).toBeLessThan(300);
+    expect(extent('open_right')).toEqual([left, left! + (x1! - x0!), top, bottom]);
+    expect(extent('open_left')).toEqual([right! - (x1! - x0!), right, top, bottom]);
+    expect(extent('open_down')).toEqual([left, right, top, top! + (y1! - y0!)]);
+    expect(extent('open_up')).toEqual([left, right, bottom! - (y1! - y0!), bottom]);
   });
 });

@@ -2,12 +2,15 @@ import type { ClipFraming, SafeScalar, TemplateId } from '@kator/contracts';
 import {
   DRAWN_SHAPE_DEFAULTS,
   DRAWN_SHAPE_KEYS,
+  SHAPE_MOTIONS,
   drawnShapeRoom,
+  isShapeMotion,
   layoutDrawnShape,
   normalizeDrawnShape,
   scaleDrawnShape,
   type DrawnShapeLayout,
   type DrawnShapeProps,
+  type ShapeMotion,
 } from './drawn-shape.js';
 import {
   FREE_TITLE_DEFAULTS,
@@ -76,16 +79,27 @@ export type TemplateAnchor = (typeof TEMPLATE_ANCHORS)[number];
 /** How a template enters, besides the fade every template has. Absent: the fade alone. */
 const SLIDES = ['slide_up', 'slide_down', 'slide_left', 'slide_right'] as const;
 type SlideMotion = (typeof SLIDES)[number];
-export type TemplateMotion = SlideMotion | TitleTextMotion;
-export const TEMPLATE_MOTIONS: readonly TemplateMotion[] = [...SLIDES, ...TITLE_TEXT_MOTIONS];
+export type TemplateMotion = SlideMotion | TitleTextMotion | ShapeMotion;
+export const TEMPLATE_MOTIONS: readonly TemplateMotion[] = [
+  ...SLIDES,
+  ...TITLE_TEXT_MOTIONS,
+  ...SHAPE_MOTIONS,
+];
 
 /**
  * Motions a template accepts. The full-screen title's band spans the stage, so sliding it sideways
- * would uncover one edge. Only free text comes in word by word.
+ * would uncover one edge. Only free text comes in word by word, and only a shape draws itself;
+ * which of those a shape has depends on its kind (`shapeMotionsFor`).
  */
 export function templateMotionsFor(templateId: TemplateId): readonly TemplateMotion[] {
-  if (templateId === 'free_text') return TEMPLATE_MOTIONS;
+  if (templateId === 'free_text') return [...SLIDES, ...TITLE_TEXT_MOTIONS];
+  if (templateId === 'shape') return [...SLIDES, ...SHAPE_MOTIONS];
   return templateId === 'editorial_title' ? ['slide_up', 'slide_down'] : SLIDES;
+}
+
+/** Whether an entrance brings the picture in by itself, so that it has no fade in. */
+export function hasOwnEntrance(motion: TemplateMotion | undefined): boolean {
+  return isTitleTextMotion(motion) || isShapeMotion(motion);
 }
 
 /** Longest slide, in seconds, at the start of a template. */
@@ -677,7 +691,8 @@ export function titleDetail(
 /**
  * Opacity of a template `localSeconds` into its own duration: a linear fade in over the first
  * `TEMPLATE_FADE_SECONDS` (at most half the duration) and out over the last, zero outside
- * [0, duration). A title that comes in word by word has no fade in of its own. Preview and export
+ * [0, duration). A title that comes in word by word, or a shape that draws itself, has no fade in.
+ * Preview and export
  * both use this; export implements it with FFmpeg `fade`.
  */
 export function templateOpacity(
@@ -687,7 +702,7 @@ export function templateOpacity(
 ): number {
   if (!(durationSeconds > 0) || localSeconds < 0 || localSeconds >= durationSeconds) return 0;
   const fade = templateFadeSeconds(durationSeconds);
-  const fadeIn = isTitleTextMotion(motion) ? 1 : localSeconds / fade;
+  const fadeIn = hasOwnEntrance(motion) ? 1 : localSeconds / fade;
   return Math.min(1, fadeIn, (durationSeconds - localSeconds) / fade);
 }
 
@@ -710,13 +725,16 @@ const SLIDE_FROM: Readonly<Record<SlideMotion, readonly [x: number, y: number]>>
   slide_right: [-1, 0],
 };
 
+const isSlide = (motion: TemplateMotion): motion is SlideMotion =>
+  (SLIDES as readonly TemplateMotion[]).includes(motion);
+
 /** The slide of a template on a stage, or null when it fades or comes in piece by piece. */
 export function templateSlide(
   motion: TemplateMotion | undefined,
   durationSeconds: number,
   stage: { readonly width: number; readonly height: number },
 ): TemplateSlide | null {
-  if (!motion || isTitleTextMotion(motion) || !(durationSeconds > 0)) return null;
+  if (!motion || !isSlide(motion) || !(durationSeconds > 0)) return null;
   const distance = 2 * Math.round(Math.min(stage.width, stage.height) * 0.025);
   const [x, y] = SLIDE_FROM[motion];
   return {
