@@ -1050,7 +1050,13 @@ function addTrack(
 }
 
 /** Settings of a title that are not part of its design. */
-const TITLE_SETTING_ATTRS = [FRAMING_ATTR, LOOK_ATTR, KEYFRAMES_ATTR, SHAPE_ATTR] as const;
+const TITLE_SETTING_ATTRS = [
+  FRAMING_ATTR,
+  LOOK_ATTR,
+  BLEND_ATTR,
+  KEYFRAMES_ATTR,
+  SHAPE_ATTR,
+] as const;
 
 /** Replaces or removes attributes on a clip of one of the `kinds`. */
 function setClipAttrs(
@@ -1233,7 +1239,7 @@ function applySingleCommand(
     return;
   }
   if (cmd.kind === 'setClipBlend') {
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipBlend', ['video', 'img'], {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipBlend', ['video', 'img', 'title', 'group'], {
       [BLEND_ATTR]: cmd.blend,
     });
     affected.add(cmd.clipId);

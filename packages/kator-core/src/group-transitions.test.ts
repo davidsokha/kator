@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { ClipTransition, EditCommand, ProjectMetadata } from '@kator/contracts';
+import type { ClipBlend, ClipTransition, EditCommand, ProjectMetadata } from '@kator/contracts';
 import {
   TRANSITION_TYPES,
+  clipBlend,
   clipFades,
   clipFraming,
   clipKeyframes,
@@ -14,8 +15,10 @@ import {
   groupFills,
   groupMiddle,
   isInShape,
+  invertEditCommands,
   keyframeValuesAt,
   parseFilmComposition,
+  planBlending,
   planTransition,
   rationalTimeToSeconds,
   shapeWith,
@@ -326,6 +329,106 @@ describe('a transition between a group and footage', () => {
     expect(() => run(html, [set('two', { type: 'dissolve', durationMs: 500 })])).toThrow(
       /between two videos, photos or groups/,
     );
+  });
+});
+
+describe('a transition with blended pictures', () => {
+  /** Two lights over footage that goes on below them. */
+  const lights = film({
+    v1: video('base', 0, 0, 10),
+    v2: `${video('p', 0, 0, 4)}${video('q', 4, 4, 8)}`,
+  });
+  const blend = (clipId: string, value: ClipBlend | null): EditCommand => ({
+    ...{ kind: 'setClipBlend', clipId, blend: value },
+  });
+  const middle = { x: 640, y: 360 };
+  const settings = (html: string, ids: readonly string[]) =>
+    ids.map((id) => {
+      const clip = clipOf(html, id);
+      return [clipFades(clip), clipShape(clip), clipKeyframes(clip)];
+    });
+  const dissolve = set('q', { type: 'dissolve', durationMs: 1000 });
+  const both = [blend('p', 'screen'), blend('q', 'screen')];
+
+  it.each(every.filter(({ type }) => type !== 'fade_black'))(
+    'can be a $type, is recognised and can be taken away',
+    (transition) => {
+      const groups = run(words, [blend('a', 'screen'), blend('b', 'multiply')]);
+      for (const [html, first, second] of [
+        [run(lights, both), 'p', 'q'],
+        [run(lights, [blend('q', 'multiply')]), 'p', 'q'],
+        [groups, 'a', 'b'],
+      ] as const) {
+        const next = run(html, [set(second, transition)]);
+        expect(at(next, second)).toMatchObject({ beforeId: first, transition });
+        // The first one is gone when it ends, so that nothing changes at once.
+        const last = frames(clipOf(next, second).at) + 29;
+        expect(look(next, first, last, middle)).toBeLessThan(0.05);
+        const plain = run(next, [set(second, null)]);
+        const none = [null, null, []];
+        expect(settings(plain, [first, second])).toEqual([none, none]);
+      }
+    },
+  );
+
+  it('keeps two lights together as bright as one', () => {
+    const next = run(lights, [...both, dissolve]);
+    const start = frames(clipOf(next, 'q').at);
+    for (const frame of [0, 7, 15, 22, 29]) {
+      const seen = ['p', 'q'].map((id) => look(next, id, start + frame, middle));
+      expect(seen[0]! + seen[1]!).toBeCloseTo(1, 1);
+    }
+  });
+
+  it('does not fade what an ordinary picture hides', () => {
+    const next = run(lights, [blend('p', 'screen'), dissolve]);
+    expect(clipFades(clipOf(next, 'p'))).toBeNull();
+  });
+
+  it('changes with the blending, and back again', () => {
+    const plans = (html: string, clipId: string, value: ClipBlend | null) =>
+      planBlending(transitionFilm(parse(html), metadata), clipId, value);
+    const start = run(lights, [dissolve]);
+    expect(clipFades(clipOf(start, 'p'))).toBeNull();
+    // The lower one hides behind the upper one, so nothing else changes for it.
+    expect(plans(start, 'p', 'screen')).toEqual([blend('p', 'screen')]);
+    const commands = plans(start, 'q', 'screen');
+    const next = run(start, commands);
+    expect(clipBlend(clipOf(next, 'q'))).toBe('screen');
+    expect(clipFades(clipOf(next, 'p'))).toEqual({ inMs: 0, outMs: 1000 });
+    expect(run(next, plans(next, 'q', null))).toBe(run(start, [blend('q', null)]));
+    expect(run(next, invertEditCommands(parse(start), commands)!)).toBe(
+      run(start, [blend('q', null)]),
+    );
+    // Another way to blend leaves the transition alone, and what someone made of it.
+    const shorter: EditCommand = {
+      ...{ kind: 'setClipFades', clipId: 'p', fades: { inMs: 0, outMs: 200 } },
+    };
+    expect(plans(run(next, [shorter]), 'q', 'darken')).toEqual([blend('q', 'darken')]);
+    expect(plans(run(start, [shorter]), 'p', 'darken')).toEqual([blend('p', 'darken')]);
+  });
+
+  it('puts both transitions of a clip in the middle right at once', () => {
+    const three = run(
+      film({ v1: `${video('p', 0, 0, 4)}${video('q', 4, 4, 8)}${video('r', 8, 4, 8)}` }),
+      [
+        { kind: 'addTrack', trackId: 'v2', trackKind: 'video' },
+        { kind: 'move', clipId: 'q', trackId: 'v2', at: createRationalTime(4 * FPS, FPS, 1) },
+        dissolve,
+        set('r', { type: 'slide', durationMs: 1000, from: 'left' }),
+      ],
+    );
+    const next = run(three, planBlending(transitionFilm(parse(three), metadata), 'q', 'screen'));
+    expect(at(next, 'q')?.transition).toMatchObject({ type: 'dissolve', durationMs: 1000 });
+    expect(at(next, 'r')?.transition).toMatchObject({ type: 'slide', from: 'left' });
+    for (const [first, second] of [
+      ['p', 'q'],
+      ['q', 'r'],
+    ] as const) {
+      const last = frames(clipOf(next, second).at) + 29;
+      expect(look(next, first, last, middle)).toBeLessThan(0.05);
+      expect(look(next, second, last, middle)).toBeGreaterThan(0.95);
+    }
   });
 });
 

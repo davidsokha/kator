@@ -66,18 +66,18 @@ export function isSheet(clip: TimelineClipView): boolean {
 }
 
 /**
- * Whether a title or group is drawn as one picture: it has settings of its own, which move, mask or
- * fade it, or its pieces blend with each other.
+ * Whether a title or group is drawn as one picture: it has settings of its own, which move, mask,
+ * fade or blend it, or its pieces blend with each other.
  */
 export function isPlacedTitle(clip: TimelineClipView): boolean {
   return hasOwnSettings(clip) || Boolean(clip.group?.blends);
 }
 
-/** Whether a title or group is itself moved, masked, faded or animated. */
+/** Whether a title or group is itself moved, masked, faded, blended or animated. */
 export function hasOwnSettings(clip: TimelineClipView): boolean {
   return Boolean(
     (clip.template || clip.group) &&
-    (clip.framing || clip.look || clip.shape || clip.keyframes || clip.fades),
+    (clip.framing || clip.look || clip.blend || clip.shape || clip.keyframes || clip.fades),
   );
 }
 

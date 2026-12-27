@@ -2188,6 +2188,7 @@ export function PreviewMonitor({
           ...placedTitleStyle(now, stage, { x: 0, y: 0 }),
           opacity: ((now.look?.opacity ?? 100) / 100) * fade,
           zIndex: zOrder?.get(clip.id) ?? 0,
+          mixBlendMode: clip.blend ?? undefined,
         },
         pictures: pictures.map(drawPicture),
       },

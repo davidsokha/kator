@@ -8,13 +8,16 @@ import {
   CLIP_BLENDS,
   DEFAULT_LOOK,
   createRationalTime,
+  parseTemplateShot,
   validateAndCompileEditBatch,
 } from '@kator/core';
 import {
   buildCompositionRenderPlan,
+  captureTemplateShots,
   renderComposition,
   tryBuildStreamCopyArgs,
 } from './media-export.js';
+import { MediaProxyManager } from './media-proxy.js';
 
 function hasFfmpeg(): boolean {
   try {
@@ -34,12 +37,16 @@ const sec = (seconds: number) => createRationalTime(Math.round(seconds * FPS), F
 const hex = (color: Rgb) => `0x${color.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 let dir: string;
 let metadata: ProjectMetadata;
+let media: MediaProxyManager;
+/** The files of the titles in the film of the current test. */
+const shots: Record<string, string> = {};
 
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args]);
 
 beforeAll(() => {
   if (!hasFfmpeg()) return;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-blend-export-'));
+  media = new MediaProxyManager({ cacheDir: path.join(dir, 'cache') });
   const file = (name: string) => path.join(dir, name);
   const video = (name: string, color: Rgb, size: string, matrix: string, tag: string) =>
     ffmpeg(
@@ -102,8 +109,8 @@ afterAll(() => {
 
 const EMPTY = `<!doctype html><html><head><meta name="viewport" content="width=${String(W)}, height=${String(H)}"></head><body>${['v1', 'v2', 'v3'].map((id) => `<section id="${id}"></section>`).join('\n')}</body></html>`;
 
-const edit = (html: string, ...commands: EditCommand[]) =>
-  validateAndCompileEditBatch({
+const edit = (html: string, ...commands: EditCommand[]) => {
+  const next = validateAndCompileEditBatch({
     html,
     metadata,
     currentRevision: 'rev',
@@ -111,7 +118,10 @@ const edit = (html: string, ...commands: EditCommand[]) =>
       ...{ projectId: 'p', baseRevision: 'rev', requestId: 'r', actor: 'human' },
       commands,
     },
-  }).nextHtml;
+  });
+  Object.assign(shots, next.shotFiles);
+  return next.nextHtml;
+};
 const insert = (mediaId: string, trackId: string, at = 0, length = 1): EditCommand => ({
   ...{ kind: 'insertClip', clipId: mediaId.replace('.', '-'), mediaId, trackId },
   ...{ at: sec(at), sourceIn: sec(0), sourceOut: sec(length) },
@@ -129,7 +139,16 @@ const opacity = (clipId: string, value: number): EditCommand => ({
 
 type Range = { readonly startSec: number; readonly endSec: number };
 const planOf = (html: string, range?: Range) =>
-  buildCompositionRenderPlan(html, metadata, range ? { range } : {});
+  buildCompositionRenderPlan(html, metadata, {
+    templates: {
+      shots: captureTemplateShots(html, metadata, (clip) =>
+        parseTemplateShot(shots[clip.sourcePath]!),
+      ),
+      ensureRaster: (input) => media.ensureTemplateRaster(input),
+      ensureEntrance: (input) => media.ensureTitleEntrance(input),
+    },
+    ...(range ? { range } : {}),
+  });
 
 async function render(
   html: string,
@@ -292,6 +311,121 @@ describe.skipIf(!hasFfmpeg())('blended clips in an export', { timeout: 60_000 },
       pixel(half[10]!, 0.75),
       under.map((value, i) => (value + LIGHT[i]!) / 2),
     );
+  });
+
+  const box = (clipId: string, trackId: string, props: Readonly<Record<string, unknown>>) =>
+    [
+      {
+        ...{ kind: 'applyTemplate', clipId, trackId, at: sec(0), duration: sec(1) },
+        ...{ templateId: 'shape', version: 1 },
+        props: { shape: 'rectangle', color: hex(LIGHT).slice(2).toUpperCase(), ...props },
+      },
+      // Otherwise a shape fades in and out by itself.
+      { kind: 'setKeyframes', clipId, keyframes: [{ atMs: 0, opacity: 100 }] },
+    ] as unknown as EditCommand[];
+
+  it('can be titles and shapes, also moved and see-through', async () => {
+    const film = edit(
+      EMPTY,
+      insert('ground.mp4', 'v1'),
+      ...box('box', 'v2', { width: 50, height: 1000 }),
+    );
+    const moved: EditCommand = {
+      kind: 'setFraming',
+      clipId: 'box',
+      framing: { mode: 'fit', zoom: 0.5, x: 0.25, y: 0 },
+    };
+    await Promise.all(
+      CLIP_BLENDS.map(async (mode) => {
+        const [plain, half] = await Promise.all([
+          render(edit(film, blend('box', mode))),
+          render(edit(film, blend('box', mode), moved, opacity('box', 50))),
+        ]);
+        expectPixel(pixel(plain[10]!, 0.5), mixed(mode, GROUND, LIGHT), mode);
+        for (const x of [0.1, 0.9]) expectPixel(pixel(plain[10]!, x), GROUND, mode);
+        expectPixel(pixel(half[10]!, 0.75), mixed(mode, GROUND, LIGHT, 0.5), `${mode}, half`);
+        for (const x of [0.5, 0.95]) expectPixel(pixel(half[10]!, x), GROUND, mode);
+      }),
+    );
+  });
+
+  it('can be a title without other settings, with its own fades', async () => {
+    const [shape] = box('box', 'v2', { width: 50, height: 1000 });
+    const film = edit(EMPTY, insert('ground.mp4', 'v1'), shape!, blend('box', 'screen'));
+    const frames = await render(film);
+    expectPixel(pixel(frames[0]!, 0.5), GROUND);
+    expectPixel(pixel(frames[15]!, 0.5), mixed('screen', GROUND, LIGHT));
+    expectPixel(pixel(frames[15]!, 0.1), GROUND);
+  });
+
+  it('can be a whole group, with or without other settings', async () => {
+    const film = edit(
+      EMPTY,
+      insert('ground.mp4', 'v1'),
+      insert('light.mp4', 'v2'),
+      {
+        kind: 'setShape',
+        clipId: 'light-mp4',
+        shape: { kind: 'rectangle', x: 0.25, y: 0.5, width: 0.5, height: 1 },
+      },
+      ...box('box', 'v3', { width: 25, height: 1000, color: '6496FA' }),
+      { kind: 'makeGroup', groupId: 'g', clipIds: ['light-mp4', 'box'] },
+      blend('g', 'multiply'),
+    );
+    const turned: EditCommand = {
+      kind: 'setFraming',
+      clipId: 'g',
+      framing: { mode: 'fit', zoom: 1, x: 0, y: 0, angle: 180 },
+    };
+    const [whole, half] = await Promise.all([
+      render(film),
+      render(edit(film, turned, opacity('g', 50))),
+    ]);
+    const own: Rgb = [0x64, 0x96, 0xfa];
+    // The pieces cover each other as usual; only the group mixes with the film.
+    expectPixel(pixel(whole[10]!, 0.2), mixed('multiply', GROUND, LIGHT));
+    expectPixel(pixel(whole[10]!, 0.5), mixed('multiply', GROUND, own));
+    expectPixel(pixel(whole[10]!, 0.8), GROUND);
+    expectPixel(pixel(half[10]!, 0.8), mixed('multiply', GROUND, LIGHT, 0.5));
+    expectPixel(pixel(half[10]!, 0.2), GROUND);
+  });
+
+  it('can be titles in a group, on the pieces below them', async () => {
+    const film = edit(
+      EMPTY,
+      insert('moving.mp4', 'v1'),
+      insert('ground.mp4', 'v2'),
+      ...box('box', 'v3', { width: 50, height: 1000 }),
+      blend('box', 'multiply'),
+      { kind: 'makeGroup', groupId: 'g', clipIds: ['ground-mp4', 'box'] },
+    );
+    const frame = (await render(film))[10]!;
+    expectPixel(pixel(frame, 0.5), mixed('multiply', GROUND, LIGHT));
+    expectPixel(pixel(frame, 0.1), GROUND);
+  });
+
+  it('dissolve into each other without a jump at the end', async () => {
+    const film = edit(
+      EMPTY,
+      insert('ground.mp4', 'v1', 0, 4),
+      insert('light.mp4', 'v2', 0, 2),
+      { ...insert('photo.png', 'v2', 2, 2), clipId: 'next' } as EditCommand,
+      blend('light-mp4', 'screen'),
+      blend('next', 'screen'),
+      { kind: 'setTransition', clipId: 'next', transition: { type: 'dissolve', durationMs: 1000 } },
+    );
+    const frames = await render(film);
+    const own = mixed('screen', GROUND, LIGHT);
+    // The two are the same colour here, so that it hardly changes while one follows the other. If
+    // the first one just ended, blue would drop by 25 levels in one frame.
+    for (let i = 1; i < frames.length; i += 1) {
+      const [a, b] = [pixel(frames[i - 1]!, 0.25), pixel(frames[i]!, 0.25)];
+      const step = Math.max(...a.map((value, part) => Math.abs(value - b[part]!)));
+      expect(step, `frame ${String(i)}`).toBeLessThan(12);
+    }
+    for (const at of [20, 100]) expectPixel(pixel(frames[at]!, 0.25), own);
+    const least = pixel(frames[60]!, 0.25);
+    own.forEach((value, i) => expect(Math.abs(least[i]! - value)).toBeLessThan(25));
   });
 
   it('are never copied without drawing them', async () => {
