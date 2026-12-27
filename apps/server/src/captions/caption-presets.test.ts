@@ -234,6 +234,109 @@ describe('caption presets rendering', () => {
     }
   }, 60_000);
 
+  it('keeps amber_pill horizontal padding balanced for Khmer split vowels and long speakers', async (ctx) => {
+    const ffmpegBin = resolveRuntimeTool('ffmpeg');
+    try {
+      await assertCaptionFilterAvailable(ffmpegBin);
+    } catch {
+      ctx.skip();
+      return;
+    }
+
+    const cases = [
+      {
+        text: 'សួស្តី EP 01\nរឿងនេះល្អណាស់!',
+        width: 1080,
+        height: 1920,
+        size: 6.5,
+      },
+      {
+        text: 'សួស្តី',
+        speaker: 'អ្នករៀបរាប់រឿងប្រចាំកម្មវិធីពិសេស · Host',
+        width: 640,
+        height: 360,
+        size: 12,
+      },
+      {
+        text: 'ស្ត្រីខ្មែរចេះគ្រប់គ្រងគ្រួសារនិងអភិវឌ្ឍន៍អាជីវកម្មនៅ\nភ្នំពេញ',
+        width: 1920,
+        height: 1080,
+        size: 6.5,
+      },
+    ] as const;
+
+    for (const c of cases) {
+      const scratch = makeTempDir();
+      const input = {
+        text: c.text,
+        ...('speaker' in c ? { speaker: c.speaker } : {}),
+        style: { preset: 'amber_pill' as const, size: c.size, bottom: 24, color: 'FFFFFF' },
+        width: c.width,
+        height: c.height,
+      };
+      const pngPath = path.join(scratch, 'amber.png');
+      writeCaptionScratch(scratch, captionRasterAss(input), 'amber_pill');
+      await execFileAsync(ffmpegBin, captionRasterArgs(input, pngPath), {
+        cwd: scratch,
+        timeout: 30_000,
+      });
+      const raw = (
+        await execFileAsync(
+          ffmpegBin,
+          ['-hide_banner', '-v', 'error', '-i', pngPath, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'],
+          { encoding: 'buffer', maxBuffer: 40 * 1024 * 1024 },
+        )
+      ).stdout;
+      let cl: number = c.width;
+      let cr = -1;
+      let ct: number = c.height;
+      let cb = -1;
+      for (let y = 0; y < c.height; y++) {
+        for (let x = 0; x < c.width; x++) {
+          const i = (y * c.width + x) * 4;
+          if (
+            raw[i + 3]! > 235 &&
+            Math.abs(raw[i]! - 245) <= 12 &&
+            Math.abs(raw[i + 1]! - 166) <= 12 &&
+            Math.abs(raw[i + 2]! - 35) <= 12
+          ) {
+            if (x < cl) cl = x;
+            if (x > cr) cr = x;
+            if (y < ct) ct = y;
+            if (y > cb) cb = y;
+          }
+        }
+      }
+      let il: number = c.width;
+      let ir = -1;
+      let it: number = c.height;
+      let ib = -1;
+      for (let y = ct; y <= cb; y++) {
+        for (let x = cl; x <= cr; x++) {
+          const i = (y * c.width + x) * 4;
+          if (
+            raw[i + 3]! > 200 &&
+            (Math.abs(raw[i]! - 245) > 45 ||
+              Math.abs(raw[i + 1]! - 166) > 45 ||
+              Math.abs(raw[i + 2]! - 35) > 45)
+          ) {
+            if (x < il) il = x;
+            if (x > ir) ir = x;
+            if (y < it) it = y;
+            if (y > ib) ib = y;
+          }
+        }
+      }
+      const leftPad = il - cl;
+      const rightPad = cr - ir;
+      expect(Math.abs(rightPad - leftPad)).toBeLessThanOrEqual(10);
+      expect(cl / c.width).toBeGreaterThanOrEqual(0.05);
+      expect((c.width - 1 - cr) / c.width).toBeGreaterThanOrEqual(0.05);
+      expect(it - ct).toBeGreaterThanOrEqual(10);
+      expect(cb - ib).toBeGreaterThanOrEqual(10);
+    }
+  }, 60_000);
+
   it('keeps outline and box ASS style lines identical to the original format', () => {
     const cues = [{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'សួស្តី EP' }];
     const outlineAss = buildCaptionAss({

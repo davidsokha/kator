@@ -108,12 +108,37 @@ function measure(text: string, fonts: CaptionFonts): number {
   });
 }
 
-function wrapLine(line: string, maxEm: number, fonts: CaptionFonts): string[] {
-  if (measure(line, fonts) <= maxEm) return [line];
+/**
+ * Width in ems for `amber_pill` left-aligned card sizing only (leaves shared `measureText`,
+ * `free-title.ts`, and all other presets untouched). Khmer two-part vowels (`ើ`, `ឿ`, `ៀ`, `ោ`,
+ * `ៅ`) carry unsplit dotted-circle widths in `NotoSansKhmer-Bold`'s `hmtx`, so decompose them into
+ * their shaped `េ` (`U+17C1`) and `ា` (`U+17B6`) components to match HarfBuzz shaping.
+ */
+function measureCardLine(text: string, fonts: CaptionFonts): number {
+  const advance = (code: number, khmer: boolean) => {
+    const metrics = khmer ? fonts.khmer.metrics : fonts.latin.metrics;
+    return (metrics.advances.get(code) ?? metrics.unitsPerEm) / metrics.unitsPerEm;
+  };
+  return measureText(text, (code, khmer) => {
+    if (khmer && code === 0x17be) return advance(0x17c1, true);
+    if (khmer && (code === 0x17bf || code === 0x17c0 || code === 0x17c4 || code === 0x17c5)) {
+      return advance(0x17c1, true) + advance(0x17b6, true);
+    }
+    return advance(code, khmer);
+  });
+}
+
+function wrapLine(
+  line: string,
+  maxEm: number,
+  fonts: CaptionFonts,
+  measureFn: (text: string, fonts: CaptionFonts) => number = measure,
+): string[] {
+  if (measureFn(line, fonts) <= maxEm) return [line];
   const out: string[] = [];
   let current = '';
   for (const piece of breakPieces(line)) {
-    if (current && measure((current + piece).trimEnd(), fonts) > maxEm) {
+    if (current && measureFn((current + piece).trimEnd(), fonts) > maxEm) {
       out.push(current.trimEnd());
       current = piece;
     } else {
@@ -137,6 +162,7 @@ export function layoutCaption(
 ): CaptionLayout {
   const fonts = captionFonts(style.preset);
   const spec = CAPTION_PRESET_SPECS[style.preset];
+  const measureFn = style.preset === 'amber_pill' ? measureCardLine : measure;
   const base = (style.size / 100) * Math.min(stage.width, stage.height);
   const typed = text.split('\n');
   const maxLines = Math.max(MAX_WRAPPED_LINES, typed.length);
@@ -148,8 +174,8 @@ export function layoutCaption(
         ? Math.max(40, maxCardW - Math.round(sizePx * spec.card.padXEm) * 2)
         : stage.width * MAX_LINE_WIDTH;
     const maxEm = maxTextW / sizePx;
-    const lines = typed.flatMap((line) => wrapLine(line, maxEm, fonts));
-    const fits = lines.length <= maxLines && lines.every((l) => measure(l, fonts) <= maxEm);
+    const lines = typed.flatMap((line) => wrapLine(line, maxEm, fonts, measureFn));
+    const fits = lines.length <= maxLines && lines.every((l) => measureFn(l, fonts) <= maxEm);
     if (fits || scale <= MIN_SHRINK) return { lines, sizePx };
   }
 }
@@ -271,7 +297,9 @@ export function buildCaptionAss(input: CaptionScript): string {
       const hasKhmerText = (value: string) => /[\u1780-\u17FF\u19E0-\u19FF]/.test(value);
       const rawSpeaker = card.showSpeaker ? cue.speaker?.trim() : undefined;
       const speakerLabel = rawSpeaker && !/[{}\\]/.test(rawSpeaker) ? rawSpeaker : null;
-      const textWidth = (line: string, px: number) => measure(line.replaceAll('​', ''), fonts) * px;
+      const cardMeasure = style.preset === 'amber_pill' ? measureCardLine : measure;
+      const textWidth = (line: string, px: number) =>
+        cardMeasure(line.replaceAll('​', ''), fonts) * px;
       // Fit long speaker IDs inside safe margins without truncating or inventing text.
       let speakerSize = speakerLabel ? Math.max(10, Math.round(sizePx * 0.68)) : 0;
       let speakerLines: string[] = [];
@@ -280,7 +308,12 @@ export function buildCaptionAss(input: CaptionScript): string {
         while (speakerSize > minSpeakerPx && textWidth(speakerLabel, speakerSize) > maxInnerW) {
           speakerSize -= 1;
         }
-        speakerLines = wrapLine(speakerLabel, maxInnerW / Math.max(1, speakerSize), fonts);
+        speakerLines = wrapLine(
+          speakerLabel,
+          maxInnerW / Math.max(1, speakerSize),
+          fonts,
+          cardMeasure,
+        );
       }
       const speakerLineGap = Math.round(speakerSize * 1.42);
       const speakerBlockH = speakerLines.length
