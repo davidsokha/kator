@@ -12,20 +12,30 @@ import { TITLE_FONTS } from './title-fonts.js';
 import { CoreValidationError } from './timing.js';
 
 /**
- * Editable bilingual title packs (PR B):
- * ONLY the three owner-approved v3 compositions built purely from existing native clips
+ * Editable bilingual title packs (Wave 1 / PR B + Wave 2):
+ * Six owner-approved v3 compositions built purely from existing native clips
  * (`free_text` + `shape` + `group`). Zero new schema, renderer, or runtime abstractions.
  *
  * - `broadsheet_news` (04): bold editorial sans, index pill + label, NO hairline rules.
  * - `sela_opener` (01): symmetrical Khmer-first serif, hairline rules + rotated diamond.
+ * - `sela_verse` (02): symmetrical Khmer-first proverb/epigraph, at most ONE fine rule above attribution.
+ * - `sela_artist_credit` (03): text-fitted matte plate, strong role typography, restrained shadow, single inner Sela rule.
  * - `still_water_opener` (07): quiet asymmetrical documentary serif, NO hairline rules.
+ * - `still_water_location` (08): prominent serif place name + one optional metadata line, NO dash or rules.
  *
  * Prototype limitations vs scratch v3 `libass` explorations:
  * - No `\clip` baseline wipe (uses native `lines_rise` / `words_fade` / `fade` / `open_right` / `draw`).
- * - No dual-layer ambient shadow or feathered radial veil (uses native `free_text` `shadow: true`).
+ * - No dual-layer ambient shadow or feathered radial veil (uses native `free_text` / `shape` `shadow: true`).
  * - Polarity (`light_text` / `dark_text`) is chosen by the author, not auto-detected from footage.
  */
-export const TITLE_PACK_IDS = ['broadsheet_news', 'sela_opener', 'still_water_opener'] as const;
+export const TITLE_PACK_IDS = [
+  'broadsheet_news',
+  'sela_opener',
+  'sela_verse',
+  'sela_artist_credit',
+  'still_water_opener',
+  'still_water_location',
+] as const;
 export type TitlePackId = (typeof TITLE_PACK_IDS)[number];
 
 export const TITLE_PACK_TONES = ['light_text', 'dark_text'] as const;
@@ -100,6 +110,24 @@ export const TITLE_PACK_DEFAULTS: Readonly<
     footer: 'ANGKOR',
     durationSeconds: 4.5,
   },
+  sela_verse: {
+    groupName: 'Sela Verse',
+    primaryText: 'ទឹកហូរមិនដែលត្រឡប់ក្រោយ។',
+    secondaryText: 'Flowing water never returns.',
+    eyebrow: '',
+    badge: '',
+    footer: 'សុភាសិតខ្មែរ',
+    durationSeconds: 4.5,
+  },
+  sela_artist_credit: {
+    groupName: 'Sela Artist Credit',
+    primaryText: 'សុខា ចាន់',
+    secondaryText: 'ជាងចម្លាក់ថ្ម · SIEM REAP',
+    eyebrow: '',
+    badge: '',
+    footer: '',
+    durationSeconds: 4,
+  },
   still_water_opener: {
     groupName: 'Still Water Opening',
     primaryText: 'ទន្លេដែលចងចាំ',
@@ -108,6 +136,15 @@ export const TITLE_PACK_DEFAULTS: Readonly<
     badge: '',
     footer: '',
     durationSeconds: 4.5,
+  },
+  still_water_location: {
+    groupName: 'Still Water Location',
+    primaryText: 'កំពង់ឆ្នាំង',
+    secondaryText: 'Kampong Chhnang · ២០២៦',
+    eyebrow: '',
+    badge: '',
+    footer: '',
+    durationSeconds: 4,
   },
 };
 
@@ -418,8 +455,39 @@ function fitWrappedText(
 }
 
 /**
+ * Exact `free_text` vertical metrics around `style.y` (in stage pixels) matching
+ * `layoutFreeTitle`'s baseline placement so fitted plates align tightly with Khmer and Latin ink.
+ */
+function textBlockMetricsPx(
+  text: string,
+  sizePct: number,
+  lineHeightPct: number,
+  stage: { readonly width: number; readonly height: number },
+): {
+  readonly height: number;
+  readonly topOffsetFromCenter: number;
+  readonly bottomOffsetFromCenter: number;
+} {
+  const short = Math.min(stage.width, stage.height);
+  const px = (sizePct / 100) * short;
+  const lines = lineCount(text);
+  const kh = hasKhmer(text);
+  const above = px * (kh ? 1.12 : 0.85);
+  const below = px * (kh ? 0.54 : 0.26);
+  const lh = (px * lineHeightPct) / 100;
+  const halfSpan = ((lines - 1) * lh) / 2;
+  const topOffsetFromCenter = -halfSpan + px * 0.36 - above;
+  const bottomOffsetFromCenter = halfSpan + px * 0.36 + below;
+  return {
+    height: bottomOffsetFromCenter - topOffsetFromCenter,
+    topOffsetFromCenter,
+    bottomOffsetFromCenter,
+  };
+}
+
+/**
  * Generates an atomic, validated set of native `free_text` + `shape` clips representing one of the
- * three approved v3 bilingual title compositions. Caller groups them with `makeGroup`.
+ * approved v3 bilingual title compositions. Caller groups them with `makeGroup`.
  */
 export function planTitlePackLayout(
   input: TitlePackInput,
@@ -714,6 +782,470 @@ export function planTitlePackLayout(
     }
 
     return { packId: input.packId, groupName: TITLE_PACK_DEFAULTS.sela_opener.groupName, pieces };
+  }
+
+  if (input.packId === 'sela_verse') {
+    // 02 Sela Verse / Epigraph: centered literary serif, at most ONE fine rule above attribution.
+    const ink = dark ? 'F7F3EA' : '181612';
+    const sub = dark ? 'EDE5D6' : '242019';
+    const stone = dark ? 'E3D6BE' : '2E261B';
+    // Portrait centers inside the Reels UI safe rectangle (6%..86% => center 46%, width <= 72%).
+    const centerX = portrait ? 46 : 50;
+    const maxW = stage.width * (portrait ? 0.72 : 0.78);
+    const short = Math.min(stage.width, stage.height);
+
+    const primaryFitted = primary
+      ? fitWrappedText(
+          primary,
+          { font: 'serif', weight: 'regular', size: portrait ? 6.4 : 7.4, letterSpacing: 0 },
+          4.0,
+          portrait ? 4 : 3,
+          maxW,
+          stage,
+        )
+      : null;
+    const secondaryFitted = secondary
+      ? fitWrappedText(
+          secondary,
+          {
+            font: 'serif',
+            weight: 'regular',
+            size: primaryFitted ? (portrait ? 3.9 : 4.0) : portrait ? 4.8 : 5.4,
+            letterSpacing: 1,
+          },
+          3.5,
+          3,
+          maxW,
+          stage,
+        )
+      : null;
+    // Attribution reuses `footer`; eyebrow & badge are ignored for verse.
+    const attribFitted = footer
+      ? fitWrappedText(
+          footer,
+          { font: 'serif', weight: 'regular', size: portrait ? 3.9 : 3.6, letterSpacing: 0 },
+          3.5,
+          2,
+          maxW * 0.85,
+          stage,
+        )
+      : null;
+
+    const primaryLH = 148;
+    const secondaryLH = secondaryFitted && hasKhmer(secondaryFitted.text) ? 148 : 135;
+    const attribLH = attribFitted && hasKhmer(attribFitted.text) ? 145 : 132;
+    const primaryM = primaryFitted
+      ? textBlockMetricsPx(primaryFitted.text, primaryFitted.size, primaryLH, stage)
+      : null;
+    const secondaryM = secondaryFitted
+      ? textBlockMetricsPx(secondaryFitted.text, secondaryFitted.size, secondaryLH, stage)
+      : null;
+    const attribM = attribFitted
+      ? textBlockMetricsPx(attribFitted.text, attribFitted.size, attribLH, stage)
+      : null;
+
+    const gapQuoteToTrans = Math.round(short * (portrait ? 0.022 : 0.018));
+    const gapToRule = Math.round(short * (portrait ? 0.036 : 0.03));
+    const gapRuleToAttrib = Math.round(short * (portrait ? 0.034 : 0.028));
+
+    let totalH = 0;
+    if (primaryM) totalH += primaryM.height;
+    if (primaryM && secondaryM) totalH += gapQuoteToTrans;
+    if (secondaryM) totalH += secondaryM.height;
+    if (attribM) totalH += gapToRule + gapRuleToAttrib + attribM.height;
+
+    const targetCenterPx = stage.height * (portrait ? 0.45 : 0.48);
+    const minTopPx = stage.height * (portrait ? 0.12 : 0.08);
+    const maxBottomPx = stage.height * (portrait ? 0.8 : 0.88);
+    let cursorPx = Math.max(minTopPx, Math.min(maxBottomPx - totalH, targetCenterPx - totalH / 2));
+
+    if (primaryFitted && primaryM) {
+      const centerPx = cursorPx - primaryM.topOffsetFromCenter;
+      pieces.push(
+        textPiece(
+          'primary',
+          primaryFitted.text,
+          {
+            font: 'serif',
+            weight: 'regular',
+            size: primaryFitted.size,
+            x: centerX,
+            y: round1((centerPx / stage.height) * 100),
+            align: 'center',
+            color: ink,
+            letterSpacing: 0,
+            lineHeight: primaryLH,
+            shadow,
+          },
+          'words_fade',
+          stage,
+        ),
+      );
+      cursorPx = centerPx + primaryM.bottomOffsetFromCenter;
+    }
+
+    if (secondaryFitted && secondaryM) {
+      if (primaryM) cursorPx += gapQuoteToTrans;
+      const centerPx = cursorPx - secondaryM.topOffsetFromCenter;
+      pieces.push(
+        textPiece(
+          'secondary',
+          secondaryFitted.text,
+          {
+            font: 'serif',
+            weight: 'regular',
+            size: secondaryFitted.size,
+            x: centerX,
+            y: round1((centerPx / stage.height) * 100),
+            align: 'center',
+            color: primaryFitted ? sub : ink,
+            letterSpacing: 1,
+            lineHeight: secondaryLH,
+            shadow,
+          },
+          primaryFitted ? undefined : 'words_fade',
+          stage,
+        ),
+      );
+      cursorPx = centerPx + secondaryM.bottomOffsetFromCenter;
+    }
+
+    // At most ONE fine hairline rule, rendered strictly when attribution exists.
+    if (attribFitted && attribM) {
+      const ruleYPx = cursorPx + gapToRule;
+      const ruleYPct = round1((ruleYPx / stage.height) * 100);
+      const halfRulePct = portrait ? 6.0 : 4.2;
+      pieces.push(
+        shapePiece(
+          'divider',
+          {
+            shape: 'line',
+            x: round1(centerX - halfRulePct),
+            y: ruleYPct,
+            toX: round1(centerX + halfRulePct),
+            toY: ruleYPct,
+            thickness: 0.2,
+            color: stone,
+            shadow,
+            motion: 'draw',
+          },
+          stage,
+          { opacity: 82 },
+        ),
+      );
+      const attribCenterPx = ruleYPx + gapRuleToAttrib - attribM.topOffsetFromCenter;
+      pieces.push(
+        textPiece(
+          'attribution',
+          attribFitted.text,
+          {
+            font: 'serif',
+            weight: 'regular',
+            size: attribFitted.size,
+            x: centerX,
+            y: round1((attribCenterPx / stage.height) * 100),
+            align: 'center',
+            color: stone,
+            letterSpacing: 0,
+            lineHeight: attribLH,
+            shadow,
+          },
+          undefined,
+          stage,
+        ),
+      );
+    }
+
+    return { packId: input.packId, groupName: TITLE_PACK_DEFAULTS.sela_verse.groupName, pieces };
+  }
+
+  if (input.packId === 'sela_artist_credit') {
+    // 03 Sela Artist Credit: text-fitted matte plate, strong role typography, restrained shadow,
+    // single fine Sela rule inside the plate only when both name and role exist.
+    const ink = dark ? 'F7F3EA' : '181612';
+    const roleInk = dark ? 'E3D8C3' : '332B20';
+    const plateColor = dark ? '151714' : 'F5F1E8';
+    const ruleColor = dark ? 'D6C5A7' : '5C4D39';
+    const short = Math.min(stage.width, stage.height);
+
+    const padX = Math.round(short * (portrait ? 0.044 : 0.036));
+    const padTop = Math.round(short * (portrait ? 0.032 : 0.028));
+    const padBottom = Math.round(short * (portrait ? 0.032 : 0.028));
+    const ruleGapTop = Math.round(short * (portrait ? 0.015 : 0.013));
+    const ruleGapBottom = Math.round(short * (portrait ? 0.022 : 0.019));
+    const maxPlateW = Math.floor(stage.width * (portrait ? 0.78 : 0.62));
+    const maxTextW = Math.max(short * 0.15, maxPlateW - 2 * padX);
+    const leftEdgePx = Math.round(stage.width * (portrait ? 0.078 : 0.072));
+    const textLeftPx = leftEdgePx + padX;
+    const textLeftPct = round1((textLeftPx / stage.width) * 100);
+
+    const nameStyle = {
+      font: 'serif' as const,
+      weight: 'bold' as const,
+      size: portrait ? 6.2 : 6.4,
+      letterSpacing: 0,
+    };
+    const roleStyle = {
+      font: 'sans' as const,
+      weight: 'bold' as const,
+      size: primary ? (portrait ? 3.9 : 3.6) : portrait ? 4.8 : 5.0,
+      letterSpacing: 4,
+    };
+
+    const nameFitted = primary ? fitWrappedText(primary, nameStyle, 4.0, 2, maxTextW, stage) : null;
+    const roleFitted = secondary
+      ? fitWrappedText(secondary, roleStyle, 3.5, 2, maxTextW, stage)
+      : null;
+
+    const measureBlockWidth = (
+      fitted: { readonly text: string; readonly size: number },
+      style: Pick<FreeTitleProps, 'font' | 'weight' | 'letterSpacing'>,
+    ) =>
+      Math.max(
+        ...fitted.text
+          .split('\n')
+          .map((line) => measureTitleText(line, { ...style, size: fitted.size }, stage)),
+      );
+
+    const widestTextPx = Math.max(
+      nameFitted ? measureBlockWidth(nameFitted, nameStyle) : 0,
+      roleFitted ? measureBlockWidth(roleFitted, roleStyle) : 0,
+    );
+    const plateWPx = Math.min(
+      maxPlateW,
+      Math.max(Math.ceil(widestTextPx) + 2 * padX, short * 0.14),
+    );
+
+    const nameLH = 138;
+    const roleLH = roleFitted && hasKhmer(roleFitted.text) ? 140 : 128;
+    const nameM = nameFitted
+      ? textBlockMetricsPx(nameFitted.text, nameFitted.size, nameLH, stage)
+      : null;
+    const roleM = roleFitted
+      ? textBlockMetricsPx(roleFitted.text, roleFitted.size, roleLH, stage)
+      : null;
+
+    const hasBoth = Boolean(nameM && roleM);
+    const contentH =
+      (nameM?.height ?? 0) + (hasBoth ? ruleGapTop + ruleGapBottom : 0) + (roleM?.height ?? 0);
+    const plateHPx = Math.ceil(padTop + contentH + padBottom);
+    const bottomEdgePx = Math.round(stage.height * (portrait ? 0.79 : 0.88));
+    const topEdgePx = Math.max(
+      Math.round(stage.height * (portrait ? 0.12 : 0.08)),
+      bottomEdgePx - plateHPx,
+    );
+
+    const plateCxPct = round1(((leftEdgePx + plateWPx / 2) / stage.width) * 100);
+    const plateCyPct = round1(((topEdgePx + plateHPx / 2) / stage.height) * 100);
+    const plateWShort = round1((plateWPx / short) * 100);
+    const plateHShort = round1((plateHPx / short) * 100);
+
+    // Push plate first so rule and typography render cleanly on top inside the group.
+    // Use a full-width fade (no `open_right`) so role/name text never overhangs an unfinished plate.
+    pieces.push(
+      shapePiece(
+        'plate',
+        {
+          shape: 'rectangle',
+          x: plateCxPct,
+          y: plateCyPct,
+          width: plateWShort,
+          height: plateHShort,
+          round: 6,
+          filled: true,
+          outline: 0,
+          color: plateColor,
+          shadow: true,
+        },
+        stage,
+        { opacity: dark ? 92 : 95 },
+      ),
+    );
+
+    let cursorPx = topEdgePx + padTop;
+    if (nameFitted && nameM) {
+      const centerPx = cursorPx - nameM.topOffsetFromCenter;
+      pieces.push(
+        textPiece(
+          'primary',
+          nameFitted.text,
+          {
+            font: 'serif',
+            weight: 'bold',
+            size: nameFitted.size,
+            x: textLeftPct,
+            y: round1((centerPx / stage.height) * 100),
+            align: 'left',
+            color: ink,
+            letterSpacing: 0,
+            lineHeight: nameLH,
+            shadow: false,
+          },
+          'lines_rise',
+          stage,
+        ),
+      );
+      cursorPx = centerPx + nameM.bottomOffsetFromCenter;
+    }
+
+    if (hasBoth) {
+      const ruleYPx = cursorPx + ruleGapTop;
+      const ruleYPct = round1((ruleYPx / stage.height) * 100);
+      const ruleRightPx = Math.max(textLeftPx + 2, leftEdgePx + plateWPx - padX);
+      pieces.push(
+        shapePiece(
+          'rule',
+          {
+            shape: 'line',
+            x: textLeftPct,
+            y: ruleYPct,
+            toX: round1((ruleRightPx / stage.width) * 100),
+            toY: ruleYPct,
+            thickness: 0.18,
+            color: ruleColor,
+            shadow: false,
+            motion: 'draw',
+          },
+          stage,
+          { opacity: 78 },
+        ),
+      );
+      cursorPx = ruleYPx + ruleGapBottom;
+    }
+
+    if (roleFitted && roleM) {
+      const centerPx = cursorPx - roleM.topOffsetFromCenter;
+      pieces.push(
+        textPiece(
+          'secondary',
+          roleFitted.text,
+          {
+            font: 'sans',
+            weight: 'bold',
+            size: roleFitted.size,
+            x: textLeftPct,
+            y: round1((centerPx / stage.height) * 100),
+            align: 'left',
+            color: nameFitted ? roleInk : ink,
+            letterSpacing: 4,
+            lineHeight: roleLH,
+            shadow: false,
+          },
+          nameFitted ? undefined : 'lines_rise',
+          stage,
+        ),
+      );
+    }
+
+    return {
+      packId: input.packId,
+      groupName: TITLE_PACK_DEFAULTS.sela_artist_credit.groupName,
+      pieces,
+    };
+  }
+
+  if (input.packId === 'still_water_location') {
+    // 08 Still Water Location: prominent serif place name + one optional metadata line.
+    // ZERO dashes, ZERO hairline rules, ZERO plates.
+    const ink = dark ? 'F5F3ED' : '161815';
+    const sub = dark ? 'E2DDD3' : '262924';
+    const mx = portrait ? 7.8 : 7.2;
+    const maxW = stage.width * (portrait ? 0.78 : 0.72);
+    const short = Math.min(stage.width, stage.height);
+
+    const placeFitted = primary
+      ? fitWrappedText(
+          primary,
+          { font: 'serif', weight: 'bold', size: portrait ? 8.2 : 8.8, letterSpacing: 0 },
+          4.5,
+          2,
+          maxW,
+          stage,
+        )
+      : null;
+    const metaFitted = secondary
+      ? fitWrappedText(
+          secondary,
+          {
+            font: 'sans',
+            weight: 'regular',
+            size: placeFitted ? (portrait ? 3.9 : 3.7) : portrait ? 5.0 : 5.4,
+            letterSpacing: 1,
+          },
+          3.5,
+          2,
+          maxW,
+          stage,
+        )
+      : null;
+
+    const placeLH = 138;
+    const metaLH = metaFitted && hasKhmer(metaFitted.text) ? 140 : 128;
+    const placeM = placeFitted
+      ? textBlockMetricsPx(placeFitted.text, placeFitted.size, placeLH, stage)
+      : null;
+    const metaM = metaFitted
+      ? textBlockMetricsPx(metaFitted.text, metaFitted.size, metaLH, stage)
+      : null;
+    const gapPx = Math.round(short * (portrait ? 0.014 : 0.012));
+    const totalH = (placeM?.height ?? 0) + (placeM && metaM ? gapPx : 0) + (metaM?.height ?? 0);
+    const bottomEdgePx = stage.height * (portrait ? 0.79 : 0.88);
+    let cursorPx = Math.max(stage.height * (portrait ? 0.12 : 0.08), bottomEdgePx - totalH);
+
+    if (placeFitted && placeM) {
+      const centerPx = cursorPx - placeM.topOffsetFromCenter;
+      pieces.push(
+        textPiece(
+          'primary',
+          placeFitted.text,
+          {
+            font: 'serif',
+            weight: 'bold',
+            size: placeFitted.size,
+            x: mx,
+            y: round1((centerPx / stage.height) * 100),
+            align: 'left',
+            color: ink,
+            letterSpacing: 0,
+            lineHeight: placeLH,
+            shadow,
+          },
+          'lines_rise',
+          stage,
+        ),
+      );
+      cursorPx = centerPx + placeM.bottomOffsetFromCenter + gapPx;
+    }
+
+    if (metaFitted && metaM) {
+      const centerPx = cursorPx - metaM.topOffsetFromCenter;
+      pieces.push(
+        textPiece(
+          'secondary',
+          metaFitted.text,
+          {
+            font: 'sans',
+            weight: 'regular',
+            size: metaFitted.size,
+            x: mx,
+            y: round1((centerPx / stage.height) * 100),
+            align: 'left',
+            color: placeFitted ? sub : ink,
+            letterSpacing: 1,
+            lineHeight: metaLH,
+            shadow,
+          },
+          placeFitted ? undefined : 'lines_rise',
+          stage,
+        ),
+      );
+    }
+
+    return {
+      packId: input.packId,
+      groupName: TITLE_PACK_DEFAULTS.still_water_location.groupName,
+      pieces,
+    };
   }
 
   if (input.packId === 'broadsheet_news') {

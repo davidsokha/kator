@@ -358,4 +358,173 @@ describe('title packs (PR B)', () => {
       }),
     ).toThrow(/locked/i);
   });
+
+  it('enforces wave-two design rules: verse single rule, location no dash/shapes, artist credit fitted plate', () => {
+    // 02 Sela Verse: at most ONE line when attribution exists; ZERO lines when omitted.
+    const verseFull = planTitlePackLayout(
+      {
+        packId: 'sela_verse',
+        primaryText: TITLE_PACK_DEFAULTS.sela_verse.primaryText,
+        secondaryText: TITLE_PACK_DEFAULTS.sela_verse.secondaryText,
+        footer: TITLE_PACK_DEFAULTS.sela_verse.footer,
+        eyebrow: 'SHOULD BE IGNORED',
+        badge: '99',
+      },
+      STAGE_16X9,
+    );
+    expect(verseFull.pieces.filter((p) => p.props['shape'] === 'line')).toHaveLength(1);
+    expect(verseFull.pieces.some((p) => p.role === 'act' || p.role === 'badge')).toBe(false);
+    expect(verseFull.pieces.find((p) => p.role === 'attribution')?.props['text']).toBe('សុភាសិតខ្មែរ');
+
+    const verseNoAttrib = planTitlePackLayout(
+      {
+        packId: 'sela_verse',
+        primaryText: 'ទឹកហូរមិនដែលត្រឡប់ក្រោយ។',
+        secondaryText: 'Flowing water never returns.',
+        footer: '   ',
+      },
+      STAGE_9X16,
+    );
+    expect(verseNoAttrib.pieces.some((p) => p.props['shape'] === 'line')).toBe(false);
+    expect(verseNoAttrib.pieces.some((p) => p.role === 'attribution')).toBe(false);
+
+    // 08 Still Water Location: ZERO shapes, ZERO rules, ZERO dashes; ignores unused fields.
+    const locFull = planTitlePackLayout(
+      {
+        packId: 'still_water_location',
+        primaryText: TITLE_PACK_DEFAULTS.still_water_location.primaryText,
+        secondaryText: TITLE_PACK_DEFAULTS.still_water_location.secondaryText,
+        eyebrow: 'IGNORED',
+        badge: '08',
+        footer: 'IGNORED',
+      },
+      STAGE_9X16,
+    );
+    expect(locFull.pieces.every((p) => p.templateId === 'free_text')).toBe(true);
+    expect(locFull.pieces).toHaveLength(2);
+    expect(locFull.pieces.find((p) => p.role === 'primary')?.props['text']).toBe('កំពង់ឆ្នាំង');
+    expect(locFull.pieces.find((p) => p.role === 'secondary')?.props['text']).toBe(
+      'Kampong Chhnang · ២០២៦',
+    );
+
+    const locOnlyPlace = planTitlePackLayout(
+      {
+        packId: 'still_water_location',
+        primaryText: 'កំពង់ឆ្នាំង',
+        secondaryText: '',
+      },
+      STAGE_16X9,
+    );
+    expect(locOnlyPlace.pieces).toHaveLength(1);
+    expect(locOnlyPlace.pieces[0]!.templateId).toBe('free_text');
+
+    // 03 Sela Artist Credit: text-fitted plate width scales with content, restrained shadow,
+    // strong bold role typography, single inner rule only when both name and role exist.
+    const creditShort = planTitlePackLayout(
+      {
+        packId: 'sela_artist_credit',
+        primaryText: 'សុខា',
+        secondaryText: '',
+        eyebrow: 'IGNORED',
+        badge: '03',
+        footer: 'IGNORED',
+      },
+      STAGE_16X9,
+    );
+    const creditLong = planTitlePackLayout(
+      {
+        packId: 'sela_artist_credit',
+        primaryText: 'សុខា ចាន់វណ្ណៈ',
+        secondaryText: 'ជាងចម្លាក់ថ្មបុរាណ · SIEM REAP',
+      },
+      STAGE_16X9,
+    );
+    expect(creditShort.pieces.some((p) => p.props['shape'] === 'line')).toBe(false);
+    expect(creditLong.pieces.filter((p) => p.props['shape'] === 'line')).toHaveLength(1);
+    const shortPlate = creditShort.pieces.find((p) => p.role === 'plate')!;
+    const longPlate = creditLong.pieces.find((p) => p.role === 'plate')!;
+    expect(shortPlate.props['shadow']).toBe(true);
+    expect(longPlate.props['shadow']).toBe(true);
+    // Plate uses a full-width fade (no directional wipe) so text never overhangs mid-entrance.
+    expect(shortPlate.props['motion']).toBeUndefined();
+    expect(longPlate.props['motion']).toBeUndefined();
+    expect(Number(shortPlate.props['width'])).toBeLessThan(Number(longPlate.props['width']));
+    const rolePiece = creditLong.pieces.find((p) => p.role === 'secondary')!;
+    expect(rolePiece.props['weight']).toBe('bold');
+    expect(rolePiece.props['shadow']).toBe(false);
+    // Plate is placed before rule and text so text renders on top.
+    expect(creditLong.pieces[0]!.role).toBe('plate');
+
+    // 02 Sela Verse portrait block is centered inside the Reels safe rectangle (6%..86% => center 46%).
+    const versePortrait = planTitlePackLayout(
+      {
+        packId: 'sela_verse',
+        primaryText: TITLE_PACK_DEFAULTS.sela_verse.primaryText,
+        secondaryText: TITLE_PACK_DEFAULTS.sela_verse.secondaryText,
+        footer: TITLE_PACK_DEFAULTS.sela_verse.footer,
+      },
+      STAGE_9X16,
+    );
+    for (const p of versePortrait.pieces) {
+      if (p.templateId === 'free_text') {
+        expect(p.props['x']).toBe(46);
+      } else {
+        expect(Number(p.props['x']) + Number(p.props['toX'])).toBeCloseTo(92, 0);
+      }
+    }
+  });
+
+  it('keeps portrait secondary/attribution/role/metadata legible at 360px and supports both tones', () => {
+    const wave2 = ['sela_verse', 'sela_artist_credit', 'still_water_location'] as const;
+    const allowedTextMotions = new Set([undefined, 'fade', 'words_fade', 'lines_rise']);
+    const allowedShapeMotions = new Set([undefined, 'draw', 'open_right']);
+    for (const packId of wave2) {
+      for (const tone of ['light_text', 'dark_text'] as const) {
+        const d = TITLE_PACK_DEFAULTS[packId];
+        const layout = planTitlePackLayout(
+          {
+            packId,
+            primaryText: d.primaryText,
+            secondaryText: d.secondaryText,
+            footer: d.footer,
+            tone,
+          },
+          STAGE_9X16,
+        );
+        for (const piece of layout.pieces) {
+          if (piece.templateId === 'free_text') {
+            // >= 3.8% of 360px width = >= 13.7px (targets 14px @ 360px mobile).
+            expect(Number(piece.props['size'])).toBeGreaterThanOrEqual(3.8);
+            expect(allowedTextMotions.has(piece.props['motion'] as string | undefined)).toBe(true);
+          } else {
+            expect(allowedShapeMotions.has(piece.props['motion'] as string | undefined)).toBe(true);
+          }
+        }
+        // Contrasting ink colors differ between dark and light tones.
+        const primary = layout.pieces.find((p) => p.role === 'primary')!;
+        expect(primary.props['color']).toMatch(/^[0-9A-F]{6}$/);
+      }
+      // Verify long Khmer text wraps cleanly and preserves every original character verbatim.
+      const longKhmer = 'ការអភិរក្សស្ថាបត្យកម្មចម្លាក់ថ្មរាប់សតវត្សរ៍សម្រាប់អនាគតកូនចៅយើង';
+      const longLayout = planTitlePackLayout(
+        {
+          packId,
+          primaryText: longKhmer,
+          secondaryText: packId === 'still_water_location' ? 'Kampong Chhnang · ២០២៦' : '',
+          footer: packId === 'sela_verse' ? 'សុភាសិតខ្មែរ' : '',
+        },
+        STAGE_9X16,
+      );
+      const primaryText = String(
+        longLayout.pieces.find((p) => p.role === 'primary')!.props['text'],
+      );
+      expect(primaryText.replaceAll('\n', '').replaceAll(' ', '')).toBe(
+        longKhmer.replaceAll(' ', ''),
+      );
+      for (const line of primaryText.split('\n')) {
+        expect(line.trim().endsWith('សម្រាប់')).toBe(false);
+        expect(line.trim().endsWith('រាប់')).toBe(false);
+      }
+    }
+  });
 });

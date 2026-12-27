@@ -1,15 +1,16 @@
 import { expect, openEditor, revisionNumber, test } from './harness.js';
 
 /**
- * Focused E2E check for PR B editable bilingual title packs:
+ * Focused E2E check for editable bilingual title packs (Wave 1 + Wave 2):
  * adds each approved v3 pack from the existing Add title popover (`T` button),
  * verifies single-revision atomic insert as one group clip, verifies undo reverts
  * the entire group in one step, and captures real editor preview screenshots.
  */
-test('inserts Broadsheet, Sela, and Still Water as single-revision editable groups', async ({
+test('inserts Broadsheet, Sela, and Still Water packs as single-revision editable groups', async ({
   page,
   project,
 }) => {
+  test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 960 });
   await openEditor(page);
   await expect(page.locator('.kator-preview-stage video').first()).toBeVisible();
@@ -22,10 +23,21 @@ test('inserts Broadsheet, Sela, and Still Water as single-revision editable grou
       groupLabel: 'Broadsheet News',
     },
     { option: 'Sela opener', file: 'sela-opener-editor.png', groupLabel: 'Sela Opener' },
+    { option: 'Sela verse', file: 'sela-verse-editor.png', groupLabel: 'Sela Verse' },
+    {
+      option: 'Sela artist credit',
+      file: 'sela-artist-credit-editor.png',
+      groupLabel: 'Sela Artist Credit',
+    },
     {
       option: 'Still Water opening',
       file: 'still-water-opener-editor.png',
       groupLabel: 'Still Water Opening',
+    },
+    {
+      option: 'Still Water location',
+      file: 'still-water-location-editor.png',
+      groupLabel: 'Still Water Location',
     },
   ] as const;
 
