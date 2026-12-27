@@ -2,6 +2,7 @@ import type { MediaItemView } from './workspace-store.js';
 
 export const ASSET_CATEGORIES = [
   'media',
+  'builtin',
   'voices',
   'templates',
   'sounds',
@@ -44,6 +45,7 @@ export function projectMediaInScope(
 
 export const ASSET_CATEGORY_LABEL_KEYS = {
   media: 'assets.category.media',
+  builtin: 'assets.category.builtin',
   voices: 'assets.category.voices',
   templates: 'assets.category.templates',
   sounds: 'assets.category.sounds',
