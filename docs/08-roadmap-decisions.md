@@ -1155,3 +1155,14 @@ Owner-approved plan in three steps, after the second promo test showed that a ca
 - **Older versions.** Kator versions from before this refuse to open a film with a group, instead of leaving it out.
 - **Checked.** A browser test compares preview and export for a group that grows, turns, fades and has a soft mask, for one without settings, and for one with footage that is turned and see-through. Export tests check groups against the same pieces ungrouped, a mask, fades over covered pieces, trims in picture and sound, and hidden and muted tracks.
 - **Not included.** Groups in groups, subtitles in a group, changing a group's speed, splitting a group, and dragging clips into or out of an open one; cut and paste does that.
+
+### Transitions of groups
+
+The second step of the plan above: all seven transitions between groups, and between a group and a video or photo.
+
+- **A group is a picture.** The same planner is used as for footage, with the group's own middle, around which it grows and turns. What a trim hides of a group is used first; where there is nothing, the film gets shorter, as with footage.
+- **Over footage.** While a video plays below both groups, as under cards or labels, it goes on as it is with its sound and subtitles. Only the second group comes earlier, with the titles and groups on it or right after it, and the film keeps its length. Kator does the same when moving everything is not possible.
+- **See-through groups.** Under a video or photo the first clip can simply stay until the end, because the second one hides it. A group can have empty places, where the first clip would show and then vanish at once. So there the lower clip leaves or arrives as well: along the same edge for a slide, wipe and circle, and for a dissolve and zoom with a fade over the half in which the upper one is mostly there. Two full pictures would get up to an eighth darker by that, so it is left out when Kator knows that the upper group fills the frame: by footage, or in the editor by a box without fades.
+- **Layers.** A group stays among the titles and a video among the videos. The second clip goes on the next free track above the first. Where something on a higher track would then be covered, such as a logo or another title, it gets a new track right above the first instead. This also corrects cuts between videos with a logo above them.
+- **Checked.** Core tests go through every kind, in both directions and back to a plain cut, and look at points on both sides of the edge for groups that are enlarged, turned and off-centre. A browser test compares the preview with the export for each kind that overlaps.
+- **Not included.** Blending the sound inside groups: both are heard in full while they overlap.

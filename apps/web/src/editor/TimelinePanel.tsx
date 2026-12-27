@@ -92,7 +92,6 @@ import { clipBeatsUrl } from './beat-markers.js';
 import { TimelineMarkers } from './TimelineMarkers.js';
 import { planRippleTrim } from './ripple-planning.js';
 import { isDrawnShape } from './drawn-shape-planning.js';
-import { isSheet } from './picture-layout.js';
 import { TemplateComposer, type TemplateComposerProps } from './TemplateComposer.js';
 import { speakerColors } from './script-lines.js';
 import { planFades } from './look-planning.js';
@@ -1402,7 +1401,7 @@ const TimelineTracks = memo(function TimelineTracks({
               ? null
               : () => planRestoreAudio(project, clip.id);
       const dissolve =
-        onPicture && !isSheet(clip) ? planTransitionType(project, clip.id, 'dissolve') : null;
+        onPicture && !clip.template ? planTransitionType(project, clip.id, 'dissolve') : null;
       const hasBeats = Boolean(onFindBeats && clipBeatsUrl(project, clip));
       const hasGroupEntry =
         Boolean(onEditIntent) && (Boolean(clip.group) || (removeIds.length > 1 && !project.inside));
@@ -1588,7 +1587,7 @@ const TimelineTracks = memo(function TimelineTracks({
               },
             ]
           : []),
-        ...(hasLinkEntry || soundPlan || hasBeats || hasGroupEntry || (onPicture && !isSheet(clip))
+        ...(hasLinkEntry || soundPlan || hasBeats || hasGroupEntry || (onPicture && !clip.template)
           ? [{ type: 'separator' as const, id: 'sep-clip-3' }]
           : []),
         {

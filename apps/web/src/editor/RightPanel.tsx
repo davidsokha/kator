@@ -40,6 +40,7 @@ import { InspectorSection } from './InspectorSection.js';
 import type { KeyframeTools } from './KeyframeControls.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import { StageSettings } from './StageSettings.js';
+import { TransitionSection } from './TransitionSection.js';
 import { TemplateComposer } from './TemplateComposer.js';
 import { DrawnShapeSection } from './DrawnShapeSection.js';
 import { isDrawnShape } from './drawn-shape-planning.js';
@@ -299,6 +300,18 @@ const InspectorBody = memo(function InspectorBody({
             onSubmitEdit={onSubmitEdit}
             onEditIntent={onEditIntent}
             onOpen={onOpenGroup}
+          />
+        ) : null}
+
+        {clip.group && project && onSubmitEdit ? (
+          <TransitionSection
+            key={`transition-${clip.id}`}
+            project={keyframeTools?.saved ?? project}
+            clip={clip}
+            disabled={Boolean(editingDisabled) || clip.locked}
+            onSend={(plan) => {
+              if (plan.ok) void onSubmitEdit(plan);
+            }}
           />
         ) : null}
 

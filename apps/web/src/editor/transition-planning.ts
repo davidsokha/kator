@@ -12,7 +12,7 @@ import {
 } from '@kator/core';
 import { clipSettingPlan, type PlannedEdit, type RefusedEdit } from './edit-planning.js';
 import { takenIds } from './group-view.js';
-import { isSheet, shownSize } from './picture-layout.js';
+import { shownSize } from './picture-layout.js';
 import { stageOf, type TimelineClipView, type WorkspaceProjectView } from './workspace-store.js';
 
 function filmOf(project: WorkspaceProjectView): TransitionFilm {
@@ -24,7 +24,7 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
   const kindOf = (clip: TimelineClipView): TransitionClip['kind'] =>
     clip.caption
       ? 'caption'
-      : isSheet(clip)
+      : clip.template
         ? 'title'
         : kinds.get(clip.trackId) === 'audio'
           ? 'sound'
@@ -34,8 +34,9 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
     return media?.kind === 'video' && media.hasAudio !== false && clip.embeddedAudio !== false;
   };
   const mediaOf = new Map(project.media.map((media) => [media.id, media]));
+  const stage = stageOf(project);
   return {
-    stage: stageOf(project),
+    stage,
     timebase,
     markers: project.inside ? [] : (project.markers ?? []),
     takenTrackIds: takenIds(project).tracks,
@@ -58,7 +59,18 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
         volume: playsOwnSound(clip) ? (clip.volume ?? 100) : null,
         ...{ framing: clip.framing ?? null, shape: clip.shape ?? null },
         keyframes: clip.keyframes ?? [],
-        size: shownSize(clip, mediaOf.get(clip.mediaId)),
+        size: clip.group ? stage : shownSize(clip, mediaOf.get(clip.mediaId)),
+        ...(clip.group
+          ? {
+              group: {
+                middle: {
+                  x: clip.group.middle.x / stage.width,
+                  y: clip.group.middle.y / stage.height,
+                },
+                full: clip.group.full,
+              },
+            }
+          : {}),
         // A locked track has its own rule: it stays where it is.
         lockedProperties: (clip.lockedProperties ?? []).filter(
           () => !project.tracks.find((track) => track.id === clip.trackId)?.locked,

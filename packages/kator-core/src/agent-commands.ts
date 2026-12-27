@@ -49,7 +49,7 @@ export type AgentCommandKind = {
 /** Fields of agent commands that only the editor sends. A track lock has its own refusal. */
 const MANUAL_ONLY_FIELDS: Partial<Record<AgentCommandKind, readonly string[]>> = {
   insertClip: ['linkId', 'embeddedAudio'],
-  addTrack: ['groupId'],
+  addTrack: ['groupId', 'above'],
 };
 
 function refuse(what: string): never {

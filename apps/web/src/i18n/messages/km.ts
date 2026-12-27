@@ -760,7 +760,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transition.fade_black': 'រលាយទៅខ្មៅ',
   'transition.length': 'រយៈពេល',
   'transition.lengthAria': 'រយៈពេលនៃការប្ដូរ គិតជាវិនាទី',
-  'transition.noCut': 'ដាក់វីដេអូ ឬរូបថតនៅជាប់មុនឃ្លីបនេះ ដើម្បីប្រើការប្ដូរ។',
+  'transition.noCut': 'ដាក់វីដេអូ រូបថត ឬក្រុមនៅជាប់មុនឃ្លីបនេះ ដើម្បីប្រើការប្ដូរ។',
   'transition.shortens':
     'មិនមានវីដេអូដែលមិនទាន់ប្រើគ្រប់គ្រាន់នៅចំណុចកាត់នេះទេ។ ការប្ដូរទាំងអស់ លើកលែងតែរលាយទៅខ្មៅ នឹងរំកិលអ្វីៗនៅខាងក្រោយឱ្យមកមុន ហើយវីដេអូនឹងខ្លីជាងមុន {seconds} វិ.។',
   'transition.longerShortens':

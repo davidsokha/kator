@@ -68,6 +68,7 @@ export {
   type FilmGroup,
   type GroupMiddle,
 } from './groups.js';
+export { groupFills } from './group-fill.js';
 
 export {
   EMBEDDED_AUDIO_ATTR,
