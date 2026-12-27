@@ -1800,6 +1800,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.localAi.speakersAbout': 'ដាក់ការសន្ទនាជាក្រុមតាមអ្នកនិយាយ។',
   'settings.localAi.voxCpmAbout': 'គុណភាពសំឡេងខ្មែរល្អបំផុត។ ប្រើសម្រាប់កម្រិតគុណភាព និងការបញ្ចូលសំឡេង។',
   'settings.localAi.voxPocketAbout': 'សំឡេងខ្មែរដែលតូចជាង និងលឿនជាង។ ប្រើសម្រាប់កម្រិតរហ័ស និងមធ្យម។',
+  'settings.localAi.kokoroAbout':
+    'បង្កើតសំឡេងអង់គ្លេសធម្មជាតិក្រៅបណ្ដាញ (Apache-2.0)។ ក្នុងផ្ទាំងសំឡេង សូមជ្រើស English (Heart · Kokoro)។',
   'settings.localAi.separationAbout': 'បំបែកការសន្ទនាចេញពីតន្ត្រី និងសំឡេងបែបផែន។',
   'settings.localAi.group.transcripts': 'អត្ថបទ និងអក្សររត់',
   'settings.localAi.group.voices': 'សំឡេង',
@@ -1849,6 +1851,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.localAi.speakers': 'សម្គាល់អ្នកនិយាយម្នាក់ៗ',
   'settings.localAi.voxCpm': 'សំឡេងខ្មែរល្អបំផុត',
   'settings.localAi.voxPocket': 'សំឡេងខ្មែរលឿនជាង',
+  'settings.localAi.kokoro': 'សំឡេងនិយាយភាសាអង់គ្លេស',
   'settings.localAi.cuda': 'ពន្លឿនសំឡេងខ្មែរ',
   'settings.localAi.clips': 'គូរឃ្លីបដែលភ្នាក់ងារសរសេរ',
   'settings.localAi.clipsAbout':

@@ -15,6 +15,10 @@ import { LocalTaskError, type LocalTaskSupervisor, type TtsWorkerRequest } from 
 
 const VOXPOCKET_MODEL_ID = 'voxpocket-v6.3' as const;
 const VOXPOCKET_ARTIFACT = 'voxpocket-v6.3-Q8_0.gguf' as const;
+export const KOKORO_MODEL_ID = 'kokoro-82m' as const;
+export const KOKORO_VOICE_PRESET_ID = 'en-kokoro-heart' as const;
+const KOKORO_MODEL_ARTIFACT = 'kokoro-82m-q8_0.gguf' as const;
+const KOKORO_VOICE_ARTIFACT = 'kokoro-voice-af_heart.gguf' as const;
 // Keep only the last Speak request in memory. Never reuse a take for an explicit
 // regeneration of identical input. Dub owns its separate per-cue cache.
 const previousSpeech = new WeakMap<
@@ -150,7 +154,32 @@ export async function speechInventory(models: LocalModelManager) {
 function installedSpeech(list: Awaited<ReturnType<LocalModelManager['list']>>['models']) {
   const installed = (id: string) =>
     list.some((item) => item.package.id === id && item.owned && item.state === 'installed');
-  return { premiumInstalled: installed('voxcpm2'), pocketInstalled: installed(VOXPOCKET_MODEL_ID) };
+  return {
+    premiumInstalled: installed('voxcpm2'),
+    pocketInstalled: installed(VOXPOCKET_MODEL_ID),
+    englishInstalled: installed(KOKORO_MODEL_ID),
+  };
+}
+
+function resolveKokoroModel(listed: Awaited<ReturnType<LocalModelManager['list']>>): {
+  readonly modelPath: string;
+  readonly voicePath: string;
+} {
+  const status = listed.models.find((item) => item.package.id === KOKORO_MODEL_ID);
+  if (!status || status.state !== 'installed' || !status.owned) {
+    throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
+  }
+  const modelArtifact = status.package.artifacts.find(
+    (item) => item.relativePath === KOKORO_MODEL_ARTIFACT,
+  );
+  const voiceArtifact = status.package.artifacts.find(
+    (item) => item.relativePath === KOKORO_VOICE_ARTIFACT,
+  );
+  if (!modelArtifact || !voiceArtifact) throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
+  return {
+    modelPath: path.join(status.directory, ...modelArtifact.relativePath.split('/')),
+    voicePath: path.join(status.directory, ...voiceArtifact.relativePath.split('/')),
+  };
 }
 function resolveSpeechModel(
   listed: Awaited<ReturnType<LocalModelManager['list']>>,
@@ -412,4 +441,108 @@ export async function generateKhmerSpeech(input: {
     if (!rendered) throw new TtsGenerationError('TTS_INVALID_OUTPUT');
     return rendered;
   }
+}
+
+/**
+ * Generates English narration through Kokoro-82M Q8_0 (Apache-2.0) via CrispASR (Vulkan or CPU),
+ * validates the resulting WAV header and bounds, and publishes it atomically to `outputDir`.
+ */
+export async function generateEnglishSpeech(input: {
+  readonly signal?: AbortSignal | undefined;
+  readonly onProgress?: (progress: import('@kator/contracts').TtsProgress) => void;
+  readonly onBackend?: ((backend: 'vulkan' | 'cpu' | 'cpu-fallback') => void) | undefined;
+  readonly text: unknown;
+  readonly speed?: number | undefined;
+  readonly models: LocalModelManager;
+  readonly tasks: LocalTaskSupervisor;
+  readonly outputDir: string;
+}): Promise<{ readonly result: TtsGenerationResult; readonly filePath: string }> {
+  if (
+    typeof input.text !== 'string' ||
+    !input.text.trim() ||
+    input.text.trim().length > MAX_TEXT_LENGTH
+  ) {
+    throw new TtsGenerationError('TTS_TEXT_INVALID');
+  }
+  const listed = await input.models.list();
+  const { modelPath, voicePath } = resolveKokoroModel(listed);
+  const generationId = `tts-${randomBytes(8).toString('hex')}`;
+  const finalPath = path.join(input.outputDir, `${generationId}.wav`);
+  const text = input.text.trim();
+
+  if (input.signal?.aborted) throw new TtsGenerationError('TTS_CANCELLED');
+  input.onProgress?.({ stage: 'queued', completed: 0, total: 1 });
+
+  let wavBuf: Buffer | undefined;
+  let wavInfo: ValidatedWavInfo | undefined;
+  let handle;
+  try {
+    handle = input.tasks.submitKokoroTts({
+      onBackend: (backend) => {
+        input.onBackend?.(backend);
+        input.onProgress?.({ stage: 'synthesizing', backend, completed: 0, total: 1 });
+      },
+      assetId: generationId,
+      text,
+      modelPath,
+      voicePath,
+      speed: input.speed,
+      confirmOutput: async (wavPath) => {
+        let buf: Buffer;
+        try {
+          buf = await fsp.readFile(wavPath);
+        } catch {
+          return 'LOCAL_TASK_INVALID_OUTPUT';
+        }
+        input.onProgress?.({ stage: 'validating', completed: 1, total: 1 });
+        try {
+          wavInfo = validateWavBuffer(buf);
+        } catch {
+          return 'LOCAL_TASK_INVALID_OUTPUT';
+        }
+        wavBuf = buf;
+        return null;
+      },
+    });
+  } catch (error) {
+    if (error instanceof LocalTaskError) {
+      throw new TtsGenerationError(taskErrorCode(error.code));
+    }
+    throw error;
+  }
+
+  const cancel = () => input.tasks.cancel(handle.task.taskId);
+  input.signal?.addEventListener('abort', cancel, { once: true });
+  if (input.signal?.aborted) cancel();
+  const outcome = await handle.settled.finally(() =>
+    input.signal?.removeEventListener('abort', cancel),
+  );
+  if (input.signal?.aborted) throw new TtsGenerationError('TTS_CANCELLED');
+  if (!outcome.ok) throw new TtsGenerationError(taskErrorCode(outcome.errorCode));
+  if (!wavBuf || !wavInfo) throw new TtsGenerationError('TTS_INVALID_OUTPUT');
+
+  const temp = finalPath + '.tmp';
+  try {
+    await fsp.mkdir(input.outputDir, { recursive: true, mode: 0o700 });
+    await fsp.writeFile(temp, wavBuf, { mode: 0o600, flag: 'wx' });
+    if (input.signal?.aborted) throw new TtsGenerationError('TTS_CANCELLED');
+    await fsp.rename(temp, finalPath);
+  } catch (error) {
+    await fsp.rm(temp, { force: true }).catch(() => undefined);
+    if (error instanceof TtsGenerationError) throw error;
+    throw new TtsGenerationError('TTS_STORAGE_UNAVAILABLE');
+  }
+
+  const sha256 = createHash('sha256').update(wavBuf).digest('hex');
+  return {
+    filePath: finalPath,
+    result: {
+      generationId,
+      durationMs: wavInfo.durationMs,
+      sampleRate: wavInfo.sampleRate,
+      channels: wavInfo.channels,
+      bytes: wavBuf.length,
+      sha256,
+    },
+  };
 }

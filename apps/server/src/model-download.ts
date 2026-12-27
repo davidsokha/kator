@@ -71,6 +71,10 @@ const rec =
   'https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/';
 const cohereNano =
   'https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/cohere-transcribe-2-nano-q8_0.gguf';
+const kokoroModel =
+  'https://huggingface.co/cstr/kokoro-82m-GGUF/resolve/ab19534a3b5cc12bc2741478e9790eadb328654a/kokoro-82m-q8_0.gguf';
+const kokoroHeart =
+  'https://huggingface.co/cstr/kokoro-voices-GGUF/resolve/1c98db113c69e3feef9644cf0aaec5c0bea02a8e/kokoro-voice-af_heart.gguf';
 export type DownloadSources = Partial<
   Record<LocalModelPackage['id'], Record<string, DownloadSource>>
 >;
@@ -108,6 +112,10 @@ const sources: DownloadSources = {
   'voxpocket-v6.3': {
     'voxpocket-v6.3-Q8_0.gguf':
       'https://huggingface.co/kator-app/VoxPocket-Khmer-GGUF/resolve/946842acf454d8b033f4b6a71e8f64a5c0252bc1/voxpocket-v6.3-Q8_0.gguf',
+  },
+  'kokoro-82m': {
+    'kokoro-82m-q8_0.gguf': kokoroModel,
+    'kokoro-voice-af_heart.gguf': kokoroHeart,
   },
   'voxpocket-cuda': {
     ...Object.fromEntries(
