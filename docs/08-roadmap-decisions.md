@@ -1227,7 +1227,7 @@ Owner-approved plan in three steps. The first is blending for videos and photos,
 
 ## ADR-TP-03 — Editable bilingual lower thirds: Documentary Interview, Newsroom Correspondent, Quiet Speaker (2026-12-28)
 
-- **Status:** Implemented stacked on Wave 2 (`625f8fc`), pending independent visual review; independent of Gate 6.
+- **Status:** Implemented stacked on Wave 2 (ADR-TP-02); independent visual review of real MP4 exports found no blockers at `6ecca0a`. Independent of Gate 6.
 - **Decision.** Add three distinct Khmer-first lower thirds to `TITLE_PACK_IDS` (`packages/kator-core/src/title-packs.ts`) using only existing native `free_text` + `shape` + `group` clips and the existing atomic `planInsertTitlePack` + `makeGroup` path (zero new schema, contracts, dependencies, fonts, or renderers):
   - `still_water_interview` (LT-01 Documentary Interview): bare floating regular serif Khmer/English names plus a crisp sans role (`weight: 'bold'` — `Inter SemiBold` 600 / `Noto Sans Khmer Bold` 700, nearest bundled weight stronger than Regular 400 because no Medium 500 font is bundled). Zero plates, zero rules, zero stripes; optional scrim is **off by default** (no background shape emitted).
   - `broadsheet_correspondent` (LT-02 Newsroom Correspondent): stepped broadcast tabs with rounded Lime/Carbon place pill + inline EN bureau on `16:9`, simplified to **plain place text (no pill)** on `9:16` portrait. Enforces a `>= 20 px` (`0.022 × short`, `~24 px` nominal at `1080p`) Khmer-to-Latin name gap horizontally on `16:9` and vertically on `9:16`. Dark role strip uses lifted Graphite `#262A24` (`12.91:1` vs `#F0F2E9`). Zero hairline rules or vertical side stripes.

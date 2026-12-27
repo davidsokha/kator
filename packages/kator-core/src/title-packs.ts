@@ -406,8 +406,8 @@ export function wrapTitlePackText(
  * subscripts in the bundled OFL fonts (`NotoSerifKhmer` & `NotoSansKhmer`, Regular & Bold).
  * Source: FFmpeg/libass glyph-box probes of `ក\u17D2Xក` vs `កក` for all 35 Khmer consonants
  * (U+1780..U+17A2) plus compound words (`សាស្ត្រាចារ្យ`). This is a conservative width estimate,
- * NOT full HarfBuzz shaping, and is scoped strictly to `sela_artist_credit` wrapping and plate
- * sizing so no other title pack's line breaks change.
+ * NOT full HarfBuzz shaping. Used only where `shapedKhmer` is set (`sela_artist_credit` and the
+ * three lower thirds) so no other title pack's line breaks change.
  */
 const KHMER_COENG_EXTRA_EM: ReadonlyMap<number, number> = new Map([
   [0x1783, 0.32], // ឃ
