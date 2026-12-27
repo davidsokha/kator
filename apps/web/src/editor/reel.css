@@ -1057,59 +1057,59 @@
 
 .kator-captions__preset-chip[data-preset='outline'] {
   background: transparent;
-  color: #f5f5f5;
+  color: var(--kator-caption-outline-ink);
   text-shadow:
-    -1px -1px 0 #000000,
-    1px -1px 0 #000000,
-    -1px 1px 0 #000000,
-    1px 1px 0 #000000;
+    -1px -1px 0 var(--kator-stage-canvas),
+    1px -1px 0 var(--kator-stage-canvas),
+    -1px 1px 0 var(--kator-stage-canvas),
+    1px 1px 0 var(--kator-stage-canvas);
 }
 
 .kator-captions__preset-chip[data-preset='box'] {
-  background: rgba(0, 0, 0, 0.78);
-  color: #ffffff;
+  background: var(--kator-caption-box-bg);
+  color: var(--kator-caption-white-ink);
   border-radius: 2px;
 }
 
 .kator-captions__preset-chip[data-preset='cinema'] {
   background: transparent;
-  color: #f6f2e9;
+  color: var(--kator-caption-cinema-ink);
   font-family: 'Kator Caption Khmer Serif', Georgia, serif;
   font-weight: 400;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  text-shadow: 0 1px 3px var(--kator-caption-shadow-85);
 }
 
 .kator-captions__preset-chip[data-preset='cream_pill'] {
-  background: #f7f5ee;
-  color: #171916;
+  background: var(--kator-caption-cream-bg);
+  color: var(--kator-carbon);
   border-radius: 6px;
 }
 
 .kator-captions__preset-chip[data-preset='amber_pill'] {
-  background: #f5a623;
-  color: #1a140c;
+  background: var(--kator-caption-amber-bg);
+  color: var(--kator-caption-amber-ink);
   font-weight: 800;
   border-radius: 3px;
 }
 
 .kator-captions__preset-chip[data-preset='glow_hook'] {
   background: transparent;
-  color: #ffc857;
+  color: var(--kator-caption-glow-ink);
   font-weight: 800;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  text-shadow: 0 1px 4px var(--kator-caption-shadow-90);
 }
 
 .kator-captions__preset-chip[data-preset='noir_strip'] {
-  background: #120f0e;
-  color: #fbf3e4;
+  background: var(--kator-caption-noir-bg);
+  color: var(--kator-caption-noir-ink);
   font-family: 'Kator Caption Khmer Serif', Georgia, serif;
   font-weight: 700;
   border-radius: 2px;
 }
 
 .kator-captions__preset-chip[data-preset='cobalt_pill'] {
-  background: #1d4ed8;
-  color: #ffffff;
+  background: var(--kator-caption-cobalt-bg);
+  color: var(--kator-caption-white-ink);
   font-weight: 400;
   border-radius: 999px;
 }
@@ -1540,7 +1540,7 @@
 }
 
 .kator-preview-caption-draft[data-preset='cinema'] .kator-preview-caption-draft__text {
-  color: #f6f2e9;
+  color: var(--kator-caption-cinema-ink);
   font-family: 'Kator Caption Khmer Serif', Georgia, serif;
   font-weight: 400;
   text-shadow:
@@ -1552,24 +1552,24 @@
   padding: 0.36em 0.62em;
   color: var(--kator-carbon);
   border-radius: 0.48em;
-  background-color: #f7f5ee;
+  background-color: var(--kator-caption-cream-bg);
   box-shadow: 0 0.09em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 49%, transparent);
   text-shadow: none;
 }
 
 .kator-preview-caption-draft[data-preset='amber_pill'] .kator-preview-caption-draft__text {
   padding: 0.38em 0.54em;
-  color: #1a140c;
+  color: var(--kator-caption-amber-ink);
   font-weight: 800;
   text-align: left;
   border-radius: 0.24em;
-  background-color: #f5a623;
+  background-color: var(--kator-caption-amber-bg);
   box-shadow: 0 0.09em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 49%, transparent);
   text-shadow: none;
 }
 
 .kator-preview-caption-draft[data-preset='glow_hook'] .kator-preview-caption-draft__text {
-  color: #ffc857;
+  color: var(--kator-caption-glow-ink);
   font-weight: 800;
   text-shadow:
     0 0.05em 0.12em color-mix(in srgb, var(--kator-stage-canvas) 84%, transparent),
@@ -1578,21 +1578,21 @@
 
 .kator-preview-caption-draft[data-preset='noir_strip'] .kator-preview-caption-draft__text {
   padding: 0.46em 0.58em;
-  color: #fbf3e4;
+  color: var(--kator-caption-noir-ink);
   font-family: 'Kator Caption Khmer Serif', Georgia, serif;
   font-weight: 700;
   border-radius: 0.14em;
-  background-color: color-mix(in srgb, #120f0e 94%, transparent);
+  background-color: color-mix(in srgb, var(--kator-caption-noir-bg) 94%, transparent);
   box-shadow: 0 0.08em 0.32em color-mix(in srgb, var(--kator-stage-canvas) 60%, transparent);
   text-shadow: none;
 }
 
 .kator-preview-caption-draft[data-preset='cobalt_pill'] .kator-preview-caption-draft__text {
   padding: 0.38em 0.68em;
-  color: #ffffff;
+  color: var(--kator-caption-white-ink);
   font-weight: 400;
   border-radius: 999px;
-  background-color: #1d4ed8;
+  background-color: var(--kator-caption-cobalt-bg);
   box-shadow: 0 0.09em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 53%, transparent);
   text-shadow: none;
 }
