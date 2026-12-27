@@ -1,14 +1,17 @@
 import type { DiagnosticEntry, ProjectMetadata } from '@kator/contracts';
 import { clipTimelineDuration, type ParsedClip, type ParsedFilmDocument } from './film.js';
-import { flattenGroups } from './groups.js';
+import { filmGroups, flattenGroups } from './groups.js';
 import { inferTrackKind } from './media-kind.js';
 import { clipKeyframes, hasMotion, hasShapeMotion } from './keyframes.js';
 import { clipFraming, clipLook, framingRect, turnedSize } from './reel.js';
 import { clipShape } from './shape.js';
 import { rationalTimeToSeconds } from './timing.js';
+import type { PropsOf } from './title-props.js';
 
 /** Shorter gaps come from rounding to milliseconds, and the rough-cut lint ignores them too. */
 const MIN_GAP_SECONDS = 0.05;
+/** Letters below this, in % of the stage's short side, cannot be read on a phone. */
+const MIN_TEXT_SIZE = 3;
 /** Picture sizes are rounded to even pixels. */
 const EDGE_TOLERANCE_PIXELS = 2;
 
@@ -99,6 +102,33 @@ function unfilledClips(
   });
 }
 
+/** How large a clip gets by its own zoom, or by the keyframes that take its place. */
+function largestZoom(clip: ParsedClip): number {
+  const zooms = clipKeyframes(clip).flatMap(({ zoom }) => (zoom === undefined ? [] : [zoom]));
+  return zooms.length ? Math.max(...zooms) : (clipFraming(clip)?.zoom ?? 1);
+}
+
+/** Words of the user's own design that are too small to read, also at their largest. */
+function smallWords(
+  document: ParsedFilmDocument,
+  shown: readonly Shown[],
+  propsOf: PropsOf,
+): { readonly clipId: string; readonly start: number; readonly size: number }[] {
+  const groupOf = new Map(
+    [...filmGroups(document).values()].flatMap((group) =>
+      group.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, group.clip] as const)),
+    ),
+  );
+  return shown.flatMap(({ clip, start }) => {
+    if (clip.attrs['data-kator-template'] !== 'free_text') return [];
+    const size = propsOf(clip)?.['size'];
+    if (typeof size !== 'number') return [];
+    const group = groupOf.get(clip.id);
+    const seen = size * largestZoom(clip) * (group ? largestZoom(group) : 1);
+    return seen < MIN_TEXT_SIZE - 0.01 ? [{ clipId: clip.id, start, size: seen }] : [];
+  });
+}
+
 /**
  * What an edit made worse in a way its author may not have meant. Never blocks the edit: the agent
  * is told, and Auto edit leaves it for the user. What was already so before the edit is not named.
@@ -107,6 +137,8 @@ export function lintEdit(
   before: ParsedFilmDocument,
   after: ParsedFilmDocument,
   metadata: ProjectMetadata,
+  /** The designs of titles before and after the edit. Without them their size is not judged. */
+  propsOf?: { readonly before: PropsOf; readonly after: PropsOf },
 ): DiagnosticEntry[] {
   const shownBefore = shownClips(before);
   const shownAfter = shownClips(after);
@@ -161,6 +193,26 @@ export function lintEdit(
       message: `The clip at ${start.toFixed(2)}s is set to fill the frame but leaves part of it empty`,
       severity: 'warning',
     });
+  }
+
+  if (propsOf) {
+    const known = new Map(
+      smallWords(before, shownBefore, propsOf.before).map(({ clipId, size }) => [clipId, size]),
+    );
+    const small = smallWords(after, shownAfter, propsOf.after).filter(
+      ({ clipId, size }) => size < (known.get(clipId) ?? Infinity) - 0.01,
+    );
+    // One warning for all of them: a card can hold many small labels.
+    const [first] = small;
+    if (first) {
+      const rest = small.length - 1;
+      warnings.push({
+        code: 'TEXT_TOO_SMALL',
+        clipId: first.clipId,
+        message: `The text at ${first.start.toFixed(2)}s${rest ? ` and ${String(rest)} more` : ''} is too small to read on a phone: ${String(Number(first.size.toFixed(1)))}% of the short side, where ${String(MIN_TEXT_SIZE)}% is the least`,
+        severity: 'warning',
+      });
+    }
   }
   return warnings;
 }

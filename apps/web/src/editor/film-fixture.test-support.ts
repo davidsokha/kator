@@ -32,6 +32,7 @@ export class Film {
   private readonly metadata: ProjectMetadata;
   /** What titles and shapes look like, which the server reads from their files. */
   private designs: ReturnType<typeof predictTemplateProps> = {};
+  private shots: Readonly<Record<string, string>> = {};
 
   constructor(html = FILM, locks: ProjectMetadata['locks'] = []) {
     const asset = (assetId: string, name: string, seconds: number, hasAudio = true) => ({
@@ -89,7 +90,9 @@ export class Film {
         actor: 'human',
         commands,
       },
+      readShot: (path) => this.shots[path],
     });
+    this.shots = { ...this.shots, ...result.shotFiles };
     this.html = result.nextHtml;
     this.designs = { ...this.designs, ...predictTemplateProps(commands) };
     this.view = this.read();

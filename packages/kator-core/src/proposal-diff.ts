@@ -612,6 +612,7 @@ export function buildProposalComparison(input: {
   readonly metadata: ProjectMetadata;
   readonly currentRevision: string;
   readonly proposal: ProposalRecord;
+  /** The project's shot files. Without them the edit can come out unlike the one that is saved. */
   readonly baseShotFiles?: Readonly<Record<string, string>> | undefined;
 }): {
   readonly comparison: ProposalComparison;
@@ -677,6 +678,7 @@ export function buildProposalComparison(input: {
         actor: 'agent',
         commands: proposal.commands,
       },
+      readShot: (sourcePath) => baseShotFiles[sourcePath],
     });
   } catch (err) {
     const reason = err instanceof CoreValidationError ? err.message : String(err);

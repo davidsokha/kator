@@ -29,6 +29,7 @@ import { inferTrackKind } from './media-kind.js';
 import { FADE_MAX_MS, clipFades, clipFraming, clipLook, clipVolume, turnedSize } from './reel.js';
 import { clipShape } from './shape.js';
 import { CoreValidationError, createRationalTime, rationalTimeToSeconds } from './timing.js';
+import type { PropsOf } from './title-props.js';
 import {
   LOWER_FADE,
   applyEffect,
@@ -176,6 +177,8 @@ export function transitionFilm(
     'tracks' | 'groups' | 'timebase' | 'markers' | 'width' | 'height'
   >,
   metadata: Pick<ProjectMetadata, 'assets' | 'locks'>,
+  /** Without it, a group filled by a drawn box is not known to be full. */
+  propsOf?: PropsOf,
 ): TransitionFilm {
   const stage = { width: document.width, height: document.height };
   const groups = filmGroups(document);
@@ -243,7 +246,7 @@ export function transitionFilm(
               ? {
                   group: {
                     middle: groupMiddle(clip),
-                    full: groupFills(group, stage, (piece) => assetOf(piece.sourcePath)),
+                    full: groupFills(group, stage, (piece) => assetOf(piece.sourcePath), propsOf),
                   },
                 }
               : {}),

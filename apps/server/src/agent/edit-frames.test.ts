@@ -169,6 +169,34 @@ describe('get_edit_frames', () => {
     expect(difference / shown.length).toBeLessThan(6);
   }, 60_000);
 
+  it('shows a group that is placed as one picture', async () => {
+    const box = {
+      kind: 'applyTemplate',
+      ...{ clipId: 'box', trackId: 't9', at: time(0), duration: time(60) },
+      templateId: 'shape',
+      version: 1,
+      props: { shape: 'rectangle', color: '00FF00', x: 50, y: 50, width: 40, height: 40 },
+    } as const;
+    await stage(
+      [
+        { kind: 'addTrack', trackId: 't9', trackKind: 'overlay' },
+        box,
+        { kind: 'makeGroup', groupId: 'card', clipIds: ['box'], name: 'Card' },
+        {
+          kind: 'setFraming',
+          clipId: 'card',
+          framing: { mode: 'fit', zoom: 1, x: 0.3, y: 0 },
+        },
+      ],
+      'grouped',
+    );
+    const result = await frames({ atSeconds: [1], edit: 'waiting' }, 'grouped');
+    const shown = pixels(decode(result));
+    const green = (x: number) => shown[(90 * 320 + x) * 3 + 1]!;
+    expect(green(160 + 96)).toBeGreaterThan(200);
+    expect(green(160)).toBeLessThan(60);
+  }, 60_000);
+
   it('refuses bad times and missing footage, and leaves no files behind', async () => {
     const left = () =>
       fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('kator-edit-frames-'));

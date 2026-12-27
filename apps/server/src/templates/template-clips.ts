@@ -9,6 +9,7 @@ import {
   templateFadeSeconds,
   type ParsedClip,
   type ParsedFilmDocument,
+  type ReadShot,
   type TemplateShot,
 } from '@kator/core';
 import { resolveContainedPath } from '../security.js';
@@ -19,6 +20,38 @@ const SHOT_PATH_RE = /^shots\/[A-Za-z0-9._-]{1,128}\.html$/;
 export function isTemplateClip(clip: ParsedClip): boolean {
   const id = clip.attrs['data-kator-template'];
   return clip.tag === 'iframe' && isTemplateId(id);
+}
+
+/** Reads shot files directly in `shots/`, each once; for edits that depend on their designs. */
+export function shotReader(projectDir: string): ReadShot {
+  const known = new Map<string, string | undefined>();
+  return (sourcePath) => {
+    if (!known.has(sourcePath)) {
+      let html: string | undefined;
+      try {
+        if (SHOT_PATH_RE.test(sourcePath)) {
+          html = fs.readFileSync(resolveContainedPath(projectDir, sourcePath), 'utf8');
+        }
+      } catch {
+        // A title without its file is reported where it is drawn.
+      }
+      known.set(sourcePath, html);
+    }
+    return known.get(sourcePath);
+  };
+}
+
+/** The shot files of a film's titles and shapes that can be read, by their paths. */
+export function readShotFiles(projectDir: string, doc: ParsedFilmDocument): Record<string, string> {
+  const read = shotReader(projectDir);
+  return Object.fromEntries(
+    everyClip(doc)
+      .filter(isTemplateClip)
+      .flatMap(({ sourcePath }) => {
+        const html = read(sourcePath);
+        return html === undefined ? [] : [[sourcePath, html]];
+      }),
+  );
 }
 
 /**

@@ -104,6 +104,22 @@ describe('making a group', () => {
     expect(box.x + box.width / 2).toBeCloseTo(middle.x, 1);
   });
 
+  it('finds the same middle as Kator does for an agent', () => {
+    const film = boxes();
+    const turned = { mode: 'fit', zoom: 1.2, x: 0.1, y: -0.05, angle: 20 } as const;
+    film.run(edit({ kind: 'setFraming', clipId: 'left', framing: turned }));
+    const plan = planMakeGroup(film.view, ['left', 'right'], 'Card');
+    if (!plan.ok) throw new Error(plan.reason);
+    const make = plan.commands[0]!;
+    if (make.kind !== 'makeGroup') throw new Error(make.kind);
+    const { middle, ...sent } = make;
+    film.run(edit(sent));
+    const own = film.clip(plan.groupId).group!.middle;
+    expect(own.x / 1920).toBeCloseTo(middle!.x, 4);
+    expect(own.y / 1080).toBeCloseTo(middle!.y, 4);
+    expect(middle!.x).toBeGreaterThan(0.3);
+  });
+
   it('says why when it cannot be made', () => {
     const { film, id, inside } = grouped();
     const make = (view: WorkspaceProjectView, ...ids: string[]) =>

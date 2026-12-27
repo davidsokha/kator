@@ -3,7 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ProjectMetadata } from '@kator/contracts';
-import { createRationalTime, type ProposalComparison } from '@kator/core';
+import {
+  createRationalTime,
+  filmGroups,
+  groupMiddle,
+  type ParsedFilmDocument,
+  type ProposalComparison,
+} from '@kator/core';
 import {
   MockProviderAdapter,
   ProjectManager,
@@ -194,6 +200,72 @@ describe('Gate 5 PR F: proposal review endpoints & stale refusal', () => {
       expect(approveRes.status).toBe(409);
       expect(pm.readState().filmHtml).toBe(afterHumanHtml);
       expect(pm.readState().metadata.activeRevision).toBe(newRev);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('groups titles that are already there around their middle, in review as when it is saved', async () => {
+    const { pm } = createReviewServerFixture();
+    const sm = new SessionManager(pm, { adapters: [new MockProviderAdapter()] });
+    const config = createDefaultServerConfig(0);
+    const srv = await startLocalServer(config, { projectManager: pm, sessionManager: sm });
+    try {
+      const label = (clipId: string, trackId: string, x: number, size: number) => ({
+        kind: 'applyTemplate' as const,
+        ...{ clipId, trackId, at: createRationalTime('0', 30, 1) },
+        duration: createRationalTime('60', 30, 1),
+        templateId: 'free_text' as const,
+        version: 1 as const,
+        props: { text: 'Label', size, x, y: 75, align: 'center' },
+      });
+      await pm.applyHumanEdit({
+        projectId: 'proj-rev',
+        baseRevision: 'rev-0001',
+        requestId: 'titles',
+        actor: 'human',
+        commands: [
+          { kind: 'addTrack', trackId: 't1', trackKind: 'overlay' },
+          { kind: 'addTrack', trackId: 't2', trackKind: 'overlay' },
+          label('left', 't1', 20, 5),
+          label('right', 't2', 30, 5),
+        ],
+      });
+      const baseRevision = pm.readState().metadata.activeRevision;
+      const shrink = { mode: 'fit', zoom: 0.4, x: 0, y: 0 } as const;
+      const staged = await pm.stageProposal({
+        sessionId: 'sess-1',
+        summary: 'Group the labels',
+        request: {
+          ...{ projectId: 'proj-rev', baseRevision, requestId: 'group', actor: 'agent' },
+          commands: [
+            { kind: 'makeGroup', groupId: 'labels', clipIds: ['left', 'right'], name: 'Labels' },
+            { kind: 'setFraming', clipId: 'labels', framing: shrink },
+          ],
+        },
+      });
+      expect(staged.status).toBe('reviewable');
+      expect(staged.diff.diagnostics).toMatchObject([
+        { code: 'TEXT_TOO_SMALL', clipId: 'left', severity: 'warning' },
+      ]);
+
+      const middle = (doc: ParsedFilmDocument) => groupMiddle(filmGroups(doc).get('labels')!.clip);
+      const res = await fetch(
+        `http://127.0.0.1:${String(srv.port)}/api/projects/proj-rev/proposals/${staged.proposalId}/review`,
+        { headers: { authorization: `Bearer ${config.capabilityToken}` } },
+      );
+      const { comparison } = (await res.json()) as { comparison: ProposalComparison };
+      expect(middle(comparison.proposedDocument!).x).toBeCloseTo(0.25, 2);
+      expect(middle(comparison.proposedDocument!).y).toBeGreaterThan(0.7);
+      expect(comparison.settingChanges).toContainEqual({
+        clipId: 'labels',
+        setting: 'group',
+        before: 'None',
+        after: expect.stringContaining('“Labels”, 2 pieces') as string,
+      });
+
+      await pm.approveProposal(staged.proposalId, baseRevision);
+      expect(middle(pm.readState().document)).toEqual(middle(comparison.proposedDocument!));
     } finally {
       await srv.close();
     }
