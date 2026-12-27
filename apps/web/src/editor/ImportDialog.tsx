@@ -44,6 +44,8 @@ export interface ImportDialogProps {
   readonly onCancelUpload?: (() => void) | undefined;
   /** Media chosen before the dialog opened (a drop, or the start screen), imported at once. */
   readonly initialMedia?: InitialMedia | undefined;
+  /** Called after an import or upload completes without being cancelled. */
+  readonly onImported?: ((outcome: ImportOutcome) => void) | undefined;
 }
 
 export function ImportDialog({
@@ -57,6 +59,7 @@ export function ImportDialog({
   uploadProgress,
   onCancelUpload,
   initialMedia,
+  onImported,
 }: ImportDialogProps) {
   const { t, tPlural, formatBytes } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -100,6 +103,7 @@ export function ImportDialog({
           ? t('import.logosWithText', { names: logosWithText.join(', ') })
           : '',
       ].filter(Boolean);
+      if (!outcome.cancelled) onImported?.(outcome);
       if (notes.length === 0) onClose();
       else setNotice(notes.join(' '));
     } catch (err) {

@@ -315,7 +315,15 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     displayName: 'ProjectStart',
     source: 'apps/web/src/editor/ProjectStart.tsx',
     group: 'shell',
-    summary: 'Home page: start from dropped footage or an empty shape, and open recent projects.',
+    summary: 'Home page: start from media, a task or an empty shape, and open recent projects.',
+  },
+  {
+    name: 'StartHeroVisual',
+    displayName: 'StartHeroVisual',
+    source: 'apps/web/src/editor/StartHeroVisual.tsx',
+    group: 'shell',
+    summary:
+      'Decorative home page animation: loose pictures join into a film; parts for dropped files.',
   },
   {
     name: 'ProjectMenu',

@@ -48,28 +48,26 @@
 .kator-start {
   display: flex;
   flex-direction: column;
-  gap: 48px;
+  gap: var(--kator-space-8);
   min-height: 100%;
   animation: kator-section-in var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
 .kator-start__new {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 224px 220px;
-  gap: 56px;
-  align-items: center;
+  display: block;
 }
 
 .kator-start__drop {
   --kator-dash: var(--kator-drop-edge);
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(220px, 0.85fr);
+  gap: var(--kator-space-6);
+  align-items: center;
   min-height: 224px;
-  padding: var(--kator-space-5) 36px;
+  padding: var(--kator-space-6) var(--kator-space-8);
   border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-subtle);
   transition: background-color var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
@@ -79,7 +77,17 @@
 
 .kator-start__drop[data-active] {
   --kator-dash: var(--kator-text-primary);
-  background-color: var(--kator-surface-subtle);
+  background-color: var(--kator-surface-elevated);
+}
+
+.kator-start__drop-body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--kator-space-2);
+  min-width: 0;
 }
 
 .kator-start__dashes {
@@ -99,7 +107,6 @@
 }
 
 .kator-start__title {
-  max-width: 10em;
   margin: 0;
   font-size: var(--kator-size-hero);
   font-weight: var(--kator-weight-semibold);
@@ -110,7 +117,6 @@
 
 /* Khmer stacks marks above and below the line, and is not spaced by letter. */
 :root[lang='km'] .kator-start__title {
-  max-width: none;
   line-height: var(--kator-line-height-ui);
   letter-spacing: 0;
 }
@@ -118,121 +124,164 @@
 .kator-start__hint {
   margin: 0;
   color: var(--kator-text-muted);
-  font-size: var(--kator-size-base);
-  /* Keeps its place while there is nothing to say. */
-  min-height: 1lh;
-}
-
-.kator-start__drop .kator-start__hint {
-  margin-block: var(--kator-space-3) var(--kator-space-6);
   font-size: var(--kator-size-title);
+  line-height: var(--kator-line-height-ui);
   overflow-wrap: anywhere;
 }
 
-.kator-start__frames {
-  position: relative;
-  aspect-ratio: 1;
-}
-
-.kator-start__frame {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  border: 1px solid color-mix(in srgb, var(--kator-text-muted) 40%, var(--kator-surface-base));
-  border-radius: 2px;
-  transform: translate(-50%, -50%);
-  cursor: pointer;
-}
-
-.kator-start__frame[data-disabled] {
-  cursor: not-allowed;
-}
-
-.kator-start__frame--current {
-  pointer-events: none;
-  opacity: 0;
-  display: grid;
-  place-items: center;
-  border-color: var(--kator-text-primary);
-  background-color: color-mix(in srgb, var(--kator-text-primary) 6%, transparent);
-  font-size: var(--kator-size-title);
-  font-weight: var(--kator-weight-medium);
-  transition: opacity var(--kator-duration-normal) var(--kator-ease-standard);
-}
-
-.kator-start__frame--current[data-glide] {
-  transition:
-    width 160ms var(--kator-ease-standard),
-    height 160ms var(--kator-ease-standard),
-    opacity var(--kator-duration-normal) var(--kator-ease-standard);
-}
-
-.kator-start__frame--current[data-lit] {
-  opacity: 1;
-}
-
-.kator-start__shapes > .kator-start__hint {
-  padding: 0 var(--kator-space-3) var(--kator-space-2);
-}
-
-.kator-start__shape {
+.kator-start__actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--kator-space-2);
-  width: 100%;
-  min-height: 38px;
-  padding: 0 var(--kator-space-3);
-  border: none;
-  border-radius: var(--kator-radius-lg);
-  background: none;
-  color: var(--kator-text-muted);
-  font: inherit;
-  font-size: var(--kator-size-title);
-  font-weight: var(--kator-weight-medium);
-  text-align: start;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition:
-    background-color var(--kator-duration-normal) var(--kator-ease-standard),
-    color var(--kator-duration-normal) var(--kator-ease-standard);
+  gap: var(--kator-space-3);
+  margin-top: var(--kator-space-2);
 }
 
-.kator-start__shape[data-current] {
+.kator-start__note {
+  margin: var(--kator-space-1) 0 0;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-small);
+  line-height: var(--kator-line-height-ui);
+}
+
+.kator-start__shape-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.kator-start__shape-glyph > span {
+  display: block;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+
+/* Once there are projects, starting another takes less vertical room so recent projects sit above the fold. */
+.kator-start__new[data-compact] .kator-start__drop {
+  grid-template-columns: minmax(0, 1.35fr) minmax(160px, 0.65fr);
+  min-height: 148px;
+  padding: var(--kator-space-5) var(--kator-space-6);
+}
+
+.kator-start__new[data-compact] .kator-start__title {
+  font-size: var(--kator-size-page);
+}
+
+/* Task shortcuts row */
+.kator-start__tasks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-3);
+  min-width: 0;
+}
+
+.kator-start__tasks-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--kator-space-1) var(--kator-space-3);
+}
+
+.kator-start__tasks-title {
+  margin: 0;
+  font-size: var(--kator-size-title);
+  font-weight: var(--kator-weight-semibold);
+  line-height: var(--kator-line-height-ui);
   color: var(--kator-text-primary);
 }
 
-.kator-start__shape:hover:not(:disabled) {
+.kator-start__tasks-sub {
+  margin: 0;
+  font-size: var(--kator-size-small);
+  line-height: var(--kator-line-height-ui);
+  color: var(--kator-text-muted);
+}
+
+.kator-start__task-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--kator-space-3);
+}
+
+.kator-start__task {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--kator-space-1);
+  padding: var(--kator-space-3) var(--kator-space-4);
+  border: none;
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-subtle);
+  color: var(--kator-text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
-.kator-start__shape-name {
-  margin-inline-end: auto;
+.kator-start__task:hover:not(:disabled) {
+  background-color: var(--kator-surface-elevated);
 }
 
-.kator-start__shape:disabled {
+.kator-start__task:focus-visible {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: var(--kator-focus-offset);
+}
+
+.kator-start__task:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-/* Once there are projects, starting another takes about a third less height. */
-.kator-start__new[data-compact] {
-  grid-template-columns: minmax(0, 1fr) 152px 220px;
+.kator-start__task-top {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  font-size: var(--kator-size-title);
+  font-weight: var(--kator-weight-medium);
+  line-height: var(--kator-line-height-ui);
 }
 
-[data-compact] .kator-start__drop {
-  min-height: 152px;
+.kator-start__task-top > svg {
+  color: var(--kator-text-muted);
+  flex: none;
 }
 
-[data-compact] .kator-start__title {
-  max-width: none;
+.kator-start__task-desc {
+  font-size: var(--kator-size-base);
+  line-height: var(--kator-line-height-ui);
+  color: var(--kator-text-muted);
 }
 
-[data-compact] .kator-start__drop .kator-start__hint {
-  margin-block: var(--kator-space-2) var(--kator-space-4);
+.kator-start__task-setup {
+  font-size: var(--kator-size-small);
+  line-height: var(--kator-line-height-ui);
+  color: var(--kator-text-muted);
+  margin-top: var(--kator-space-1);
 }
 
-[data-compact] .kator-start__shape {
-  min-height: 30px;
+.kator-start__tasks[data-compact] .kator-start__task {
+  padding: var(--kator-space-3);
+}
+
+.kator-start__tasks[data-compact] .kator-start__task-desc {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .kator-start__drop,
+  .kator-start__new[data-compact] .kator-start__drop {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--kator-space-5);
+  }
+
+  .kator-start__task-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .kator-start__recent {
