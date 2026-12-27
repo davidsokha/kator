@@ -141,7 +141,7 @@ export interface AsrWorkerRequest {
         readonly tokens: OcrWorkerModelArtifact;
       }
     | {
-        readonly id: 'whisper-large-v3-turbo' | 'krama-km';
+        readonly id: 'cohere-transcribe-2-nano' | 'whisper-large-v3-turbo' | 'krama-km';
         readonly model: OcrWorkerModelArtifact;
       };
   readonly threads?: number | undefined;
@@ -218,6 +218,13 @@ export interface LocalTaskSupervisorOptions {
    * normally the packaged runtime's `workers/whisper`, then `build/runtime-deps/.../tools/whisper/*`).
    */
   readonly whisperRuntimeRoots?: readonly string[] | undefined;
+  /** Test/development override: one crispasr build, always run as the CPU backend. */
+  readonly crispasrBin?: string | undefined;
+  /**
+   * Test override for the folders searched for CrispASR builds (`cpu/` and optional `vulkan/`;
+   * normally the packaged runtime's `workers/crispasr`, then `build/runtime-deps/.../tools/crispasr/*`).
+   */
+  readonly crispasrRuntimeRoots?: readonly string[] | undefined;
   /** Test/development override for the native VoxPocket TTS binary. */
   readonly voxpocketBin?: string | undefined;
   readonly voxpocketPrefixArgs?: readonly string[] | undefined;
@@ -655,6 +662,8 @@ export class LocalTaskSupervisor {
   readonly #sherpaDll: string | undefined;
   readonly #whisperCliBin: string | undefined;
   readonly #whisperRuntimeRoots: readonly string[] | undefined;
+  readonly #crispasrBin: string | undefined;
+  readonly #crispasrRuntimeRoots: readonly string[] | undefined;
   /** The Vulkan device chosen once per process; null means the CPU build. */
   readonly #voice = new VoiceSession();
   #cudaRetryAt = 0;
@@ -677,6 +686,7 @@ export class LocalTaskSupervisor {
   } | null> | null = null;
   /** Set after a Vulkan transcription fails; later runs go straight to the CPU build. */
   #whisperVulkanFailed = false;
+  #crispasrVulkanFailed = false;
   readonly #voxpocketBin: string | undefined;
   readonly #voxpocketPrefixArgs: readonly string[];
   readonly #voxpocketRuntimeRoots: readonly string[] | undefined;
@@ -698,6 +708,8 @@ export class LocalTaskSupervisor {
     this.#sherpaDll = options.sherpaDll;
     this.#whisperCliBin = options.whisperCliBin;
     this.#whisperRuntimeRoots = options.whisperRuntimeRoots;
+    this.#crispasrBin = options.crispasrBin;
+    this.#crispasrRuntimeRoots = options.crispasrRuntimeRoots;
     this.#voxpocketBin = options.voxpocketBin;
     this.#voxpocketPrefixArgs = options.voxpocketPrefixArgs ?? [];
     this.#voxpocketRuntimeRoots = options.voxpocketRuntimeRoots;
@@ -1331,6 +1343,14 @@ export class LocalTaskSupervisor {
           throw invalid();
         }
       }
+    } else if (request.model.id === 'cohere-transcribe-2-nano') {
+      if (request.mode !== 'fast') throw invalid();
+      if (
+        !isAbsoluteExistingFile(request.model.model.path) ||
+        !SHA256_PATTERN.test(request.model.model.sha256)
+      ) {
+        throw invalid();
+      }
     } else if (request.model.id === 'krama-km') {
       if (
         request.mode !== 'accurate' ||
@@ -1407,6 +1427,7 @@ export class LocalTaskSupervisor {
           readonly prefixArgs: readonly string[];
           readonly ffmpegBin: string;
           readonly sherpaDll?: string | undefined;
+          readonly crispasr?: WhisperBuilds | undefined;
           readonly whisper?: WhisperBuilds | undefined;
         };
       }
@@ -1419,34 +1440,11 @@ export class LocalTaskSupervisor {
     if (!isExecutableAvailable(ffmpegBin)) return { ok: false, problem: 'ffmpeg-missing' };
 
     if (mode === 'fast') {
-      const preparedSherpaDir = path.resolve(
-        'build',
-        'runtime-deps',
-        `${process.platform}-${process.arch}`,
-        'tools',
-        'sherpaOnnx',
-      );
-      let preparedSherpaDll: string | undefined;
-      if (fs.existsSync(preparedSherpaDir)) {
-        for (const entry of fs.readdirSync(preparedSherpaDir)) {
-          const candidate = path.join(preparedSherpaDir, entry, 'sherpa-onnx-c-api.dll');
-          if (isExistingFile(candidate)) {
-            preparedSherpaDll = candidate;
-            break;
-          }
-        }
-      }
-      const sherpaCandidates = [
-        this.#sherpaDll,
-        process.env['KATOR_SHERPA_ONNX_DLL']?.trim(),
-        runtimeRoot ? runtimePath(runtimeRoot, 'workers', 'sherpa-onnx-c-api.dll') : undefined,
-        preparedSherpaDll,
-      ].filter((value): value is string => Boolean(value));
-      const sherpaDll = sherpaCandidates.find((candidate) => isExistingFile(candidate));
-      if (!sherpaDll) return { ok: false, problem: 'sherpa-missing' };
+      const crispasr = this.#resolveCrispasrBuilds(runtimeRoot);
+      if (!crispasr) return { ok: false, problem: 'crispasr-missing' };
       return {
         ok: true,
-        worker: { bin, prefixArgs: this.#speechWorkerPrefixArgs, ffmpegBin, sherpaDll },
+        worker: { bin, prefixArgs: this.#speechWorkerPrefixArgs, ffmpegBin, crispasr },
       };
     }
 
@@ -1456,6 +1454,41 @@ export class LocalTaskSupervisor {
       ok: true,
       worker: { bin, prefixArgs: this.#speechWorkerPrefixArgs, ffmpegBin, whisper },
     };
+  }
+
+  /**
+   * The CrispASR builds to use for Cohere Transcribe 2 Nano: a CPU build is required; a Vulkan
+   * build next to it is optional. An explicit single binary always runs as the CPU backend.
+   */
+  #resolveCrispasrBuilds(runtimeRoot: string | null): WhisperBuilds | null {
+    const exeName = process.platform === 'win32' ? 'crispasr.exe' : 'crispasr';
+    const single = this.#crispasrBin ?? process.env['KATOR_CRISPASR_BINARY']?.trim();
+    if (single) return isExecutableAvailable(single) ? { cpu: single } : null;
+    const preparedDir = path.resolve(
+      'build',
+      'runtime-deps',
+      `${process.platform}-${process.arch}`,
+      'tools',
+      'crispasr',
+    );
+    const prepared = fs.existsSync(preparedDir)
+      ? fs
+          .readdirSync(preparedDir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => path.join(preparedDir, entry.name))
+          .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+      : [];
+    const roots = this.#crispasrRuntimeRoots ?? [
+      ...(runtimeRoot ? [runtimePath(runtimeRoot, 'workers', 'crispasr')] : []),
+      ...prepared,
+    ];
+    for (const root of roots) {
+      const cpu = path.join(root, 'cpu', exeName);
+      if (!isExecutableAvailable(cpu)) continue;
+      const vulkan = path.join(root, 'vulkan', exeName);
+      return isExecutableAvailable(vulkan) ? { cpu, vulkan } : { cpu };
+    }
+    return null;
   }
 
   /**
@@ -1569,6 +1602,7 @@ export class LocalTaskSupervisor {
       readonly prefixArgs: readonly string[];
       readonly ffmpegBin: string;
       readonly sherpaDll?: string | undefined;
+      readonly crispasr?: WhisperBuilds | undefined;
       readonly whisper?: WhisperBuilds | undefined;
     },
   ): Promise<AsrTaskOutcome> {
@@ -1609,6 +1643,7 @@ export class LocalTaskSupervisor {
       readonly ffmpegBin: string;
       readonly sherpaDll?: string | undefined;
       readonly kramaEngine?: string | undefined;
+      readonly crispasr?: WhisperBuilds | undefined;
       readonly whisper?: WhisperBuilds | undefined;
     },
   ): Promise<
@@ -1688,12 +1723,27 @@ export class LocalTaskSupervisor {
         );
       }
 
-      // Whisper runs on the chosen Vulkan device when there is one, and on the CPU build
-      // otherwise or when the GPU run fails. Cancellation and timeouts are never retried.
+      // Whisper and Cohere Transcribe 2 Nano run on the chosen Vulkan device when there is one,
+      // and on the CPU build otherwise or when the GPU run fails. Cancellation and timeouts are
+      // never retried.
       const attempts: WhisperAttempt[] = [];
+      let subcommand: 'cohere' | 'whisper' | null = null;
       if (request.model.id === 'krama-km') {
         workerArgs.push(wavPath, outputPath, cancelFile);
+      } else if (request.model.id === 'cohere-transcribe-2-nano') {
+        subcommand = 'cohere';
+        const crispasr = worker.crispasr!;
+        const gpu =
+          crispasr.vulkan && !this.#crispasrVulkanFailed
+            ? await this.#whisperGpuDevice(worker)
+            : null;
+        if (cancellationRequested(record)) return { kind: 'cancelled' };
+        if (gpu && crispasr.vulkan) {
+          attempts.push({ backend: 'vulkan', bin: crispasr.vulkan, device: gpu.index });
+        }
+        attempts.push({ backend: 'cpu', bin: crispasr.cpu });
       } else if (request.model.id === 'whisper-large-v3-turbo') {
+        subcommand = 'whisper';
         const whisper = worker.whisper!;
         const gpu =
           whisper.vulkan && !this.#whisperVulkanFailed
@@ -1709,7 +1759,30 @@ export class LocalTaskSupervisor {
       let exit: SpawnResult | null = null;
       for (const attempt of attempts.length > 0 ? attempts : [null]) {
         const args = [...workerArgs];
-        if (attempt) {
+        if (attempt && subcommand === 'cohere') {
+          args.push(
+            'cohere',
+            '--backend',
+            attempt.backend,
+            ...(attempt.backend === 'vulkan' ? ['--vulkan-device', String(attempt.device)] : []),
+            '--crispasr-bin',
+            attempt.bin,
+            '--model',
+            request.model.model.path,
+            '--model-sha256',
+            request.model.model.sha256,
+            '--language',
+            language,
+            '--threads',
+            threads,
+            '--input',
+            wavPath,
+            '--output',
+            outputPath,
+            '--cancel-file',
+            cancelFile,
+          );
+        } else if (attempt && subcommand === 'whisper') {
           args.push(
             'whisper',
             '--backend',
@@ -1746,9 +1819,13 @@ export class LocalTaskSupervisor {
         const backendFailed =
           !exit.error && exit.code !== null && WHISPER_BACKEND_FAILURE_EXITS.has(exit.code);
         if (attempt?.backend !== 'vulkan' || !backendFailed) break;
-        // whisper-cli itself failed on the GPU (driver, memory or shader problem): remember it
+        // The native ASR engine failed on the GPU (driver, memory or shader problem): remember it
         // for this process and transcribe on the CPU build instead.
-        this.#whisperVulkanFailed = true;
+        if (subcommand === 'cohere') {
+          this.#crispasrVulkanFailed = true;
+        } else {
+          this.#whisperVulkanFailed = true;
+        }
       }
       if (!exit) return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
       if (exit.error) {

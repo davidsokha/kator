@@ -1829,8 +1829,8 @@ export const EN_MESSAGES = {
   'settings.localAi.whisperAbout': 'Turns speech in many languages into text.',
   'settings.localAi.kramaAbout':
     'Turns Khmer speech into text. In Transcript, choose Accurate and Khmer.',
-  'settings.localAi.senseVoiceAbout':
-    'Makes a quick draft from Chinese, English, Japanese or Korean speech. Not for Khmer.',
+  'settings.localAi.cohereNanoAbout':
+    'Fast 14-language transcription with word timestamps (including Chinese, English, Japanese, Korean and Vietnamese). Not for Khmer.',
   'settings.localAi.ocrAbout': 'Reads subtitles that are part of the picture.',
   'settings.localAi.speakersAbout': 'Groups dialogue by who is speaking.',
   'settings.localAi.voxCpmAbout': 'The best Khmer voice quality. Used for Quality and dubbing.',
@@ -1881,7 +1881,7 @@ export const EN_MESSAGES = {
     'Models run offline on this computer. Downloads come from Hugging Face.',
   'settings.localAi.whisper': 'Accurate transcription',
   'settings.localAi.krama': 'Khmer transcription',
-  'settings.localAi.senseVoice': 'Fast transcription, not for Khmer',
+  'settings.localAi.cohereNano': 'Fast transcription, not for Khmer',
   'settings.localAi.ocr': 'Reads subtitles in the picture',
   'settings.localAi.speakers': 'Tells speakers apart',
   'settings.localAi.voxCpm': 'Best Khmer voice',

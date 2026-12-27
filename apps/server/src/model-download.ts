@@ -69,8 +69,8 @@ async function request(source: string, range: string | null, signal: AbortSignal
 
 const rec =
   'https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/';
-const sense =
-  'https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/';
+const cohereNano =
+  'https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/cohere-transcribe-2-nano-q8_0.gguf';
 export type DownloadSources = Partial<
   Record<LocalModelPackage['id'], Record<string, DownloadSource>>
 >;
@@ -135,9 +135,8 @@ const sources: DownloadSources = {
     '3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx':
       'https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx',
   },
-  'sensevoice-small': {
-    'model.int8.onnx': sense + 'model.int8.onnx',
-    'tokens.txt': sense + 'tokens.txt',
+  'cohere-transcribe-2-nano': {
+    'cohere-transcribe-2-nano-q8_0.gguf': cohereNano,
   },
   'pp-ocrv6-small': {
     'v6_small_det/inference.onnx':
@@ -151,8 +150,7 @@ export function canDownload(model: LocalModelPackage, from: DownloadSources = so
   return (
     model.installable &&
     (model.distribution === 'cleared' ||
-      ((model.id === 'sensevoice-small' || model.id === 'krama-km') &&
-        model.distribution === 'review-required')) &&
+      (model.id === 'krama-km' && model.distribution === 'review-required')) &&
     !!files &&
     Object.keys(files).length === model.artifacts.length &&
     model.artifacts.every((a) => Object.hasOwn(files, a.relativePath))

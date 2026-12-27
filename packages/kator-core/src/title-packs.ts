@@ -425,6 +425,20 @@ const KHMER_COENG_EXTRA_EM: ReadonlyMap<number, number> = new Map([
 
 const COENG = 0x17d2;
 
+/**
+ * Split vowels are drawn as separate glyphs around the consonant, so their nominal advance is wrong
+ * (zero for `ើ`, about double for the rest). HarfBuzz widths in all four bundled Khmer fonts match
+ * this many `េ` (U+17C1) advances to within 0.07 em.
+ */
+const KHMER_PRE_VOWEL = 0x17c1;
+const KHMER_SPLIT_VOWEL_PARTS: ReadonlyMap<number, number> = new Map([
+  [0x17be, 1], // ើ
+  [0x17bf, 2], // ឿ
+  [0x17c0, 2], // ៀ
+  [0x17c4, 2], // ោ
+  [0x17c5, 2], // ៅ
+]);
+
 function measureShapedKhmerEms(
   text: string,
   advance: (codePoint: number, khmer: boolean) => number,
@@ -451,7 +465,11 @@ function measureShapedKhmerEms(
       afterCoeng = false;
     } else {
       hasCoengRo = false;
-      width += advance(code, isKhmerCodePoint(code));
+      const vowelParts = KHMER_SPLIT_VOWEL_PARTS.get(code);
+      width +=
+        vowelParts === undefined
+          ? advance(code, isKhmerCodePoint(code))
+          : vowelParts * advance(KHMER_PRE_VOWEL, true);
     }
   }
   return width;
@@ -689,7 +707,7 @@ function widestLinePx(
 function splitByDot(raw: string | undefined, maxParts = 3): string[] {
   if (!raw) return [];
   const parts = raw
-    .split(/s*·s*/)
+    .split(/\s*·\s*/)
     .map((s) => s.trim())
     .filter(Boolean);
   if (parts.length <= maxParts) return parts;

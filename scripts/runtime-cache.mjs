@@ -452,3 +452,46 @@ export function verifyPreparedWhisper(cacheDir, { target, pin }) {
 export function findPreparedWhisper(cacheRoot, { target, pin }) {
   return findPreparedNativeBuild(cacheRoot, { ...whisperOptions, target, pin });
 }
+
+/**
+ * CrispASR `crispasr.exe` (Cohere Transcribe 2 Nano Q8_0): a portable CPU build that always ships,
+ * and a Vulkan build the server selects automatically when a suitable GPU is present.
+ */
+export const CRISPASR_TOOL = 'crispasr';
+export const CRISPASR_VARIANTS = /** @type {const} */ (['cpu', 'vulkan']);
+const crispasrOptions = {
+  tool: CRISPASR_TOOL,
+  label: 'CrispASR',
+  variants: CRISPASR_VARIANTS,
+  required: CRISPASR_VARIANTS,
+};
+
+export function crispasrBuildInputs(pin) {
+  return {
+    upstreamTag: pin.upstreamTag,
+    cpuSha256: pin.cpu.sha256,
+    vulkanSha256: pin.vulkan.sha256,
+  };
+}
+
+export function crispasrCacheDirectory(cacheRoot, pin, buildInputs) {
+  return nativeBuildCacheDirectory(cacheRoot, CRISPASR_TOOL, pin, buildInputs);
+}
+
+export function writeCrispasrMetadata(cacheDir, { target, pin, buildInputs, build }) {
+  return writeNativeBuildMetadata(cacheDir, {
+    ...crispasrOptions,
+    target,
+    pin,
+    buildInputs,
+    build,
+  });
+}
+
+export function verifyPreparedCrispasr(cacheDir, { target, pin }) {
+  return verifyPreparedNativeBuild(cacheDir, { ...crispasrOptions, target, pin });
+}
+
+export function findPreparedCrispasr(cacheRoot, { target, pin }) {
+  return findPreparedNativeBuild(cacheRoot, { ...crispasrOptions, target, pin });
+}

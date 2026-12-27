@@ -179,6 +179,25 @@ export const RUNTIME_TARGETS = {
         },
       ],
     },
+    crispasrRuntime: {
+      // CrispASR v0.8.61 (MIT) C++/ggml runtime for Cohere Transcribe 2 Nano Q8_0 (cohere_v2)
+      // with native 10 ms word/character timestamps on CPU and Vulkan.
+      version: '0.8.61',
+      upstreamRepo: 'https://github.com/CrispStrobe/CrispASR',
+      upstreamTag: 'v0.8.61',
+      license: 'MIT',
+      binaryName: 'crispasr.exe',
+      cpu: {
+        archiveName: 'crispasr-windows-x86_64-cpu.zip',
+        url: 'https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.61/crispasr-windows-x86_64-cpu.zip',
+        sha256: '35dcb2920a5b0f8f2f9c4f70245baa3ba02b3ad67658e6415273898bb9ae7dee',
+      },
+      vulkan: {
+        archiveName: 'crispasr-windows-x86_64-vulkan.zip',
+        url: 'https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.61/crispasr-windows-x86_64-vulkan.zip',
+        sha256: '528de6bcf1c98691a7c6900ab2599c194725b62613b77429ea534b43b70a8071',
+      },
+    },
     providerSandbox: {
       version: '0.1.0',
       crateDir: 'tools/windows-provider-sandbox',

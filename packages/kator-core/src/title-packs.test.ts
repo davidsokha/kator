@@ -596,6 +596,24 @@ describe('title packs (PR B)', () => {
       }
     }
   });
+
+  it('sizes the artist credit plate from shaped Khmer split-vowel widths', () => {
+    const plateWidth = (primaryText: string) =>
+      Number(
+        planTitlePackLayout(
+          { packId: 'sela_artist_credit', primaryText },
+          { width: 1920, height: 1080 },
+        ).pieces.find((p) => p.role === 'plate')!.props['width'],
+      );
+    const base = plateWidth('កកកកកក');
+    const pre = plateWidth('កេកេកេកេកេកេ') - base;
+    expect(pre).toBeGreaterThan(0);
+    // `ើ` draws one side part; `ឿ ៀ ោ ៅ` draw two.
+    expect(plateWidth('កើកើកើកើកើកើ') - base).toBeCloseTo(pre, 0);
+    for (const vowel of ['ឿ', 'ៀ', 'ោ', 'ៅ']) {
+      expect(plateWidth(`ក${vowel}`.repeat(6)) - base).toBeCloseTo(pre * 2, 0);
+    }
+  });
 });
 
 describe('lower thirds packs (LT-01, LT-02, LT-03)', () => {
@@ -795,6 +813,17 @@ describe('lower thirds packs (LT-01, LT-02, LT-03)', () => {
         false,
       );
     }
+  });
+
+  it('splits on separator dots without spaces and keeps every letter', () => {
+    const texts = (input: Parameters<typeof planTitlePackLayout>[0]) =>
+      planTitlePackLayout(input, STAGE_16X9).pieces.map((p) => p.props['text']);
+    expect(
+      texts({ packId: 'quiet_speaker', primaryText: 'Dara', secondaryText: 'News·sports editor' }),
+    ).toEqual(expect.arrayContaining(['News', 'sports editor']));
+    expect(
+      texts({ packId: 'broadsheet_correspondent', primaryText: 'Dara', badge: 'Cardamoms·Pursat' }),
+    ).toEqual(expect.arrayContaining(['Cardamoms', 'Pursat']));
   });
 
   it('rejects empty inputs, bad delimiters, emoji, and invalid tones on lower thirds', () => {

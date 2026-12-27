@@ -63,6 +63,7 @@ export const ASR_WORKER_PROBLEMS = [
   'worker-missing',
   'ffmpeg-missing',
   'sherpa-missing',
+  'crispasr-missing',
   'whisper-cli-missing',
 ] as const;
 export type AsrWorkerProblem = (typeof ASR_WORKER_PROBLEMS)[number];

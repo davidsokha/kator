@@ -158,6 +158,7 @@ const ASR_WORK_END = 0.9;
 const speechModels = {
   'krama-km': 'Krama INT8',
   'whisper-large-v3-turbo': 'Whisper Large v3 Turbo Q5_0',
+  'cohere-transcribe-2-nano': 'Cohere Transcribe 2 Nano Q8_0',
   'sensevoice-small': 'SenseVoiceSmall INT8',
 } as const;
 
@@ -221,6 +222,7 @@ function asrWorkerProblemText(problem: AsrReadiness['fast']['workerProblem']): s
     case 'ffmpeg-missing':
       return 'Needs FFmpeg, which isn’t available on this computer.';
     case 'sherpa-missing':
+    case 'crispasr-missing':
       return 'The Fast speech engine is missing. Update or reinstall Kator.';
     case 'whisper-cli-missing':
       return 'The Whisper engine for Accurate transcription is missing.';
@@ -234,16 +236,15 @@ const FAST_ASR_LANGUAGES: readonly { value: string; label: string }[] = [
   { value: 'auto', label: 'Auto-detect' },
   { value: 'en', label: 'English' },
   { value: 'zh', label: 'Chinese' },
-  { value: 'yue', label: 'Cantonese' },
   { value: 'ko', label: 'Korean' },
   { value: 'ja', label: 'Japanese' },
+  { value: 'vi', label: 'Vietnamese' },
 ];
 
 const ACCURATE_ASR_LANGUAGES: readonly { value: string; label: string }[] = [
-  ...FAST_ASR_LANGUAGES.filter((item) => item.value !== 'yue'),
+  ...FAST_ASR_LANGUAGES,
   { value: 'km', label: 'Khmer' },
   { value: 'th', label: 'Thai' },
-  { value: 'vi', label: 'Vietnamese' },
 ];
 
 /** Languages each speed's model can be told to expect; anything else stays on auto-detect. */
@@ -350,7 +351,7 @@ function ReadSubtitles({
   const speechModel =
     speechModels[
       asrMode === 'fast'
-        ? 'sensevoice-small'
+        ? 'cohere-transcribe-2-nano'
         : kramaReady !== undefined
           ? 'krama-km'
           : 'whisper-large-v3-turbo'
