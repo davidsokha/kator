@@ -138,6 +138,32 @@ describe.each(['closed', 'open'] as const)('with the project %s in Kator', (stat
     expect(again.body).toMatchObject({ ok: true, imported: 0, alreadyThere: 1 });
   });
 
+  it('imports a logo as a picture, and says why it leaves another out', async () => {
+    const save = (name: string, inside: string) => {
+      const target = path.join(root, name);
+      const open = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10">';
+      fs.writeFileSync(target, `${open}<rect width="9" height="9"/>${inside}</svg>`);
+      return target;
+    };
+    const logo = save('Our logo.svg', '<text y="9">Kator</text>');
+    const linked = save('linked.svg', '<image href="photo.png"/>');
+    const before = hash(logo);
+    const imported = await run('import', [project, logo, linked]);
+    expect(imported.code).toBe(1);
+    expect(imported.out).toContain('Imported 1 file ');
+    expect(imported.err).toContain('Not imported: linked.svg uses pictures, fonts or styles');
+    expect(imported.err).toContain("this computer's fonts: Our logo.svg");
+    expect(hash(logo)).toBe(before);
+    const again = await json('import', [project, logo]);
+    expect(again.body).toMatchObject({ ok: true, imported: 0, alreadyThere: 1, refusedLogos: [] });
+    const { assets } = JSON.parse(fs.readFileSync(path.join(project, 'project.json'), 'utf8')) as {
+      assets: { aliasPath: string; width: number; height: number }[];
+    };
+    expect(assets.at(-1)).toMatchObject({
+      ...{ aliasPath: 'assets/originals/Our logo.png', width: 2828, height: 1414 },
+    });
+  });
+
   // Several real exports, so more time than one test usually needs.
   it('exports to a new file, and never replaces an original', { timeout: 30_000 }, async () => {
     const original = path.join(root, 'media', 'red.mp4');

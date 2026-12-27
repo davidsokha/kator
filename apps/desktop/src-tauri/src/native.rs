@@ -10,7 +10,7 @@ use tauri_plugin_dialog::DialogExt;
 
 const MEDIA_EXTENSIONS: &[&str] = &[
     "mp4", "mov", "mkv", "webm", "m4v", "avi", "mpg", "mpeg", "mp3", "wav", "m4a", "aac", "flac",
-    "ogg", "opus", "png", "jpg", "jpeg", "webp", "bmp", "gif",
+    "ogg", "opus", "png", "jpg", "jpeg", "webp", "bmp", "gif", "svg",
 ];
 const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "vtt", "ass", "ssa"];
 

@@ -11,6 +11,7 @@ import {
   scanMediaFolder,
   type OriginalsReport,
 } from './media-import.js';
+import { MADE_MEDIA_DIR } from './project/locate-media.js';
 
 /** A problem with the folders given to the start command, explained in plain terms. */
 export class ProjectLaunchError extends Error {
@@ -106,7 +107,7 @@ export function createProjectFromMedia(input: {
   if (!fs.existsSync(input.mediaDir) || !fs.statSync(input.mediaDir).isDirectory()) {
     throw new ProjectLaunchError('The media folder does not exist');
   }
-  const scan = scanMediaFolder(input.mediaDir);
+  const scan = scanMediaFolder(input.mediaDir, path.join(input.projectDir, MADE_MEDIA_DIR));
   if (!scan.assets.some((asset) => asset.kind !== 'audio')) {
     throw new ProjectLaunchError(
       scan.skipped > 0

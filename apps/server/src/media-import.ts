@@ -7,6 +7,7 @@ import { createRationalTime, SUPPORTED_MEDIA, toStageSide } from '@kator/core';
 import { initialAudioSelection } from './audio-selection.js';
 import { layoutDevTimeline, type DevTimelineSource } from './dev-timeline.js';
 import { resolveRuntimeTool, SELF_CONTAINED_FORMATS } from './runtime-tools.js';
+import { drawSvgPicture } from './svg-picture.js';
 import { probeStreamInventory, probeStreamInventorySync } from './stream-inventory.js';
 
 export type MediaKind = 'video' | 'audio' | 'image';
@@ -171,6 +172,8 @@ export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | nul
 
 export interface ImportedAsset {
   readonly kind: MediaKind;
+  /** Drawn from an SVG, so its size in pixels says nothing about the project. */
+  readonly drawn?: boolean;
   readonly record: AssetRecord;
 }
 
@@ -183,9 +186,10 @@ export interface MediaFolderScan {
 /**
  * Registers every supported regular file directly inside `mediaDir`, in name order. Originals are
  * linked in place (never copied or modified); each gets a content hash and probed metadata.
- * Symbolic links and subfolders are not followed.
+ * Symbolic links and subfolders are not followed. An SVG is drawn into `madeMediaDir`, and skipped
+ * without one.
  */
-export function scanMediaFolder(mediaDir: string): MediaFolderScan {
+export function scanMediaFolder(mediaDir: string, madeMediaDir?: string): MediaFolderScan {
   const resolvedDir = fs.realpathSync(path.resolve(mediaDir));
   const entries = fs
     .readdirSync(resolvedDir, { withFileTypes: true })
@@ -194,11 +198,31 @@ export function scanMediaFolder(mediaDir: string): MediaFolderScan {
 
   const assets: ImportedAsset[] = [];
   let skipped = 0;
+  // `logo.svg` becomes `logo.png`, which may lie beside it.
+  const listed = new Set(entries.map((entry) => entry.name.toLowerCase()));
+  const drawnName = (name: string) => {
+    const stem = path.parse(name).name;
+    let free = `${stem}.png`;
+    for (let n = 2; listed.has(free.toLowerCase()); n += 1) free = `${stem} (${String(n)}).png`;
+    listed.add(free.toLowerCase());
+    return free;
+  };
   for (const entry of entries) {
     const extension = path.extname(entry.name).toLowerCase();
     if (!Object.hasOwn(SUPPORTED_MEDIA, extension)) continue;
     const mediaInfo = SUPPORTED_MEDIA[extension as keyof typeof SUPPORTED_MEDIA];
-    const filePath = path.join(resolvedDir, entry.name);
+    let filePath = path.join(resolvedDir, entry.name);
+    let { name } = entry;
+    const drawn = extension === '.svg';
+    if (drawn) {
+      const picture = madeMediaDir ? drawSvgPicture(filePath, madeMediaDir) : null;
+      if (!picture || 'refused' in picture) {
+        skipped += 1;
+        continue;
+      }
+      filePath = picture.file;
+      name = drawnName(name);
+    }
     const probed = probeMedia(filePath, mediaInfo.kind);
     if (!probed) {
       skipped += 1;
@@ -216,9 +240,10 @@ export function scanMediaFolder(mediaDir: string): MediaFolderScan {
     }
     assets.push({
       kind: mediaInfo.kind,
+      ...(drawn ? { drawn } : {}),
       record: {
         assetId: `asset-${String(assets.length + 1).padStart(2, '0')}`,
-        aliasPath: `assets/originals/${entry.name}`,
+        aliasPath: `assets/originals/${name}`,
         locator: filePath,
         sha256,
         duration: probed.duration,
@@ -251,11 +276,12 @@ export async function sha256FileAsync(filePath: string): Promise<string> {
 
 /**
  * Probes and hashes one chosen file. Returns null when its type is unsupported or ffprobe cannot
- * read it. Hashing yields between chunks, so the editor keeps working during a large import.
+ * read it. Hashing yields between chunks, so the editor keeps working during a large import. An SVG
+ * is drawn first, with `drawSvgPicture`, and its picture is probed.
  */
 export async function probeFileForImport(filePath: string): Promise<ProbedFile | null> {
   const extension = path.extname(filePath).toLowerCase();
-  if (!Object.hasOwn(SUPPORTED_MEDIA, extension)) return null;
+  if (!Object.hasOwn(SUPPORTED_MEDIA, extension) || extension === '.svg') return null;
   const { kind } = SUPPORTED_MEDIA[extension as keyof typeof SUPPORTED_MEDIA];
   if (!fs.statSync(filePath).isFile()) return null;
   const probed = probeMedia(filePath, kind);
@@ -328,7 +354,7 @@ export function initialStageFor(assets: readonly ImportedAsset[]): {
 } {
   const source =
     assets.find((asset) => asset.kind === 'video') ??
-    assets.find((asset) => asset.kind === 'image');
+    assets.find((asset) => asset.kind === 'image' && !asset.drawn);
   if (!source || !(source.record.width > 0 && source.record.height > 0)) return DEFAULT_STAGE;
   return { width: toStageSide(source.record.width), height: toStageSide(source.record.height) };
 }

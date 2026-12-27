@@ -33,6 +33,8 @@ Add a title, lower third or callout with the **T** button in the timeline toolba
 
 For a bar or card behind words, an underline, a frame or an arrow, open **Assets → Shapes** and click **Box**, **Circle**, **Line** or **Arrow**. The shape appears at the playhead on an overlay track; drag it in the preview, and set its size, colors, outline, corners and shadow in the Inspector. Shapes move, turn, fade and take masks and keyframes like titles. Under **Entrance**, a line, an arrow or an outline can also draw itself, and a box or circle can open from its middle; a box also from one side.
 
+Import an SVG logo like any other picture. Kator leaves the file alone and draws it once as a sharp, see-through PNG in the project, so an animated SVG stands still, and a logo you change later has to be imported again. It does not import an SVG that contains a script or needs other files, and says why. If a logo has words that are still text, turn them into outlines first, or check how they look: they are drawn with this computer's fonts.
+
 Ask an agent for footage you do not have, such as an animated background or chart. It writes the picture as a page, and Kator draws it into a clip on your computer. Download the browser this needs once under **Settings → Local AI → Generated clips** (Windows and Linux; see [Generated clips](docs/generated-clips.md)).
 
 Switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Speech you add goes straight onto the timeline, and **Ctrl+Z** takes it off again. Approve a dub in **Version history** (the clock button in the title bar).
@@ -55,7 +57,7 @@ Dub supports Fast, Balanced, Quality and Studio settings depending on installed 
 
 ## Run from source
 
-Requires Node.js 22.18+ (22.x), pnpm 11.20.0, Git, FFmpeg with libass, and ffprobe.
+Requires Node.js 22.18+ (22.x), pnpm 11.20.0, Git, FFmpeg with libass (and librsvg for SVG logos), and ffprobe.
 
 ```sh
 pnpm install

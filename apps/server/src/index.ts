@@ -117,6 +117,8 @@ import { audioKeySuffix } from './playback-audio.js';
 import { ProxyPreparations, type ProxyPreparationRequest } from './proxy-preparation.js';
 import { LocalTaskSupervisor } from './local-tasks.js';
 import { probeFileForImport, projectRateFor, type ProbedFile } from './media-import.js';
+import type { SvgRefusal } from './svg-file.js';
+import { drawSvgPicture } from './svg-picture.js';
 import { receiveUpload } from './media-upload.js';
 import { isSoundEffectId } from '@kator/contracts';
 import { keepSoundEffect, soundEffectFile } from './sound-effects.js';
@@ -1354,11 +1356,24 @@ async function importFiles(
 ): Promise<void> {
   const probed: ProbedFile[] = [];
   const unreadable: string[] = [];
+  const refusedLogos: { readonly name: string; readonly reason: SvgRefusal }[] = [];
+  const logosWithText: string[] = [];
   try {
     for (const [index, file] of files.entries()) {
       if (stopWhenGone && res.destroyed) return;
       const name = displayNames[index] ?? path.basename(file);
       importProgress.set(projectManager, { done: index, total: files.length, name });
+      if (path.extname(file).toLowerCase() === '.svg') {
+        const drawn = drawSvgPicture(file, projectManager.madeMediaDir);
+        const picture = 'file' in drawn ? await probeFileForImport(drawn.file) : null;
+        if (picture) {
+          probed.push({ ...picture, name: `${path.parse(name).name}.png` });
+          if ('file' in drawn && drawn.hasText) logosWithText.push(name);
+        } else if ('refused' in drawn && drawn.refused !== 'unreadable') {
+          refusedLogos.push({ name, reason: drawn.refused });
+        } else unreadable.push(name);
+        continue;
+      }
       const result = await probeFileForImport(file);
       if (result) probed.push(renamed ? { ...result, name } : result);
       else unreadable.push(name);
@@ -1369,7 +1384,7 @@ async function importFiles(
       assets: probed,
       timebase: projectRateFor(probed),
     });
-    writeJson(res, 200, { ...outcome, unreadable });
+    writeJson(res, 200, { ...outcome, unreadable, refusedLogos, logosWithText });
   } finally {
     importProgress.delete(projectManager);
   }

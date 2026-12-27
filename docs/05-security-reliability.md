@@ -16,6 +16,8 @@ Kator executes media parsers, external agent processes and potentially agent-gen
 | Secrets in logs | Minimize environment inheritance, redact credentials and avoid recording raw sensitive payloads by default |
 | Unapproved external upload | Explicit provider and media-context policy; no network in generated shots by default |
 
+An imported SVG is never shown to the editor as SVG. The server checks it, FFmpeg's librsvg draws it without running scripts or opening other files, and only the resulting PNG is used. A file with scripts or outside links is refused, and size, unfolded entities and drawing time are limited.
+
 When packaging Tauri under [ADR-D01](adr-d01-native-desktop.md), restrict capabilities, validate invoking window/origin and IPC inputs, limit navigation, use restrictive CSP, and expose no unrestricted shell, filesystem or sidecar invocation to content. Render custom compositions in a separate unprivileged worker with restricted file and network access; do not rely solely on Tauri or WebView2 settings to contain arbitrary provider shell execution. Use trusted pinned WebView2/Node/FFmpeg and other binary distributions; patch and audit dependencies. If isolation fails, disable raw code execution and advanced file-edit tools until fixed.
 Phase 0 should not bind to public interfaces. Remote/Tailscale capability is deferred; tailnet access by itself is not application authorization. No public share links or account federation yet.
 

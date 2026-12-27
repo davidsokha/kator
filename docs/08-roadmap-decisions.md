@@ -1093,7 +1093,7 @@ Owner-approved plan in three steps. The first gave one shared command, with a di
 
 ## Shapes (2026-12-27)
 
-Owner-approved plan for logos and shapes in three steps. The first gave a box, a circle, a line and an arrow, the second lets them draw themselves. SVG logos follow.
+Owner-approved plan for logos and shapes in three steps. The first gave a box, a circle, a line and an arrow, the second lets them draw themselves. The third is [SVG logos](#svg-logos-2026-12-27).
 
 - **What it is.** A shape has a colour, and a box or circle also an outline, of which either may be left out. A box can have round corners, and every shape a soft shadow. The library has a section for them, and the Inspector their settings.
 - **Its own kind, on the title system.** For people and agents a shape is something other than a title. Underneath it is one more design of the titles, placed with the same command, so slides, fades, position, angle, opacity, masks, keyframes, locks and undo work without a second set of rules. Kator versions from before this cannot open a project that contains a shape.
@@ -1105,3 +1105,15 @@ Owner-approved plan for logos and shapes in three steps. The first gave a box, a
 - **Drawing themselves.** A line or an arrow draws from its start to its end, with the head in front. An outline draws around its shape, clockwise from the top, while the inside and the shadow fade in. A box or a circle opens from its middle, and a box from any side, with its corners and its outline as they will be. Drawing takes 0.8 seconds and opening 0.5, or half of a shorter clip, and both slow down as they arrive. There is no setting for the length, and at the end the shape fades out as before.
 - **Entrances in the export.** Core gives the outlines of every frame. The export plays them as a short movie, like titles that come in word by word. A shape that grows is drawn larger in it, so that it stays sharp.
 - **Not included.** Drawing by hand, single points, gradients, ready-made icons and stickers, and joining a box to its words so that they move as one.
+
+## SVG logos (2026-12-27)
+
+The third step of the plan above.
+
+- **Drawn once, at import.** Kator reads the SVG, draws it with FFmpeg's librsvg and adds the PNG to the project, in `media/kator/svg-pictures`. The SVG is only read. After that the logo is an ordinary picture for the preview, the export, agents and older versions of Kator, it looks the same on a computer with other fonts, and librsvg is not needed again. The price is that a changed SVG has to be imported again.
+- **Size.** At most 3840 pixels on a side and 4 million in all, in the logo's own proportions. A square logo gets 2000 × 2000, so it stays sharp when it fills a full HD picture. In a new project made from a folder, a logo does not decide the size of the stage.
+- **What is refused.** Scripts, including `on…` attributes and `javascript:` links; pictures, fonts and styles from other files or websites; pieces of web pages; files without a size; and files that show nothing. librsvg runs no scripts, and FFmpeg gives it no way to open other files, so these could do no harm, but the logo would come out with parts missing and no word about it. Ordinary links on a logo are allowed. Document types are refused except for the plain names Illustrator defines, and their expansion is limited.
+- **Words.** Text that was not turned into outlines is drawn with this computer's fonts, and Kator asks to check it.
+- **Corrected by Kator.** FFmpeg draws an SVG that has only a `viewBox` in a small square, and hands out see-through colours too dark. Kator writes the size into a temporary copy and puts the colours right itself, because FFmpeg versions differ in it. Tests check both.
+- **Tried with an agent.** In a live test, Claude put Kator's symbol small into the upper right corner, and let it move to the middle and grow at the end. It was sharp and see-through in the exported film at both sizes.
+- **Not included.** Animated SVGs (they show as a still picture), changing a logo's colours, and following changes to the SVG.
