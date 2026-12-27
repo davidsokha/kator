@@ -818,6 +818,16 @@ Requested by the owner, who approved the mockup. It amends [Project cards on the
 - **Desktop.** The app takes file drags from the web page, so it sends `kator://native-drag` when files enter or leave the window. It carries no paths.
 - **Not included.** Rename, Duplicate, Show in folder and Remove from list came later: see [Project menu](#project-menu-2026-12-26).
 
+### Accessible home screen revamp (2026-12-28)
+
+Requested and approved by the owner after mockup review. It amends [New home page](#new-home-page-2026-12-25) to improve clarity for new and non-technical users.
+
+- **Hero and progressive disclosure.** Replaces the 3-column layout, the `ShapeFrames` nested wireframe drawing and the always-visible empty-shape list with a single-focus hero (**Make a new video**), plain-language copy (**Add videos or photos**), an animated decorative visual on the right (reduced-motion safe), and a **Start empty** dropdown menu listing Vertical (TikTok, Reels, 9:16), Widescreen (YouTube, TV, 16:9), Feed post (Instagram, 4:5) and Square (1:1). Menu labels stay separate from project shape names so new projects keep names like "Reel" and "Reel 2".
+- **Task shortcuts.** Adds three restrained task buttons (**Add subtitles**, **Add a voiceover**, **Ask AI for a rough cut**) with honest setup notes shown upfront before file selection. Picking a task creates the project, runs the normal Import dialog and opens the matching panel only when import succeeds.
+- **One home per action.** Keeps **Open a project…** in the Projects header only.
+- **First-run vs. returning density.** Shows the full hero, task descriptions and a quiet empty state (*"Your projects will appear here."*, without the raw folder path) when there are no recent projects; compacts the hero and task buttons when projects exist so the first row of recent projects stays visible.
+- **Deferred.** A bundled sample project and tour remain out of scope until rights-cleared sample footage is approved.
+
 ### Project menu (2026-12-26)
 
 Each project on the home page has a ⋯ button with the actions that apply to it. None deletes a file.

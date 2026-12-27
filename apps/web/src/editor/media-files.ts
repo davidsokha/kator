@@ -8,6 +8,9 @@ export function isImportableName(name: string): boolean {
   return Object.hasOwn(SUPPORTED_MEDIA, /\.[^./\\]+$/.exec(name.toLowerCase())?.[0] ?? '');
 }
 
+/** Optional editor panel to open once an initial start-screen import succeeds. */
+export type StartTaskTarget = 'transcript' | 'voice' | 'agent';
+
 /** Media chosen before the import dialog opened: a drop, or the start screen. */
 export type InitialMedia = (
   | { readonly kind: 'files'; readonly files: readonly File[] }
@@ -17,4 +20,6 @@ export type InitialMedia = (
   readonly place?: boolean | undefined;
   /** Gives the project the shape of the first picture placed; for a project made from media. */
   readonly matchShape?: boolean | undefined;
+  /** Panel to open once the initial import finishes without being cancelled. */
+  readonly targetPanel?: StartTaskTarget | undefined;
 };
