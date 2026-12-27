@@ -208,6 +208,7 @@ export {
 
 export {
   CAPTION_PRESETS,
+  CAPTION_PRESET_SPECS,
   CAPTION_RENDERER_VERSION,
   CAPTION_SOURCE,
   CAPTION_STYLE_ATTR,
@@ -232,6 +233,7 @@ export {
   normalizeCaptionText,
   parseSrt,
   validateCaptionStyle,
+  type CaptionPresetSpec,
   type SrtCue,
   type SrtParseResult,
 } from './captions.js';

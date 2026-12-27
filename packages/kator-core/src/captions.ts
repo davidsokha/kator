@@ -2,6 +2,7 @@ import type { CaptionCue, CaptionPreset, CaptionStyle } from '@kator/contracts';
 import type { ParsedClip, ParsedFilmDocument, ParsedTrack } from './film.js';
 import { templateFontCovers } from './templates.js';
 import { isCaptionJoiner, isKhmerCodePoint } from './text-runs.js';
+import type { TitleFontKey } from './title-fonts.js';
 import { CoreValidationError, createRationalTime, rationalTimeToSeconds } from './timing.js';
 
 /**
@@ -23,7 +24,120 @@ export const MIN_CAPTION_MS = 100;
 export const MAX_SPEAKER_CHARS = 40;
 export const MAX_TIMELINE_MS = 24 * 60 * 60 * 1000;
 
-export const CAPTION_PRESETS = ['outline', 'box'] as const satisfies readonly CaptionPreset[];
+/**
+ * Original Khmer-first cue-level caption presets, all rendered natively by libass using
+ * already-bundled OFL-1.1 fonts (ADR-AL-02). `outline` and `box` retain their original
+ * styling for backward compatibility.
+ */
+export const CAPTION_PRESETS = [
+  'outline',
+  'box',
+  'shadow',
+  'solid_card',
+  'soft_bar',
+  'bold_impact',
+  'editorial_serif',
+  'classic_card',
+] as const satisfies readonly CaptionPreset[];
+
+export interface CaptionPresetSpec {
+  readonly id: CaptionPreset;
+  readonly khmerFont: TitleFontKey;
+  readonly latinFont: TitleFontKey;
+  /** libass BorderStyle: 1 = outline + shadow, 4 = unified opaque/translucent box. */
+  readonly borderStyle: 1 | 4;
+  /** Outline thickness (BorderStyle 1) or panel padding (BorderStyle 4), in ems. */
+  readonly outlineEm: number;
+  /** Drop-shadow distance (BorderStyle 1), in ems. */
+  readonly shadowEm: number;
+  /** ASS &HAABBGGRR outline colour. */
+  readonly outlineColour: string;
+  /** ASS &HAABBGGRR panel (BorderStyle 4) or shadow (BorderStyle 1) colour. */
+  readonly backColour: string;
+}
+
+export const CAPTION_PRESET_SPECS: Readonly<Record<CaptionPreset, CaptionPresetSpec>> = {
+  outline: {
+    id: 'outline',
+    khmerFont: 'khmer-sans-bold',
+    latinFont: 'sans-bold',
+    borderStyle: 1,
+    outlineEm: 0.075,
+    shadowEm: 0,
+    outlineColour: '&H00000000',
+    backColour: '&H40000000',
+  },
+  box: {
+    id: 'box',
+    khmerFont: 'khmer-sans-bold',
+    latinFont: 'sans-bold',
+    borderStyle: 4,
+    outlineEm: 0.22,
+    shadowEm: 0,
+    outlineColour: '&HFF000000',
+    backColour: '&H40000000',
+  },
+  shadow: {
+    id: 'shadow',
+    khmerFont: 'khmer-sans-bold',
+    latinFont: 'sans-bold',
+    borderStyle: 1,
+    outlineEm: 0,
+    shadowEm: 0.09,
+    outlineColour: '&HFF000000',
+    backColour: '&H60000000',
+  },
+  solid_card: {
+    id: 'solid_card',
+    khmerFont: 'khmer-sans-bold',
+    latinFont: 'sans-bold',
+    borderStyle: 4,
+    outlineEm: 0.26,
+    shadowEm: 0,
+    outlineColour: '&HFF000000',
+    backColour: '&H14161917',
+  },
+  soft_bar: {
+    id: 'soft_bar',
+    khmerFont: 'khmer-sans-regular',
+    latinFont: 'sans-regular',
+    borderStyle: 4,
+    outlineEm: 0.2,
+    shadowEm: 0,
+    outlineColour: '&HFF000000',
+    backColour: '&H70161917',
+  },
+  bold_impact: {
+    id: 'bold_impact',
+    khmerFont: 'khmer-sans-bold',
+    latinFont: 'sans-heavy',
+    borderStyle: 1,
+    outlineEm: 0.13,
+    shadowEm: 0.06,
+    outlineColour: '&H00000000',
+    backColour: '&H30000000',
+  },
+  editorial_serif: {
+    id: 'editorial_serif',
+    khmerFont: 'khmer-serif-bold',
+    latinFont: 'serif-bold',
+    borderStyle: 1,
+    outlineEm: 0.055,
+    shadowEm: 0.045,
+    outlineColour: '&H00000000',
+    backColour: '&H70000000',
+  },
+  classic_card: {
+    id: 'classic_card',
+    khmerFont: 'khmer-serif-regular',
+    latinFont: 'serif-regular',
+    borderStyle: 4,
+    outlineEm: 0.24,
+    shadowEm: 0,
+    outlineColour: '&HFF000000',
+    backColour: '&H28161917',
+  },
+};
 
 /** Bottom position clears the Facebook Reels caption and button area. */
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
@@ -99,7 +213,7 @@ export function validateCaptionStyle(raw: unknown): CaptionStyle {
   const value = exactKeys(raw, ['preset', 'size', 'bottom', 'color'], 'caption style');
   const { preset, size, bottom, color } = value;
   if (!(CAPTION_PRESETS as readonly unknown[]).includes(preset)) {
-    reject('Caption preset must be "outline" or "box"');
+    reject(`Caption preset must be one of ${CAPTION_PRESETS.join(', ')}`);
   }
   if (typeof size !== 'number' || !(size >= 2 && size <= 15)) {
     reject('Caption size must be from 2 to 15 % of the short side');

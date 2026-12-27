@@ -3,17 +3,20 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CaptionCue, CaptionStyle } from '@kator/contracts';
+import type { CaptionCue, CaptionPreset, CaptionStyle } from '@kator/contracts';
 import {
+  CAPTION_PRESET_SPECS,
   CAPTION_RENDERER_VERSION,
-  TEMPLATE_FONT,
+  TITLE_FONTS,
   breakPieces,
   canonicalJson,
   fontRuns,
   measureText,
+  type TitleFont,
+  type TitleFontKey,
 } from '@kator/core';
 import { resolveRuntimeTool } from '../runtime-tools.js';
-import { readFontMetrics, verifyTemplateFont, type FontMetrics } from '../templates/font-file.js';
+import { readFontMetrics, type FontMetrics } from '../templates/font-file.js';
 
 /**
  * Draws timed captions with FFmpeg's `ass` filter (libass and HarfBuzz). Khmer needs real text
@@ -28,7 +31,6 @@ export const KHMER_FONT = {
   sha256: 'cc74e7ac685da9a84e18b773ec8d80d06765aa1754bb14acc390c3620023c4dc',
   family: 'Noto Sans Khmer',
 } as const;
-const LATIN_FAMILY = 'Inter SemiBold';
 
 /** File and folder names the filter refers to, relative to FFmpeg's working directory. */
 export const CAPTION_ASS_FILENAME = 'captions.ass';
@@ -40,41 +42,64 @@ const MAX_LINE_WIDTH = 0.86;
 const MIN_SHRINK = 0.6;
 const MAX_WRAPPED_LINES = 3;
 
-interface CaptionFonts {
-  readonly latin: Buffer;
-  readonly khmer: Buffer;
-  readonly latinMetrics: FontMetrics;
-  readonly khmerMetrics: FontMetrics;
+interface LoadedFont {
+  readonly font: TitleFont;
+  readonly bytes: Buffer;
+  readonly metrics: FontMetrics;
 }
 
-let cachedFonts: CaptionFonts | null = null;
+interface CaptionFonts {
+  readonly latin: LoadedFont;
+  readonly khmer: LoadedFont;
+}
 
-/** Reads both bundled fonts and refuses any file that is not the pinned one. */
-export function captionFonts(): CaptionFonts {
-  if (cachedFonts) return cachedFonts;
-  const latin = verifyTemplateFont();
-  let khmer: Buffer;
+const loadedFontCache = new Map<TitleFontKey, LoadedFont>();
+
+function fontPathFor(key: TitleFontKey): string {
+  return fileURLToPath(new URL(`../../assets/fonts/${TITLE_FONTS[key].file}`, import.meta.url));
+}
+
+function loadVerifiedFont(key: TitleFontKey): LoadedFont {
+  const cached = loadedFontCache.get(key);
+  if (cached) return cached;
+  const font = TITLE_FONTS[key];
+  const isKhmer = key.startsWith('khmer-');
+  let bytes: Buffer;
   try {
-    khmer = fs.readFileSync(KHMER_FONT.path);
+    bytes = fs.readFileSync(fontPathFor(key));
   } catch {
-    throw new Error('CAPTION_FONT_MISSING');
+    throw new Error(isKhmer ? 'CAPTION_FONT_MISSING' : 'TEMPLATE_FONT_MISSING');
   }
-  if (createHash('sha256').update(khmer).digest('hex') !== KHMER_FONT.sha256) {
-    throw new Error('CAPTION_FONT_MISMATCH');
+  if (createHash('sha256').update(bytes).digest('hex') !== font.sha256) {
+    throw new Error(isKhmer ? 'CAPTION_FONT_MISMATCH' : 'TEMPLATE_FONT_MISMATCH');
   }
-  cachedFonts = {
-    latin,
-    khmer,
-    latinMetrics: readFontMetrics(latin),
-    khmerMetrics: readFontMetrics(khmer),
+  const loaded: LoadedFont = { font, bytes, metrics: readFontMetrics(bytes) };
+  loadedFontCache.set(key, loaded);
+  return loaded;
+}
+
+/** Source path and pinned SHA-256 of a caption preset's Khmer font (for cache job checks). */
+export function captionFontSource(preset: CaptionPreset): {
+  readonly sourcePath: string;
+  readonly fingerprint: string;
+} {
+  const key = CAPTION_PRESET_SPECS[preset].khmerFont;
+  return { sourcePath: fontPathFor(key), fingerprint: TITLE_FONTS[key].sha256 };
+}
+
+/** Reads both bundled fonts for a caption preset and refuses any file that is not pinned. */
+export function captionFonts(preset: CaptionPreset = 'outline'): CaptionFonts {
+  const spec = CAPTION_PRESET_SPECS[preset];
+  return {
+    latin: loadVerifiedFont(spec.latinFont),
+    khmer: loadVerifiedFont(spec.khmerFont),
   };
-  return cachedFonts;
 }
 
 /** Width of text at 1 px per em, in the caption fonts. */
 function measure(text: string, fonts: CaptionFonts): number {
   return measureText(text, (code, khmer) => {
-    const metrics = khmer ? fonts.khmerMetrics : fonts.latinMetrics;
+    const metrics = khmer ? fonts.khmer.metrics : fonts.latin.metrics;
     return (metrics.advances.get(code) ?? metrics.unitsPerEm) / metrics.unitsPerEm;
   });
 }
@@ -106,7 +131,7 @@ export function layoutCaption(
   style: CaptionStyle,
   stage: { readonly width: number; readonly height: number },
 ): CaptionLayout {
-  const fonts = captionFonts();
+  const fonts = captionFonts(style.preset);
   const base = (style.size / 100) * Math.min(stage.width, stage.height);
   const typed = text.split('\n');
   const maxLines = Math.max(MAX_WRAPPED_LINES, typed.length);
@@ -124,9 +149,13 @@ function assFontSize(sizePx: number, metrics: FontMetrics): number {
   return Math.round(((metrics.ascender - metrics.descender) / metrics.unitsPerEm) * sizePx);
 }
 
+function assFontTag(loaded: LoadedFont, sizePx: number): string {
+  return `{\\b${loaded.font.bold ? '1' : '0'}\\fn${loaded.font.family}\\fs${String(assFontSize(sizePx, loaded.metrics))}}`;
+}
+
 function assText(layout: CaptionLayout, fonts: CaptionFonts): string {
-  const khmer = `{\\b1\\fn${KHMER_FONT.family}\\fs${String(assFontSize(layout.sizePx, fonts.khmerMetrics))}}`;
-  const latin = `{\\b0\\fn${LATIN_FAMILY}\\fs${String(assFontSize(layout.sizePx, fonts.latinMetrics))}}`;
+  const khmer = assFontTag(fonts.khmer, layout.sizePx);
+  const latin = assFontTag(fonts.latin, layout.sizePx);
   return layout.lines
     .map((line) =>
       fontRuns(line)
@@ -155,12 +184,13 @@ export interface CaptionScript {
 /** Builds the ASS script. Cue text was validated by core and cannot contain ASS syntax. */
 export function buildCaptionAss(input: CaptionScript): string {
   const { width, height, style, fps } = input;
-  const fonts = captionFonts();
+  const spec = CAPTION_PRESET_SPECS[style.preset];
+  const fonts = captionFonts(style.preset);
   const short = Math.min(width, height);
   const em = (style.size / 100) * short;
   const bgr = `${style.color.slice(4, 6)}${style.color.slice(2, 4)}${style.color.slice(0, 2)}`;
-  const box = style.preset === 'box';
-  const outline = Math.max(1, Math.round(em * (box ? 0.22 : 0.075)));
+  const outline = spec.outlineEm > 0 ? Math.max(1, Math.round(em * spec.outlineEm)) : 0;
+  const shadow = spec.shadowEm > 0 ? Math.max(1, Math.round(em * spec.shadowEm)) : 0;
   // ASS times are centiseconds. Frame n is drawn when start <= n/fps < end, so a time just at or
   // below the first frame inside (or after) the cue selects exactly the half-open [start, end).
   const boundary = (ms: number) => {
@@ -183,8 +213,8 @@ export function buildCaptionAss(input: CaptionScript): string {
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    // Box: one translucent panel behind all lines, padded by an invisible outline.
-    `Style: C,${KHMER_FONT.family},${String(assFontSize(em, fonts.khmerMetrics))},&H00${bgr},&H00${bgr},${box ? '&HFF000000' : '&H00000000'},&H40000000,1,0,0,0,100,100,0,0,${box ? '4' : '1'},${String(outline)},0,2,0,0,0,1`,
+    // BorderStyle 4 draws one unified panel behind all lines, padded by an invisible outline.
+    `Style: C,${fonts.khmer.font.family},${String(assFontSize(em, fonts.khmer.metrics))},&H00${bgr},&H00${bgr},${spec.outlineColour},${spec.backColour},${fonts.khmer.font.bold ? '1' : '0'},0,0,0,100,100,0,0,${String(spec.borderStyle)},${String(outline)},${String(shadow)},2,0,0,0,1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -193,12 +223,16 @@ export function buildCaptionAss(input: CaptionScript): string {
 }
 
 /** Writes the script and the two verified fonts where the filter looks for them. */
-export function writeCaptionScratch(dir: string, ass: string): void {
-  const fonts = captionFonts();
+export function writeCaptionScratch(
+  dir: string,
+  ass: string,
+  preset: CaptionPreset = 'outline',
+): void {
+  const fonts = captionFonts(preset);
   const fontsDir = path.join(dir, CAPTION_FONTS_DIRNAME);
   fs.mkdirSync(fontsDir, { recursive: true });
-  fs.writeFileSync(path.join(fontsDir, 'Inter-SemiBold.ttf'), fonts.latin);
-  fs.writeFileSync(path.join(fontsDir, 'NotoSansKhmer-Bold.ttf'), fonts.khmer);
+  fs.writeFileSync(path.join(fontsDir, fonts.latin.font.file), fonts.latin.bytes);
+  fs.writeFileSync(path.join(fontsDir, fonts.khmer.font.file), fonts.khmer.bytes);
   fs.writeFileSync(path.join(dir, CAPTION_ASS_FILENAME), ass, 'utf8');
 }
 
@@ -246,11 +280,12 @@ export function captionRasterArgs(input: CaptionRasterInput, outputPath: string)
 }
 
 export function captionRasterFingerprint(input: CaptionRasterInput): string {
+  const spec = CAPTION_PRESET_SPECS[input.style.preset];
   return createHash('sha256')
     .update(
       canonicalJson({
         renderer: CAPTION_RENDERER_VERSION,
-        fonts: [TEMPLATE_FONT.sha256, KHMER_FONT.sha256],
+        fonts: [TITLE_FONTS[spec.latinFont].sha256, TITLE_FONTS[spec.khmerFont].sha256],
         text: input.text,
         style: input.style,
         stage: [input.width, input.height],

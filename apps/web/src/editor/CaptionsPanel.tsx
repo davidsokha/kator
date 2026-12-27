@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { CaptionCue, CaptionStyle } from '@kator/contracts';
 import {
+  CAPTION_PRESETS,
   DEFAULT_CAPTION_STYLE,
   MAX_SPEAKER_CHARS,
   MIN_CAPTION_MS,
@@ -972,16 +973,25 @@ export function CaptionsPanel({
           ) : null}
           {styleOpen ? (
             <div className="kator-captions__style" role="region" aria-label={t('captions.style')}>
-              <Segmented
-                ariaLabel={t('captions.bgAria')}
-                value={style.preset}
-                disabled={locked}
-                options={[
-                  { value: 'outline', label: t('captions.preset.outline') },
-                  { value: 'box', label: t('captions.preset.box') },
-                ]}
-                onChange={(preset) => commitStyle({ ...style, preset })}
-              />
+              <div
+                className="kator-captions__presets"
+                role="group"
+                aria-label={t('captions.bgAria')}
+              >
+                {CAPTION_PRESETS.map((preset) => (
+                  <ToggleButton
+                    key={preset}
+                    variant="ghost"
+                    pressed={style.preset === preset}
+                    disabled={locked}
+                    onPressedChange={() => {
+                      if (style.preset !== preset) commitStyle({ ...style, preset });
+                    }}
+                  >
+                    <span>{t(`captions.preset.${preset}`)}</span>
+                  </ToggleButton>
+                ))}
+              </div>
               <RangeField
                 label={t('captions.size')}
                 value={style.size}

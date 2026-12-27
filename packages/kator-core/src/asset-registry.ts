@@ -81,6 +81,30 @@ const CAPTION_META: Readonly<
     keywords: ['caption', 'subtitle', 'outline', 'stroke', 'khmer'],
   },
   box: { label: 'Boxed caption', keywords: ['caption', 'subtitle', 'box', 'background', 'khmer'] },
+  shadow: {
+    label: 'Shadow caption',
+    keywords: ['caption', 'subtitle', 'shadow', 'cinema', 'minimal', 'khmer'],
+  },
+  solid_card: {
+    label: 'Solid card caption',
+    keywords: ['caption', 'subtitle', 'card', 'dark', 'carbon', 'reels', 'khmer'],
+  },
+  soft_bar: {
+    label: 'Soft bar caption',
+    keywords: ['caption', 'subtitle', 'bar', 'soft', 'translucent', 'regular', 'vlog', 'khmer'],
+  },
+  bold_impact: {
+    label: 'Bold caption',
+    keywords: ['caption', 'subtitle', 'bold', 'heavy', 'hook', 'reels', 'khmer'],
+  },
+  editorial_serif: {
+    label: 'Editorial serif caption',
+    keywords: ['caption', 'subtitle', 'serif', 'editorial', 'drama', 'culture', 'khmer'],
+  },
+  classic_card: {
+    label: 'Serif card caption',
+    keywords: ['caption', 'subtitle', 'serif', 'card', 'regular', 'classic', 'khmer'],
+  },
 };
 
 const TITLE_META: Readonly<

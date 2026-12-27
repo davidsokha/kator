@@ -1166,3 +1166,12 @@ The second step of the plan above: all seven transitions between groups, and bet
 - **Layers.** A group stays among the titles and a video among the videos. The second clip goes on the next free track above the first. Where something on a higher track would then be covered, such as a logo or another title, it gets a new track right above the first instead. This also corrects cuts between videos with a logo above them.
 - **Checked.** Core tests go through every kind, in both directions and back to a plain cut, and look at points on both sides of the edge for groups that are enlarged, turned and off-centre. A browser test compares the preview with the export for each kind that overlaps.
 - **Not included.** Blending the sound inside groups: both are heard in full while they overlap.
+
+## ADR-AL-02 — Original Khmer-first cue-level caption presets (2026-12-27)
+
+- **Status:** Implemented in PR 2, independent of Gate 6.
+- **Decision.** Expand `CAPTION_PRESETS` from 2 (`outline`, `box`) to 8 original cue-level styles defined once in `CAPTION_PRESET_SPECS` (`@kator/core`, `packages/kator-core/src/captions.ts`): `outline`, `box`, `shadow`, `solid_card`, `soft_bar`, `bold_impact`, `editorial_serif`, and `classic_card`.
+- **Rendering & fonts.** Every preset renders natively through the existing `libass`/HarfBuzz caption path (`apps/server/src/captions/caption-render.ts`) using only already-bundled OFL-1.1 fonts (`Inter` Regular/SemiBold/ExtraBold, `Noto Serif` Regular/Bold, `Noto Sans Khmer` Regular/Bold, `Noto Serif Khmer` Regular/Bold) verified by SHA-256 against `TITLE_FONTS`. No new font files, dependencies, or renderer abstractions are added.
+- **Contrast & compatibility.** All 8 presets stay high-contrast with light caption ink colors (`FFFFFF`, `FFE14D`, `7FE3FF`, `9CF28A`, and custom colors) using Carbon (`#171916`) or black backing. `outline` and `box` retain their existing ASS parameters and cache fingerprints verbatim. Older Kator versions reject the 6 new preset values in `validateCaptionStyle`.
+- **Discovery & UI.** `ASSET_REGISTRY` derives all 8 entries automatically from `CAPTION_PRESETS`; `CAPTION_STYLE_JSON_SCHEMA` reuses `CAPTION_PRESETS` for agent edits via `setCaptionStyle`; `CaptionsPanel` presents a wrapping button group suitable for both narrow side panels and the wide script table.
+- **Not included.** Word-level or karaoke highlighting (PR 3, using measured Krama alignment marks with static cue-level fallback when unavailable), per-cue style overrides, new bundled fonts, or shared theme tokens.

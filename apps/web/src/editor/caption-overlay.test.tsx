@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from '@testing-library/react';
-import { createRationalTime } from '@kator/core';
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
+import { CAPTION_PRESETS, createRationalTime } from '@kator/core';
 import type { CaptionStyle } from '@kator/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CaptionOverlay, type CaptionImageLoader } from './caption-overlay.js';
+import { CaptionsPanel } from './CaptionsPanel.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 afterEach(() => {
@@ -122,5 +123,61 @@ describe('CaptionOverlay', () => {
     expect(
       container.querySelector('img.kator-preview-caption')?.getAttribute('data-caption-current'),
     ).toBe('true');
+  });
+
+  it('propagates new Khmer-first caption presets to draft previews', () => {
+    const playhead = createRationalTime('15', 30, 1);
+    const loadImage = vi.fn<CaptionImageLoader>(() => new Promise(() => undefined));
+    for (const preset of CAPTION_PRESETS) {
+      const { container, unmount } = render(
+        <CaptionOverlay
+          project={projectWithStyle({ preset, size: 6.5, bottom: 24, color: 'FFFFFF' })}
+          playhead={playhead}
+          loadImage={loadImage}
+          isDraftingStyle
+        />,
+      );
+      expect(
+        container.querySelector<HTMLElement>('.kator-preview-caption-draft')?.dataset['preset'],
+      ).toBe(preset);
+      unmount();
+    }
+  });
+
+  it('renders all 8 named caption presets in CaptionsPanel and submits setCaptionStyle on click', () => {
+    const onSubmitEdit = vi.fn(async () => undefined);
+    const { getByRole } = render(
+      <CaptionsPanel
+        project={projectWithStyle({ preset: 'outline', size: 6.5, bottom: 24, color: 'FFFFFF' })}
+        playheadSeconds={0}
+        mediaEndSeconds={10}
+        selectedClipIds={[]}
+        disabled={false}
+        onSeekSeconds={() => undefined}
+        onSelectClip={() => undefined}
+        onPlayLine={() => undefined}
+        onDraft={() => undefined}
+        onSubmitEdit={onSubmitEdit}
+      />,
+    );
+    const group = getByRole('group', { name: 'Subtitle background' });
+    const buttons = within(group).getAllByRole('button');
+    expect(buttons).toHaveLength(CAPTION_PRESETS.length);
+    const editorial = within(group).getByRole('button', { name: 'Editorial' });
+    expect(editorial.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(editorial);
+    expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+    expect(onSubmitEdit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ok: true,
+        commands: [
+          {
+            kind: 'setCaptionStyle',
+            trackId: 't-captions',
+            style: { preset: 'editorial_serif', size: 6.5, bottom: 24, color: 'FFFFFF' },
+          },
+        ],
+      }),
+    );
   });
 });

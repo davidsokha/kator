@@ -2639,7 +2639,7 @@ export async function renderComposition(
   await assertCaptionFilterAvailable(run.ffmpegBin);
   const cwd = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kator-render-'));
   try {
-    if (captions) writeCaptionScratch(cwd, captions);
+    if (captions) writeCaptionScratch(cwd, captions, plan.captionSpec?.style.preset);
     if (shapes.size) {
       writeTitleFonts(
         path.join(cwd, SHAPE_FONTS_DIRNAME),
