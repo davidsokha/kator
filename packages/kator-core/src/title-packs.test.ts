@@ -596,4 +596,22 @@ describe('title packs (PR B)', () => {
       }
     }
   });
+
+  it('sizes the artist credit plate from shaped Khmer split-vowel widths', () => {
+    const plateWidth = (primaryText: string) =>
+      Number(
+        planTitlePackLayout(
+          { packId: 'sela_artist_credit', primaryText },
+          { width: 1920, height: 1080 },
+        ).pieces.find((p) => p.role === 'plate')!.props['width'],
+      );
+    const base = plateWidth('កកកកកក');
+    const pre = plateWidth('កេកេកេកេកេកេ') - base;
+    expect(pre).toBeGreaterThan(0);
+    // `ើ` draws one side part; `ឿ ៀ ោ ៅ` draw two.
+    expect(plateWidth('កើកើកើកើកើកើ') - base).toBeCloseTo(pre, 0);
+    for (const vowel of ['ឿ', 'ៀ', 'ោ', 'ៅ']) {
+      expect(plateWidth(`ក${vowel}`.repeat(6)) - base).toBeCloseTo(pre * 2, 0);
+    }
+  });
 });
