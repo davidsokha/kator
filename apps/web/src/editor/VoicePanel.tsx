@@ -32,6 +32,7 @@ import { VOICES_UNREADABLE, type DubbingClient } from './dubbing-client.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 
 const CUSTOM_VOICE_ID = '__custom__';
+const ENGLISH_KOKORO_VOICE_ID = 'en-kokoro-heart';
 const DEFAULT_VOICE_ID = BUILTIN_KHMER_VOICE_PRESETS[0]?.id ?? CUSTOM_VOICE_ID;
 
 /** Module-level cache so Speak state survives switching between right-panel tabs. */
@@ -288,7 +289,14 @@ function ProjectVoicePanel({
   }, [api, modelRevision, recheck]);
 
   const isCustomVoice = selectedVoice === CUSTOM_VOICE_ID;
-  const ready = readiness !== null && readiness.modelInstalled && readiness.workerAvailable;
+  const isEnglishVoice = selectedVoice === ENGLISH_KOKORO_VOICE_ID;
+  const khmerReady = readiness !== null && readiness.modelInstalled && readiness.workerAvailable;
+  const englishReady =
+    readiness !== null &&
+    readiness.englishInstalled === true &&
+    readiness.englishWorkerAvailable === true;
+  const ready = isEnglishVoice ? englishReady : khmerReady;
+  const anyReady = khmerReady || englishReady;
   const canGenerate =
     ready &&
     !disabled &&
@@ -308,6 +316,7 @@ function ProjectVoicePanel({
       value: preset.id,
       label: preset.label,
     })),
+    { value: ENGLISH_KOKORO_VOICE_ID, label: 'English (Heart · Kokoro)' },
     { value: CUSTOM_VOICE_ID, label: 'Custom WAV reference…' },
   ];
 
@@ -466,10 +475,11 @@ function ProjectVoicePanel({
           <p className="kator-inspector-hint" role="status">
             Checking Khmer voice generation availability…
           </p>
-        ) : !readiness.modelInstalled ? (
+        ) : !anyReady && !readiness.modelInstalled ? (
           <>
             <p className="kator-inspector-hint">
-              Install the Khmer voice model in Settings → Local AI to generate speech.
+              Install a voice model (VoxPocket, VoxCPM2, or Kokoro-82M) in Settings → Local AI to
+              generate speech.
             </p>
             {onOpenModels && (
               <Button size="sm" onClick={onOpenModels}>
@@ -477,7 +487,7 @@ function ProjectVoicePanel({
               </Button>
             )}
           </>
-        ) : !readiness.workerAvailable ? (
+        ) : !anyReady && !readiness.workerAvailable ? (
           <>
             <strong>Voice engine missing</strong>
             <p className="kator-inspector-hint" role="status">
@@ -517,7 +527,9 @@ function ProjectVoicePanel({
           <>
             <div className="kator-dubbing-field">
               <div className="kator-dubbing-field-head">
-                <span className="kator-dubbing-field-label">Khmer text</span>
+                <span className="kator-dubbing-field-label">
+                  {isEnglishVoice ? 'English text' : 'Khmer text'}
+                </span>
                 <div className="kator-voice-text-actions">
                   <Button
                     size="sm"
@@ -544,9 +556,15 @@ function ProjectVoicePanel({
                   <textarea
                     ref={textareaRef}
                     className="kator-textarea"
-                    aria-label="Khmer text to synthesize"
+                    aria-label={
+                      isEnglishVoice ? 'English text to synthesize' : 'Khmer text to synthesize'
+                    }
                     rows={4}
-                    placeholder="វាយអត្ថបទភាសាខ្មែរនៅទីនេះ…"
+                    placeholder={
+                      isEnglishVoice
+                        ? 'Type or paste English text here…'
+                        : 'វាយអត្ថបទភាសាខ្មែរនៅទីនេះ…'
+                    }
                     value={text}
                     disabled={disabled || busy}
                     onChange={(event) => setText(event.target.value)}
@@ -574,12 +592,20 @@ function ProjectVoicePanel({
               />
             </div>
 
-            <SpeechQualitySelector
-              readiness={readiness}
-              disabled={busy || disabled}
-              quality={quality}
-              setQuality={setQuality}
-            />
+            {isEnglishVoice ? (
+              !englishReady ? (
+                <InlineError>
+                  Install Kokoro-82M in Settings → Local AI to generate English narration.
+                </InlineError>
+              ) : null
+            ) : (
+              <SpeechQualitySelector
+                readiness={readiness}
+                disabled={busy || disabled}
+                quality={quality}
+                setQuality={setQuality}
+              />
+            )}
             {isCustomVoice ? (
               <>
                 <Field label="Reference voice (WAV)">

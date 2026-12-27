@@ -131,6 +131,7 @@ it('never fetches private packages or unconfirmed downloads', async () => {
       'voxpocket-v6.3',
       'voxcpm2',
       'voxpocket-cuda',
+      'kokoro-82m',
       'pyannote-campplus',
     ].includes(pkg.id);
     await expect(manager.installDownload(pkg.id, !allowed)).rejects.toMatchObject({

@@ -1856,6 +1856,8 @@ export const EN_MESSAGES = {
   'settings.localAi.speakersAbout': 'Groups dialogue by who is speaking.',
   'settings.localAi.voxCpmAbout': 'The best Khmer voice quality. Used for Quality and dubbing.',
   'settings.localAi.voxPocketAbout': 'A smaller, faster Khmer voice. Used for Fast and Balanced.',
+  'settings.localAi.kokoroAbout':
+    'Natural English narration offline (Apache-2.0). In Voice, choose English (Heart · Kokoro).',
   'settings.localAi.separationAbout': 'Separates dialogue from music and effects.',
   'settings.localAi.group.transcripts': 'Transcripts and subtitles',
   'settings.localAi.group.voices': 'Voices and sound',
@@ -1907,6 +1909,7 @@ export const EN_MESSAGES = {
   'settings.localAi.speakers': 'Tells speakers apart',
   'settings.localAi.voxCpm': 'Best Khmer voice',
   'settings.localAi.voxPocket': 'Faster Khmer voice',
+  'settings.localAi.kokoro': 'English narration voice',
   'settings.localAi.cuda': 'Speeds up Khmer voices',
   'settings.localAi.clips': 'Draws clips that an agent writes',
   'settings.localAi.clipsAbout':

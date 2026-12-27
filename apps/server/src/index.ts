@@ -154,8 +154,10 @@ import { createSessionTranslationProvider, translateTimedCaptions } from './dubb
 import { resolveUserVoiceForSynthesis } from './user-voices.js';
 import { resolveBuiltinVoicePreset, listBuiltinVoicePresets } from './voice-presets.js';
 import {
+  KOKORO_VOICE_PRESET_ID,
   TTS_ERROR_STATUS,
   TtsGenerationError,
+  generateEnglishSpeech,
   generateKhmerSpeech,
   speechInventory,
 } from './tts-generation.js';
@@ -3607,10 +3609,15 @@ async function handleTtsReadiness(
     available: false,
     problem: 'worker-missing' as const,
   };
+  const englishWorker = tasks?.kokoroWorkerAvailability() ?? {
+    available: false,
+    problem: 'worker-missing' as const,
+  };
   writeJson(res, 200, {
     modelInstalled,
     workerAvailable: worker.available,
     workerProblem: worker.problem,
+    englishWorkerAvailable: englishWorker.available,
     ...inventory,
     experimental: true as const,
   });
@@ -3642,6 +3649,26 @@ async function handleTtsGenerate(
     typeof body['voicePresetId'] === 'string' && body['voicePresetId'].trim()
       ? body['voicePresetId'].trim()
       : null;
+
+  if (presetId === KOKORO_VOICE_PRESET_ID) {
+    const rawSpeed = body['speed'];
+    const speed = typeof rawSpeed === 'number' && Number.isFinite(rawSpeed) ? rawSpeed : undefined;
+    const { result } = await generateEnglishSpeech({
+      text: body['text'],
+      speed,
+      signal: controller.signal,
+      onProgress,
+      models,
+      tasks,
+      outputDir,
+    });
+    if (stream) {
+      if (!res.destroyed) res.end(JSON.stringify({ generation: result }) + '\n');
+      return;
+    }
+    writeJson(res, 200, { generation: result });
+    return;
+  }
 
   let referenceAudioPath = body['referenceAudioPath'];
   let referenceText = body['referenceText'];

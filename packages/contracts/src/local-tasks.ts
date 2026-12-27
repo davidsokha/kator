@@ -86,6 +86,8 @@ export type TtsWorkerProblem = (typeof TTS_WORKER_PROBLEMS)[number];
 export interface TtsReadiness {
   readonly premiumInstalled?: boolean;
   readonly pocketInstalled?: boolean;
+  readonly englishInstalled?: boolean;
+  readonly englishWorkerAvailable?: boolean;
   readonly modelInstalled: boolean;
   readonly workerAvailable: boolean;
   readonly workerProblem: TtsWorkerProblem | null;

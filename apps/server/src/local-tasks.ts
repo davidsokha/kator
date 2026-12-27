@@ -193,6 +193,19 @@ export interface TtsWorkerOutput {
   readonly wavPath: string;
 }
 
+export interface KokoroTtsWorkerRequest {
+  readonly onBackend?: ((backend: 'vulkan' | 'cpu' | 'cpu-fallback') => void) | undefined;
+  readonly assetId: string;
+  readonly text: string;
+  readonly modelPath: string;
+  readonly voicePath: string;
+  readonly speed?: number | undefined;
+  readonly threads?: number | undefined;
+  readonly confirmOutput?: (
+    wavPath: string,
+  ) => LocalTaskErrorCode | null | Promise<LocalTaskErrorCode | null>;
+}
+
 export type TtsTaskOutcome =
   | { readonly ok: true; readonly output: TtsWorkerOutput }
   | { readonly ok: false; readonly errorCode: LocalTaskErrorCode };
@@ -755,6 +768,16 @@ export class LocalTaskSupervisor {
       : { available: false, problem: resolved.problem };
   }
 
+  /** Whether CrispASR can be started for Kokoro-82M English narration. */
+  kokoroWorkerAvailability(): {
+    readonly available: boolean;
+    readonly problem: TtsWorkerProblem | null;
+  } {
+    return this.#resolveCrispasrBuilds(resolveRuntimeRoot())
+      ? { available: true, problem: null }
+      : { available: false, problem: 'worker-missing' };
+  }
+
   #sweepStaleTasks(): void {
     sweepStaleTaskDirs(this.taskDir, this.#now().getTime(), this.#active);
   }
@@ -958,6 +981,198 @@ export class LocalTaskSupervisor {
         resolveSettled(outcome);
       });
     return { task, settled };
+  }
+
+  /**
+   * Starts one Kokoro-82M English TTS task via CrispASR (Vulkan when available, falling back to CPU).
+   */
+  submitKokoroTts(request: KokoroTtsWorkerRequest): TtsTaskHandle {
+    const invalid = () => new LocalTaskError('LOCAL_TASK_INVALID_REQUEST');
+    if (
+      !request ||
+      !request.assetId ||
+      request.assetId.length > 128 ||
+      typeof request.text !== 'string' ||
+      !request.text.trim() ||
+      !isAbsoluteExistingFile(request.modelPath) ||
+      !isAbsoluteExistingFile(request.voicePath) ||
+      (request.speed !== undefined &&
+        (!Number.isFinite(request.speed) || request.speed < 0.5 || request.speed > 2.0))
+    ) {
+      throw invalid();
+    }
+    const crispasr = this.#resolveCrispasrBuilds(resolveRuntimeRoot());
+    if (!crispasr) throw new LocalTaskError('LOCAL_TASK_WORKER_UNAVAILABLE');
+    this.#sweepStaleTasks();
+    const taskId = `task-${randomBytes(8).toString('hex')}`;
+    let resolveSettled!: (outcome: TtsTaskOutcome) => void;
+    const settled = new Promise<TtsTaskOutcome>((resolve) => {
+      resolveSettled = resolve;
+    });
+    const record: TaskRecord = {
+      id: taskId,
+      kind: 'tts',
+      assetId: request.assetId,
+      controller: new AbortController(),
+      createdAt: this.#now().toISOString(),
+      settled,
+      state: 'queued',
+      progress: null,
+      errorCode: null,
+      startedAt: null,
+      finishedAt: null,
+      child: null,
+      workDir: null,
+      cancelFile: null,
+      cancelTimer: null,
+    };
+    this.#tasks.set(taskId, record);
+    this.#active.add(taskId);
+    this.#trim();
+    const task = this.#status(record);
+    void this.#runKokoroTtsTask(record, request, crispasr)
+      .then((outcome) => resolveSettled(outcome))
+      .catch(() => {
+        const outcome: TtsTaskOutcome = {
+          ok: false,
+          errorCode: 'LOCAL_TASK_WORKER_FAILED',
+        };
+        this.#finishRecord(record, outcome);
+        resolveSettled(outcome);
+      });
+    return { task, settled };
+  }
+
+  async #runKokoroTtsTask(
+    record: TaskRecord,
+    request: KokoroTtsWorkerRequest,
+    crispasr: WhisperBuilds,
+  ): Promise<TtsTaskOutcome> {
+    let outcome: TtsTaskOutcome;
+    try {
+      const result = await withSharedMediaJobSlot(
+        () => this.#executeKokoroTtsWorker(record, request, crispasr),
+        { signal: record.controller.signal },
+      );
+      if (result.kind === 'ok') {
+        outcome = { ok: true, output: result.output };
+      } else if (result.kind === 'cancelled') {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_CANCELLED' };
+      } else {
+        outcome = { ok: false, errorCode: result.code };
+      }
+    } catch (error) {
+      if (cancellationRequested(record)) {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_CANCELLED' };
+      } else if (error instanceof Error && error.message === 'MEDIA_JOB_QUEUE_FULL') {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_QUEUE_FULL' };
+      } else {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_WORKER_FAILED' };
+      }
+    }
+    this.#finishRecord(record, outcome);
+    return outcome;
+  }
+
+  async #executeKokoroTtsWorker(
+    record: TaskRecord,
+    request: KokoroTtsWorkerRequest,
+    crispasr: WhisperBuilds,
+  ): Promise<
+    | { readonly kind: 'ok'; readonly output: TtsWorkerOutput }
+    | { readonly kind: 'cancelled' }
+    | { readonly kind: 'failed'; readonly code: LocalTaskErrorCode }
+  > {
+    if (cancellationRequested(record)) return { kind: 'cancelled' };
+    this.#voice.release();
+    record.state = 'running';
+    record.startedAt = this.#now().toISOString();
+    record.progress = 0.1;
+    const workDir = path.join(this.taskDir, record.id);
+    const wavPath = path.join(workDir, 'kokoro-output.wav');
+    record.workDir = workDir;
+    const timeoutMs = this.#timeoutMs ?? 180_000;
+
+    try {
+      await fsp.mkdir(workDir, { recursive: true, mode: 0o700 });
+      await fsp.writeFile(
+        path.join(workDir, TASK_OWNER_FILE),
+        JSON.stringify({ schema: 1, taskId: record.id }),
+        { mode: 0o600 },
+      );
+
+      const probe = this.#speechProbe();
+      const gpu =
+        probe && crispasr.vulkan && !this.#crispasrVulkanFailed
+          ? await this.#whisperGpuDevice(probe)
+          : null;
+      if (cancellationRequested(record)) return { kind: 'cancelled' };
+
+      const attempts: WhisperAttempt[] = [];
+      if (gpu && crispasr.vulkan) {
+        attempts.push({ backend: 'vulkan', bin: crispasr.vulkan, device: gpu.index });
+      }
+      attempts.push({ backend: 'cpu', bin: crispasr.cpu });
+
+      const threads = String(request.threads ?? DEFAULT_THREADS);
+      let exit: SpawnResult | null = null;
+      for (let i = 0; i < attempts.length; i++) {
+        const attempt = attempts[i]!;
+        request.onBackend?.(i > 0 ? 'cpu-fallback' : attempt.backend);
+        const args = [
+          '--backend',
+          'kokoro',
+          '-m',
+          request.modelPath,
+          '--voice',
+          request.voicePath,
+          '-l',
+          'en',
+          '-t',
+          threads,
+          ...(request.speed !== undefined ? ['--tts-speed', String(request.speed)] : []),
+          '--tts',
+          request.text,
+          '--tts-output',
+          wavPath,
+        ];
+        await fsp.rm(wavPath, { force: true });
+        exit = await this.#spawnTracked(
+          record,
+          attempt.bin,
+          args,
+          timeoutMs,
+          [path.dirname(attempt.bin)],
+          attempt.backend === 'vulkan'
+            ? { GGML_VK_VISIBLE_DEVICES: String(attempt.device) }
+            : undefined,
+        );
+        if (cancellationRequested(record)) return { kind: 'cancelled' };
+        if (exit.timedOut) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
+        if (!exit.error && exit.code === 0 && isExistingFile(wavPath)) break;
+        if (attempt.backend !== 'vulkan') break;
+        this.#crispasrVulkanFailed = true;
+      }
+
+      if (!exit || exit.error || exit.code !== 0 || !isExistingFile(wavPath)) {
+        return {
+          kind: 'failed',
+          code:
+            exit?.error?.code === 'ENOENT'
+              ? 'LOCAL_TASK_WORKER_UNAVAILABLE'
+              : 'LOCAL_TASK_WORKER_FAILED',
+        };
+      }
+
+      record.progress = 0.9;
+      if (request.confirmOutput) {
+        const refusal = await request.confirmOutput(wavPath);
+        if (refusal) return { kind: 'failed', code: refusal };
+      }
+      return { kind: 'ok', output: { wavPath } };
+    } finally {
+      await fsp.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 
   #tryResolveTtsWorker():
@@ -1878,9 +2093,10 @@ export class LocalTaskSupervisor {
     args: readonly string[],
     timeoutMs: number,
     extraPathDirs: readonly string[] = [],
+    extraEnv?: Readonly<Record<string, string>> | undefined,
   ): Promise<SpawnResult> {
     return new Promise((resolve) => {
-      const env = workerEnvironment();
+      const env = { ...workerEnvironment(), ...(extraEnv ?? {}) };
       if (extraPathDirs.length > 0) {
         const existing = env['PATH'] ?? env['Path'] ?? '';
         const merged = [...extraPathDirs, ...(existing ? [existing] : [])].join(path.delimiter);

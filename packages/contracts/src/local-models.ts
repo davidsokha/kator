@@ -7,6 +7,7 @@ export const LOCAL_MODEL_IDS = [
   'voxpocket-v6.3',
   'voxcpm2',
   'voxpocket-cuda',
+  'kokoro-82m',
   'krama-km',
   'clip-browser',
 ] as const;
@@ -278,6 +279,30 @@ export const LOCAL_MODEL_INVENTORY: readonly LocalModelPackage[] = [
     acceptance: 'pending',
     installable: true,
     workerVersion: '0.3.2-e5b8953',
+  },
+  {
+    id: 'kokoro-82m',
+    capability: 'English voice',
+    model: 'Kokoro-82M Q8_0',
+    runtime: 'CrispASR (Vulkan or CPU)',
+    description: 'Generate natural English narration offline.',
+    artifacts: [
+      {
+        relativePath: 'kokoro-82m-q8_0.gguf',
+        bytes: 141_322_336,
+        sha256: '3c8b60064b287a10abd35396a59c9981675c618db8bc91bd290db63f55eb492d',
+      },
+      {
+        relativePath: 'kokoro-voice-af_heart.gguf',
+        bytes: 522_784,
+        sha256: '14463a5a5204a16a382b2da87b4b0206fcda225b44b7c4627999eb527f49c018',
+      },
+    ],
+    totalBytes: 141_845_120,
+    license: 'Apache-2.0',
+    distribution: 'cleared',
+    acceptance: 'accepted',
+    installable: true,
   },
 ];
 

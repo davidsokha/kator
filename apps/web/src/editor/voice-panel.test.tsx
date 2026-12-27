@@ -117,8 +117,36 @@ describe('VoicePanel', () => {
     render(<VoicePanel api={api} />);
 
     expect(
-      await screen.findByText(/Install the Khmer voice model in Settings → Local AI/i),
+      await screen.findByText(/Install a voice model \(VoxPocket, VoxCPM2, or Kokoro-82M\)/i),
     ).toBeTruthy();
+  });
+
+  it('allows generating English narration with Kokoro-82M even when Khmer models are not installed', async () => {
+    const api = createApi({
+      readiness: vi.fn(async () => ({
+        modelInstalled: false,
+        workerAvailable: false,
+        workerProblem: 'worker-missing' as const,
+        englishInstalled: true,
+        englishWorkerAvailable: true,
+        experimental: true as const,
+      })),
+    });
+
+    render(<VoicePanel api={api} />);
+
+    const voiceSelect = await screen.findByRole('combobox', { name: 'Khmer voice' });
+    fireEvent.click(voiceSelect);
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'English (Heart · Kokoro)', hidden: true }),
+    );
+
+    const input = await screen.findByLabelText('English text to synthesize');
+    fireEvent.change(input, { target: { value: 'Hello from Kokoro.' } });
+    const generateBtn = screen.getByRole('button', {
+      name: 'Generate speech',
+    }) as HTMLButtonElement;
+    expect(generateBtn.disabled).toBe(false);
   });
 
   it('requires reference authorization before generating and renders WAV preview + Save WAV', async () => {
