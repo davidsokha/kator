@@ -89,6 +89,24 @@ describe('a shape in the preview', () => {
     expect(drawn(film, id, 96)).toBeNull();
   });
 
+  it('draws itself frame by frame, without a fade in', () => {
+    const { film, id, change } = shaped('arrow');
+    change({ motion: 'draw' });
+    const tip = (frame: number) => {
+      const svg = drawn(film, id, frame)!;
+      expect(svg.style.opacity).toBe('1');
+      const xs = svg.querySelector('path')!.getAttribute('d')!.slice(1).split('L');
+      cleanup();
+      return Math.max(...xs.map((point) => Number(point.split(' ')[0])));
+    };
+    const [first, middle, done] = [tip(24), tip(32), tip(60)];
+    expect(first).toBeLessThan(middle);
+    expect(middle).toBeLessThan(done);
+    // The exporter ends its entrance after as many frames: 0.8 seconds at 24 a second.
+    expect(tip(42)).toBeLessThan(done);
+    expect(tip(44)).toBe(done);
+  });
+
   it('is clicked on its lines, not inside a frame', () => {
     const { film, id, change } = shaped();
     const at = (x: number, y: number) =>
@@ -196,6 +214,26 @@ describe('changing a shape', () => {
     expect(screen.getByRole('slider', { name: 'Thickness' })).toBeTruthy();
     fireEvent.click(kinds.getByRole('button', { name: 'Circle' }));
     expect(design()).toMatchObject({ shape: 'ellipse', x: 50, y: 50 });
+  });
+
+  it('is offered only the entrances it can have, and loses one it can have no longer', () => {
+    // The menu asks for its animations when it closes, which jsdom does not know.
+    Element.prototype.getAnimations ??= () => [];
+    const { design } = open('rectangle');
+    const entrances = () => {
+      fireEvent.click(screen.getByRole('combobox', { name: 'How the shape enters' }));
+      return screen.getAllByRole('option', { hidden: true }).map((option) => option.textContent);
+    };
+    const offered = entrances();
+    expect(offered).toContain('Open from the left');
+    expect(offered).not.toContain('Draw the outline');
+    fireEvent.click(screen.getByRole('option', { name: 'Open from the left', hidden: true }));
+    expect(design().motion).toBe('open_right');
+    const kinds = within(screen.getByRole('group', { name: 'Kind of shape' }));
+    fireEvent.click(kinds.getByRole('button', { name: 'Circle' }));
+    expect(design().motion).toBeUndefined();
+    fireEvent.click(kinds.getByRole('button', { name: 'Line' }));
+    expect(entrances()).toContain('Draw from start to end');
   });
 
   it('can be given a length', () => {

@@ -856,6 +856,13 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'template.motion.words_rise': 'លើកឡើងម្ដងមួយពាក្យ',
   'template.motion.lines_rise': 'លើកឡើងម្ដងមួយបន្ទាត់',
   'template.motion.typewriter': 'វាយម្ដងមួយអក្សរ',
+  'template.motion.draw': 'គូរពីដើមដល់ចុង',
+  'template.motion.drawOutline': 'គូរគែម',
+  'template.motion.open': 'បើកពីកណ្ដាល',
+  'template.motion.open_right': 'បើកពីឆ្វេង',
+  'template.motion.open_left': 'បើកពីស្ដាំ',
+  'template.motion.open_down': 'បើកពីលើ',
+  'template.motion.open_up': 'បើកពីក្រោម',
   'template.whoosh': 'បន្ថែមសំឡេងវឺតស្រាល',
   'template.whooshFailed':
     'មិនអាចបន្ថែមសំឡេងវឺតបានទេ ដូច្នេះចំណងជើងក៏មិនត្រូវបានបន្ថែមដែរ។ សូមព្យាយាមម្ដងទៀត ឬបិទសំឡេងវឺត។',

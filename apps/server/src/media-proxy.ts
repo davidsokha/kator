@@ -13,6 +13,8 @@ import {
   layoutTemplate,
   shapeTextPreviewLayout,
   templateEntrance,
+  scaleDrawnShape,
+  shapeEntrance,
   titleDetail,
   type FreeTitleLayout,
   type PixelRect,
@@ -1179,6 +1181,8 @@ export interface TitleEntranceInput {
   /** The title's own duration, which limits how long its entrance may take. */
   readonly durationSeconds: number;
   readonly fps: number;
+  /** A shape that is placed or grows: only this part of the stage, drawn larger. */
+  readonly detail?: { readonly window: PixelRect; readonly scale: number };
   readonly signal?: AbortSignal;
 }
 
@@ -2357,7 +2361,7 @@ export class MediaProxyManager {
     const size = { width, height };
     const key = buildDerivedCacheKey({
       fingerprint: shape
-        ? drawnShapeFingerprint(shape, size)
+        ? drawnShapeFingerprint([shape], size)
         : free
           ? freeTitleFingerprint(free, size)
           : templateRasterFingerprint(input),
@@ -2380,7 +2384,7 @@ export class MediaProxyManager {
           return;
         }
         if (shape) {
-          const script = { ass: drawnShapeAss(shape, size), fonts: [] };
+          const script = { ass: drawnShapeAss([shape], size), fonts: [] };
           await this.#drawScript(script, size, 1, tmpPath, jobSignal, remainingCapacityBytes);
           return;
         }
@@ -2491,12 +2495,16 @@ export class MediaProxyManager {
   }
 
   /**
-   * The entrance of a title that comes in piece by piece, one movie frame per project frame and
-   * then the finished title, or null for a title without one. Export plays this movie.
+   * The entrance of a title that comes in piece by piece or of a shape that draws itself, one movie
+   * frame per project frame and then the finished picture, or null without one. Export plays this
+   * movie. Only a shape's shows the `detail` that was asked for; a title's is the whole stage.
    */
-  async ensureTitleEntrance(
-    input: TitleEntranceInput,
-  ): Promise<{ readonly moviePath: string; readonly frames: number } | null> {
+  async ensureTitleEntrance(input: TitleEntranceInput): Promise<{
+    readonly moviePath: string;
+    readonly frames: number;
+    readonly detailed: boolean;
+  } | null> {
+    if (input.templateId === 'shape') return this.#ensureShapeEntrance(input);
     const drawn = templateEntrance(input);
     if (!drawn) return null;
     const { layout, entrance } = drawn;
@@ -2512,7 +2520,38 @@ export class MediaProxyManager {
       produce: (tmpPath, jobSignal, remaining) =>
         this.#drawFreeTitle(layout, input, tmpPath, jobSignal, remaining, entrance),
     });
-    return { moviePath, frames: entrance.frames };
+    return { moviePath, frames: entrance.frames, detailed: false };
+  }
+
+  async #ensureShapeEntrance(input: TitleEntranceInput) {
+    const { props, detail } = input;
+    const whole = layoutTemplate('shape', props, input);
+    const entrance = shapeEntrance({ ...props, shape: props.shape! }, props.motion, input, input);
+    if (!entrance) return null;
+    const drawn = Array.from({ length: entrance.frames }, (_, frame) => entrance.at(frame));
+    const window = detail?.window ?? { x: 0, y: 0, width: input.width, height: input.height };
+    const scale = detail?.scale ?? 1;
+    const size = { width: window.width * scale, height: window.height * scale };
+    const shapes = [...drawn, whole.shape!].map((shape) => scaleDrawnShape(shape, window, scale));
+    const key = buildDerivedCacheKey({
+      fingerprint: drawnShapeFingerprint(shapes, size),
+      profile: `shape-entrance-${String(size.width)}x${String(size.height)}`,
+      algorithmVersion: TEMPLATE_RENDERER_VERSION,
+    });
+    const moviePath = path.join(this.#cacheDir, `kator-title-${key}.mov`);
+    await this.#generateDerivedAtomically({
+      finalPath: moviePath,
+      tmpPrefix: `kator-title-${key}`,
+      ext: 'mov',
+      kind: 'title-card',
+      ...{ sourcePath: TEMPLATE_FONT_PATH, fingerprint: TEMPLATE_FONT.sha256 },
+      signal: input.signal,
+      produce: (tmpPath, jobSignal, remaining) => {
+        const script = { ass: drawnShapeAss(shapes, size), fonts: [] };
+        return this.#drawScript(script, size, shapes.length, tmpPath, jobSignal, remaining);
+      },
+    });
+    return { moviePath, frames: entrance.frames, detailed: detail !== undefined };
   }
 
   /** The same frames laid out in one image, which the preview steps through. */

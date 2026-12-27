@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RationalTime } from '@kator/contracts';
 import {
   rationalTimeToSeconds,
+  shapeEntrance,
   subtractRationalTime,
   templateOffset,
   templateOpacity,
@@ -13,7 +14,7 @@ import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon } from '../ui/icons.js';
 import { StatusBadge } from '../ui/primitives.js';
 import { DrawnShape } from './DrawnShape.js';
-import { isDrawnShape } from './drawn-shape-planning.js';
+import { isDrawnShape, shapeDesign } from './drawn-shape-planning.js';
 import { clipAtSource } from './keyframe-view.js';
 import { isPlaced, isPlacedTitle, placedTitleStyle, titleLayout } from './picture-layout.js';
 import {
@@ -156,9 +157,9 @@ function designOf(clip: TimelineClipView | undefined, stage: StageSize): string 
   return props ? JSON.stringify([templateId, props, stage.width, stage.height]) : null;
 }
 
-/** Frame of the entrance on screen, or null once the finished title is. */
+/** Frame of the entrance on screen, or null once the finished title or shape is. */
 export function entranceFrame(
-  sheet: TitleEntranceSheet | undefined,
+  sheet: Pick<TitleEntranceSheet, 'frames' | 'fps'> | null | undefined,
   localSeconds: number,
 ): number | null {
   if (!sheet) return null;
@@ -412,9 +413,15 @@ export function TemplateOverlays({
     const stage = stageOf(project);
     const zIndex = zIndexByClipId?.get(clip.id);
     if (isDrawnShape(clip)) {
-      const layout = titleLayout(clip, stage)?.shape;
-      const { durationSeconds = rationalTimeToSeconds(clip.durationTime), props } = clip.template!;
-      const motion = props?.['motion'] as TemplateMotion | undefined;
+      const { durationSeconds = rationalTimeToSeconds(clip.durationTime) } = clip.template!;
+      const design = shapeDesign(clip);
+      const motion = design?.motion;
+      const fps = project.fpsNumerator / project.fpsDenominator;
+      const finished = titleLayout(clip, stage)?.shape;
+      const entrance =
+        finished && design ? shapeEntrance(design, motion, stage, { durationSeconds, fps }) : null;
+      const entering = entrance && entranceFrame({ frames: entrance.frames, fps }, localSeconds);
+      const layout = entrance && entering !== null ? entrance.at(entering) : finished;
       const { opacity, offset, placed } = settingsAt(
         clip,
         stage,

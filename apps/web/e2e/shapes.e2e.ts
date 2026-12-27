@@ -1,6 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import type { Page } from '@playwright/test';
-import { expect, openEditor, revisionNumber, test, waitForMediaSettled } from './harness.js';
+import {
+  type KatorProject,
+  expect,
+  openEditor,
+  revisionNumber,
+  test,
+  waitForMediaSettled,
+} from './harness.js';
 
 const [W, H, FPS] = [640, 360, 30];
 const at = (frames: number) => ({ ticks: String(frames), rateNumerator: FPS, rateDenominator: 1 });
@@ -25,16 +32,24 @@ async function goToFrame(page: Page, frame: number) {
   await waitForMediaSettled(page);
 }
 
-/** The browser and the exporter draw the same shapes, still and moving. */
-test('draws shapes in the preview as in the export', async ({ page, project }) => {
-  test.setTimeout(90_000);
+const shape = (clipId: string, trackId: string, props: object) => ({
+  kind: 'applyTemplate',
+  ...{ clipId, trackId, at: at(0), duration: at(60) },
+  ...{ templateId: 'shape', version: 1, props },
+});
+const BACK = shape('back', 't11', {
+  ...{ shape: 'rectangle', width: 1000, height: 1000, color: '5C7C8A' },
+});
+
+/** Puts shapes on an empty film and compares frames of the preview with the exported ones. */
+async function compare(
+  page: Page,
+  project: KatorProject,
+  shapes: readonly object[],
+  frames: readonly number[],
+) {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const { document } = await project.snapshot();
-  const shape = (clipId: string, trackId: string, props: object) => ({
-    kind: 'applyTemplate',
-    ...{ clipId, trackId, at: at(0), duration: at(60) },
-    ...{ templateId: 'shape', version: 1, props },
-  });
   const commands = [
     ...document.tracks.flatMap((track) =>
       track.clips.map((clip) => ({ kind: 'removeClip', clipId: clip.id })),
@@ -45,7 +60,41 @@ test('draws shapes in the preview as in the export', async ({ page, project }) =
       trackId,
       trackKind: 'overlay',
     })),
-    shape('back', 't11', { shape: 'rectangle', width: 1000, height: 1000, color: '5C7C8A' }),
+    BACK,
+    // Without its fades, which FFmpeg rounds to whole frames.
+    { kind: 'setKeyframes', clipId: 'back', keyframes: [{ atMs: 0, opacity: 100 }] },
+    ...shapes,
+  ];
+  expect(await project.postEdit(await project.revision(), commands)).toBe(200);
+  await openEditor(page, { expectProject: false });
+  const exported = await project.exportMp4('shapes.mp4');
+
+  for (const frame of frames) {
+    await goToFrame(page, frame);
+    await expect(page.locator('svg[data-template-clip]')).toHaveCount(4);
+    await page.mouse.move(0, 0);
+    const shot = await page.locator('.kator-preview-stage').screenshot();
+    await page.screenshot({ path: test.info().outputPath(`frame-${String(frame)}.png`) });
+    // At half the size, so that an edge between two pixels counts little.
+    const small = `scale=${String(W / 2)}:${String(H / 2)}:flags=area`;
+    const seen = rgb(['-f', 'png_pipe', '-i', 'pipe:0'], small, shot);
+    const made = rgb(['-i', exported], `select=eq(n\\,${String(frame)}),${small}`);
+    let [sum, far] = [0, 0];
+    for (let i = 0; i < made.length; i += 1) {
+      const off = Math.abs(made[i]! - seen[i]!);
+      sum += off;
+      if (off > 40) far += 1;
+    }
+    const label = `frame ${String(frame)}`;
+    expect.soft(sum / made.length, label).toBeLessThan(2.5);
+    expect.soft(far / made.length, label).toBeLessThan(0.003);
+  }
+}
+
+/** The browser and the exporter draw the same shapes, still and moving. */
+test('draws shapes in the preview as in the export', async ({ page, project }) => {
+  test.setTimeout(90_000);
+  const shapes = [
     shape('card', 't12', {
       ...{ shape: 'rectangle', x: 30, y: 40, width: 70, height: 40, round: 40 },
       ...{ color: 'D3EF8D', outline: 3, outlineColor: '171916', shadow: true, motion: 'slide_up' },
@@ -72,31 +121,36 @@ test('draws shapes in the preview as in the export', async ({ page, project }) =
       framing: { mode: 'fit', zoom: 1.4, x: 0.1, y: 0, angle: 12 },
     },
   ];
-  expect(await project.postEdit(await project.revision(), commands)).toBe(200);
-  await openEditor(page, { expectProject: false });
-  const exported = await project.exportMp4('shapes.mp4');
-
   // The first while the card still slides in, but after the fades: FFmpeg rounds those to frames.
-  for (const frame of [9, 20, 40]) {
-    await goToFrame(page, frame);
-    await expect(page.locator('svg[data-template-clip]')).toHaveCount(4);
-    await page.mouse.move(0, 0);
-    const shot = await page.locator('.kator-preview-stage').screenshot();
-    if (frame === 20) await page.screenshot({ path: test.info().outputPath('shapes.png') });
-    // At half the size, so that an edge between two pixels counts little.
-    const small = `scale=${String(W / 2)}:${String(H / 2)}:flags=area`;
-    const seen = rgb(['-f', 'png_pipe', '-i', 'pipe:0'], small, shot);
-    const made = rgb(['-i', exported], `select=eq(n\\,${String(frame)}),${small}`);
-    let [sum, far] = [0, 0];
-    for (let i = 0; i < made.length; i += 1) {
-      const off = Math.abs(made[i]! - seen[i]!);
-      sum += off;
-      if (off > 40) far += 1;
-    }
-    const label = `frame ${String(frame)}`;
-    expect.soft(sum / made.length, label).toBeLessThan(2.5);
-    expect.soft(far / made.length, label).toBeLessThan(0.003);
-  }
+  await compare(page, project, shapes, [9, 20, 40]);
+});
+
+test('lets shapes draw themselves in the preview as in the export', async ({ page, project }) => {
+  test.setTimeout(90_000);
+  const shapes = [
+    shape('card', 't12', {
+      ...{ shape: 'rectangle', x: 30, y: 40, width: 70, height: 40, round: 40 },
+      ...{ color: 'D3EF8D', outline: 3, outlineColor: '171916', motion: 'open_right' },
+    }),
+    shape('ring', 't13', {
+      ...{ shape: 'ellipse', x: 75, y: 40, width: 50, height: 50, color: '6C86D9' },
+      ...{ outline: 5, outlineColor: 'FFFFFF', shadow: true, motion: 'draw' },
+    }),
+    shape('arrow', 't14', {
+      ...{ shape: 'arrow', x: 20, y: 90, toX: 60, toY: 60, thickness: 4 },
+      ...{ color: 'F2C14E', shadow: true, motion: 'draw' },
+    }),
+    // Drawn larger by the exporter, while it draws itself too.
+    {
+      kind: 'setKeyframes',
+      clipId: 'arrow',
+      keyframes: [
+        { atMs: 0, zoom: 1, ease: 'linear' },
+        { atMs: 1500, zoom: 2 },
+      ],
+    },
+  ];
+  await compare(page, project, shapes, [0, 4, 12, 23, 40]);
 });
 
 /** Real input: from the library to a changed shape, without a command by hand. */

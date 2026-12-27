@@ -3,9 +3,12 @@ import {
   DRAWN_SHAPE_DEFAULTS,
   drawnShapeKeys,
   isDrawnShapeKind,
+  isShapeMotion,
   layoutTemplate,
   normalizeTemplateProps,
   rationalTimeToSeconds,
+  shapeMotionsFor,
+  templateMotionsFor,
   type DrawnShapeKind,
   type DrawnShapeProps,
   type TemplateMotion,
@@ -39,11 +42,23 @@ export function shapeDesign(clip: Pick<TimelineClipView, 'template'>): ShapeDesi
   return { ...DRAWN_SHAPE_DEFAULTS[kind], ...(props as Partial<ShapeDesign>) };
 }
 
-/** Only the settings that a kind of shape has, as they are saved. */
+/** The entrances a shape can have as it is. */
+export function shapeEntrances(design: ShapeDesign): readonly TemplateMotion[] {
+  const own = shapeMotionsFor(design);
+  return templateMotionsFor('shape').filter(
+    (motion) => !isShapeMotion(motion) || own.includes(motion),
+  );
+}
+
+/**
+ * Only the settings that a kind of shape has, as they are saved. An entrance that it can no longer
+ * have, such as drawing an outline that was taken away, becomes the fade.
+ */
 export function shapeProps(design: ShapeDesign): Record<string, SafeScalar> {
+  const { motion } = design;
   return Object.fromEntries([
     ...drawnShapeKeys(design.shape).map((key) => [key, design[key]] as const),
-    ...(design.motion ? [['motion', design.motion] as const] : []),
+    ...(motion && shapeEntrances(design).includes(motion) ? [['motion', motion] as const] : []),
   ]);
 }
 

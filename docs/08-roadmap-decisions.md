@@ -1093,7 +1093,7 @@ Owner-approved plan in three steps. The first gave one shared command, with a di
 
 ## Shapes (2026-12-27)
 
-Owner-approved plan for logos and shapes in three steps. This is the first: a box, a circle, a line and an arrow. Shapes that draw themselves and SVG logos follow.
+Owner-approved plan for logos and shapes in three steps. The first gave a box, a circle, a line and an arrow, the second lets them draw themselves. SVG logos follow.
 
 - **What it is.** A shape has a colour, and a box or circle also an outline, of which either may be left out. A box can have round corners, and every shape a soft shadow. The library has a section for them, and the Inspector their settings.
 - **Its own kind, on the title system.** For people and agents a shape is something other than a title. Underneath it is one more design of the titles, placed with the same command, so slides, fades, position, angle, opacity, masks, keyframes, locks and undo work without a second set of rules. Kator versions from before this cannot open a project that contains a shape.
@@ -1101,5 +1101,7 @@ Owner-approved plan for logos and shapes in three steps. This is the first: a bo
 - **Same as the preview.** Core works out the outlines once. The preview draws them itself, so a slider shows its effect at once, and the export draws them with libass. A browser test compares the two for filled and hollow shapes, with and without a shadow. Titles and shapes fade in and out one frame longer in the export where a quarter of a second is not a whole number of frames, because FFmpeg rounds up; that was so for titles before.
 - **Sizes.** In % of the short side of the stage, so that a circle stays round when the stage changes. A shape is kept on the picture. To let it run over an edge, move or grow it.
 - **Longer and shorter.** The end of a shape can be pulled past its first length on the timeline, unlike that of a title.
-- **Tried with an agent.** In a live test, Claude put words on a see-through card with round corners, underlined one of them and let an arrow point to the middle. On a second request it made the card blue with a white outline and turned the arrow into a ring, and changed nothing else.
+- **Tried with an agent.** In a live test, Claude put words on a see-through card with round corners, underlined one of them and let an arrow point to the middle. On a second request it made the card blue with a white outline and turned the arrow into a ring, and changed nothing else. In a second test, one request gave a card that opens from the left, a line that draws itself under a word, a ring that draws around the middle and an arrow that draws towards it.
+- **Drawing themselves.** A line or an arrow draws from its start to its end, with the head in front. An outline draws around its shape, clockwise from the top, while the inside and the shadow fade in. A box or a circle opens from its middle, and a box from any side, with its corners and its outline as they will be. Drawing takes 0.8 seconds and opening 0.5, or half of a shorter clip, and both slow down as they arrive. There is no setting for the length, and at the end the shape fades out as before.
+- **Entrances in the export.** Core gives the outlines of every frame. The export plays them as a short movie, like titles that come in word by word. A shape that grows is drawn larger in it, so that it stays sharp.
 - **Not included.** Drawing by hand, single points, gradients, ready-made icons and stickers, and joining a box to its words so that they move as one.

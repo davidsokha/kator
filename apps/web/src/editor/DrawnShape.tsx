@@ -50,13 +50,13 @@ export function DrawnShape({
             d={path(layout.silhouette)}
             transform={`translate(0 ${String(shadow.down)})`}
             fill="black"
-            opacity={DRAWN_SHAPE_SHADOW_OPACITY}
+            opacity={DRAWN_SHAPE_SHADOW_OPACITY * (shadow.strength ?? 1)}
             filter={`url("#${blurId}")`}
           />
         </>
       ) : null}
-      {layout.parts.map(({ color, contours }, index) => (
-        <path key={index} d={path(contours)} fill={`#${color}`} />
+      {layout.parts.map(({ color, contours, opacity }, index) => (
+        <path key={index} d={path(contours)} fill={`#${color}`} opacity={opacity} />
       ))}
     </svg>
   );
