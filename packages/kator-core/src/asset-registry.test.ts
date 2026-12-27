@@ -17,8 +17,15 @@ import {
 } from './index.js';
 
 describe('ASSET_REGISTRY', () => {
-  it('is frozen and covers every existing built-in asset definition exactly once', () => {
+  it('is deeply frozen and covers every existing built-in asset definition exactly once', () => {
     expect(Object.isFrozen(ASSET_REGISTRY)).toBe(true);
+    for (const entry of ASSET_REGISTRY) {
+      expect(Object.isFrozen(entry)).toBe(true);
+      expect(Object.isFrozen(entry.keywords)).toBe(true);
+      if (entry.motions) expect(Object.isFrozen(entry.motions)).toBe(true);
+      if (entry.anchors) expect(Object.isFrozen(entry.anchors)).toBe(true);
+      if (entry.sides) expect(Object.isFrozen(entry.sides)).toBe(true);
+    }
 
     const byCategory = (category: (typeof ASSET_REGISTRY_CATEGORIES)[number]) =>
       ASSET_REGISTRY.filter((entry) => entry.category === category).map((entry) => entry.nativeId);
@@ -72,6 +79,11 @@ describe('ASSET_REGISTRY', () => {
       expect(entry.templateId).toBe('shape');
       for (const motion of shapeMotionsFor({ shape, outline: 1 })) {
         expect(entry.motions).toContain(motion);
+      }
+      if (shape === 'rectangle' || shape === 'ellipse') {
+        expect(entry.note).toBe('motion "draw" requires outline > 0');
+      } else {
+        expect(entry.note).toBeUndefined();
       }
     }
 

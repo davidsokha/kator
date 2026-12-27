@@ -690,13 +690,23 @@ describe('beats and library sounds', () => {
     const all = await callNativeKatorTool(ctx, state, 'list_assets', {});
     expect(all.isError).toBe(false);
     expect(Buffer.byteLength(all.text)).toBeLessThanOrEqual(MAX_TEXT_RESULT_BYTES);
+    expect(all.text).not.toContain('referenceText');
+    expect(all.text).not.toContain('pitchRatio');
+    expect(all.text).not.toContain(pm.projectDir);
     const parsedAll = JSON.parse(all.text) as {
       total: number;
       matched: number;
-      assets: { id: string; khmerSupport: boolean }[];
+      assets: { id: string; khmerSupport: boolean; note?: string }[];
     };
     expect(parsedAll.total).toBe(ASSET_REGISTRY.length);
     expect(parsedAll.matched).toBe(ASSET_REGISTRY.length);
+    expect(parsedAll.assets.find((asset) => asset.id === 'shapes:rectangle')?.note).toBe(
+      'motion "draw" requires outline > 0',
+    );
+
+    const maxLen = await callNativeKatorTool(ctx, state, 'list_assets', { query: 'x'.repeat(120) });
+    expect(maxLen.isError).toBe(false);
+    expect(JSON.parse(maxLen.text)).toMatchObject({ matched: 0 });
 
     const khmerTitles = await callNativeKatorTool(ctx, state, 'list_assets', {
       category: 'titles',
@@ -737,6 +747,24 @@ describe('beats and library sounds', () => {
         sessionId: 's',
         toolName: 'list_assets',
         args: { khmerSupport: 'yes' },
+        permissionApproved: false,
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });
+
+    await expect(
+      router.execute({
+        sessionId: 's',
+        toolName: 'list_assets',
+        args: JSON.parse('{"__proto__":{}}') as Record<string, unknown>,
+        permissionApproved: false,
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });
+
+    await expect(
+      router.execute({
+        sessionId: 's',
+        toolName: 'list_assets',
+        args: Object.create({ category: 'sounds' }) as Record<string, unknown>,
         permissionApproved: false,
       }),
     ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });

@@ -481,6 +481,18 @@ export class ScopedProjectToolRouter {
     }
 
     if (normalizedTool === 'list_assets') {
+      const proto = Object.getPrototypeOf(args) as object | null;
+      if (
+        args === null ||
+        typeof args !== 'object' ||
+        (proto !== Object.prototype && proto !== null)
+      ) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'list_assets expects a plain object',
+          400,
+        );
+      }
       assertAllowedKeys(args, LIST_ASSETS_KEYS, 'list_assets');
       const rawCategory = args['category'];
       if (rawCategory !== undefined && !isAssetRegistryCategory(rawCategory)) {

@@ -1272,7 +1272,7 @@ export const KATOR_NATIVE_TOOLS = [
   {
     name: 'list_assets',
     description:
-      "Search Kator's built-in creative asset registry (captions, titles, shapes, transitions, sound effects and Khmer voice presets). Filter by category, keyword query, or khmerSupport. For sound mediaId and project-grid sourceOutTicks call list_sound_effects; for installed local voice packs call list_voices.",
+      "Search Kator's built-in creative asset registry (captions, titles, shapes, transitions, sound effects and Khmer voice presets). Filter by category, keyword query, or khmerSupport (true selects text/voice assets supporting Khmer script or speech; shapes, transitions and sounds still work in Khmer videos). For sound mediaId and project-grid sourceOutTicks call list_sound_effects; for installed local voice packs call list_voices.",
     inputSchema: {
       type: 'object',
       properties: {

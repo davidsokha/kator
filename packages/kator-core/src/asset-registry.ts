@@ -63,6 +63,8 @@ export interface AssetRegistryEntry {
   readonly motions?: readonly TemplateMotion[];
   readonly anchors?: readonly TemplateAnchor[];
   readonly sides?: readonly (typeof TRANSITION_SIDES)[number][];
+  /** Short precondition hint for assets with conditional options. */
+  readonly note?: string;
 }
 
 export interface AssetRegistryQuery {
@@ -114,7 +116,7 @@ const TITLE_META: Readonly<
     label: 'Free text',
     khmerSupport: true,
     renderer: 'libass',
-    keywords: ['title', 'text', 'khmer', 'custom', 'font', 'kinetic', 'typewriter'],
+    keywords: ['title', 'text', 'khmer', 'custom', 'font', 'kinetic'],
   },
 };
 
@@ -186,6 +188,7 @@ function buildTitleEntries(): AssetRegistryEntry[] {
 function buildShapeEntries(): AssetRegistryEntry[] {
   return DRAWN_SHAPES.map((kind) => {
     const meta = SHAPE_META[kind];
+    const needsOutlineForDraw = kind === 'rectangle' || kind === 'ellipse';
     return {
       id: `shapes:${kind}`,
       nativeId: kind,
@@ -197,6 +200,7 @@ function buildShapeEntries(): AssetRegistryEntry[] {
       editCommand: 'applyTemplate',
       templateId: 'shape',
       motions: [...SHAPE_SLIDE_MOTIONS, ...shapeMotionsFor({ shape: kind, outline: 1 })],
+      ...(needsOutlineForDraw ? { note: 'motion "draw" requires outline > 0' } : {}),
     };
   });
 }
@@ -260,14 +264,26 @@ function buildVoiceEntries(): AssetRegistryEntry[] {
   }));
 }
 
-export const ASSET_REGISTRY: readonly AssetRegistryEntry[] = Object.freeze([
-  ...buildCaptionEntries(),
-  ...buildTitleEntries(),
-  ...buildShapeEntries(),
-  ...buildTransitionEntries(),
-  ...buildSoundEntries(),
-  ...buildVoiceEntries(),
-]);
+function freezeEntry(entry: AssetRegistryEntry): AssetRegistryEntry {
+  return Object.freeze({
+    ...entry,
+    keywords: Object.freeze([...entry.keywords]),
+    ...(entry.motions ? { motions: Object.freeze([...entry.motions]) } : {}),
+    ...(entry.anchors ? { anchors: Object.freeze([...entry.anchors]) } : {}),
+    ...(entry.sides ? { sides: Object.freeze([...entry.sides]) } : {}),
+  });
+}
+
+export const ASSET_REGISTRY: readonly AssetRegistryEntry[] = Object.freeze(
+  [
+    ...buildCaptionEntries(),
+    ...buildTitleEntries(),
+    ...buildShapeEntries(),
+    ...buildTransitionEntries(),
+    ...buildSoundEntries(),
+    ...buildVoiceEntries(),
+  ].map(freezeEntry),
+);
 
 export function isAssetRegistryCategory(value: unknown): value is AssetRegistryCategory {
   return (ASSET_REGISTRY_CATEGORIES as readonly unknown[]).includes(value);
