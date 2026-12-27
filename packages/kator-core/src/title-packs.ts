@@ -18,29 +18,36 @@ import { TITLE_FONTS } from './title-fonts.js';
 import { CoreValidationError } from './timing.js';
 
 /**
- * Editable bilingual title packs (Wave 1 / PR B + Wave 2):
- * Six owner-approved v3 compositions built purely from existing native clips
+ * Editable bilingual title packs (Wave 1 / PR B + Wave 2 + Lower Thirds):
+ * Nine owner-approved compositions built purely from existing native clips
  * (`free_text` + `shape` + `group`). Zero new schema, renderer, or runtime abstractions.
  *
  * - `broadsheet_news` (04): bold editorial sans, index pill + label, NO hairline rules.
+ * - `broadsheet_correspondent` (LT-02): stepped newsroom tabs (pill on 16:9, plain place on 9:16), >= 20px KM->EN gap, full-width fade.
  * - `sela_opener` (01): symmetrical Khmer-first serif, hairline rules + rotated diamond.
  * - `sela_verse` (02): symmetrical Khmer-first proverb/epigraph, at most ONE fine rule above attribution.
  * - `sela_artist_credit` (03): text-fitted matte plate, strong role typography, restrained shadow, single inner Sela rule.
  * - `still_water_opener` (07): quiet asymmetrical documentary serif, NO hairline rules.
  * - `still_water_location` (08): prominent serif place name + one optional metadata line, NO dash or rules.
+ * - `still_water_interview` (LT-01): bare floating serif documentary name/role (scrim OFF by default, bold role), full-width fade.
+ * - `quiet_speaker` (LT-03): monochrome slim capsule (1-row 16:9 / stacked 9:16), balanced padding, matched separator dots, full-width fade.
  *
- * Prototype limitations vs scratch v3 `libass` explorations:
- * - No `\clip` baseline wipe (uses native `lines_rise` / `words_fade` / `fade` / `open_right` / `draw`).
- * - No dual-layer ambient shadow or feathered radial veil (uses native `free_text` / `shape` `shadow: true`).
+ * Prototype limitations vs scratch `libass` explorations:
+ * - No `\clip` baseline wipe or per-piece `delaySeconds` (lower thirds use simultaneous full-width 0.25s fades).
+ * - No dual-layer ambient shadow, frosted blur, or gradient scrims (uses native `free_text` / `shape` `shadow: true`).
+ * - No bundled Medium (500) font; `still_water_interview` role uses `weight: 'bold'` (`Inter SemiBold` 600 / `Noto Sans Khmer Bold` 700).
  * - Polarity (`light_text` / `dark_text`) is chosen by the author, not auto-detected from footage.
  */
 export const TITLE_PACK_IDS = [
   'broadsheet_news',
+  'broadsheet_correspondent',
   'sela_opener',
   'sela_verse',
   'sela_artist_credit',
   'still_water_opener',
   'still_water_location',
+  'still_water_interview',
+  'quiet_speaker',
 ] as const;
 export type TitlePackId = (typeof TITLE_PACK_IDS)[number];
 
@@ -147,6 +154,33 @@ export const TITLE_PACK_DEFAULTS: Readonly<
     groupName: 'Still Water Location',
     primaryText: 'កំពង់ឆ្នាំង',
     secondaryText: 'Kampong Chhnang · ២០២៦',
+    eyebrow: '',
+    badge: '',
+    footer: '',
+    durationSeconds: 4,
+  },
+  still_water_interview: {
+    groupName: 'Still Water Interview',
+    primaryText: 'សុភា ចាន់ធី',
+    secondaryText: 'Sophea Chanthy',
+    eyebrow: 'អ្នកស្រាវជ្រាវជីវវិទ្យាទន្លេ · Tonle Sap Researcher',
+    badge: '',
+    footer: '',
+    durationSeconds: 4,
+  },
+  broadsheet_correspondent: {
+    groupName: 'Broadsheet Correspondent',
+    primaryText: 'កែវ វិសាល',
+    secondaryText: 'Keo Visal',
+    eyebrow: 'អ្នកឆ្លើយឆ្លងព័ត៌មាន · Correspondent',
+    badge: 'ភ្នំពេញ · PHNOM PENH',
+    footer: '',
+    durationSeconds: 4,
+  },
+  quiet_speaker: {
+    groupName: 'Quiet Speaker',
+    primaryText: 'វណ្ណៈ រតនា',
+    secondaryText: 'នាយកកម្មវិធី · Program Director',
     eyebrow: '',
     badge: '',
     footer: '',
@@ -628,6 +662,1041 @@ function textBlockMetricsPx(
   };
 }
 
+interface LowerThirdContext {
+  readonly primary: string | undefined;
+  readonly secondary: string | undefined;
+  readonly eyebrow: string | undefined;
+  readonly badge: string | undefined;
+  readonly dark: boolean;
+  readonly shadow: boolean;
+  readonly portrait: boolean;
+  readonly stage: { readonly width: number; readonly height: number };
+}
+
+const ltRound1 = (v: number) => Math.round(v * 10) / 10;
+
+function widestLinePx(
+  text: string,
+  style: Pick<FreeTitleProps, 'font' | 'weight' | 'size' | 'letterSpacing'>,
+  stage: { readonly width: number; readonly height: number },
+  shapedKhmer = false,
+): number {
+  return Math.max(
+    ...text.split('\n').map((line) => measureTitleText(line, style, stage, shapedKhmer)),
+  );
+}
+
+function splitByDot(raw: string | undefined, maxParts = 3): string[] {
+  if (!raw) return [];
+  const parts = raw
+    .split(/s*·s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length <= maxParts) return parts;
+  return [...parts.slice(0, maxParts - 1), parts.slice(maxParts - 1).join(' · ')];
+}
+
+function rectBoxPiece(
+  role: string,
+  leftPx: number,
+  topPx: number,
+  widthPx: number,
+  heightPx: number,
+  opts: {
+    readonly color: string;
+    readonly round: number;
+    readonly shadow: boolean;
+    readonly opacity?: number | undefined;
+  },
+  stage: { readonly width: number; readonly height: number },
+): TitlePackPiece {
+  const short = Math.min(stage.width, stage.height);
+  return shapePiece(
+    role,
+    {
+      shape: 'rectangle',
+      x: ltRound1(((leftPx + widthPx / 2) / stage.width) * 100),
+      y: ltRound1(((topPx + heightPx / 2) / stage.height) * 100),
+      width: ltRound1((widthPx / short) * 100),
+      height: ltRound1((heightPx / short) * 100),
+      round: opts.round,
+      filled: true,
+      outline: 0,
+      color: opts.color,
+      shadow: opts.shadow,
+    },
+    stage,
+    opts.opacity !== undefined ? { opacity: opts.opacity } : {},
+  );
+}
+
+function placedTextPiece(
+  role: string,
+  text: string,
+  xPx: number,
+  centerYPx: number,
+  style: Partial<FreeTitleProps>,
+  stage: { readonly width: number; readonly height: number },
+): TitlePackPiece {
+  return textPiece(
+    role,
+    text,
+    {
+      ...style,
+      x: ltRound1((xPx / stage.width) * 100),
+      y: ltRound1((centerYPx / stage.height) * 100),
+      align: 'left',
+    },
+    undefined,
+    stage,
+  );
+}
+
+function inlineDotPartsPieces(
+  parts: readonly string[],
+  opts: {
+    readonly startX: number;
+    readonly centerY: number;
+    readonly roleSize: number;
+    readonly dotGapPx: number;
+    readonly dotW: number;
+    readonly roleFg: string;
+    readonly dotFg: string;
+    readonly roleBaseIndex: number;
+    readonly dotBaseIndex: number;
+    readonly firstRoleName?: string | undefined;
+    readonly shadow?: boolean | undefined;
+  },
+  stage: { readonly width: number; readonly height: number },
+): TitlePackPiece[] {
+  const out: TitlePackPiece[] = [];
+  let cx = opts.startX;
+  parts.forEach((part, idx) => {
+    const pw = measureTitleText(
+      part,
+      { font: 'sans', weight: 'regular', size: opts.roleSize, letterSpacing: 0 },
+      stage,
+      true,
+    );
+    const roleName =
+      idx === 0 && opts.firstRoleName
+        ? opts.firstRoleName
+        : 'role-' + String(opts.roleBaseIndex + idx);
+    out.push(
+      placedTextPiece(
+        roleName,
+        part,
+        cx,
+        opts.centerY,
+        {
+          font: 'sans',
+          weight: 'regular',
+          size: opts.roleSize,
+          color: opts.roleFg,
+          letterSpacing: 0,
+          lineHeight: 130,
+          shadow: Boolean(opts.shadow),
+        },
+        stage,
+      ),
+    );
+    cx += pw;
+    if (idx < parts.length - 1) {
+      cx += opts.dotGapPx;
+      out.push(
+        placedTextPiece(
+          'dot-' + String(opts.dotBaseIndex + idx),
+          '·',
+          cx,
+          opts.centerY,
+          {
+            font: 'sans',
+            weight: 'regular',
+            size: opts.roleSize,
+            color: opts.dotFg,
+            letterSpacing: 0,
+            lineHeight: 120,
+            shadow: Boolean(opts.shadow),
+          },
+          stage,
+        ),
+      );
+      cx += opts.dotW + opts.dotGapPx;
+    }
+  });
+  return out;
+}
+
+/** LT-01 Documentary Interview (Still Water family): bare serif names + bold role, scrim OFF by default. */
+function planStillWaterInterview(ctx: LowerThirdContext): TitlePackLayout {
+  const { primary, secondary, eyebrow, dark, shadow, portrait, stage } = ctx;
+  const ink = dark ? 'F7F4EC' : '161815';
+  const enInk = dark ? 'E4DFD4' : '262924';
+  const roleInk = dark ? 'DED9CE' : '2A2D28';
+  const short = Math.min(stage.width, stage.height);
+  const mxPx = (portrait ? 7.8 : 6.8) * (stage.width / 100);
+  const maxW = stage.width * (portrait ? 0.74 : 0.72);
+  const pieces: TitlePackPiece[] = [];
+
+  const nameKm = primary
+    ? fitWrappedText(
+        primary,
+        { font: 'serif', weight: 'regular', size: 5.8, letterSpacing: 0 },
+        4.2,
+        2,
+        maxW,
+        stage,
+        { balance: true, shapedKhmer: true },
+      )
+    : null;
+  const nameEn = secondary
+    ? fitWrappedText(
+        secondary,
+        { font: 'serif', weight: 'regular', size: portrait ? 3.9 : 3.1, letterSpacing: 2 },
+        portrait ? 3.6 : 3.0,
+        2,
+        maxW,
+        stage,
+      )
+    : null;
+  const role = eyebrow
+    ? fitWrappedText(
+        eyebrow,
+        { font: 'sans', weight: 'bold', size: portrait ? 3.9 : 3.1, letterSpacing: 0 },
+        portrait ? 3.6 : 3.0,
+        3,
+        maxW,
+        stage,
+        { shapedKhmer: true },
+      )
+    : null;
+
+  const kmLH = 140;
+  const enLH = 122;
+  const roleLH = role && hasKhmer(role.text) ? 140 : 128;
+  const kmM = nameKm ? textBlockMetricsPx(nameKm.text, nameKm.size, kmLH, stage) : null;
+  const enM = nameEn ? textBlockMetricsPx(nameEn.text, nameEn.size, enLH, stage) : null;
+  const roleM = role ? textBlockMetricsPx(role.text, role.size, roleLH, stage) : null;
+
+  const gapKmEn = Math.round(short * (portrait ? 0.014 : 0.012));
+  const gapToRole = Math.round(short * (portrait ? 0.016 : 0.015));
+  const totalH =
+    (kmM?.height ?? 0) +
+    (kmM && enM ? gapKmEn : 0) +
+    (enM?.height ?? 0) +
+    ((kmM || enM) && roleM ? gapToRole : 0) +
+    (roleM?.height ?? 0);
+  let cursorPx = Math.max(
+    stage.height * (portrait ? 0.12 : 0.08),
+    stage.height * (portrait ? 0.79 : 0.875) - totalH,
+  );
+
+  if (nameKm && kmM) {
+    const cy = cursorPx - kmM.topOffsetFromCenter;
+    pieces.push(
+      placedTextPiece(
+        'primary',
+        nameKm.text,
+        mxPx,
+        cy,
+        {
+          font: 'serif',
+          weight: 'regular',
+          size: nameKm.size,
+          color: ink,
+          letterSpacing: 0,
+          lineHeight: kmLH,
+          shadow,
+        },
+        stage,
+      ),
+    );
+    cursorPx = cy + kmM.bottomOffsetFromCenter + (enM ? gapKmEn : gapToRole);
+  }
+  if (nameEn && enM) {
+    const cy = cursorPx - enM.topOffsetFromCenter;
+    pieces.push(
+      placedTextPiece(
+        'secondary',
+        nameEn.text,
+        mxPx,
+        cy,
+        {
+          font: 'serif',
+          weight: 'regular',
+          size: nameEn.size,
+          color: nameKm ? enInk : ink,
+          letterSpacing: 2,
+          lineHeight: enLH,
+          shadow,
+        },
+        stage,
+      ),
+    );
+    cursorPx = cy + enM.bottomOffsetFromCenter + gapToRole;
+  }
+  if (role && roleM) {
+    const cy = cursorPx - roleM.topOffsetFromCenter;
+    pieces.push(
+      placedTextPiece(
+        'role',
+        role.text,
+        mxPx,
+        cy,
+        {
+          font: 'sans',
+          weight: 'bold',
+          size: role.size,
+          color: nameKm || nameEn ? roleInk : ink,
+          letterSpacing: 0,
+          lineHeight: roleLH,
+          shadow,
+        },
+        stage,
+      ),
+    );
+  }
+  return {
+    packId: 'still_water_interview',
+    groupName: TITLE_PACK_DEFAULTS.still_water_interview.groupName,
+    pieces,
+  };
+}
+
+/** LT-02 Newsroom Correspondent (Broadsheet family): pill on 16:9, plain place on 9:16, >=20px KM->EN gap. */
+function planBroadsheetCorrespondent(ctx: LowerThirdContext): TitlePackLayout {
+  const { primary, secondary, eyebrow, badge, dark, shadow, portrait, stage } = ctx;
+  const short = Math.min(stage.width, stage.height);
+  const mxPx = (portrait ? 7.8 : 6.8) * (stage.width / 100);
+  const maxW = stage.width * (portrait ? 0.74 : 0.72);
+  const pillBg = dark ? 'D3EF8D' : '171916';
+  const pillFg = dark ? '171916' : 'F4F5EE';
+  const placeFg = dark ? 'F4F5EE' : '171916';
+  const dotFg = dark ? 'C4C9BC' : '555A52';
+  const nameBg = dark ? 'F6F5F0' : '171916';
+  const nameFg = dark ? '141614' : 'F5F6F1';
+  const nameEnFg = dark ? '444842' : 'CBCFC5';
+  const roleBg = dark ? '262A24' : 'F4F3EE';
+  const roleFg = dark ? 'F0F2E9' : '171916';
+
+  const placeParts = splitByDot(badge, 2);
+  const placeKm = placeParts[0] ?? null;
+  const placeEn = placeParts[1] ?? null;
+  const placeSize = portrait ? 3.9 : 2.8;
+  const placeEnSize = portrait ? 3.2 : 2.4;
+  const nameSize = portrait ? 4.9 : 4.3;
+  const nameEnSize = portrait ? 3.9 : 3.0;
+  const roleSize = portrait ? 3.9 : 3.1;
+  const gapY = Math.max(5, Math.round(short * 0.0065));
+  const kmEnGapPx = Math.round(short * 0.022);
+  const padXName = Math.round(short * 0.022);
+  const padYName = Math.round(short * 0.0145);
+  const padXRole = Math.round(short * 0.02);
+  const padYRole = Math.round(short * 0.0125);
+
+  const roleFitted = eyebrow
+    ? fitWrappedText(
+        eyebrow,
+        { font: 'sans', weight: 'bold', size: roleSize, letterSpacing: 0 },
+        portrait ? 3.5 : 3.0,
+        3,
+        maxW - 2 * padXRole,
+        stage,
+        { shapedKhmer: true },
+      )
+    : null;
+  const roleLH = roleFitted && hasKhmer(roleFitted.text) ? 136 : 126;
+  const roleM = roleFitted
+    ? textBlockMetricsPx(roleFitted.text, roleFitted.size, roleLH, stage)
+    : null;
+  const roleW = roleFitted
+    ? widestLinePx(
+        roleFitted.text,
+        { font: 'sans', weight: 'bold', size: roleFitted.size, letterSpacing: 0 },
+        stage,
+        true,
+      )
+    : 0;
+
+  const kmFitted = primary
+    ? fitWrappedText(
+        primary,
+        { font: 'sans', weight: 'bold', size: nameSize, letterSpacing: 0 },
+        3.8,
+        2,
+        maxW - 2 * padXName,
+        stage,
+        { balance: true, shapedKhmer: true },
+      )
+    : null;
+  const enFitted = secondary
+    ? fitWrappedText(
+        secondary,
+        { font: 'sans', weight: 'regular', size: nameEnSize, letterSpacing: 0 },
+        portrait ? 3.5 : 3.0,
+        2,
+        maxW - 2 * padXName,
+        stage,
+      )
+    : null;
+  const kmLH = 136;
+  const enLH = 122;
+  const kmM = kmFitted ? textBlockMetricsPx(kmFitted.text, kmFitted.size, kmLH, stage) : null;
+  const enM = enFitted ? textBlockMetricsPx(enFitted.text, enFitted.size, enLH, stage) : null;
+  const kmW = kmFitted
+    ? widestLinePx(
+        kmFitted.text,
+        { font: 'sans', weight: 'bold', size: kmFitted.size, letterSpacing: 0 },
+        stage,
+        true,
+      )
+    : 0;
+  const enW = enFitted
+    ? widestLinePx(
+        enFitted.text,
+        { font: 'sans', weight: 'regular', size: enFitted.size, letterSpacing: 0 },
+        stage,
+      )
+    : 0;
+
+  const singleRowName =
+    !portrait &&
+    Boolean(kmFitted && enFitted) &&
+    !kmFitted!.text.includes('\n') &&
+    !enFitted!.text.includes('\n') &&
+    kmW + kmEnGapPx + enW + 2 * padXName <= maxW;
+  const padYNameEff = kmFitted && enFitted && !singleRowName ? Math.round(short * 0.017) : padYName;
+  const nameBoxW =
+    kmFitted && enFitted
+      ? (singleRowName ? kmW + kmEnGapPx + enW : Math.max(kmW, enW)) + 2 * padXName
+      : (kmW || enW) + 2 * padXName;
+  const nameBoxH =
+    kmM && enM
+      ? (singleRowName ? Math.max(kmM.height, enM.height) : kmM.height + kmEnGapPx + enM.height) +
+        2 * padYNameEff
+      : (kmM?.height ?? enM?.height ?? 0) + (kmM || enM ? 2 * padYNameEff : 0);
+
+  let cursorPx = stage.height * (portrait ? 0.79 : 0.88);
+  const roleStack: TitlePackPiece[] = [];
+  if (roleFitted && roleM) {
+    const boxW = roleW + 2 * padXRole;
+    const boxH = roleM.height + 2 * padYRole;
+    const boxTop = cursorPx - boxH;
+    roleStack.push(
+      rectBoxPiece(
+        'role-strip',
+        mxPx,
+        boxTop,
+        boxW,
+        boxH,
+        {
+          color: roleBg,
+          round: roleFitted.text.includes('\n') ? 14 : 18,
+          shadow,
+          opacity: dark ? 95 : 94,
+        },
+        stage,
+      ),
+      placedTextPiece(
+        'role',
+        roleFitted.text,
+        mxPx + padXRole,
+        boxTop + padYRole - roleM.topOffsetFromCenter,
+        {
+          font: 'sans',
+          weight: 'bold',
+          size: roleFitted.size,
+          color: roleFg,
+          letterSpacing: 0,
+          lineHeight: roleLH,
+          shadow: false,
+        },
+        stage,
+      ),
+    );
+    cursorPx = boxTop - gapY;
+  }
+
+  const nameStack: TitlePackPiece[] = [];
+  if (kmFitted || enFitted) {
+    const boxTop = cursorPx - nameBoxH;
+    const boxCy = boxTop + nameBoxH / 2;
+    nameStack.push(
+      rectBoxPiece(
+        'name-ribbon',
+        mxPx,
+        boxTop,
+        nameBoxW,
+        nameBoxH,
+        {
+          color: nameBg,
+          round: singleRowName || !(kmFitted && enFitted) ? 18 : 12,
+          shadow,
+          opacity: 98,
+        },
+        stage,
+      ),
+    );
+    if (kmFitted && kmM && enFitted && enM && singleRowName) {
+      nameStack.push(
+        placedTextPiece(
+          'primary',
+          kmFitted.text,
+          mxPx + padXName,
+          boxCy,
+          {
+            font: 'sans',
+            weight: 'bold',
+            size: kmFitted.size,
+            color: nameFg,
+            letterSpacing: 0,
+            lineHeight: kmLH,
+            shadow: false,
+          },
+          stage,
+        ),
+        placedTextPiece(
+          'secondary',
+          enFitted.text,
+          mxPx + padXName + kmW + kmEnGapPx,
+          boxCy,
+          {
+            font: 'sans',
+            weight: 'regular',
+            size: enFitted.size,
+            color: nameEnFg,
+            letterSpacing: 0,
+            lineHeight: enLH,
+            shadow: false,
+          },
+          stage,
+        ),
+      );
+    } else {
+      let ny = boxTop + padYNameEff;
+      if (kmFitted && kmM) {
+        const kmCy = ny - kmM.topOffsetFromCenter;
+        nameStack.push(
+          placedTextPiece(
+            'primary',
+            kmFitted.text,
+            mxPx + padXName,
+            kmCy,
+            {
+              font: 'sans',
+              weight: 'bold',
+              size: kmFitted.size,
+              color: nameFg,
+              letterSpacing: 0,
+              lineHeight: kmLH,
+              shadow: false,
+            },
+            stage,
+          ),
+        );
+        ny = kmCy + kmM.bottomOffsetFromCenter + kmEnGapPx;
+      }
+      if (enFitted && enM) {
+        const enCy = ny - enM.topOffsetFromCenter;
+        nameStack.push(
+          placedTextPiece(
+            'secondary',
+            enFitted.text,
+            mxPx + padXName,
+            enCy,
+            {
+              font: 'sans',
+              weight: 'regular',
+              size: enFitted.size,
+              color: kmFitted ? nameEnFg : nameFg,
+              letterSpacing: 0,
+              lineHeight: enLH,
+              shadow: false,
+            },
+            stage,
+          ),
+        );
+      }
+    }
+    cursorPx = boxTop - gapY;
+  }
+
+  const placeStack: TitlePackPiece[] = [];
+  if (placeKm) {
+    if (portrait) {
+      const plGap = Math.round(short * 0.011);
+      const kmPW = measureTitleText(
+        placeKm,
+        { font: 'sans', weight: 'bold', size: placeSize, letterSpacing: 0 },
+        stage,
+        true,
+      );
+      const kmPM = textBlockMetricsPx(placeKm, placeSize, 125, stage);
+      const plainCy = cursorPx - Math.round(short * 0.005) - kmPM.bottomOffsetFromCenter;
+      placeStack.push(
+        placedTextPiece(
+          'place-label',
+          placeKm,
+          mxPx,
+          plainCy,
+          {
+            font: 'sans',
+            weight: 'bold',
+            size: placeSize,
+            color: placeFg,
+            letterSpacing: 0,
+            lineHeight: 125,
+            shadow,
+          },
+          stage,
+        ),
+      );
+      if (placeEn) {
+        const dotW = measureTitleText(
+          '·',
+          { font: 'sans', weight: 'regular', size: placeEnSize, letterSpacing: 0 },
+          stage,
+        );
+        const dotX = mxPx + kmPW + plGap;
+        placeStack.push(
+          placedTextPiece(
+            'place-dot',
+            '·',
+            dotX,
+            plainCy,
+            {
+              font: 'sans',
+              weight: 'regular',
+              size: placeEnSize,
+              color: dotFg,
+              letterSpacing: 0,
+              lineHeight: 110,
+              shadow,
+            },
+            stage,
+          ),
+          placedTextPiece(
+            'place-en',
+            placeEn,
+            dotX + dotW + plGap,
+            plainCy,
+            {
+              font: 'sans',
+              weight: 'heavy',
+              size: placeEnSize,
+              color: placeFg,
+              letterSpacing: 8,
+              lineHeight: 110,
+              shadow,
+            },
+            stage,
+          ),
+        );
+      }
+    } else {
+      const padXPill = Math.round(short * 0.017);
+      const padYPill = Math.round(short * 0.01);
+      const pillKm = hasKhmer(placeKm);
+      const pW = measureTitleText(
+        placeKm,
+        {
+          font: 'sans',
+          weight: pillKm ? 'bold' : 'heavy',
+          size: placeSize,
+          letterSpacing: pillKm ? 0 : 6,
+        },
+        stage,
+        true,
+      );
+      const pM = textBlockMetricsPx(placeKm, placeSize, 120, stage);
+      const pillBoxW = pW + 2 * padXPill;
+      const pillBoxH = pM.height + 2 * padYPill;
+      const boxTop = cursorPx - pillBoxH;
+      placeStack.push(
+        rectBoxPiece(
+          'place-pill',
+          mxPx,
+          boxTop,
+          pillBoxW,
+          pillBoxH,
+          { color: pillBg, round: 100, shadow },
+          stage,
+        ),
+        placedTextPiece(
+          'place-label',
+          placeKm,
+          mxPx + padXPill,
+          boxTop + padYPill - pM.topOffsetFromCenter,
+          {
+            font: 'sans',
+            weight: pillKm ? 'bold' : 'heavy',
+            size: placeSize,
+            color: pillFg,
+            letterSpacing: pillKm ? 0 : 6,
+            lineHeight: 120,
+            shadow: false,
+          },
+          stage,
+        ),
+      );
+      if (placeEn) {
+        placeStack.push(
+          placedTextPiece(
+            'place-en',
+            placeEn,
+            mxPx + pillBoxW + short * 0.015,
+            boxTop + pillBoxH / 2,
+            {
+              font: 'sans',
+              weight: 'heavy',
+              size: placeEnSize,
+              color: placeFg,
+              letterSpacing: 8,
+              lineHeight: 110,
+              shadow,
+            },
+            stage,
+          ),
+        );
+      }
+    }
+  }
+  return {
+    packId: 'broadsheet_correspondent',
+    groupName: TITLE_PACK_DEFAULTS.broadsheet_correspondent.groupName,
+    pieces: [...placeStack, ...nameStack, ...roleStack],
+  };
+}
+
+/** LT-03 Quiet Speaker Identifier: monochrome capsule, balanced padding, matched separator dots. */
+function planQuietSpeaker(ctx: LowerThirdContext): TitlePackLayout {
+  const { primary, secondary, dark, shadow, portrait, stage } = ctx;
+  const short = Math.min(stage.width, stage.height);
+  const mxPx = (portrait ? 7.8 : 6.8) * (stage.width / 100);
+  const maxW = stage.width * (portrait ? 0.74 : 0.76);
+  const capBg = dark ? '242722' : 'F8F8F5';
+  const capOpacity = dark ? 88 : 92;
+  const nameFg = dark ? 'F4F5F0' : '161815';
+  const roleFg = dark ? 'D2D5CD' : '3D403A';
+  const dotFg = dark ? '9DA198' : '6C7068';
+  const nameSize = portrait ? 4.4 : 3.6;
+  const roleSize = portrait ? 3.9 : 3.1;
+  const dotGapPx = Math.round(short * (portrait ? 0.013 : 0.0145));
+  const dotW = measureTitleText(
+    '·',
+    { font: 'sans', weight: 'regular', size: roleSize, letterSpacing: 0 },
+    stage,
+  );
+  const roleParts = splitByDot(secondary, 3);
+  const roleInlineW = roleParts.reduce(
+    (sum, part, idx) =>
+      sum +
+      measureTitleText(
+        part,
+        { font: 'sans', weight: 'regular', size: roleSize, letterSpacing: 0 },
+        stage,
+        true,
+      ) +
+      (idx < roleParts.length - 1 ? dotGapPx * 2 + dotW : 0),
+    0,
+  );
+
+  const padXSingle = Math.round(short * 0.026);
+  const padYSingle = Math.round(short * 0.0145);
+  const padXStacked = Math.round(short * 0.025);
+  const padYStacked = Math.round(short * 0.022);
+  const vGap = Math.round(short * 0.0115);
+  const bottomEdgePx = stage.height * (portrait ? 0.79 : 0.885);
+
+  const nameSingleW = primary
+    ? measureTitleText(
+        primary,
+        { font: 'sans', weight: 'bold', size: nameSize, letterSpacing: 0 },
+        stage,
+        true,
+      )
+    : 0;
+  const singleRow =
+    !portrait &&
+    Boolean(primary && roleParts.length > 0) &&
+    !primary!.includes('\n') &&
+    roleParts.every((p) => !p.includes('\n')) &&
+    nameSingleW + dotGapPx * 2 + dotW + roleInlineW + 2 * padXSingle <= maxW;
+  const pieces: TitlePackPiece[] = [];
+
+  if (primary && roleParts.length > 0 && singleRow) {
+    const nameM = textBlockMetricsPx(primary, nameSize, 130, stage);
+    const roleM = textBlockMetricsPx(roleParts[0]!, roleSize, 130, stage);
+    const boxW = nameSingleW + dotGapPx * 2 + dotW + roleInlineW + 2 * padXSingle;
+    const boxH = Math.max(nameM.height, roleM.height) + 2 * padYSingle;
+    const boxTop = bottomEdgePx - boxH;
+    const boxCy = boxTop + boxH / 2;
+    const dot0X = mxPx + padXSingle + nameSingleW + dotGapPx;
+    pieces.push(
+      rectBoxPiece(
+        'capsule',
+        mxPx,
+        boxTop,
+        boxW,
+        boxH,
+        { color: capBg, round: 100, shadow, opacity: capOpacity },
+        stage,
+      ),
+      placedTextPiece(
+        'primary',
+        primary,
+        mxPx + padXSingle,
+        boxCy,
+        {
+          font: 'sans',
+          weight: 'bold',
+          size: nameSize,
+          color: nameFg,
+          letterSpacing: 0,
+          lineHeight: 130,
+          shadow: false,
+        },
+        stage,
+      ),
+      placedTextPiece(
+        'dot-0',
+        '·',
+        dot0X,
+        boxCy,
+        {
+          font: 'sans',
+          weight: 'regular',
+          size: roleSize,
+          color: dotFg,
+          letterSpacing: 0,
+          lineHeight: 120,
+          shadow: false,
+        },
+        stage,
+      ),
+      ...inlineDotPartsPieces(
+        roleParts,
+        {
+          startX: dot0X + dotW + dotGapPx,
+          centerY: boxCy,
+          roleSize,
+          dotGapPx,
+          dotW,
+          roleFg,
+          dotFg,
+          roleBaseIndex: 0,
+          dotBaseIndex: 1,
+          firstRoleName: 'secondary',
+        },
+        stage,
+      ),
+    );
+  } else if (primary && roleParts.length > 0) {
+    const nameFitted = fitWrappedText(
+      primary,
+      { font: 'sans', weight: 'bold', size: nameSize, letterSpacing: 0 },
+      3.6,
+      2,
+      maxW - 2 * padXStacked,
+      stage,
+      { balance: true, shapedKhmer: true },
+    );
+    const nameW = widestLinePx(
+      nameFitted.text,
+      { font: 'sans', weight: 'bold', size: nameFitted.size, letterSpacing: 0 },
+      stage,
+      true,
+    );
+    const nameM = textBlockMetricsPx(nameFitted.text, nameFitted.size, 136, stage);
+    const inlineRoleFits =
+      roleParts.every((p) => !p.includes('\n')) && roleInlineW + 2 * padXStacked <= maxW;
+    if (inlineRoleFits) {
+      const roleM = textBlockMetricsPx(roleParts[0]!, roleSize, 130, stage);
+      const boxW = Math.max(nameW, roleInlineW) + 2 * padXStacked;
+      const boxH = nameM.height + vGap + roleM.height + 2 * padYStacked;
+      const boxTop = bottomEdgePx - boxH;
+      const nameCy = boxTop + padYStacked - nameM.topOffsetFromCenter;
+      const roleCy = nameCy + nameM.bottomOffsetFromCenter + vGap - roleM.topOffsetFromCenter;
+      pieces.push(
+        rectBoxPiece(
+          'capsule',
+          mxPx,
+          boxTop,
+          boxW,
+          boxH,
+          { color: capBg, round: 20, shadow, opacity: capOpacity },
+          stage,
+        ),
+        placedTextPiece(
+          'primary',
+          nameFitted.text,
+          mxPx + padXStacked,
+          nameCy,
+          {
+            font: 'sans',
+            weight: 'bold',
+            size: nameFitted.size,
+            color: nameFg,
+            letterSpacing: 0,
+            lineHeight: 136,
+            shadow: false,
+          },
+          stage,
+        ),
+        ...inlineDotPartsPieces(
+          roleParts,
+          {
+            startX: mxPx + padXStacked,
+            centerY: roleCy,
+            roleSize,
+            dotGapPx,
+            dotW,
+            roleFg,
+            dotFg,
+            roleBaseIndex: 0,
+            dotBaseIndex: 0,
+            firstRoleName: 'secondary',
+          },
+          stage,
+        ),
+      );
+    } else {
+      const roleFitted = fitWrappedText(
+        secondary!,
+        { font: 'sans', weight: 'regular', size: roleSize, letterSpacing: 0 },
+        portrait ? 3.5 : 3.0,
+        4,
+        maxW - 2 * padXStacked,
+        stage,
+        { shapedKhmer: true },
+      );
+      const roleW = widestLinePx(
+        roleFitted.text,
+        { font: 'sans', weight: 'regular', size: roleFitted.size, letterSpacing: 0 },
+        stage,
+        true,
+      );
+      const roleLH = hasKhmer(roleFitted.text) ? 140 : 128;
+      const roleM = textBlockMetricsPx(roleFitted.text, roleFitted.size, roleLH, stage);
+      const boxW = Math.max(nameW, roleW) + 2 * padXStacked;
+      const boxH = nameM.height + vGap + roleM.height + 2 * padYStacked;
+      const boxTop = bottomEdgePx - boxH;
+      const nameCy = boxTop + padYStacked - nameM.topOffsetFromCenter;
+      const roleCy = nameCy + nameM.bottomOffsetFromCenter + vGap - roleM.topOffsetFromCenter;
+      pieces.push(
+        rectBoxPiece(
+          'capsule',
+          mxPx,
+          boxTop,
+          boxW,
+          boxH,
+          { color: capBg, round: 20, shadow, opacity: capOpacity },
+          stage,
+        ),
+        placedTextPiece(
+          'primary',
+          nameFitted.text,
+          mxPx + padXStacked,
+          nameCy,
+          {
+            font: 'sans',
+            weight: 'bold',
+            size: nameFitted.size,
+            color: nameFg,
+            letterSpacing: 0,
+            lineHeight: 136,
+            shadow: false,
+          },
+          stage,
+        ),
+        placedTextPiece(
+          'secondary',
+          roleFitted.text,
+          mxPx + padXStacked,
+          roleCy,
+          {
+            font: 'sans',
+            weight: 'regular',
+            size: roleFitted.size,
+            color: roleFg,
+            letterSpacing: 0,
+            lineHeight: roleLH,
+            shadow: false,
+          },
+          stage,
+        ),
+      );
+    }
+  } else {
+    const solo = primary ?? secondary!;
+    const isName = Boolean(primary);
+    const soloFitted = fitWrappedText(
+      solo,
+      {
+        font: 'sans',
+        weight: isName ? 'bold' : 'regular',
+        size: isName ? nameSize : roleSize,
+        letterSpacing: 0,
+      },
+      portrait ? 3.5 : 3.0,
+      3,
+      maxW - 2 * padXSingle,
+      stage,
+      { balance: true, shapedKhmer: true },
+    );
+    const soloW = widestLinePx(
+      soloFitted.text,
+      {
+        font: 'sans',
+        weight: isName ? 'bold' : 'regular',
+        size: soloFitted.size,
+        letterSpacing: 0,
+      },
+      stage,
+      true,
+    );
+    const multiline = soloFitted.text.includes('\n');
+    const soloLH = hasKhmer(soloFitted.text) ? 138 : 126;
+    const soloM = textBlockMetricsPx(soloFitted.text, soloFitted.size, soloLH, stage);
+    const padY = multiline ? padYStacked : padYSingle;
+    const boxW = soloW + 2 * padXStacked;
+    const boxH = soloM.height + 2 * padY;
+    const boxTop = bottomEdgePx - boxH;
+    pieces.push(
+      rectBoxPiece(
+        'capsule',
+        mxPx,
+        boxTop,
+        boxW,
+        boxH,
+        { color: capBg, round: multiline ? 20 : 100, shadow, opacity: capOpacity },
+        stage,
+      ),
+      placedTextPiece(
+        isName ? 'primary' : 'secondary',
+        soloFitted.text,
+        mxPx + padXStacked,
+        boxTop + padY - soloM.topOffsetFromCenter,
+        {
+          font: 'sans',
+          weight: isName ? 'bold' : 'regular',
+          size: soloFitted.size,
+          color: isName ? nameFg : roleFg,
+          letterSpacing: 0,
+          lineHeight: soloLH,
+          shadow: false,
+        },
+        stage,
+      ),
+    );
+  }
+  return {
+    packId: 'quiet_speaker',
+    groupName: TITLE_PACK_DEFAULTS.quiet_speaker.groupName,
+    pieces,
+  };
+}
+
 /**
  * Generates an atomic, validated set of native `free_text` + `shape` clips representing one of the
  * approved v3 bilingual title compositions. Caller groups them with `makeGroup`.
@@ -657,7 +1726,9 @@ export function planTitlePackLayout(
   const badge = cleanOptional(input.badge, 'Badge');
   const footer = cleanOptional(input.footer, 'Footer');
 
-  if (!primary && !secondary) {
+  const allowsRoleOnly =
+    input.packId === 'still_water_interview' || input.packId === 'broadsheet_correspondent';
+  if (!primary && !secondary && !(allowsRoleOnly && (eyebrow || badge))) {
     reject('Enter at least one line of title text.');
   }
 
@@ -1399,6 +2470,21 @@ export function planTitlePackLayout(
       pieces,
     };
   }
+
+  const lowerThirdCtx: LowerThirdContext = {
+    primary,
+    secondary,
+    eyebrow,
+    badge,
+    dark,
+    shadow,
+    portrait,
+    stage,
+  };
+  if (input.packId === 'still_water_interview') return planStillWaterInterview(lowerThirdCtx);
+  if (input.packId === 'broadsheet_correspondent')
+    return planBroadsheetCorrespondent(lowerThirdCtx);
+  if (input.packId === 'quiet_speaker') return planQuietSpeaker(lowerThirdCtx);
 
   if (input.packId === 'broadsheet_news') {
     const ink = dark ? 'F6F5F0' : '121412';

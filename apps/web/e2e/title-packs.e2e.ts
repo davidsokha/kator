@@ -39,6 +39,21 @@ test('inserts Broadsheet, Sela, and Still Water packs as single-revision editabl
       file: 'still-water-location-editor.png',
       groupLabel: 'Still Water Location',
     },
+    {
+      option: 'Still Water interview',
+      file: 'still-water-interview-editor.png',
+      groupLabel: 'Still Water Interview',
+    },
+    {
+      option: 'Broadsheet correspondent',
+      file: 'broadsheet-correspondent-editor.png',
+      groupLabel: 'Broadsheet Correspondent',
+    },
+    {
+      option: 'Quiet speaker',
+      file: 'quiet-speaker-editor.png',
+      groupLabel: 'Quiet Speaker',
+    },
   ] as const;
 
   for (const pack of packs) {
