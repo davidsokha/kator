@@ -8,7 +8,8 @@ import type { WorkspaceDraft } from './clip-draft.js';
 import type { EditPlan } from './edit-planning.js';
 import { InspectorSection } from './InspectorSection.js';
 import { planBlend, planFades, planLook, planTurn } from './look-planning.js';
-import type { TimelineClipView } from './workspace-store.js';
+import { blendCommands } from './transition-planning.js';
+import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
 const APPEARANCE = [['opacity', 'inspector.opacity', 0, '%']] as const;
 const COLOR = [
@@ -51,8 +52,9 @@ export function TurnButtons({ clip, disabled, onSend }: SectionProps) {
   );
 }
 
-/** How see-through a picture is, or its basic colours. */
+/** How see-through a picture is and how it blends, or its basic colours. */
 export function LookSection({
+  project,
   clip,
   disabled,
   onSend,
@@ -60,6 +62,8 @@ export function LookSection({
   part,
   children,
 }: SectionProps & {
+  /** As saved, without what keyframes make of it now. */
+  readonly project: WorkspaceProjectView;
   /** Shown under the sliders. */
   readonly children?: ReactNode;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
@@ -90,7 +94,9 @@ export function LookSection({
           size="sm"
           variant="ghost"
           disabled={disabled || !changed}
-          onClick={() => onSend(planLook(clip.id, plain, blended ? null : undefined))}
+          onClick={() =>
+            onSend(planLook(clip.id, plain, blended ? blendCommands(project, clip.id, null) : []))
+          }
         >
           {t('common.reset')}
         </Button>
@@ -113,12 +119,20 @@ export function LookSection({
         />
       ))}
       {children}
+      {part === 'appearance' ? (
+        <BlendField project={project} clip={clip} disabled={disabled} onSend={onSend} />
+      ) : null}
     </InspectorSection>
   );
 }
 
 /** How the picture mixes with what lies below it. */
-export function BlendField({ clip, disabled, onSend }: SectionProps) {
+function BlendField({
+  project,
+  clip,
+  disabled,
+  onSend,
+}: SectionProps & { readonly project: WorkspaceProjectView }) {
   const { t } = useI18n();
   const blend = clip.blend ?? 'normal';
   return (
@@ -135,7 +149,8 @@ export function BlendField({ clip, disabled, onSend }: SectionProps) {
           }))}
           disabled={disabled}
           onChange={(value) => {
-            if (value !== blend) onSend(planBlend(clip.id, value === 'normal' ? null : value));
+            if (value === blend) return;
+            onSend(planBlend(project, clip.id, value === 'normal' ? null : value));
           }}
         />
       </div>

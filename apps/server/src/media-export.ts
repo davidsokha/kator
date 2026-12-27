@@ -1045,7 +1045,9 @@ export async function buildCompositionRenderPlan(
     const motion = framing || hasMotion(keyframes) ? titleMotion(framing, keyframes, doc) : null;
     // Without settings the pieces are drawn straight on the film, as if they were not grouped,
     // unless one of them blends: it does so only with the others in the group.
-    const plain = !motion && !look && !shape && !fades && !keyframes.length && !groupBlends(group);
+    const blend = clipBlend(clip);
+    const settings = motion ?? look ?? shape ?? fades ?? blend;
+    const plain = !settings && !keyframes.length && !groupBlends(group);
     const window = { x: 0, y: 0, width: doc.width, height: doc.height };
     const { x, y } = groupMiddle(clip);
     const middle = { x: x * doc.width, y: y * doc.height };
@@ -1074,6 +1076,7 @@ export async function buildCompositionRenderPlan(
         ...(look ? { look } : {}),
         ...(shape ? { shape } : {}),
         ...(fades ? { fades } : {}),
+        ...(blend ? { blend } : {}),
       });
     }
     const inside: GroupPlan = {
@@ -1163,6 +1166,7 @@ export async function buildCompositionRenderPlan(
         const framing = clipFraming(clip);
         const look = clipLook(clip);
         const shape = clipShape(clip);
+        const blend = clipBlend(clip);
         const motion =
           framing || hasMotion(keyframes) ? titleMotion(framing, keyframes, doc) : null;
         let title: PlacedTitle | null = null;
@@ -1233,6 +1237,7 @@ export async function buildCompositionRenderPlan(
             : {}),
           ...(look ? { look } : {}),
           ...(shape ? { shape } : {}),
+          ...(blend ? { blend } : {}),
         });
         continue;
       }
@@ -2271,6 +2276,8 @@ function buildComposition(
       prepared: string,
       clip: ActiveExportClip,
       nextComposite: string,
+      /** Where the prepared picture goes, as `x:y`. */
+      origin: string,
     ): void => {
       const { item } = clip;
       const id = `vblend${String(clip.inputIdx)}`;
@@ -2286,7 +2293,7 @@ function buildComposition(
         `[${id}part]select='${seen}+not(mod(n,${String(BLEND_IDLE_FRAMES)}))',${toColours}format=${onCanvas ? 'rgba' : 'gbrp'},split=${onCanvas ? '3' : '2'}[${id}base][${id}sheet]${onCanvas ? `[${id}under]` : ''}`,
         // The clip on a clear picture as large as what it is mixed with.
         `[${id}sheet]format=rgba,lutrgb=r=0:g=0:b=0:a=0[${id}clear]`,
-        `[${id}clear][${prepared}]overlay=${overlayOrigin(item)}:enable='${seen}':eof_action=pass:format=rgb,format=gbrap,split=${onCanvas ? '3' : '2'}[${id}own][${id}solid]${onCanvas ? `[${id}top]` : ''}`,
+        `[${id}clear][${prepared}]overlay=${origin}:enable='${seen}':eof_action=pass:format=rgb,format=gbrap,split=${onCanvas ? '3' : '2'}[${id}own][${id}solid]${onCanvas ? `[${id}top]` : ''}`,
         `[${id}solid]alphaextract[${id}alpha]`,
         `[${id}own]format=gbrp[${id}colours]`,
         `[${id}base]format=gbrp[${id}ground]`,
@@ -2426,8 +2433,13 @@ function buildComposition(
           slide && start && !motion
             ? `'${from ? String(from) : ''}${start < 0 ? '-' : from ? '+' : ''}2*round(${String(Math.abs(start) / 2)}*pow(clip(1-(t-(${(clip.effectiveAt - clip.localIn).toFixed(9)}))/${slide.seconds.toFixed(9)},0,1),3))'`
             : String(from);
+        const origin = `${along(slide?.x ?? 0, corner.x)}:${along(slide?.y ?? 0, corner.y)}`;
+        if (item.blend) {
+          blendOver(currentVideoLabel, prepared, clip, nextComposite, origin);
+          return nextComposite;
+        }
         filters.push(
-          `[${currentVideoLabel}][${prepared}]overlay=${along(slide?.x ?? 0, corner.x)}:${along(slide?.y ?? 0, corner.y)}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass${blend}[${nextComposite}]`,
+          `[${currentVideoLabel}][${prepared}]overlay=${origin}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass${blend}[${nextComposite}]`,
         );
         return nextComposite;
       }
@@ -2493,11 +2505,11 @@ function buildComposition(
         }
       }
 
+      const origin = overlayOrigin(item);
       if (item.blend) {
-        blendOver(currentVideoLabel, prepared, clip, nextComposite);
+        blendOver(currentVideoLabel, prepared, clip, nextComposite, origin);
         return nextComposite;
       }
-      const origin = overlayOrigin(item);
       filters.push(
         `[${currentVideoLabel}][${prepared}]overlay=${origin}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass${blend}[${nextComposite}]`,
       );

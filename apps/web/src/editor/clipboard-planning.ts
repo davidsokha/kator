@@ -86,6 +86,7 @@ function clipCommands(
         framing: clip.framing,
         shape: clip.shape,
         look: clip.look,
+        blend: clip.blend,
         keyframes,
       }),
     ];

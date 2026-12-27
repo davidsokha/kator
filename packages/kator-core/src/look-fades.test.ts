@@ -139,6 +139,31 @@ describe('look and fades', () => {
     ).toThrow();
   });
 
+  it('blend a title and a group, and stay when the words change', () => {
+    const title: EditCommand = {
+      ...{ kind: 'applyTemplate', clipId: 'words', trackId: 't1' },
+      ...{ at: f(0), duration: f(60), templateId: 'free_text', version: 1 },
+      props: { text: 'One' },
+    };
+    const film = run(
+      FILM,
+      { kind: 'addTrack', trackId: 't1', trackKind: 'overlay' },
+      title,
+      { kind: 'setClipBlend', clipId: 'words', blend: 'overlay' },
+      { ...title, props: { text: 'Two' } },
+    );
+    expect(clipBlend(clip(film, 'words'))).toBe('overlay');
+    const grouped = run(
+      film,
+      { kind: 'makeGroup', groupId: 'g', clipIds: ['words'] },
+      { kind: 'setClipBlend', clipId: 'g', blend: 'multiply' },
+    );
+    expect(clipBlend(clip(grouped, 'g'))).toBe('multiply');
+    expect(run(grouped, { kind: 'setClipBlend', clipId: 'g', blend: null })).toBe(
+      run(film, { kind: 'makeGroup', groupId: 'g', clipIds: ['words'] }),
+    );
+  });
+
   it('refuse to blend sound, or in a way that does not exist', () => {
     expect(() => run(FILM, { kind: 'setClipBlend', clipId: 'a', blend: 'screen' })).toThrow();
     expect(() =>

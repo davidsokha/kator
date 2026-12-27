@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { ClipFraming, ClipKeyframe, ClipShape, EditCommand } from '@kator/contracts';
+import type {
+  ClipBlend,
+  ClipFraming,
+  ClipKeyframe,
+  ClipShape,
+  EditCommand,
+} from '@kator/contracts';
 import { DEFAULT_LOOK, titleBox } from '@kator/core';
 import { planAlign } from './align-planning.js';
 import { applyDraft } from './clip-draft.js';
 import { copyClips, planPaste } from './clipboard-planning.js';
 import type { PlannedEdit } from './edit-planning.js';
 import { Film, t } from './film-fixture.test-support.js';
+import { losesSettings } from './group-planning.js';
+import { flatProject } from './group-view.js';
 import { keyframedPlan, projectAtTime } from './keyframe-view.js';
 import { pictureRect, shapeMaskId, shapeRect, titleLayout } from './picture-layout.js';
 import { clipAtPreviewPoint, clipOutline } from './preview-hit-test.js';
@@ -17,6 +25,7 @@ import { TitleSections } from './TitleSections.js';
 import { stageOf, type WorkspaceProjectView } from './workspace-store.js';
 
 beforeAll(() => {
+  Element.prototype.getAnimations ??= () => [];
   Object.assign(URL, { createObjectURL: () => 'blob:title', revokeObjectURL: () => undefined });
 });
 afterEach(() => {
@@ -208,6 +217,28 @@ describe('a title in the preview', () => {
   });
 });
 
+describe('a blended title or group', () => {
+  it('mixes with what is below in the preview, a group as one picture', async () => {
+    const blend = (clipId: string, value: ClipBlend): EditCommand => ({
+      ...{ kind: 'setClipBlend', clipId, blend: value },
+    });
+    const film = titled(blend('cut', 'multiply'));
+    expect((await drawn(viewOf(film), 24)).mixBlendMode).toBe('multiply');
+    film.run(
+      edit(
+        { kind: 'setClipBlend', clipId: 'cut', blend: null },
+        { kind: 'makeGroup', groupId: 'g', clipIds: ['cut'], name: 'Words' },
+      ),
+    );
+    const boxed = () => flatProject(film.view).clips.find(({ id }) => id === 'cut')?.piece?.boxed;
+    expect(boxed()).toBe(false);
+    film.run(edit(blend('g', 'screen')));
+    expect(boxed()).toBe(true);
+    // Taking the group apart would lose it, so Kator asks first.
+    expect(losesSettings(film.clip('g'))).toBe(true);
+  });
+});
+
 describe('a title in the Inspector', () => {
   function open(film: Film, frame: number) {
     let at = frame;
@@ -253,6 +284,20 @@ describe('a title in the Inspector', () => {
       { atMs: 0, zoom: 1, x: 0, y: 0, angle: 0 },
       { atMs: 1000, angle: 12 },
     ]);
+  });
+
+  it('is blended by name, and copied with it', () => {
+    const film = titled();
+    open(film, 24);
+    fireEvent.click(screen.getByRole('combobox', { name: 'Blend with what is below' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Overlay', hidden: true }));
+    expect(film.clip('cut').blend).toBe('overlay');
+    const view = viewOf(film);
+    film.run(planPaste(view, copyClips(view, ['cut'])!, 96));
+    expect(film.view.clips.filter(({ blend }) => blend === 'overlay')).toHaveLength(2);
+    const section = screen.getByText('Appearance').closest('section')!;
+    fireEvent.click(within(section).getByRole('button', { name: 'Reset' }));
+    expect(film.clip('cut').blend).toBeUndefined();
   });
 
   it('starts a mask on the words', () => {

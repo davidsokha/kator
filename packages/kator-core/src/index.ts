@@ -414,6 +414,7 @@ export {
   TRANSITION_MIN_MS,
   TRANSITION_SIDES,
   TRANSITION_TYPES,
+  planBlending,
   planTransition,
   transitionAt,
   transitionFilm,

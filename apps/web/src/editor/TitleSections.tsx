@@ -6,7 +6,7 @@ import { PositionSection } from './PictureSections.js';
 import { ShapeSection } from './ShapeSection.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
-/** Place, movement, mask and opacity of a title, with the controls that pictures have. */
+/** Place, movement, mask, opacity and blending of a title, with the controls that pictures have. */
 export function TitleSections({
   project,
   clip,
@@ -34,6 +34,7 @@ export function TitleSections({
       <ShapeSection {...common} onDraft={onDraft} keyframeTools={keyframeTools} />
       <LookSection
         part="appearance"
+        project={keyframeTools?.saved ?? project}
         clip={clip}
         disabled={disabled}
         onSend={onSend}

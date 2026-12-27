@@ -10,6 +10,7 @@ import { losesSettings, planMakeGroup } from './group-planning.js';
 import { flatProject } from './group-view.js';
 import { planBlend, planPasteSettings } from './look-planning.js';
 import { framedPictureStyle } from './picture-layout.js';
+import { planCutTransition } from './transition-planning.js';
 
 beforeAll(() => {
   Element.prototype.getAnimations ??= () => [];
@@ -23,18 +24,18 @@ const plan = (...commands: EditCommand[]): EditPlan => ({
   summary: 'test',
 });
 /** The film with a light over its first clip, on a track of its own. */
-const lit = () =>
-  new Film()
-    .run(
-      plan(
-        { kind: 'addTrack', trackId: 'v2', trackKind: 'video' },
-        {
-          ...{ kind: 'insertClip', clipId: 'light', mediaId: 'silent', trackId: 'v2' },
-          ...{ at: t(24), sourceIn: t(0), sourceOut: t(48) },
-        },
-      ),
-    )
-    .run(planBlend('light', 'screen'));
+const lit = () => {
+  const film = new Film().run(
+    plan(
+      { kind: 'addTrack', trackId: 'v2', trackKind: 'video' },
+      {
+        ...{ kind: 'insertClip', clipId: 'light', mediaId: 'silent', trackId: 'v2' },
+        ...{ at: t(24), sourceIn: t(0), sourceOut: t(48) },
+      },
+    ),
+  );
+  return film.run(planBlend(film.view, 'light', 'screen'));
+};
 
 const inspect = (film: Film, clipId: string) => {
   const onSubmitEdit = vi.fn();
@@ -119,6 +120,25 @@ describe('blending', () => {
     expect(losesSettings(group)).toBe(false);
   });
 
+  it('is changed in one step with the transition into the clip', () => {
+    const film = new Film();
+    film.run(planCutTransition(film.view, 'p2', { type: 'dissolve', durationMs: 500 }));
+    expect(film.clip('p1').fades).toBeUndefined();
+    const sent = planBlend(film.view, 'p2', 'screen');
+    expect(sent).toMatchObject({
+      commands: [
+        { kind: 'setClipBlend', clipId: 'p2', blend: 'screen' },
+        { kind: 'setClipFades', clipId: 'p1', fades: { inMs: 0, outMs: 500 } },
+      ],
+    });
+    film.run(sent);
+    // Taken back with the rest of the appearance, and so is the fade it needed.
+    const reset = inspect(film, 'p2');
+    const section = screen.getByText('Appearance').closest('section')!;
+    fireEvent.click(within(section).getByRole('button', { name: 'Reset' }));
+    expect(reset()).toContainEqual({ kind: 'setClipFades', clipId: 'p1', fades: null });
+  });
+
   it('lets a clip with nothing below it be grouped', () => {
     const film = new Film();
     const fills = (made: Film) => {
@@ -128,6 +148,6 @@ describe('blending', () => {
     };
     expect(fills(new Film())).toBe(true);
     // What lies below a blended clip can show through it.
-    expect(fills(film.run(planBlend('p2', 'multiply')))).toBe(false);
+    expect(fills(film.run(planBlend(film.view, 'p2', 'multiply')))).toBe(false);
   });
 });

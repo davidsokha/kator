@@ -79,13 +79,18 @@ async function pattern(project: KatorProject, more: readonly object[] = []) {
 }
 const MODES = ['screen', 'multiply', 'overlay', 'lighten', 'darken'] as const;
 
-async function compare(page: Page, project: KatorProject) {
+const MIDDLES = MODES.map((mode, index) => [mode, index * 15 + 7] as const);
+
+async function compare(
+  page: Page,
+  project: KatorProject,
+  moments: readonly (readonly [name: string, frame: number])[] = MIDDLES,
+) {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await openEditor(page, { expectProject: false });
   const exported = await project.exportMp4('blending.mp4');
   const pictures: Buffer[] = [];
-  for (const [index, mode] of MODES.entries()) {
-    const frame = index * 15 + 7;
+  for (const [mode, frame] of moments) {
     await goToFrame(page, frame);
     const shown = await seen(page);
     await page.screenshot({ path: test.info().outputPath(`${mode}.png`) });
@@ -149,6 +154,76 @@ test('draws blended clips in a turned group as in the export', async ({ page, pr
     },
   ]);
   await compare(page, project);
+});
+
+test('draws blended titles, shapes and groups as in the export', async ({ page, project }) => {
+  test.setTimeout(90_000);
+  const design = (clipId: string, index: number, templateId: string, props: object) => ({
+    ...{ kind: 'applyTemplate', clipId, trackId: 'v13', at: at(index * 15), duration: at(15) },
+    ...{ templateId, version: 1, props },
+  });
+  const box = { shape: 'rectangle', width: 60, height: 60, color: 'E0A050' };
+  const blend = (clipId: string, value: string) => ({ kind: 'setClipBlend', clipId, blend: value });
+  await pattern(project, [
+    { kind: 'addTrack', trackId: 'v13', trackKind: 'video' },
+    // The pattern is a piece of a group in two of the parts, and below them it does not blend.
+    ...['screen', 'multiply', 'lighten'].map((clipId) => ({ kind: 'removeClip', clipId })),
+    ...['overlay', 'darken'].map((clipId) => ({ kind: 'setClipBlend', clipId, blend: null })),
+    design('shape', 0, 'shape', box),
+    blend('shape', 'screen'),
+    design('words', 1, 'free_text', { text: 'BLEND', size: 40, weight: 'heavy', color: '40C0FF' }),
+    {
+      kind: 'setFraming',
+      clipId: 'words',
+      framing: { mode: 'fit', zoom: 1.2, x: 0, y: 0, angle: 8 },
+    },
+    blend('words', 'multiply'),
+    design('on-pattern', 2, 'shape', box),
+    { kind: 'makeGroup', groupId: 'plain', clipIds: ['overlay', 'on-pattern'], name: 'Plain' },
+    blend('plain', 'overlay'),
+    design('entering', 3, 'free_text', {
+      ...{ text: 'A B', size: 40, weight: 'heavy', color: 'FFC040', motion: 'words_rise' },
+    }),
+    blend('entering', 'lighten'),
+    design('on-turned', 4, 'shape', box),
+    { kind: 'makeGroup', groupId: 'turned', clipIds: ['darken', 'on-turned'], name: 'Turned' },
+    {
+      ...{ kind: 'setFraming', clipId: 'turned' },
+      framing: { mode: 'fit', zoom: 0.7, x: 0.05, y: 0, angle: 10 },
+    },
+    blend('turned', 'darken'),
+  ]);
+  const pictures = await compare(page, project);
+  // Each of them is really there: the same moments without them look different.
+  const bare = await project.postEdit(
+    await project.revision(),
+    ['shape', 'words', 'plain', 'entering', 'turned']
+      .map((clipId) => blend(clipId, ''))
+      .map((command) => ({ ...command, blend: null })),
+  );
+  expect(bare).toBe(200);
+  const plain = await project.exportMp4('plain.mp4');
+  for (const [i, [mode, frame]] of MIDDLES.entries()) {
+    const made = rgb(['-i', plain], `select=eq(n\\,${String(frame)}),${SMALL}`);
+    expect.soft(difference(pictures[i]!, made), mode).toBeGreaterThan(2);
+  }
+});
+
+test('draws a dissolve between blended clips as in the export', async ({ page, project }) => {
+  test.setTimeout(90_000);
+  await pattern(project, [
+    ...MODES.slice(2).map((clipId) => ({ kind: 'removeClip', clipId })),
+    { kind: 'setClipBlend', clipId: 'multiply', blend: 'lighten' },
+    {
+      ...{ kind: 'setTransition', clipId: 'multiply' },
+      transition: { type: 'dissolve', durationMs: 233 },
+    },
+  ]);
+  await compare(
+    page,
+    project,
+    [12, 15, 18, 21, 22, 24].map((frame) => [`frame ${String(frame)}`, frame] as const),
+  );
 });
 
 /** Real input: the setting is chosen in the Inspector and undone. */

@@ -428,7 +428,10 @@ export function TemplateOverlays({
   let failure: { label: string; message: string } | null = null;
   const drawLayer = ({ clip, localSeconds }: ActiveTemplate) => {
     const stage = stageOf(project);
-    const zIndex = zIndexByClipId?.get(clip.id);
+    const layer = {
+      zIndex: zIndexByClipId?.get(clip.id),
+      mixBlendMode: clip.blend ?? undefined,
+    };
     if (isDrawnShape(clip)) {
       const { durationSeconds = rationalTimeToSeconds(clip.durationTime) } = clip.template!;
       const design = shapeDesign(clip);
@@ -451,7 +454,7 @@ export function TemplateOverlays({
           clipId={clip.id}
           layout={layout}
           stage={stage}
-          style={{ opacity, zIndex, ...(placed ?? movedStyle(offset, stage)) }}
+          style={{ opacity, ...layer, ...(placed ?? movedStyle(offset, stage)) }}
         />
       ) : null;
     }
@@ -488,7 +491,7 @@ export function TemplateOverlays({
           style={{
             ...entranceStyle(entry.entrance.sheet, entering, stage),
             backgroundImage: `url("${entry.entrance.url}")`,
-            ...(placed ? {} : { opacity, zIndex }),
+            ...(placed ? {} : { opacity, ...layer }),
           }}
         />
       );
@@ -497,7 +500,7 @@ export function TemplateOverlays({
         <div
           key={`${clip.id}:entrance`}
           className="kator-preview-template"
-          style={{ ...placed, opacity, zIndex }}
+          style={{ ...placed, opacity, ...layer }}
         >
           {frame}
         </div>
@@ -515,7 +518,7 @@ export function TemplateOverlays({
         data-template-clip={clip.id}
         style={{
           opacity,
-          zIndex,
+          ...layer,
           ...(placed ?? movedStyle(offset, stage)),
         }}
       />

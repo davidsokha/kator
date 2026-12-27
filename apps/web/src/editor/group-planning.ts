@@ -104,7 +104,7 @@ export function planMakeGroup(
   };
 }
 
-/** Whether taking a group apart loses how it was moved, resized, masked, faded or animated. */
+/** Whether taking a group apart loses how it was moved, resized, masked, faded, blended or animated. */
 export const losesSettings = (clip: TimelineClipView) =>
   Boolean(clip.group) && hasOwnSettings(clip);
 
