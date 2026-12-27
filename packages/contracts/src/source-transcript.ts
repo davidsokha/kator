@@ -59,7 +59,7 @@ export type TranscriptOrigin =
             readonly tokensSha256: string;
           }
         | {
-            readonly id: 'whisper-large-v3-turbo' | 'krama-km';
+            readonly id: 'cohere-transcribe-2-nano' | 'whisper-large-v3-turbo' | 'krama-km';
             readonly modelSha256: string;
           };
     };

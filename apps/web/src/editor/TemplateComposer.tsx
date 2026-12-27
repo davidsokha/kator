@@ -147,12 +147,78 @@ export function TemplateComposer({
   const entrance = motion !== 'fade' && motions.includes(motion) ? motion : 'fade';
   const limits = TEXT_LIMITS[singleTemplateId];
   const free = singleTemplateId === 'free_text';
+  const activePackId = isPack && isTitlePackId(templateId) ? templateId : null;
+  const usesEyebrow =
+    activePackId === 'broadsheet_news' ||
+    activePackId === 'broadsheet_correspondent' ||
+    activePackId === 'sela_opener' ||
+    activePackId === 'still_water_opener' ||
+    activePackId === 'still_water_interview';
+  const usesBadge =
+    activePackId === 'broadsheet_news' || activePackId === 'broadsheet_correspondent';
+  const usesFooter = activePackId === 'sela_opener' || activePackId === 'sela_verse';
+  const isNamePairPack =
+    activePackId === 'still_water_interview' || activePackId === 'broadsheet_correspondent';
+  const isSpeakerPack = activePackId === 'quiet_speaker';
+  const primaryLabelKey =
+    activePackId === 'sela_artist_credit' || isSpeakerPack
+      ? 'template.pack.name'
+      : isNamePairPack
+        ? 'template.pack.nameKm'
+        : activePackId === 'still_water_location'
+          ? 'template.pack.place'
+          : 'template.pack.primary';
+  const primaryAriaKey =
+    activePackId === 'sela_artist_credit' || isSpeakerPack
+      ? 'template.pack.nameAria'
+      : isNamePairPack
+        ? 'template.pack.nameKmAria'
+        : activePackId === 'still_water_location'
+          ? 'template.pack.placeAria'
+          : 'template.pack.primaryAria';
+  const secondaryLabelKey =
+    activePackId === 'sela_artist_credit' || isSpeakerPack
+      ? 'template.pack.role'
+      : isNamePairPack
+        ? 'template.pack.nameEn'
+        : activePackId === 'still_water_location'
+          ? 'template.pack.metadata'
+          : 'template.pack.secondary';
+  const secondaryAriaKey =
+    activePackId === 'sela_artist_credit' || isSpeakerPack
+      ? 'template.pack.roleAria'
+      : isNamePairPack
+        ? 'template.pack.nameEnAria'
+        : activePackId === 'still_water_location'
+          ? 'template.pack.metadataAria'
+          : 'template.pack.secondaryAria';
+  const eyebrowLabelKey = isNamePairPack ? 'template.pack.role' : 'template.pack.eyebrow';
+  const eyebrowAriaKey = isNamePairPack ? 'template.pack.roleAria' : 'template.pack.eyebrowAria';
+  const badgeLabelKey =
+    activePackId === 'broadsheet_correspondent' ? 'template.pack.place' : 'template.pack.badge';
+  const badgeAriaKey =
+    activePackId === 'broadsheet_correspondent'
+      ? 'template.pack.placeAria'
+      : 'template.pack.badgeAria';
+  const badgeMaxLength = activePackId === 'broadsheet_correspondent' ? 60 : 12;
+  const footerLabelKey =
+    activePackId === 'sela_verse' ? 'template.pack.attribution' : 'template.pack.footer';
+  const footerAriaKey =
+    activePackId === 'sela_verse' ? 'template.pack.attributionAria' : 'template.pack.footerAria';
   const packHasUnsupported =
     isPack &&
-    [packPrimary, packSecondary, packEyebrow, packBadge, packFooter].some(
-      (value) => value.trim().length > 0 && freeTitleTextProblem(value) !== null,
-    );
-  const packEmpty = isPack && !packPrimary.trim() && !packSecondary.trim();
+    [
+      packPrimary,
+      packSecondary,
+      usesEyebrow ? packEyebrow : '',
+      usesBadge ? packBadge : '',
+      usesFooter ? packFooter : '',
+    ].some((value) => value.trim().length > 0 && freeTitleTextProblem(value) !== null);
+  const packEmpty =
+    isPack &&
+    !packPrimary.trim() &&
+    !packSecondary.trim() &&
+    !(isNamePairPack && (packEyebrow.trim() || (usesBadge && packBadge.trim())));
   const scriptWarning = isPack
     ? packHasUnsupported
       ? 'free'
@@ -209,9 +275,9 @@ export function TemplateComposer({
         durationSeconds,
         primaryText: packPrimary,
         secondaryText: packSecondary,
-        eyebrow: packEyebrow,
-        badge: packBadge,
-        footer: packFooter,
+        eyebrow: usesEyebrow ? packEyebrow : '',
+        badge: usesBadge ? packBadge : '',
+        footer: usesFooter ? packFooter : '',
         tone: packTone,
       });
       if (!plan.ok) {
@@ -279,9 +345,9 @@ export function TemplateComposer({
       {isPack && isTitlePackId(templateId) ? (
         <>
           <label className="kator-template-composer__field">
-            <span className="kator-template-composer__label">{t('template.pack.primary')}</span>
+            <span className="kator-template-composer__label">{t(primaryLabelKey)}</span>
             <Input
-              ariaLabel={t('template.pack.primaryAria')}
+              ariaLabel={t(primaryAriaKey)}
               placeholder={t('common.optional')}
               value={packPrimary}
               disabled={disabled}
@@ -289,48 +355,52 @@ export function TemplateComposer({
             />
           </label>
           <label className="kator-template-composer__field">
-            <span className="kator-template-composer__label">{t('template.pack.secondary')}</span>
+            <span className="kator-template-composer__label">{t(secondaryLabelKey)}</span>
             <Input
-              ariaLabel={t('template.pack.secondaryAria')}
+              ariaLabel={t(secondaryAriaKey)}
               placeholder={t('common.optional')}
               value={packSecondary}
               disabled={disabled}
               onValueChange={(v) => setPackSecondary(v.slice(0, MAX_FREE_TITLE_CHARS))}
             />
           </label>
-          <div className="kator-template-composer__row">
-            {templateId === 'broadsheet_news' ? (
-              <label className="kator-template-composer__field kator-template-composer__field--inline">
-                <span className="kator-template-composer__label">{t('template.pack.badge')}</span>
-                <Input
-                  ariaLabel={t('template.pack.badgeAria')}
-                  placeholder={t('common.optional')}
-                  value={packBadge}
-                  disabled={disabled}
-                  onValueChange={(v) => setPackBadge(v.slice(0, 12))}
-                />
-              </label>
-            ) : null}
+          {usesBadge || usesEyebrow ? (
+            <div className="kator-template-composer__row">
+              {usesBadge ? (
+                <label className="kator-template-composer__field kator-template-composer__field--inline">
+                  <span className="kator-template-composer__label">{t(badgeLabelKey)}</span>
+                  <Input
+                    ariaLabel={t(badgeAriaKey)}
+                    placeholder={t('common.optional')}
+                    value={packBadge}
+                    disabled={disabled}
+                    onValueChange={(v) => setPackBadge(v.slice(0, badgeMaxLength))}
+                  />
+                </label>
+              ) : null}
+              {usesEyebrow ? (
+                <label className="kator-template-composer__field">
+                  <span className="kator-template-composer__label">{t(eyebrowLabelKey)}</span>
+                  <Input
+                    ariaLabel={t(eyebrowAriaKey)}
+                    placeholder={t('common.optional')}
+                    value={packEyebrow}
+                    disabled={disabled}
+                    onValueChange={(v) => setPackEyebrow(v.slice(0, MAX_FREE_TITLE_CHARS))}
+                  />
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+          {usesFooter ? (
             <label className="kator-template-composer__field">
-              <span className="kator-template-composer__label">{t('template.pack.eyebrow')}</span>
+              <span className="kator-template-composer__label">{t(footerLabelKey)}</span>
               <Input
-                ariaLabel={t('template.pack.eyebrowAria')}
-                placeholder={t('common.optional')}
-                value={packEyebrow}
-                disabled={disabled}
-                onValueChange={(v) => setPackEyebrow(v.slice(0, 60))}
-              />
-            </label>
-          </div>
-          {templateId === 'sela_opener' ? (
-            <label className="kator-template-composer__field">
-              <span className="kator-template-composer__label">{t('template.pack.footer')}</span>
-              <Input
-                ariaLabel={t('template.pack.footerAria')}
+                ariaLabel={t(footerAriaKey)}
                 placeholder={t('common.optional')}
                 value={packFooter}
                 disabled={disabled}
-                onValueChange={(v) => setPackFooter(v.slice(0, 40))}
+                onValueChange={(v) => setPackFooter(v.slice(0, 60))}
               />
             </label>
           ) : null}

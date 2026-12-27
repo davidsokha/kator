@@ -187,7 +187,145 @@ describe('title pack planning & composer UI', () => {
     );
     fireEvent.click(screen.getByRole('combobox', { name: 'Title or subtitle style' }));
     expect(screen.queryByRole('option', { name: 'Sela opener' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Sela verse' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Sela artist credit' })).toBeNull();
     expect(screen.queryByRole('option', { name: 'Broadsheet news' })).toBeNull();
     expect(screen.queryByRole('option', { name: 'Still Water opening' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Still Water location' })).toBeNull();
+  });
+
+  it('supports wave-two packs with contextual labels, safe missing-field collapse, and atomic groups', () => {
+    const plans: PlannedEdit[] = [];
+    const onSubmitEdit = vi.fn((plan: PlannedEdit) => {
+      plans.push(plan);
+      return Promise.resolve();
+    });
+    render(
+      <TemplateComposer
+        project={PROJECT_16X9}
+        frame={0}
+        submitLabel="Insert at playhead"
+        onSubmitEdit={onSubmitEdit}
+      />,
+    );
+
+    const styleCombo = screen.getByRole('combobox', { name: 'Title or subtitle style' });
+    const submit = screen.getByRole('button', { name: 'Insert at playhead' }) as HTMLButtonElement;
+
+    // 02 Sela verse: shows Attribution, hides Label & Badge; clearing attribution removes line rule.
+    fireEvent.click(styleCombo);
+    fireEvent.click(screen.getByRole('option', { name: 'Sela verse' }));
+    expect(screen.queryByRole('textbox', { name: 'Optional index badge' })).toBeNull();
+    expect(
+      screen.queryByRole('textbox', { name: 'Optional eyebrow or location label' }),
+    ).toBeNull();
+    const attrib = screen.getByRole('textbox', { name: 'Optional verse attribution' });
+    fireEvent.input(attrib, { target: { value: '' } });
+    fireEvent.click(submit);
+    const verseApplies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
+    expect(
+      verseApplies.some((c) => c.kind === 'applyTemplate' && c.props['shape'] === 'line'),
+    ).toBe(false);
+    expect(plans.at(-1)!.commands.at(-1)?.kind).toBe('makeGroup');
+
+    // 03 Sela artist credit: shows Name & Role; clearing role removes inner rule, keeps fitted plate.
+    fireEvent.click(styleCombo);
+    fireEvent.click(screen.getByRole('option', { name: 'Sela artist credit' }));
+    expect(screen.queryByRole('textbox', { name: 'Optional verse attribution' })).toBeNull();
+    const nameInput = screen.getByRole('textbox', {
+      name: 'Artist or subject name',
+    }) as HTMLInputElement;
+    const roleInput = screen.getByRole('textbox', {
+      name: 'Optional role or location',
+    }) as HTMLInputElement;
+    expect(nameInput.value).toBe('សុខា ចាន់');
+    expect(roleInput.value).toBe('ជាងចម្លាក់ថ្ម · SIEM REAP');
+    fireEvent.input(roleInput, { target: { value: '' } });
+    fireEvent.click(submit);
+    const creditApplies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
+    expect(
+      creditApplies.some((c) => c.kind === 'applyTemplate' && c.props['shape'] === 'rectangle'),
+    ).toBe(true);
+    expect(
+      creditApplies.some((c) => c.kind === 'applyTemplate' && c.props['shape'] === 'line'),
+    ).toBe(false);
+
+    // 08 Still Water location: shows Place name & Metadata; zero shapes or rules.
+    fireEvent.click(styleCombo);
+    fireEvent.click(screen.getByRole('option', { name: 'Still Water location' }));
+    const placeInput = screen.getByRole('textbox', {
+      name: 'Location place name',
+    }) as HTMLInputElement;
+    const metaInput = screen.getByRole('textbox', {
+      name: 'Optional metadata line',
+    }) as HTMLInputElement;
+    expect(placeInput.value).toBe('កំពង់ឆ្នាំង');
+    expect(metaInput.value).toBe('Kampong Chhnang · ២០២៦');
+    fireEvent.click(submit);
+    const locApplies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
+    expect(
+      locApplies.every((c) => c.kind === 'applyTemplate' && c.templateId === 'free_text'),
+    ).toBe(true);
+    expect(plans.at(-1)!.commands.at(-1)?.kind).toBe('makeGroup');
+  });
+
+  it('exposes Wave 3 lower-third fields, full place string, and missing-role collapse', () => {
+    const plans: PlannedEdit[] = [];
+    const onSubmitEdit = vi.fn((plan: PlannedEdit) => {
+      plans.push(plan);
+      return Promise.resolve();
+    });
+    render(
+      <TemplateComposer
+        project={PROJECT_16X9}
+        frame={0}
+        submitLabel="Insert at playhead"
+        onSubmitEdit={onSubmitEdit}
+      />,
+    );
+    const styleCombo = screen.getByRole('combobox', { name: 'Title or subtitle style' });
+    const submit = screen.getByRole('button', { name: 'Insert at playhead' });
+
+    // LT-01: bare documentary interview (zero shapes, bold role)
+    fireEvent.click(styleCombo);
+    fireEvent.click(screen.getByRole('option', { name: 'Still Water interview' }));
+    fireEvent.click(submit);
+    const lt01Applies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
+    expect(
+      lt01Applies.every((c) => c.kind === 'applyTemplate' && c.templateId === 'free_text'),
+    ).toBe(true);
+    expect(plans.at(-1)!.commands.at(-1)?.kind).toBe('makeGroup');
+
+    // LT-02: correspondent accepts full place string (>12 chars) and collapses missing role
+    fireEvent.click(styleCombo);
+    fireEvent.click(screen.getByRole('option', { name: 'Broadsheet correspondent' }));
+    const placeInput = screen.getByRole('textbox', {
+      name: 'Location place name',
+    }) as HTMLInputElement;
+    expect(placeInput.value).toBe('ភ្នំពេញ · PHNOM PENH');
+    const roleInput = screen.getByRole('textbox', {
+      name: 'Optional role or location',
+    }) as HTMLInputElement;
+    fireEvent.input(roleInput, { target: { value: '' } });
+    fireEvent.click(submit);
+    const lt02Applies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
+    expect(
+      lt02Applies.some((c) => c.kind === 'applyTemplate' && c.props['shape'] === 'rectangle'),
+    ).toBe(true);
+    expect(plans.at(-1)!.commands.at(-1)?.kind).toBe('makeGroup');
+
+    // LT-03: quiet speaker collapses missing role with zero dots
+    fireEvent.click(styleCombo);
+    fireEvent.click(screen.getByRole('option', { name: 'Quiet speaker' }));
+    const spRole = screen.getByRole('textbox', {
+      name: 'Optional role or location',
+    }) as HTMLInputElement;
+    fireEvent.input(spRole, { target: { value: '' } });
+    fireEvent.click(submit);
+    const lt03Applies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
+    expect(lt03Applies.some((c) => c.kind === 'applyTemplate' && c.props['text'] === '·')).toBe(
+      false,
+    );
+    expect(plans.at(-1)!.commands.at(-1)?.kind).toBe('makeGroup');
   });
 });

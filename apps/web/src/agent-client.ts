@@ -305,7 +305,8 @@ export interface TranscriptSummary {
     | {
         readonly kind: 'asr';
         readonly engine: string;
-        readonly modelId?: 'krama-km' | 'whisper-large-v3-turbo' | 'sensevoice-small';
+        readonly modelId?:
+          'krama-km' | 'whisper-large-v3-turbo' | 'cohere-transcribe-2-nano' | 'sensevoice-small';
       };
   readonly language: { readonly tag: string | null; readonly basis: string };
   readonly cueCount: number;

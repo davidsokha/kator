@@ -1,4 +1,5 @@
 import type { GeneratedClipMaker } from '../clips/generated-clips.js';
+import type { AgentSpeechMaker } from './agent-speech.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
   CaptionCue,
@@ -126,6 +127,7 @@ export interface AgentMediaToolsHost {
   }): Promise<readonly { readonly startMs: number; readonly endMs: number }[]>;
   findBeats?(asset: MediaAssetRecord): Promise<MediaBeats>;
   readonly generatedClips?: GeneratedClipMaker | undefined;
+  readonly speech?: AgentSpeechMaker | undefined;
   sampleOcr?(input: {
     readonly asset: MediaAssetRecord;
     readonly atMs: number;
@@ -421,7 +423,7 @@ export async function readLocalTasks(input: {
 export function describeMediaJobError(code: string): string {
   switch (code) {
     case 'ASR_MODEL_NOT_INSTALLED':
-      return 'Required speech model is not installed. Ask the user to download SenseVoiceSmall INT8 (fast) or Whisper Large v3 Turbo (accurate) in Settings -> Local AI.';
+      return 'Required speech model is not installed. Ask the user to download Cohere Transcribe 2 Nano Q8_0 (fast) or Whisper Large v3 Turbo (accurate) in Settings -> Local AI.';
     case 'ASR_WORKER_UNAVAILABLE':
       return 'The local speech transcription worker is unavailable in this build.';
     case 'OCR_MODEL_NOT_INSTALLED':

@@ -9,7 +9,7 @@ import {
 import { filmGroups, filmScopes, flattenGroups } from './groups.js';
 import { inferTrackKind } from './media-kind.js';
 import { clipKeyframes, hasMotion, hasShapeMotion } from './keyframes.js';
-import { clipBlend, clipFraming, clipLook, framingRect, turnedSize } from './reel.js';
+import { clipBlend, clipFraming, clipLook, clipVolume, framingRect, turnedSize } from './reel.js';
 import { clipShape } from './shape.js';
 import { rationalTimeToSeconds } from './timing.js';
 import type { PropsOf } from './title-props.js';
@@ -166,6 +166,62 @@ function blendsWithNothing(
   });
 }
 
+/** Speech Kator made. The dub of a whole clip is one recording with pauses, and is not judged. */
+const SPEECH_SOURCE = /(?:^|\/)generated-[a-f0-9]{64}\.wav$/;
+const DUB_TRACK = 'audio-dub-km';
+/** Recordings end with a short silence. */
+const MAX_SPEECH_CUT_SECONDS = 0.15;
+const MAX_SPEECH_OVERLAP_SECONDS = 0.1;
+
+/** Speech that is cut, or heard at the same time as other speech: an agent may not hear it. */
+function speechProblems(document: ParsedFilmDocument, metadata: ProjectMetadata) {
+  const speech = flattenGroups(document)
+    .tracks.filter((track) => track.id !== DUB_TRACK && track.attrs['muted'] !== true)
+    .flatMap((track) => track.clips)
+    .filter((clip) => SPEECH_SOURCE.test(clip.sourcePath) && !clip.disabled && clipVolume(clip) > 0)
+    .map((clip) => {
+      const start = rationalTimeToSeconds(clip.at);
+      return { clip, start, end: start + rationalTimeToSeconds(clipTimelineDuration(clip)) };
+    })
+    .sort((a, b) => a.start - b.start);
+  const problems: {
+    readonly code: 'SPEECH_CUT_OFF' | 'SPEECH_OVERLAPS';
+    readonly clipId: string;
+    readonly key: string;
+    readonly message: string;
+  }[] = [];
+  for (const source of new Set(speech.map(({ clip }) => clip.sourcePath))) {
+    const asset = metadata.assets.find(({ aliasPath }) => aliasPath === source);
+    if (!asset) continue;
+    // Pieces of a cut recording play all of it together.
+    const pieces = speech.filter(({ clip }) => clip.sourcePath === source);
+    const from = Math.min(...pieces.map(({ clip }) => rationalTimeToSeconds(clip.sourceIn)));
+    const to = Math.max(...pieces.map(({ clip }) => rationalTimeToSeconds(clip.sourceOut)));
+    const missing = Math.max(from, rationalTimeToSeconds(asset.duration) - to);
+    if (missing <= MAX_SPEECH_CUT_SECONDS) continue;
+    const { clip, start } = pieces[0]!;
+    problems.push({
+      code: 'SPEECH_CUT_OFF',
+      clipId: clip.id,
+      key: source,
+      message: `The speech at ${start.toFixed(2)}s does not play whole: ${missing.toFixed(2)}s of it is cut off`,
+    });
+  }
+  let earlier = speech[0];
+  for (const next of speech.slice(1)) {
+    if (earlier && earlier.end - next.start > MAX_SPEECH_OVERLAP_SECONDS) {
+      problems.push({
+        code: 'SPEECH_OVERLAPS',
+        clipId: next.clip.id,
+        key: `${earlier.clip.sourcePath}|${next.clip.sourcePath}`,
+        message: `The speech at ${next.start.toFixed(2)}s starts ${(earlier.end - next.start).toFixed(2)}s before the speech before it ends`,
+      });
+    }
+    if (!earlier || next.end > earlier.end) earlier = next;
+  }
+  return problems;
+}
+
 /** How large a clip gets by its own zoom, or by the keyframes that take its place. */
 function largestZoom(clip: ParsedClip): number {
   const zooms = clipKeyframes(clip).flatMap(({ zoom }) => (zoom === undefined ? [] : [zoom]));
@@ -263,6 +319,14 @@ export function lintEdit(
   for (const { clipId, key, message } of blendsWithNothing(after)) {
     if (aloneBefore.has(key)) continue;
     warnings.push({ code: 'BLENDS_WITH_NOTHING', clipId, message, severity: 'warning' });
+  }
+
+  const spokenBefore = new Set(
+    speechProblems(before, metadata).map(({ code, key }) => `${code}|${key}`),
+  );
+  for (const { code, clipId, key, message } of speechProblems(after, metadata)) {
+    if (spokenBefore.has(`${code}|${key}`)) continue;
+    warnings.push({ code, clipId, message, severity: 'warning' });
   }
 
   if (propsOf) {

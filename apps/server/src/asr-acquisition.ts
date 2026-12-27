@@ -94,7 +94,7 @@ async function resolveInstalledAsrModel(
   models: LocalModelManager,
   mode: AsrMode,
 ): Promise<AsrWorkerRequest['model']> {
-  const modelId = mode === 'fast' ? 'sensevoice-small' : 'whisper-large-v3-turbo';
+  const modelId = mode === 'fast' ? 'cohere-transcribe-2-nano' : 'whisper-large-v3-turbo';
   const listed = await models.list();
   const status = listed.models.find((item) => item.package.id === modelId);
   if (!status || status.state !== 'installed' || !status.owned) {
@@ -108,11 +108,10 @@ async function resolveInstalledAsrModel(
       sha256: artifact.sha256,
     };
   };
-  if (modelId === 'sensevoice-small') {
+  if (modelId === 'cohere-transcribe-2-nano') {
     return {
-      id: 'sensevoice-small',
-      model: artifactFor('model.int8.onnx'),
-      tokens: artifactFor('tokens.txt'),
+      id: 'cohere-transcribe-2-nano',
+      model: artifactFor('cohere-transcribe-2-nano-q8_0.gguf'),
     };
   }
   return {
