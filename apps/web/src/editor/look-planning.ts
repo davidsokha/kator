@@ -1,4 +1,11 @@
-import type { ClipCrop, ClipFades, ClipLook, ClipMask, EditCommand } from '@kator/contracts';
+import type {
+  ClipBlend,
+  ClipCrop,
+  ClipFades,
+  ClipLook,
+  ClipMask,
+  EditCommand,
+} from '@kator/contracts';
 import { DEFAULT_LOOK, FADE_MAX_MS } from '@kator/core';
 import type { ClipClipboard } from './clipboard-planning.js';
 import {
@@ -20,10 +27,20 @@ function isDefaultLook(look: ClipLook): boolean {
   );
 }
 
-export function planLook(clipId: string, look: ClipLook | null): EditPlan {
+export function planLook(
+  clipId: string,
+  look: ClipLook | null,
+  /** Changed in the same step when given. */
+  blend?: ClipBlend | null,
+): EditPlan {
   return clipSettingPlan('Change look', [
     { kind: 'setClipLook', clipId, look: look && isDefaultLook(look) ? null : look },
+    ...(blend === undefined ? [] : [{ kind: 'setClipBlend' as const, clipId, blend }]),
   ]);
+}
+
+export function planBlend(clipId: string, blend: ClipBlend | null): EditPlan {
+  return clipSettingPlan('Change blending', [{ kind: 'setClipBlend', clipId, blend }]);
 }
 
 /**
@@ -92,8 +109,8 @@ export function planFades(
 }
 
 /**
- * Gives clips the settings of the copied one: framing, look, mask, covered areas, fades, volume and
- * keyframes, which keep their distance from the clip's start.
+ * Gives clips the settings of the copied one: framing, look, blending, mask, covered areas, fades,
+ * volume and keyframes, which keep their distance from the clip's start.
  * Pictures take them from the copied picture and sound from the copied sound. Speed is left out
  * because it would change how long a clip is.
  */
@@ -125,6 +142,9 @@ export function planPasteSettings(
         { kind: 'setClipLook', clipId, look: from.look ?? null },
         { kind: 'setMasks', clipId, masks: from.masks ?? [] },
         { kind: 'setShape', clipId, shape: from.shape ?? null },
+        ...(from.blend || clip.blend
+          ? [{ kind: 'setClipBlend' as const, clipId, blend: from.blend ?? null }]
+          : []),
       );
     }
     commands.push({ kind: 'setClipFades', clipId, fades: from.fades ?? null });

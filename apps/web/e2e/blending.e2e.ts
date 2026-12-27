@@ -1,0 +1,178 @@
+import { execFileSync } from 'node:child_process';
+import type { Page } from '@playwright/test';
+import {
+  type KatorProject,
+  expect,
+  openEditor,
+  revisionNumber,
+  test,
+  waitForMediaSettled,
+} from './harness.js';
+
+const [W, H, FPS] = [640, 360, 30];
+const at = (frames: number) => ({ ticks: String(frames), rateNumerator: FPS, rateDenominator: 1 });
+
+const rgb = (input: readonly string[], filter: string, data?: Buffer) =>
+  execFileSync(
+    'ffmpeg',
+    [
+      ...['-v', 'error', ...input, '-vf', filter, '-frames:v', '1'],
+      ...['-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
+    ],
+    { input: data, maxBuffer: 1 << 24 },
+  );
+
+const SMALL = `scale=${String(W / 2)}:${String(H / 2)}:flags=area`;
+
+/** The preview's picture, as the browser really draws it. */
+async function seen(page: Page): Promise<Buffer> {
+  await page.mouse.move(0, 0);
+  const shot = await page.locator('.kator-preview-stage').screenshot();
+  return rgb(['-f', 'png_pipe', '-i', 'pipe:0'], SMALL, shot);
+}
+const difference = (a: Buffer, b: Buffer) => {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 1) sum += Math.abs(a[i]! - b[i]!);
+  return sum / a.length;
+};
+
+async function goToFrame(page: Page, frame: number) {
+  await page.locator('.kator-timeline-toolbar__summary').click();
+  await page.keyboard.press('Home');
+  for (let step = 0; step < Math.floor(frame / FPS); step += 1) {
+    await page.keyboard.press('Shift+ArrowRight');
+  }
+  for (let step = 0; step < frame % FPS; step += 1) await page.keyboard.press('ArrowRight');
+  await waitForMediaSettled(page);
+  // An upper video stays unseen until the browser shows its frame.
+  await expect(page.locator('.kator-preview-stage [data-first-frame]')).toHaveCount(0);
+}
+
+/** Test bars, with a moving pattern over them that changes how it blends every half second. */
+async function pattern(project: KatorProject, more: readonly object[] = []) {
+  const { document, metadata } = await project.snapshot();
+  const media = (name: string) => {
+    const found = metadata.assets.find(({ aliasPath }) => aliasPath.includes(name));
+    if (!found) throw new Error(`No media ${name}`);
+    return found.assetId;
+  };
+  const commands = [
+    ...document.tracks.flatMap((track) =>
+      track.clips.map((clip) => ({ kind: 'removeClip', clipId: clip.id })),
+    ),
+    { kind: 'setStage', width: W, height: H },
+    ...['v11', 'v12'].map((trackId) => ({ kind: 'addTrack', trackId, trackKind: 'video' })),
+    {
+      ...{ kind: 'insertClip', clipId: 'below', mediaId: media('bars_a'), trackId: 'v11' },
+      ...{ at: at(0), sourceIn: at(0), sourceOut: at(75) },
+    },
+    ...MODES.flatMap((blend, index) => [
+      {
+        ...{ kind: 'insertClip', clipId: blend, mediaId: media('pattern_c'), trackId: 'v12' },
+        ...{ at: at(index * 15), sourceIn: at(index * 15), sourceOut: at(index * 15 + 15) },
+      },
+      { kind: 'setClipBlend', clipId: blend, blend },
+    ]),
+    ...more,
+  ];
+  expect(await project.postEdit(await project.revision(), commands)).toBe(200);
+}
+const MODES = ['screen', 'multiply', 'overlay', 'lighten', 'darken'] as const;
+
+async function compare(page: Page, project: KatorProject) {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openEditor(page, { expectProject: false });
+  const exported = await project.exportMp4('blending.mp4');
+  const pictures: Buffer[] = [];
+  for (const [index, mode] of MODES.entries()) {
+    const frame = index * 15 + 7;
+    await goToFrame(page, frame);
+    const shown = await seen(page);
+    await page.screenshot({ path: test.info().outputPath(`${mode}.png`) });
+    const made = rgb(['-i', exported], `select=eq(n\\,${String(frame)}),${SMALL}`);
+    // Colours of decoded video differ a little between the browser and FFmpeg.
+    expect.soft(difference(shown, made), mode).toBeLessThan(6);
+    pictures.push(made);
+  }
+  return pictures;
+}
+
+test('draws every way of blending in the preview as in the export', async ({ page, project }) => {
+  test.setTimeout(90_000);
+  await pattern(project);
+  await compare(page, project);
+});
+
+test('hands over to a clip that blends in another way while it plays', async ({
+  page,
+  project,
+}) => {
+  // Over a box instead of footage, so that the blended clips are the ones that lead playback.
+  await pattern(project, [
+    { kind: 'removeClip', clipId: 'below' },
+    {
+      ...{ kind: 'applyTemplate', clipId: 'box', trackId: 'v11', at: at(0), duration: at(75) },
+      ...{ templateId: 'shape', version: 1 },
+      props: { shape: 'rectangle', width: 1000, height: 1000, color: '5C7C8A' },
+    },
+  ]);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openEditor(page, { expectProject: false });
+  await goToFrame(page, 0);
+  const shown = () =>
+    page.evaluate(() => {
+      const video = [...document.querySelectorAll<HTMLElement>('.kator-preview-video')].find(
+        (item) => !item.classList.contains('kator-preview-video--standby'),
+      );
+      return video ? getComputedStyle(video.parentElement!).mixBlendMode : '';
+    });
+  expect(await shown()).toBe('screen');
+  await page.keyboard.press('Space');
+  for (const mode of MODES.slice(1)) await expect.poll(shown, { intervals: [30] }).toBe(mode);
+  await page.keyboard.press('Space');
+});
+
+test('draws blended clips in a turned group as in the export', async ({ page, project }) => {
+  test.setTimeout(90_000);
+  await pattern(project, [
+    {
+      ...{ kind: 'setFraming', clipId: 'below' },
+      framing: { mode: 'fit', zoom: 0.7, x: -0.1, y: 0 },
+    },
+    {
+      ...{ kind: 'makeGroup', groupId: 'grouped', clipIds: ['below', ...MODES] },
+      ...{ name: 'Lights', middle: { x: 0.5, y: 0.5 } },
+    },
+    {
+      ...{ kind: 'setFraming', clipId: 'grouped' },
+      framing: { mode: 'fit', zoom: 0.8, x: 0.05, y: 0, angle: 10 },
+    },
+  ]);
+  await compare(page, project);
+});
+
+/** Real input: the setting is chosen in the Inspector and undone. */
+test('blends a clip from the Inspector', async ({ page, project }) => {
+  await pattern(project, [{ kind: 'setClipBlend', clipId: 'screen', blend: null }]);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openEditor(page, { expectProject: false });
+  const revision = async () => revisionNumber(await project.revision());
+  const start = await revision();
+  await goToFrame(page, 5);
+  // The left of the pattern is red, that of the bars below it black.
+  await expect
+    .poll(async () => (await seen(page))[(H / 4) * (W / 2) * 3 + 30])
+    .toBeGreaterThan(200);
+  const plain = await seen(page);
+  await page.locator('.kator-timeline-track-row--video [data-clip-id="screen"]').click();
+  await page.getByRole('combobox', { name: 'Blend with what is below' }).click();
+  await page.getByRole('option', { name: 'Screen' }).click();
+  await expect.poll(revision).toBe(start + 1);
+  await expect(page.getByText('Black disappears.', { exact: false })).toBeVisible();
+  await expect.poll(async () => difference(await seen(page), plain)).toBeGreaterThan(10);
+  await page.screenshot({ path: test.info().outputPath('inspector.png') });
+  await page.locator('.kator-timeline-toolbar__summary').click();
+  await page.keyboard.press('Control+z');
+  await expect.poll(revision).toBe(start + 2);
+  await expect.poll(async () => difference(await seen(page), plain)).toBeLessThan(1);
+});

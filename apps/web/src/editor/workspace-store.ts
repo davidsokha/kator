@@ -1,5 +1,6 @@
 import type {
   CaptionStyle,
+  ClipBlend,
   ClipFades,
   ClipFraming,
   ClipKeyframe,
@@ -19,6 +20,7 @@ import {
   clipPlaysEmbeddedAudio,
   clipSpeed,
   clipTimelineDuration,
+  clipBlend,
   clipFades,
   clipFraming,
   clipKeyframes,
@@ -47,6 +49,7 @@ import {
   cutClip,
   filmGroups,
   filmScopes,
+  groupBlends,
   groupFills,
   groupMiddle,
   groupOrigin,
@@ -152,6 +155,8 @@ export interface TimelineClipView {
         readonly middle: { readonly x: number; readonly y: number };
         /** The space its pieces take up, around that middle. */
         readonly box: PixelRect;
+        /** Whether a piece of it blends, which it does only with the others in the group. */
+        readonly blends?: boolean | undefined;
         /** Whether it surely fills the stage, so that nothing below it shows through. */
         readonly full: boolean;
       }
@@ -181,6 +186,8 @@ export interface TimelineClipView {
   readonly shape?: ClipShape | null | undefined;
   /** How the picture is turned and coloured; absent as recorded. */
   readonly look?: ClipLook | null | undefined;
+  /** How the picture mixes with what lies below it; absent when it is drawn as usual. */
+  readonly blend?: ClipBlend | null | undefined;
   readonly fades?: ClipFades | null | undefined;
   /** Settings that change over the clip, timed in its source. Absent when there are none. */
   readonly keyframes?: readonly ClipKeyframe[] | undefined;
@@ -456,6 +463,7 @@ export function projectSnapshotToWorkspaceView(input: {
       const masks = clipMasks(clip);
       const shape = clipShape(clip);
       const look = clipLook(clip);
+      const blend = clipBlend(clip);
       const fades = clipFades(clip);
       const keyframes = clipKeyframes(clip);
       const volume = clipVolume(clip);
@@ -495,6 +503,7 @@ export function projectSnapshotToWorkspaceView(input: {
         ...(masks.length ? { masks } : {}),
         ...(shape ? { shape } : {}),
         ...(look ? { look } : {}),
+        ...(blend ? { blend } : {}),
         ...(fades ? { fades } : {}),
         ...(keyframes.length ? { keyframes } : {}),
         ...(volume !== 100 ? { volume } : {}),
@@ -557,6 +566,7 @@ export function projectSnapshotToWorkspaceView(input: {
         group: {
           middle,
           box: spaceAround(middle, pieces, media, stage),
+          ...(groupBlends(group) ? { blends: true } : {}),
           full: groupFills(
             group,
             stage,

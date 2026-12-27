@@ -2,11 +2,16 @@ import { useState, type FormEvent } from 'react';
 import {
   FREE_TITLE_DEFAULTS,
   MAX_FREE_TITLE_CHARS,
+  TITLE_PACK_DEFAULTS,
+  TITLE_PACK_IDS,
   freeTitleTextProblem,
+  isTitlePackId,
   templateFontCovers,
   templateMotionsFor,
   type FreeTitleProps,
   type TemplateMotion,
+  type TitlePackId,
+  type TitlePackTone,
   type TitleTemplateId,
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
@@ -14,13 +19,17 @@ import {
   Button,
   Input,
   NumberInput,
+  Segmented,
   Select,
   SwitchField,
   type SelectOption,
 } from '../ui/primitives.js';
 import { planApplyTemplate, type EditPlan, type PlannedEdit } from './edit-planning.js';
 import { FreeTitleFields } from './FreeTitleFields.js';
+import { planInsertTitlePack } from './title-pack-planning.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
+
+type ComposerStyle = TitleTemplateId | TitlePackId;
 
 const KHMER_SCRIPT_RE = /[\u1780-\u17FF\u19E0-\u19FF]/;
 
@@ -110,7 +119,7 @@ export function TemplateComposer({
   disabled = false,
 }: TemplateComposerProps) {
   const { t } = useI18n();
-  const [templateId, setTemplateId] = useState<TitleTemplateId>(initialTemplateId);
+  const [templateId, setTemplateId] = useState<ComposerStyle>(initialTemplateId);
   const [text, setText] = useState(initialText);
   const [subtitle, setSubtitle] = useState(initialSubtitle);
   const [anchor, setAnchor] = useState(initialAnchor);
@@ -121,20 +130,38 @@ export function TemplateComposer({
     shadow: true,
     ...initialStyle,
   });
+  const [packPrimary, setPackPrimary] = useState('');
+  const [packSecondary, setPackSecondary] = useState('');
+  const [packEyebrow, setPackEyebrow] = useState('');
+  const [packBadge, setPackBadge] = useState('');
+  const [packFooter, setPackFooter] = useState('');
+  const [packTone, setPackTone] = useState<TitlePackTone>('light_text');
   const [whoosh, setWhoosh] = useState(false);
   const [adding, setAdding] = useState(false);
   const [durationSeconds, setDurationSeconds] = useState(initialDurationSeconds);
   const [error, setError] = useState<string | null>(null);
-  const motions = templateMotionsFor(templateId);
+  const isPack = !clipId && isTitlePackId(templateId);
+  const singleTemplateId: TitleTemplateId = isTitlePackId(templateId) ? 'free_text' : templateId;
+  const motions = templateMotionsFor(singleTemplateId);
   // A direction the chosen style does not offer falls back to the fade, as the menu shows.
   const entrance = motion !== 'fade' && motions.includes(motion) ? motion : 'fade';
-  const limits = TEXT_LIMITS[templateId];
-  const free = templateId === 'free_text';
-  const scriptWarning = free
-    ? freeTitleTextProblem(text)
+  const limits = TEXT_LIMITS[singleTemplateId];
+  const free = singleTemplateId === 'free_text';
+  const packHasUnsupported =
+    isPack &&
+    [packPrimary, packSecondary, packEyebrow, packBadge, packFooter].some(
+      (value) => value.trim().length > 0 && freeTitleTextProblem(value) !== null,
+    );
+  const packEmpty = isPack && !packPrimary.trim() && !packSecondary.trim();
+  const scriptWarning = isPack
+    ? packHasUnsupported
       ? 'free'
       : null
-    : (checkUnsupportedText(text) ?? checkUnsupportedText(subtitle));
+    : free
+      ? freeTitleTextProblem(text)
+        ? 'free'
+        : null
+      : (checkUnsupportedText(text) ?? checkUnsupportedText(subtitle));
   const scriptNotice =
     scriptWarning === 'khmer'
       ? t('template.khmerNotice')
@@ -142,28 +169,71 @@ export function TemplateComposer({
         ? t('template.latinNotice')
         : scriptWarning === 'free'
           ? t('template.free.textNotice')
-          : null;
-  const templateOptions: SelectOption<TitleTemplateId>[] = TEMPLATE_OPTION_DEFS.map((o) => ({
-    value: o.value,
-    label: t(o.key),
-  }));
+          : packEmpty
+            ? t('template.pack.emptyNotice')
+            : null;
+  const templateOptions: SelectOption<ComposerStyle>[] = [
+    ...TEMPLATE_OPTION_DEFS.map((o) => ({ value: o.value, label: t(o.key) })),
+    ...(!clipId
+      ? TITLE_PACK_IDS.map((id) => ({
+          value: id,
+          label: t(`template.pack.${id}` as const),
+        }))
+      : []),
+  ];
   const anchorOptions: SelectOption<string>[] = ANCHOR_OPTION_DEFS.map((o) => ({
     value: o.value,
     label: t(o.key),
   }));
 
+  function handleStyleChange(next: ComposerStyle) {
+    setTemplateId(next);
+    setError(null);
+    if (isTitlePackId(next)) {
+      const defaults = TITLE_PACK_DEFAULTS[next];
+      setPackPrimary(defaults.primaryText);
+      setPackSecondary(defaults.secondaryText);
+      setPackEyebrow(defaults.eyebrow);
+      setPackBadge(defaults.badge);
+      setPackFooter(defaults.footer);
+      setDurationSeconds(defaults.durationSeconds);
+    }
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (isPack && isTitlePackId(templateId)) {
+      const plan = planInsertTitlePack(project, {
+        packId: templateId,
+        frame,
+        durationSeconds,
+        primaryText: packPrimary,
+        secondaryText: packSecondary,
+        eyebrow: packEyebrow,
+        badge: packBadge,
+        footer: packFooter,
+        tone: packTone,
+      });
+      if (!plan.ok) {
+        setError(plan.reason);
+        return;
+      }
+      setError(null);
+      void onSubmitEdit(plan).then(() => {
+        onCancel?.();
+      });
+      return;
+    }
     const input = {
       clipId,
       trackId,
-      templateId,
+      templateId: singleTemplateId,
       frame,
       durationSeconds,
       text,
       subtitle,
       style: free ? style : undefined,
-      anchor: templateId === 'callout' ? anchor : undefined,
+      anchor: singleTemplateId === 'callout' ? anchor : undefined,
       motion: entrance === 'fade' ? undefined : entrance,
     };
     const plan = planApplyTemplate(project, input);
@@ -201,116 +271,208 @@ export function TemplateComposer({
           size="sm"
           value={templateId}
           options={templateOptions}
-          onChange={setTemplateId}
+          onChange={handleStyleChange}
           disabled={disabled}
         />
       </div>
 
-      <label className="kator-template-composer__field">
-        <div className="kator-template-composer__label-row">
-          <span className="kator-template-composer__label">{t('template.text')}</span>
-          <span className="kator-template-composer__count kator-num">
-            {text.length}/{limits.text}
-          </span>
-        </div>
-        {free ? (
-          <textarea
-            className="kator-textarea"
-            aria-label={t('template.textAria')}
-            rows={2}
-            placeholder={t('template.placeholderTitle')}
-            value={text}
-            disabled={disabled}
-            onChange={(event) => setText(event.target.value.slice(0, limits.text))}
-          />
-        ) : (
-          <Input
-            ariaLabel={t('template.textAria')}
-            placeholder={
-              templateId === 'lower_third'
-                ? t('template.placeholderLowerThird')
-                : t('template.placeholderTitle')
-            }
-            value={text}
-            disabled={disabled}
-            onValueChange={(v) => setText(v.slice(0, limits.text))}
-          />
-        )}
-      </label>
-
-      {free ? (
-        <FreeTitleFields style={style} disabled={disabled} onChange={setStyle} />
-      ) : (
-        <label className="kator-template-composer__field">
-          <div className="kator-template-composer__label-row">
-            <span className="kator-template-composer__label">{t('template.secondLine')}</span>
-            <span className="kator-template-composer__count kator-num">
-              {subtitle.length}/{limits.subtitle}
-            </span>
+      {isPack && isTitlePackId(templateId) ? (
+        <>
+          <label className="kator-template-composer__field">
+            <span className="kator-template-composer__label">{t('template.pack.primary')}</span>
+            <Input
+              ariaLabel={t('template.pack.primaryAria')}
+              placeholder={t('common.optional')}
+              value={packPrimary}
+              disabled={disabled}
+              onValueChange={(v) => setPackPrimary(v.slice(0, MAX_FREE_TITLE_CHARS))}
+            />
+          </label>
+          <label className="kator-template-composer__field">
+            <span className="kator-template-composer__label">{t('template.pack.secondary')}</span>
+            <Input
+              ariaLabel={t('template.pack.secondaryAria')}
+              placeholder={t('common.optional')}
+              value={packSecondary}
+              disabled={disabled}
+              onValueChange={(v) => setPackSecondary(v.slice(0, MAX_FREE_TITLE_CHARS))}
+            />
+          </label>
+          <div className="kator-template-composer__row">
+            {templateId === 'broadsheet_news' ? (
+              <label className="kator-template-composer__field kator-template-composer__field--inline">
+                <span className="kator-template-composer__label">{t('template.pack.badge')}</span>
+                <Input
+                  ariaLabel={t('template.pack.badgeAria')}
+                  placeholder={t('common.optional')}
+                  value={packBadge}
+                  disabled={disabled}
+                  onValueChange={(v) => setPackBadge(v.slice(0, 12))}
+                />
+              </label>
+            ) : null}
+            <label className="kator-template-composer__field">
+              <span className="kator-template-composer__label">{t('template.pack.eyebrow')}</span>
+              <Input
+                ariaLabel={t('template.pack.eyebrowAria')}
+                placeholder={t('common.optional')}
+                value={packEyebrow}
+                disabled={disabled}
+                onValueChange={(v) => setPackEyebrow(v.slice(0, 60))}
+              />
+            </label>
           </div>
-          <Input
-            ariaLabel={t('template.secondLineAria')}
-            placeholder={t('common.optional')}
-            value={subtitle}
-            disabled={disabled}
-            onValueChange={(v) => setSubtitle(v.slice(0, limits.subtitle))}
-          />
-        </label>
-      )}
-
-      <div className="kator-template-composer__field">
-        <span className="kator-template-composer__label">{t('template.motion')}</span>
-        <Select
-          ariaLabel={t('template.motionAria')}
-          size="sm"
-          value={entrance}
-          options={[
-            { value: 'fade', label: t('template.motion.fade') },
-            ...motions.map((value) => ({ value, label: t(`template.motion.${value}`) })),
-          ]}
-          onChange={setMotion}
-          disabled={disabled}
-        />
-      </div>
-
-      {onSubmitWithWhoosh && entrance !== 'fade' ? (
-        <SwitchField
-          label={t('template.whoosh')}
-          checked={whoosh}
-          disabled={disabled || adding}
-          onChange={setWhoosh}
-        />
-      ) : null}
-
-      <div className="kator-template-composer__row">
-        {templateId === 'callout' ? (
+          {templateId === 'sela_opener' ? (
+            <label className="kator-template-composer__field">
+              <span className="kator-template-composer__label">{t('template.pack.footer')}</span>
+              <Input
+                ariaLabel={t('template.pack.footerAria')}
+                placeholder={t('common.optional')}
+                value={packFooter}
+                disabled={disabled}
+                onValueChange={(v) => setPackFooter(v.slice(0, 40))}
+              />
+            </label>
+          ) : null}
           <div className="kator-template-composer__field">
-            <span className="kator-template-composer__label">{t('template.anchor')}</span>
+            <span className="kator-template-composer__label">{t('template.pack.tone')}</span>
+            <Segmented
+              ariaLabel={t('template.pack.toneAria')}
+              value={packTone}
+              disabled={disabled}
+              options={[
+                { value: 'light_text', label: t('template.pack.lightText') },
+                { value: 'dark_text', label: t('template.pack.darkText') },
+              ]}
+              onChange={setPackTone}
+            />
+          </div>
+          <div className="kator-template-composer__row">
+            <div className="kator-template-composer__field kator-template-composer__field--inline">
+              <span className="kator-template-composer__label">{t('template.duration')}</span>
+              <NumberInput
+                ariaLabel={t('template.durationAria')}
+                value={durationSeconds}
+                min={0.5}
+                max={15}
+                step={0.5}
+                unit="s"
+                readOnly={disabled}
+                onValueChange={setDurationSeconds}
+              />
+            </div>
+          </div>
+          <div className="kator-template-composer__notice">{t('template.pack.hint')}</div>
+        </>
+      ) : (
+        <>
+          <label className="kator-template-composer__field">
+            <div className="kator-template-composer__label-row">
+              <span className="kator-template-composer__label">{t('template.text')}</span>
+              <span className="kator-template-composer__count kator-num">
+                {text.length}/{limits.text}
+              </span>
+            </div>
+            {free ? (
+              <textarea
+                className="kator-textarea"
+                aria-label={t('template.textAria')}
+                rows={2}
+                placeholder={t('template.placeholderTitle')}
+                value={text}
+                disabled={disabled}
+                onChange={(event) => setText(event.target.value.slice(0, limits.text))}
+              />
+            ) : (
+              <Input
+                ariaLabel={t('template.textAria')}
+                placeholder={
+                  singleTemplateId === 'lower_third'
+                    ? t('template.placeholderLowerThird')
+                    : t('template.placeholderTitle')
+                }
+                value={text}
+                disabled={disabled}
+                onValueChange={(v) => setText(v.slice(0, limits.text))}
+              />
+            )}
+          </label>
+
+          {free ? (
+            <FreeTitleFields style={style} disabled={disabled} onChange={setStyle} />
+          ) : (
+            <label className="kator-template-composer__field">
+              <div className="kator-template-composer__label-row">
+                <span className="kator-template-composer__label">{t('template.secondLine')}</span>
+                <span className="kator-template-composer__count kator-num">
+                  {subtitle.length}/{limits.subtitle}
+                </span>
+              </div>
+              <Input
+                ariaLabel={t('template.secondLineAria')}
+                placeholder={t('common.optional')}
+                value={subtitle}
+                disabled={disabled}
+                onValueChange={(v) => setSubtitle(v.slice(0, limits.subtitle))}
+              />
+            </label>
+          )}
+
+          <div className="kator-template-composer__field">
+            <span className="kator-template-composer__label">{t('template.motion')}</span>
             <Select
-              ariaLabel={t('template.anchorAria')}
+              ariaLabel={t('template.motionAria')}
               size="sm"
-              value={anchor}
-              options={anchorOptions}
-              onChange={setAnchor}
+              value={entrance}
+              options={[
+                { value: 'fade', label: t('template.motion.fade') },
+                ...motions.map((value) => ({ value, label: t(`template.motion.${value}`) })),
+              ]}
+              onChange={setMotion}
               disabled={disabled}
             />
           </div>
-        ) : null}
 
-        <div className="kator-template-composer__field kator-template-composer__field--inline">
-          <span className="kator-template-composer__label">{t('template.duration')}</span>
-          <NumberInput
-            ariaLabel={t('template.durationAria')}
-            value={durationSeconds}
-            min={0.5}
-            max={15}
-            step={0.5}
-            unit="s"
-            readOnly={disabled}
-            onValueChange={setDurationSeconds}
-          />
-        </div>
-      </div>
+          {onSubmitWithWhoosh && entrance !== 'fade' ? (
+            <SwitchField
+              label={t('template.whoosh')}
+              checked={whoosh}
+              disabled={disabled || adding}
+              onChange={setWhoosh}
+            />
+          ) : null}
+
+          <div className="kator-template-composer__row">
+            {singleTemplateId === 'callout' ? (
+              <div className="kator-template-composer__field">
+                <span className="kator-template-composer__label">{t('template.anchor')}</span>
+                <Select
+                  ariaLabel={t('template.anchorAria')}
+                  size="sm"
+                  value={anchor}
+                  options={anchorOptions}
+                  onChange={setAnchor}
+                  disabled={disabled}
+                />
+              </div>
+            ) : null}
+
+            <div className="kator-template-composer__field kator-template-composer__field--inline">
+              <span className="kator-template-composer__label">{t('template.duration')}</span>
+              <NumberInput
+                ariaLabel={t('template.durationAria')}
+                value={durationSeconds}
+                min={0.5}
+                max={15}
+                step={0.5}
+                unit="s"
+                readOnly={disabled}
+                onValueChange={setDurationSeconds}
+              />
+            </div>
+          </div>
+        </>
+      )}
 
       {scriptNotice ? (
         <div className="kator-template-composer__notice" role="status">
@@ -337,7 +499,9 @@ export function TemplateComposer({
           type="submit"
           size="sm"
           variant="primary"
-          disabled={disabled || adding || !text.trim() || scriptWarning !== null}
+          disabled={
+            disabled || adding || (isPack ? packEmpty : !text.trim()) || scriptWarning !== null
+          }
         >
           {submitLabel}
         </Button>

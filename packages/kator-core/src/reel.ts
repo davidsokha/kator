@@ -1,4 +1,5 @@
 import type {
+  ClipBlend,
   ClipCrop,
   ClipFades,
   ClipFraming,
@@ -27,6 +28,15 @@ export const VOLUME_ATTR = 'data-kator-volume';
 export const DUCK_ATTR = 'data-kator-duck';
 export const LOOK_ATTR = 'data-kator-look';
 export const FADES_ATTR = 'data-kator-fades';
+export const BLEND_ATTR = 'data-kator-blend';
+
+export const CLIP_BLENDS = [
+  'screen',
+  'multiply',
+  'overlay',
+  'lighten',
+  'darken',
+] as const satisfies readonly ClipBlend[];
 
 /** Clip volume can be raised to twice the recorded level, for quiet recordings. */
 export const VOLUME_MAX = 200;
@@ -158,6 +168,15 @@ export function validateLook(raw: unknown): ClipLook | null {
   return same ? null : look;
 }
 
+/** A valid way to blend, or null for a picture that is drawn as usual. */
+export function validateBlend(raw: unknown): ClipBlend | null {
+  if (raw === null) return null;
+  return (
+    CLIP_BLENDS.find((blend) => blend === raw) ??
+    reject(`blend must be ${CLIP_BLENDS.join(', ')} or null`)
+  );
+}
+
 /** Valid fades, or null when there are none. */
 export function validateFades(raw: unknown): ClipFades | null {
   if (raw === null) return null;
@@ -211,6 +230,10 @@ export function clipMasks(clip: Pick<ParsedClip, 'id' | 'attrs'>): ClipMask[] {
 
 export function clipLook(clip: Pick<ParsedClip, 'id' | 'attrs'>): ClipLook | null {
   return validateLook(readJson(clip, LOOK_ATTR) ?? null);
+}
+
+export function clipBlend(clip: Pick<ParsedClip, 'attrs'>): ClipBlend | null {
+  return validateBlend(clip.attrs[BLEND_ATTR] ?? null);
 }
 
 export function clipFades(clip: Pick<ParsedClip, 'id' | 'attrs'>): ClipFades | null {

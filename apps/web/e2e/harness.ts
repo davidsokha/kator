@@ -36,6 +36,7 @@ export interface ProjectSnapshot {
     readonly name: string;
     readonly activeRevision: string;
     readonly locks: readonly { clipId: string; property: string }[];
+    readonly assets: readonly { assetId: string; aliasPath: string; sha256: string }[];
   };
   readonly document: {
     readonly tracks: readonly {

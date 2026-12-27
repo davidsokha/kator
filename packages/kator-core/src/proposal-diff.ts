@@ -35,9 +35,11 @@ import {
 } from './keyframes.js';
 import {
   DUCK_ATTR,
+  BLEND_ATTR,
   FADES_ATTR,
   FRAMING_ATTR,
   LOOK_ATTR,
+  clipBlend,
   clipFades,
   clipLook,
   MASKS_ATTR,
@@ -115,6 +117,7 @@ export interface ProposalSettingChange {
     | 'ducking'
     | 'speed'
     | 'look'
+    | 'blend'
     | 'fades'
     | 'keyframes';
   readonly before: string;
@@ -350,6 +353,11 @@ function describeLook(clip: ParsedClip): string {
   return parts.join(', ');
 }
 
+function describeBlend(clip: ParsedClip): string {
+  const blend = clipBlend(clip);
+  return blend ? `${blend[0]!.toUpperCase()}${blend.slice(1)}` : 'Normal';
+}
+
 function describeFades(clip: ParsedClip): string {
   const fades = clipFades(clip);
   return fades ? `In ${String(fades.inMs / 1000)} s, out ${String(fades.outMs / 1000)} s` : 'None';
@@ -426,6 +434,7 @@ function diffSettings(before: ParsedClip | undefined, after: ParsedClip): Propos
     shape: { attr: SHAPE_ATTR, text: describeShape, initial: 'None' },
     masks: { attr: MASKS_ATTR, text: describeMasks, initial: 'None' },
     look: { attr: LOOK_ATTR, text: describeLook, initial: 'As recorded' },
+    blend: { attr: BLEND_ATTR, text: describeBlend, initial: 'Normal' },
     fades: { attr: FADES_ATTR, text: describeFades, initial: 'None' },
     volume: {
       attr: VOLUME_ATTR,

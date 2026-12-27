@@ -1,3 +1,19 @@
+export {
+  TITLE_PACK_DEFAULTS,
+  TITLE_PACK_IDS,
+  TITLE_PACK_TONES,
+  isTitlePackId,
+  opacityLook,
+  phraseUnits,
+  planTitlePackLayout,
+  wrapTitlePackText,
+  type TitlePackId,
+  type TitlePackInput,
+  type TitlePackLayout,
+  type TitlePackPiece,
+  type TitlePackTone,
+} from './title-packs.js';
+
 export { lintEdit } from './edit-lint.js';
 
 export {
@@ -68,7 +84,7 @@ export {
   type FilmGroup,
   type GroupMiddle,
 } from './groups.js';
-export { groupFills } from './group-fill.js';
+export { groupBlends, groupFills } from './group-fill.js';
 export { propsFrom, restingBox, type PropsOf, type ReadShot } from './title-props.js';
 
 export {
@@ -331,6 +347,8 @@ export {
 
 export {
   MASK_MIN_SIDE,
+  BLEND_ATTR,
+  CLIP_BLENDS,
   DEFAULT_FRAMING,
   DEFAULT_LOOK,
   FADES_ATTR,
@@ -348,6 +366,7 @@ export {
   MAX_CLIP_MASKS,
   VOLUME_ATTR,
   clipDuckOthers,
+  clipBlend,
   clipFades,
   clipFraming,
   clipLook,
