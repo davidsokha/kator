@@ -9,9 +9,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import type { DrawnShapeKind } from '@kator/core';
+import type { AssetRegistryCategory, DrawnShapeKind, TitleTemplateId } from '@kator/core';
 import { formatLength } from './clock.js';
-import type { SoundEffectId } from '@kator/contracts';
+import type { CaptionPreset, SoundEffectId } from '@kator/contracts';
 import { useI18n } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
@@ -62,9 +62,8 @@ import {
   type AssetCategoryId,
   type AssetScopeId,
 } from './asset-library.js';
+import { AssetBrowser } from './AssetBrowser.js';
 import { SoundLibrary, type SoundLibraryApi } from './SoundLibrary.js';
-import { ShapeLibrary } from './ShapeLibrary.js';
-import { TransitionLibrary } from './TransitionLibrary.js';
 import { allClips } from './group-view.js';
 import { canInsertPart, type MediaParts, type PlannedEdit } from './edit-planning.js';
 import type {
@@ -98,6 +97,10 @@ export interface MediaPanelProps {
   readonly soundLibrary?: SoundLibraryApi | undefined;
   readonly onAddSound?: ((soundId: SoundEffectId) => Promise<void>) | undefined;
   readonly onAddShape?: ((kind: DrawnShapeKind) => void) | undefined;
+  readonly onAddTitle?: ((templateId: TitleTemplateId) => void) | undefined;
+  readonly onApplyCaptionPreset?: ((preset: CaptionPreset) => Promise<void> | void) | undefined;
+  readonly onOpenVoice?: (() => void) | undefined;
+  readonly onOpenSubtitles?: (() => void) | undefined;
   /** Clips selected on the timeline, which transitions go to. */
   readonly timelineSelection?: readonly string[] | undefined;
   /** Absent while edits cannot be sent. */
@@ -164,6 +167,8 @@ function CategoryIcon({ category }: { readonly category: AssetCategoryId }) {
   switch (category) {
     case 'media':
       return <FilmIcon size={14} />;
+    case 'builtin':
+      return <LayoutGridIcon size={14} />;
     case 'voices':
       return <MicrophoneIcon size={14} />;
     case 'templates':
@@ -251,6 +256,10 @@ export const MediaPanel = memo(function MediaPanel({
   soundLibrary,
   onAddSound,
   onAddShape,
+  onAddTitle,
+  onApplyCaptionPreset,
+  onOpenVoice,
+  onOpenSubtitles,
   timelineSelection = NOTHING,
   onSubmitEdit,
   onImport,
@@ -262,6 +271,7 @@ export const MediaPanel = memo(function MediaPanel({
   const [sortMode, setSortMode] = useState<MediaSortMode>('default');
   const [categoryOverflow, setCategoryOverflow] = useState({ left: false, right: false });
   const categoriesRef = useRef<HTMLDivElement>(null);
+  const categoryBtnRefs = useRef(new Map<AssetCategoryId, HTMLElement>());
   const [favorites, setFavorites] = useState<ReadonlySet<string>>(
     () => new Set(project ? loadFavoriteMediaIds(project.projectId) : []),
   );
@@ -325,6 +335,7 @@ export const MediaPanel = memo(function MediaPanel({
     setCategory(next);
     setScope(defaultScopeForCategory(next));
     setKindFilter('all');
+    categoryBtnRefs.current.get(next)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
   function scrollCategories(direction: -1 | 1) {
@@ -352,8 +363,22 @@ export const MediaPanel = memo(function MediaPanel({
     project && soundLibrary && category === 'sounds' && scope !== 'import',
   );
 
-  const showsShapes = category === 'shapes' && scope === 'library';
-  const showsTransitions = category === 'transitions' && scope === 'library';
+  const browserCategories = useMemo<readonly AssetRegistryCategory[] | undefined>(() => {
+    if (category === 'builtin') return undefined;
+    if (category === 'text') return ['captions', 'titles'];
+    if (category === 'shapes') return ['shapes'];
+    if (category === 'transitions') return ['transitions'];
+    if (category === 'voices') return ['voices'];
+    return undefined;
+  }, [category]);
+
+  const showsAssetBrowser =
+    scope !== 'import' &&
+    (category === 'builtin' ||
+      category === 'text' ||
+      category === 'shapes' ||
+      category === 'transitions' ||
+      category === 'voices');
 
   let emptyState: ReactNode = null;
   if (!project) {
@@ -450,16 +475,24 @@ export const MediaPanel = memo(function MediaPanel({
           aria-label={t('assets.categoriesAria')}
         >
           {ASSET_CATEGORIES.map((id) => (
-            <ChipButton
+            <span
               key={id}
-              tone="soft"
-              pressed={category === id}
-              className="kator-asset-category"
-              onPressedChange={() => selectCategory(id)}
+              ref={(node) => {
+                if (node) categoryBtnRefs.current.set(id, node);
+                else categoryBtnRefs.current.delete(id);
+              }}
+              className="kator-asset-category-wrap"
             >
-              <CategoryIcon category={id} />
-              <span>{t(ASSET_CATEGORY_LABEL_KEYS[id])}</span>
-            </ChipButton>
+              <ChipButton
+                tone="soft"
+                pressed={category === id}
+                className="kator-asset-category"
+                onPressedChange={() => selectCategory(id)}
+              >
+                <CategoryIcon category={id} />
+                <span>{t(ASSET_CATEGORY_LABEL_KEYS[id])}</span>
+              </ChipButton>
+            </span>
           ))}
         </div>
         {categoryOverflow.right ? (
@@ -477,19 +510,21 @@ export const MediaPanel = memo(function MediaPanel({
       </div>
 
       <div className="kator-asset-body">
-        <div className="kator-asset-scope" role="group" aria-label={t('assets.scopesAria')}>
-          {scopesForCategory().map((id) => (
-            <ChipButton
-              key={id}
-              tone="soft"
-              pressed={scope === id}
-              className="kator-asset-scope__button"
-              onPressedChange={() => setScope(id)}
-            >
-              {t(ASSET_SCOPE_LABEL_KEYS[id])}
-            </ChipButton>
-          ))}
-        </div>
+        {category === 'builtin' ? null : (
+          <div className="kator-asset-scope" role="group" aria-label={t('assets.scopesAria')}>
+            {scopesForCategory().map((id) => (
+              <ChipButton
+                key={id}
+                tone="soft"
+                pressed={scope === id}
+                className="kator-asset-scope__button"
+                onPressedChange={() => setScope(id)}
+              >
+                {t(ASSET_SCOPE_LABEL_KEYS[id])}
+              </ChipButton>
+            ))}
+          </div>
+        )}
 
         <div className="kator-asset-content">
           <div className="kator-asset-toolbar">
@@ -501,7 +536,7 @@ export const MediaPanel = memo(function MediaPanel({
               disabled={!project}
               onValueChange={onSearchChange}
             />
-            {onImport ? (
+            {category === 'media' && onImport ? (
               <IconButton
                 size="sm"
                 variant="secondary"
@@ -513,57 +548,73 @@ export const MediaPanel = memo(function MediaPanel({
                 <FolderOpenIcon size={16} />
               </IconButton>
             ) : null}
-            <DropdownMenu
-              ariaLabel={t('media.filterAria')}
-              title={`${t('media.filterAria')}: ${t(activeFilter.labelKey)}`}
-              variant="secondary"
-              size="sm"
-              triggerClassName="kator-btn--icon kator-media-filter-button"
-              disabled={!project || category !== 'media'}
-              triggerLabel={<FunnelIcon size={16} />}
-              items={MEDIA_FILTERS.map((option) => ({
-                id: `filter-${option.id}`,
-                label: t(option.labelKey),
-                disabled: kindFilter === option.id,
-                onSelect: () => setKindFilter(option.id),
-              }))}
-            />
-            <DropdownMenu
-              ariaLabel={t('media.sortAria')}
-              title={t('media.sortAria')}
-              variant="secondary"
-              size="sm"
-              triggerClassName="kator-btn--icon"
-              disabled={!project || scopedMedia.length < 2}
-              triggerLabel={<ArrowUpIcon size={16} />}
-              items={[
-                {
-                  id: 'sort-default',
-                  label: t('media.sort.default'),
-                  disabled: sortMode === 'default',
-                  onSelect: () => setSortMode('default'),
-                },
-                {
-                  id: 'sort-name',
-                  label: t('media.sort.name'),
-                  disabled: sortMode === 'name',
-                  onSelect: () => setSortMode('name'),
-                },
-                {
-                  id: 'sort-duration',
-                  label: t('media.sort.duration'),
-                  disabled: sortMode === 'duration',
-                  onSelect: () => setSortMode('duration'),
-                },
-                {
-                  id: 'sort-type',
-                  label: t('media.sort.type'),
-                  disabled: sortMode === 'type',
-                  onSelect: () => setSortMode('type'),
-                },
-              ]}
-            />
-            {showsSounds || showsTransitions ? null : (
+            {category === 'media' ? (
+              <>
+                <DropdownMenu
+                  ariaLabel={t('media.filterAria')}
+                  title={`${t('media.filterAria')}: ${t(activeFilter.labelKey)}`}
+                  variant="secondary"
+                  size="sm"
+                  triggerClassName="kator-btn--icon kator-media-filter-button"
+                  disabled={!project}
+                  triggerLabel={<FunnelIcon size={16} />}
+                  items={MEDIA_FILTERS.map((option) => ({
+                    id: `filter-${option.id}`,
+                    label: t(option.labelKey),
+                    disabled: kindFilter === option.id,
+                    onSelect: () => setKindFilter(option.id),
+                  }))}
+                />
+                <DropdownMenu
+                  ariaLabel={t('media.sortAria')}
+                  title={t('media.sortAria')}
+                  variant="secondary"
+                  size="sm"
+                  triggerClassName="kator-btn--icon"
+                  disabled={!project || scopedMedia.length < 2}
+                  triggerLabel={<ArrowUpIcon size={16} />}
+                  items={[
+                    {
+                      id: 'sort-default',
+                      label: t('media.sort.default'),
+                      disabled: sortMode === 'default',
+                      onSelect: () => setSortMode('default'),
+                    },
+                    {
+                      id: 'sort-name',
+                      label: t('media.sort.name'),
+                      disabled: sortMode === 'name',
+                      onSelect: () => setSortMode('name'),
+                    },
+                    {
+                      id: 'sort-duration',
+                      label: t('media.sort.duration'),
+                      disabled: sortMode === 'duration',
+                      onSelect: () => setSortMode('duration'),
+                    },
+                    {
+                      id: 'sort-type',
+                      label: t('media.sort.type'),
+                      disabled: sortMode === 'type',
+                      onSelect: () => setSortMode('type'),
+                    },
+                  ]}
+                />
+              </>
+            ) : null}
+            {category === 'builtin' ? (
+              <IconButton
+                size="sm"
+                variant="secondary"
+                aria-pressed={scope === 'favorites'}
+                aria-label={t('assetBrowser.favoritesOnly')}
+                title={t('assets.scope.favorites')}
+                onClick={() => setScope((prev) => (prev === 'favorites' ? 'library' : 'favorites'))}
+              >
+                {scope === 'favorites' ? <StarFilledIcon size={16} /> : <StarIcon size={16} />}
+              </IconButton>
+            ) : null}
+            {showsSounds ? null : (
               <Segmented
                 ariaLabel={t('media.viewAria')}
                 size="sm"
@@ -672,7 +723,7 @@ export const MediaPanel = memo(function MediaPanel({
           >
             <ContextMenuTrigger payload={{ kind: 'empty' }} disabled={!project}>
               <div
-                className="kator-media-scroll kator-asset-scroll"
+                className={`kator-media-scroll kator-asset-scroll${showsAssetBrowser ? ' kator-asset-scroll--browser' : ''}`}
                 onClick={(event) => {
                   if (event.target === event.currentTarget) {
                     if (onClearSelection) onClearSelection();
@@ -687,14 +738,25 @@ export const MediaPanel = memo(function MediaPanel({
                     favoritesOnly={scope === 'favorites'}
                     onAdd={onAddSound}
                   />
-                ) : project && showsShapes ? (
-                  <ShapeLibrary query={searchQuery} onAdd={onAddShape} />
-                ) : project && showsTransitions ? (
-                  <TransitionLibrary
+                ) : showsAssetBrowser ? (
+                  <AssetBrowser
                     project={project}
-                    selection={timelineSelection}
+                    allowedCategories={browserCategories}
                     query={searchQuery}
+                    viewMode={viewMode}
+                    favoritesOnly={scope === 'favorites'}
+                    timelineSelection={timelineSelection}
+                    playheadFrame={0}
+                    canEdit={Boolean(onSubmitEdit)}
+                    soundLibrary={soundLibrary}
+                    onApplyCaptionPreset={onApplyCaptionPreset}
+                    onAddTitle={onAddTitle}
+                    onAddShape={onAddShape}
+                    onAddSound={onAddSound}
                     onSubmitEdit={onSubmitEdit}
+                    onOpenVoice={onOpenVoice}
+                    onOpenSubtitles={onOpenSubtitles}
+                    onClearSearch={() => onSearchChange('')}
                   />
                 ) : (
                   (emptyState ??

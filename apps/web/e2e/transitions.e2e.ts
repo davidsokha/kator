@@ -56,10 +56,13 @@ test('shows each transition as it is exported', async ({ page, project }) => {
   // The library puts one at the cut of the selected clip, and says first what it costs.
   await page.getByRole('button', { name: 'Transitions', exact: true }).click();
   const library = page.getByRole('complementary', { name: 'Asset library' });
-  await expect(library.getByRole('button', { name: 'Slide', exact: true })).toBeDisabled();
+  await library.getByRole('option', { name: /^Slide/ }).click();
+  await expect(library.getByRole('button', { name: 'Apply transition' })).toBeDisabled();
   const second = page.locator('[data-clip-id]').filter({ hasText: 'bars b' }).first();
   await second.click();
-  await expect(library.getByText(/the film gets 0\.50 s shorter/)).toBeVisible();
+  await expect(
+    library.getByText(/Not enough trim — shortens by 0\.50 s \(Fade through black does not\)\./),
+  ).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('library.png') });
 
   // The clips meet at 4 s and overlap by half a second.
@@ -68,12 +71,13 @@ test('shows each transition as it is exported', async ({ page, project }) => {
   for (const name of ['Slide', 'Push', 'Wipe', 'Circle', 'Zoom']) {
     const before = await revision();
     await second.click();
-    await library.getByRole('button', { name, exact: true }).click();
+    const option = library.getByRole('option', { name: new RegExp(`^${name}`) });
+    if ((await option.getAttribute('aria-selected')) !== 'true') {
+      await option.click();
+    }
+    await library.getByRole('button', { name: 'Apply transition' }).click();
     await expect.poll(revision).toBe(before + 1);
-    await expect(library.getByRole('button', { name, exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expect(library.getByRole('button', { name: 'Remove transition' })).toBeVisible();
     await page.locator('.kator-timeline-toolbar__summary').click();
     await page.keyboard.press('Escape');
     await page.keyboard.press('Home');
