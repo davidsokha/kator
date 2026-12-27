@@ -1,0 +1,283 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  BUILTIN_KHMER_VOICE_PRESETS,
+  type MediaAssetRecord,
+  type ProjectMetadata,
+} from '@kator/contracts';
+import { rationalTimeToSeconds } from '@kator/core';
+import { detectSourceLanguage } from '../dubbing-translation.js';
+import { MAX_GENTLE_TEMPO } from '../dubbing-tts.js';
+import type { LocalModelManager } from '../local-models.js';
+import type { LocalTaskSupervisor } from '../local-tasks.js';
+import { ServerOperationError } from '../project/project-manager.js';
+import { resolveRuntimeTool } from '../runtime-tools.js';
+import {
+  TtsGenerationError,
+  generateKhmerSpeech,
+  ttsModelAvailable,
+  validateWavBuffer,
+} from '../tts-generation.js';
+import { resolveBuiltinVoicePreset } from '../voice-presets.js';
+import { WaitingJobs } from './waiting-jobs.js';
+
+const run = promisify(execFile);
+const TEMPO_TIMEOUT_MS = 60_000;
+export const MAX_SPEECH_LINES = 40;
+export const MAX_SPEECH_LINE_CHARS = 500;
+/** Lines made before are not made again when an agent changes some of them. */
+const REMEMBERED_LINES = 400;
+
+/**
+ * The voices an agent may speak with: only the ones that come with Kator, which are recordings of
+ * nobody. Voices on this computer that belong to a person are for the user to choose.
+ */
+export const AGENT_VOICES = BUILTIN_KHMER_VOICE_PRESETS.map(({ id, label }) => ({ id, label }));
+
+export interface SpeechLine {
+  readonly text: string;
+  readonly voiceId: string;
+  readonly maxSeconds?: number | undefined;
+}
+
+/** One recording, or without `mediaId` only the reason why there is none. */
+interface SpokenLine {
+  readonly mediaId?: string;
+  readonly seconds?: number;
+  readonly sourceOutTicks?: string;
+  readonly tempo?: number;
+  readonly problem?: string;
+}
+
+/** Speaks one text into a WAV file in `outputDir`, and returns its path. */
+export type SpeakLine = (input: {
+  readonly text: string;
+  readonly voiceId: string;
+  readonly outputDir: string;
+  readonly signal: AbortSignal;
+}) => Promise<string>;
+
+const refuse = (message: string) => new ServerOperationError('UNSUPPORTED_MUTATION', message, 400);
+
+export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
+  if (!Array.isArray(value) || !value.length || value.length > MAX_SPEECH_LINES) {
+    throw refuse(`make_speech needs 1 to ${String(MAX_SPEECH_LINES)} lines`);
+  }
+  return value.map((item: unknown, index) => {
+    const line = (item !== null && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const { voiceId, maxSeconds } = line;
+    const text = typeof line['text'] === 'string' ? line['text'].trim() : '';
+    const name = `Line ${String(index + 1)}`;
+    if (!text || text.length > MAX_SPEECH_LINE_CHARS) {
+      throw refuse(`${name} needs text of up to ${String(MAX_SPEECH_LINE_CHARS)} characters`);
+    }
+    if (detectSourceLanguage([text]) !== 'km') {
+      throw refuse(`${name} is not Khmer. Kator speaks only Khmer, so translate it first`);
+    }
+    if (!AGENT_VOICES.some(({ id }) => id === voiceId)) {
+      throw refuse(
+        `${name} needs a voiceId from the list in make_speech. Other voices are for the user to choose under Voice`,
+      );
+    }
+    if (
+      maxSeconds !== undefined &&
+      (typeof maxSeconds !== 'number' || !(maxSeconds >= 0.3 && maxSeconds <= 120))
+    ) {
+      throw refuse(`${name}: maxSeconds must be from 0.3 to 120`);
+    }
+    return { text, voiceId: voiceId as string, maxSeconds };
+  });
+}
+
+function speechFailure(error: unknown): unknown {
+  if (!(error instanceof TtsGenerationError)) return error;
+  const problem = (code: 'PROVIDER_UNAVAILABLE' | 'UNSUPPORTED_MUTATION', message: string) =>
+    new ServerOperationError(code, message, code === 'PROVIDER_UNAVAILABLE' ? 503 : 422);
+  switch (error.code) {
+    case 'TTS_MODEL_NOT_INSTALLED':
+      return problem(
+        'PROVIDER_UNAVAILABLE',
+        'Speech needs a voice model that is not installed. Tell the user to download VoxPocket or VoxCPM2 in Settings → Local AI, then ask again.',
+      );
+    case 'TTS_WORKER_UNAVAILABLE':
+      return problem(
+        'PROVIDER_UNAVAILABLE',
+        'Speech cannot be made on this computer: this build of Kator has no voice engine. Tell the user.',
+      );
+    case 'TTS_CANCELLED':
+      return problem('PROVIDER_UNAVAILABLE', 'Making speech was stopped');
+    case 'TTS_QUEUE_FULL':
+      return problem('PROVIDER_UNAVAILABLE', 'Too much local work is waiting. Try again later.');
+    case 'TTS_TIMEOUT':
+      return problem('UNSUPPORTED_MUTATION', 'Making speech took too long and was stopped');
+    default:
+      return problem('UNSUPPORTED_MUTATION', 'The voice engine could not make this speech');
+  }
+}
+
+/** Makes the speech agents ask for, on this computer and line by line. */
+export class AgentSpeechMaker {
+  private readonly jobs: WaitingJobs<{ readonly lines: readonly SpokenLine[] }>;
+  private readonly made = new Map<string, SpokenLine>();
+
+  constructor(
+    private readonly outputDir: string,
+    private readonly speak: SpeakLine,
+    /** Refuses when nothing can be spoken now, before a job starts. */
+    private readonly ready: () => Promise<void> = async () => undefined,
+    waitMs?: number,
+  ) {
+    this.jobs = new WaitingJobs(
+      'Still speaking. Call make_speech again with only this jobId to wait for it.',
+      waitMs,
+    );
+  }
+
+  async make(input: {
+    readonly lines: readonly SpeechLine[];
+    readonly metadata: ProjectMetadata;
+    /** Keeps a recording in the project's own media, named by its words. */
+    readonly keep: (file: string, text: string) => Promise<MediaAssetRecord>;
+    readonly signal?: AbortSignal | undefined;
+  }) {
+    try {
+      await this.ready();
+    } catch (error) {
+      throw speechFailure(error);
+    }
+    const { lines, metadata } = input;
+    const { defaultTimebase: timebase, projectId } = metadata;
+    const hash = (value: unknown) =>
+      createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
+    return this.jobs.run(
+      hash([projectId, timebase, lines]),
+      async (signal, progress) => {
+        const spoken: SpokenLine[] = [];
+        for (const line of lines) {
+          const key = hash([projectId, timebase, line]);
+          const known = this.made.get(key);
+          const result = known ?? (await this.line(line, timebase, input.keep, signal));
+          // A line that failed is tried again when it is asked for again.
+          if (result.mediaId) this.made.set(key, result);
+          if (this.made.size > REMEMBERED_LINES) {
+            this.made.delete(this.made.keys().next().value!);
+          }
+          spoken.push(result);
+          progress(spoken.length / lines.length);
+        }
+        return { timebase, lines: spoken };
+      },
+      input.signal,
+    );
+  }
+
+  /** Waits for speech that an earlier call left running. */
+  resume(jobId: unknown, signal?: AbortSignal) {
+    return this.jobs.resume(jobId, signal);
+  }
+
+  /** Stops everything, when Kator closes or opens another project. */
+  close(): void {
+    this.jobs.close();
+    this.made.clear();
+  }
+
+  private async line(
+    { text, voiceId, maxSeconds }: SpeechLine,
+    timebase: ProjectMetadata['defaultTimebase'],
+    keep: (file: string, text: string) => Promise<MediaAssetRecord>,
+    signal: AbortSignal,
+  ): Promise<SpokenLine> {
+    await fsp.mkdir(this.outputDir, { recursive: true, mode: 0o700 });
+    const work = await fsp.mkdtemp(path.join(this.outputDir, 'line-'));
+    try {
+      let file: string;
+      try {
+        file = await this.speak({ text, voiceId, outputDir: work, signal });
+      } catch (error) {
+        // Every attempt was silent, distorted or repeated itself. The other lines are still good.
+        if (error instanceof TtsGenerationError && error.code === 'TTS_INVALID_OUTPUT') {
+          return {
+            problem: 'Kator could not speak this line cleanly. Word it differently or split it.',
+          };
+        }
+        throw error;
+      }
+      const natural = validateWavBuffer(await fsp.readFile(file)).durationMs / 1000;
+      let tempo = 1;
+      if (maxSeconds !== undefined && natural > maxSeconds) {
+        tempo = Math.min(MAX_GENTLE_TEMPO, natural / maxSeconds);
+        const faster = path.join(work, 'faster.wav');
+        await run(
+          resolveRuntimeTool('ffmpeg'),
+          [
+            ...['-v', 'error', '-nostdin', '-y', '-i', file],
+            ...['-af', `atempo=${tempo.toFixed(4)}`, '-map_metadata', '-1'],
+            ...['-fflags', '+bitexact', '-c:a', 'pcm_s16le', faster],
+          ],
+          { timeout: TEMPO_TIMEOUT_MS, signal },
+        );
+        file = faster;
+      }
+      const asset = await keep(file, text);
+      const seconds = rationalTimeToSeconds(asset.duration);
+      const fps = timebase.rateNumerator / timebase.rateDenominator;
+      // Changing the pace is exact to a few milliseconds only.
+      const over = maxSeconds !== undefined && seconds > maxSeconds + 0.05;
+      return {
+        mediaId: asset.assetId,
+        seconds: Number(seconds.toFixed(2)),
+        sourceOutTicks: String(Math.max(1, Math.floor(seconds * fps + 1e-6))),
+        ...(tempo > 1 ? { tempo: Number(tempo.toFixed(2)) } : {}),
+        ...(over
+          ? {
+              problem: `Too long for ${String(maxSeconds)} s, even spoken as fast as still sounds natural. Shorten the text or give it more time.`,
+            }
+          : {}),
+      };
+    } catch (error) {
+      if (signal.aborted) throw speechFailure(new TtsGenerationError('TTS_CANCELLED'));
+      throw speechFailure(error);
+    } finally {
+      await fsp.rm(work, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+    }
+  }
+}
+
+/** Speech from the voice engine of this computer. */
+export function localSpeech(input: {
+  readonly stateDir: string;
+  readonly models: LocalModelManager;
+  readonly tasks: LocalTaskSupervisor | undefined;
+}): AgentSpeechMaker {
+  const { stateDir, models, tasks } = input;
+  return new AgentSpeechMaker(
+    path.join(stateDir, 'agent-speech'),
+    async ({ text, voiceId, outputDir, signal }) => {
+      if (!tasks) throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
+      const voice = await resolveBuiltinVoicePreset(voiceId, stateDir, { models, tasks, signal });
+      if (!voice || !fs.existsSync(voice.audioPath)) {
+        throw new TtsGenerationError('TTS_REFERENCE_INVALID');
+      }
+      const { filePath } = await generateKhmerSpeech({
+        ...{ text, quality: 'standard', signal, models, tasks, outputDir },
+        referenceAudioPath: voice.audioPath,
+        referenceText: voice.referenceText,
+        referenceAuthorized: true,
+      });
+      return filePath;
+    },
+    async () => {
+      if (!tasks?.ttsWorkerAvailability().available) {
+        throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
+      }
+      if (!(await ttsModelAvailable(models))) {
+        throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
+      }
+    },
+  );
+}

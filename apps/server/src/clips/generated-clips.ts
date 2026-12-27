@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MediaAssetRecord, ProjectMetadata } from '@kator/contracts';
+import { WaitingJobs } from '../agent/waiting-jobs.js';
 import type { LocalModelManager } from '../local-models.js';
 import { sha256FileAsync } from '../media-import.js';
 import { ServerOperationError } from '../project/project-manager.js';
@@ -24,9 +25,6 @@ const MAX_IMAGES_BYTES = 24 * 1024 * 1024;
 /** Larger frames are drawn with this many pixels and enlarged by the exporter. */
 const MAX_FRAME_PIXELS = 1920 * 1080;
 const TOTAL_TIMEOUT_MS = 15 * 60_000;
-/** Clients allow about a minute for one call. */
-const WAIT_MS = 45_000;
-const REMEMBERED_JOBS = 20;
 
 const MEDIA_ID = /^made-([a-f0-9]{64})$/;
 const IMAGE_REFERENCE = /kator-media:([A-Za-z0-9._-]{1,128})/g;
@@ -181,15 +179,6 @@ interface MadeClip {
   readonly notes?: readonly string[];
 }
 
-interface Job {
-  readonly result: Promise<MadeClip>;
-  readonly frames: number;
-  drawn: number;
-  waiting: number;
-  settled: boolean;
-  readonly controller: AbortController;
-}
-
 function clipFailure(error: unknown): unknown {
   if (!(error instanceof ClipPageError)) return error;
   if (error.problem === 'sandbox') {
@@ -211,13 +200,17 @@ function clipFailure(error: unknown): unknown {
 
 /** Makes clips from pages, one at a time. A page asked for twice is drawn once. */
 export class GeneratedClipMaker {
-  private readonly jobs = new Map<string, Job>();
-  private last: Promise<unknown> = Promise.resolve();
+  private readonly jobs: WaitingJobs<MadeClip>;
 
   constructor(
     private readonly models: LocalModelManager | undefined,
-    private readonly waitMs = WAIT_MS,
-  ) {}
+    waitMs?: number,
+  ) {
+    this.jobs = new WaitingJobs(
+      'Still drawing. Call make_clip again with only this jobId to wait for it.',
+      waitMs,
+    );
+  }
 
   /** The checked browser on this computer, or null. */
   async browser(): Promise<string | null> {
@@ -260,64 +253,29 @@ export class GeneratedClipMaker {
       )
       .digest('hex')
       .slice(0, 16);
-    let job = this.jobs.get(jobId);
-    if (!job) {
-      job = this.start(jobId, {
-        ...{ request, html, width, height, timebase, mediaDir, executable },
-      });
-    }
-    return this.wait(jobId, job, input.signal);
+    return this.jobs.run(
+      jobId,
+      (signal, progress) =>
+        this.draw(
+          { request, html, width, height, timebase, mediaDir, executable },
+          signal,
+          progress,
+        ),
+      input.signal,
+    );
   }
 
   /** Waits for a clip that an earlier call left running. */
-  async resume(jobId: unknown, signal?: AbortSignal) {
-    const job = typeof jobId === 'string' ? this.jobs.get(jobId) : undefined;
-    if (!job) throw new ServerOperationError('MISSING_ASSET', 'Unknown clip job', 404);
-    return this.wait(jobId as string, job, signal);
+  resume(jobId: unknown, signal?: AbortSignal) {
+    return this.jobs.resume(jobId, signal);
   }
 
   /** Stops everything, when Kator closes. */
   close(): void {
-    for (const job of this.jobs.values()) job.controller.abort();
-    this.jobs.clear();
+    this.jobs.close();
   }
 
-  private async wait(jobId: string, job: Job, signal?: AbortSignal) {
-    const done = new AbortController();
-    let timer: NodeJS.Timeout | undefined;
-    job.waiting += 1;
-    try {
-      const made = await Promise.race([
-        job.result,
-        new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), this.waitMs))),
-        new Promise<never>((_resolve, reject) => {
-          const stop = () =>
-            reject(new ServerOperationError('PROVIDER_UNAVAILABLE', 'The turn was stopped', 409));
-          if (signal?.aborted) stop();
-          signal?.addEventListener('abort', stop, { once: true, signal: done.signal });
-        }),
-      ]);
-      if (made) return { status: 'completed' as const, ...made };
-      return {
-        status: 'running' as const,
-        jobId,
-        percent: Math.floor((100 * job.drawn) / job.frames),
-        note: 'Still drawing. Call make_clip again with only this jobId to wait for it.',
-      };
-    } finally {
-      clearTimeout(timer);
-      done.abort();
-      job.waiting -= 1;
-      // A stopped turn stops its work, unless another call wants the same clip.
-      if (signal?.aborted && job.waiting === 0 && !job.settled) {
-        job.controller.abort();
-        this.jobs.delete(jobId);
-      }
-    }
-  }
-
-  private start(
-    jobId: string,
+  private async draw(
     input: {
       readonly request: ClipRequest;
       readonly html: string;
@@ -327,38 +285,14 @@ export class GeneratedClipMaker {
       readonly mediaDir: string;
       readonly executable: string;
     },
-  ): Job {
-    const { rateNumerator, rateDenominator } = input.timebase;
-    const frames = Math.max(
-      1,
-      Math.round((input.request.seconds * rateNumerator) / rateDenominator),
-    );
-    const controller = new AbortController();
-    const result = this.last.then(() => this.draw(input, frames, job, controller.signal));
-    const job: Job = { result, frames, drawn: 0, waiting: 0, settled: false, controller };
-    const settle = () => {
-      job.settled = true;
-    };
-    this.last = result.then(settle, () => {
-      settle();
-      // A failed page may be asked for again, for example after the browser was allowed.
-      if (this.jobs.get(jobId) === job) this.jobs.delete(jobId);
-    });
-    this.jobs.set(jobId, job);
-    for (const [id, old] of this.jobs) {
-      if (this.jobs.size <= REMEMBERED_JOBS) break;
-      if (old.settled) this.jobs.delete(id);
-    }
-    return job;
-  }
-
-  private async draw(
-    input: Parameters<GeneratedClipMaker['start']>[1],
-    frames: number,
-    job: Job,
     stopped: AbortSignal,
+    progress: (fraction: number) => void,
   ): Promise<MadeClip> {
     const { request, width, height, timebase, mediaDir } = input;
+    const frames = Math.max(
+      1,
+      Math.round((request.seconds * timebase.rateNumerator) / timebase.rateDenominator),
+    );
     const signal = AbortSignal.any([stopped, AbortSignal.timeout(TOTAL_TIMEOUT_MS)]);
     fs.mkdirSync(mediaDir, { recursive: true });
     const dir = resolveContainedPath(mediaDir, GENERATED_CLIPS_DIR);
@@ -385,7 +319,7 @@ export class GeneratedClipMaker {
               const png = await page.frame(ms);
               if (pictures.size < 2) pictures.add(createHash('sha1').update(png).digest('hex'));
               await write(png);
-              job.drawn = index + 1;
+              progress((index + 1) / frames);
             }
             notes = page.messages();
           },

@@ -51,6 +51,7 @@ export const DIAGNOSTIC_ALLOWED_TOOL_NAMES = [
   'list_assets',
   'list_sound_effects',
   'make_clip',
+  'make_speech',
   'get_clip_page',
   'sample_ocr',
   'extract_subtitles',

@@ -55,6 +55,7 @@ import {
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
 import { GeneratedClipMaker } from './clips/generated-clips.js';
+import { localSpeech, type AgentSpeechMaker } from './agent/agent-speech.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
 import { OutsideAgents } from './agent/outside-agents.js';
 import { mcpCommandLine } from './mcp-launch.js';
@@ -1898,7 +1899,6 @@ async function handleProjectApiRequest(
     });
     const proposal = await projectManager.stageProposal({
       sessionId: null,
-      generatedAudio: true,
       summary: 'Insert Khmer speech at playhead',
       request: {
         requestId: 'speech-' + suffix,
@@ -3805,7 +3805,6 @@ export async function stageDubbingSessionProposal(
     });
   }
   const proposal = await projectManager.stageProposal({
-    generatedAudio: Boolean(mixAudioPath),
     sessionId: null,
     summary: `Khmer dubbing (${session.resolvedMode}, ${session.cues.length} cues)`,
     request: {
@@ -4044,6 +4043,7 @@ function createAgentMediaToolsHost(
   localModels: LocalModelManager,
   localTasks: LocalTaskSupervisor | undefined,
   generatedClips: GeneratedClipMaker,
+  speech: AgentSpeechMaker,
 ): AgentMediaToolsHost {
   const store = transcriptStoreFor(runtime);
   const currentAssets = () => runtime.projectManager.readState().metadata.assets;
@@ -4106,6 +4106,7 @@ function createAgentMediaToolsHost(
       };
     },
     generatedClips,
+    speech,
     getLocalTasks: () =>
       (localTasks?.list().tasks ?? []).map((task) => ({
         taskId: task.taskId,
@@ -4340,10 +4341,15 @@ export async function startLocalServer(
     libraryOptions?.localModels ??
     new LocalModelManager({ modelsDir: path.join(resolveStateDir(), 'models') });
   const generatedClips = new GeneratedClipMaker(localModels);
+  const speech = localSpeech({
+    stateDir: resolveStateDir(),
+    models: localModels,
+    tasks: localTasks,
+  });
 
   if (runtime) {
     runtime.sessionManager.setMediaToolsHost(
-      createAgentMediaToolsHost(runtime, localModels, localTasks, generatedClips),
+      createAgentMediaToolsHost(runtime, localModels, localTasks, generatedClips, speech),
     );
   }
 
@@ -4358,13 +4364,14 @@ export async function startLocalServer(
             sessionManager: libraryOptions.createSessionManager(opened.manager),
           };
           next.sessionManager.setMediaToolsHost(
-            createAgentMediaToolsHost(next, localModels, localTasks, generatedClips),
+            createAgentMediaToolsHost(next, localModels, localTasks, generatedClips, speech),
           );
           runtime = next;
           runtime.sessionManager.diagnostics.startIdleRetention();
           libraryOptions.onProjectOpened?.(opened);
           if (previous) {
             generatedClips.close();
+            speech.close();
             await stopRuntime(previous);
             // As on shutdown: a provider that will not stop cannot keep the old project open.
             await previous.sessionManager.cancelActiveSessions().catch(() => undefined);
@@ -4425,6 +4432,7 @@ export async function startLocalServer(
       }
       if (runtime) await stopRuntime(runtime);
       generatedClips.close();
+      speech.close();
       await localTasks?.close();
       await new Promise<void>((resolve, reject) => {
         const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);

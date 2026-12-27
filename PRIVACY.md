@@ -60,6 +60,10 @@ Kator shows the name of each connected agent, with **Disconnect**, and keeps the
 
 An agent can write a page that Kator draws into a video clip on your computer. The page is drawn in a sandboxed browser without internet or access to your files. Pictures of the project that the page shows are added by Kator and are not sent to the AI provider. The provider sees the finished clip only if the agent asks for frames of the edit. See [Generated clips](docs/generated-clips.md).
 
+## Speech made by agents
+
+An agent can have Kator speak Khmer text it wrote. The speech is made on your computer and is not sent to the AI provider. An agent can use only the synthetic voices that come with Kator, not voices you saved.
+
 ## Optional model downloads
 
 Local AI names the hosts before a download starts. Starting it requests only the selected package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. The NVIDIA acceleration package also requests NVIDIA's cuBLAS files from developer.download.nvidia.com. The browser for generated clips comes only from storage.googleapis.com. These hosts receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.

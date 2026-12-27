@@ -48,6 +48,7 @@ import {
 import { getEditFrames } from './edit-frames.js';
 import { parseClipRequest, readClipPage } from '../clips/generated-clips.js';
 import { listSoundEffects } from '../sound-effects.js';
+import { parseSpeechLines } from './agent-speech.js';
 import { buildProjectSummary } from './project-summary.js';
 import { isUiAgentToolName, parseUiToolCall } from './ui-client-hub.js';
 
@@ -75,6 +76,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'list_assets',
   'list_sound_effects',
   'make_clip',
+  'make_speech',
   'get_clip_page',
   'sample_ocr',
   'extract_subtitles',
@@ -570,6 +572,35 @@ export class ScopedProjectToolRouter {
           metadata,
           stage: document,
           mediaDir: this.projectManager.madeMediaDir,
+          signal,
+        }),
+      };
+    }
+
+    if (normalizedTool === 'make_speech') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "make_speech" requires explicit session permission grant',
+          403,
+        );
+      }
+      const { speech } = this.requireMediaToolsHost();
+      if (!speech) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Speech is unavailable in this runtime',
+          503,
+        );
+      }
+      if (args['jobId'] !== undefined) {
+        return { result: await speech.resume(args['jobId'], signal) };
+      }
+      return {
+        result: await speech.make({
+          lines: parseSpeechLines(args['lines']),
+          metadata,
+          keep: (file, text) => this.projectManager.prepareGeneratedAudio(file, text),
           signal,
         }),
       };

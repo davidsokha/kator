@@ -864,11 +864,11 @@ export class ProjectManager {
     // Prepared by a version that kept recordings outside the project folder.
     if (!fs.existsSync(file))
       file = resolveContainedPath(this.runtimeDir, 'generated-audio/' + hash + '.wav');
-    const audio = await probeFileForImport(file);
+    const audio = fs.existsSync(file) ? await probeFileForImport(file) : null;
     if (!audio || audio.kind !== 'audio' || audio.record.sha256 !== hash) {
       throw new ServerOperationError(
         'MISSING_ASSET',
-        'The generated recording changed. Generate it again.',
+        'The generated recording is missing or changed. Generate it again.',
         409,
       );
     }
@@ -888,30 +888,28 @@ export class ProjectManager {
 
   /**
    * The project's media with what an edit brings along: sounds from Kator's own library, named by
-   * a closed list of IDs, clips made for this project, named by their content, and for a server-created audio proposal its recording. Never take a path
-   * from a command.
+   * a closed list of IDs, and clips and speech made for this project, named by their content.
+   * Never take a path from a command.
    */
-  async proposalMetadata(
-    base: ProjectMetadata,
-    proposal: Pick<ProposalRecord, 'proposalId' | 'commands'>,
-  ) {
-    const metadata = await this.withGeneratedClips(
-      await this.withLibrarySounds(base, proposal.commands),
-      proposal.commands,
-    );
-    if (!proposal.proposalId.startsWith('prop-audio-')) return metadata;
-    const insert = proposal.commands.find((c) => c.kind === 'insertClip');
-    const hash = insert && /^generated-([a-f0-9]{64})$/.exec(insert.mediaId)?.[1];
-    if (!hash) throw new ServerOperationError('MISSING_ASSET', 'Invalid generated recording', 409);
-    const audio = await this.generatedAudio(hash);
-    const existing = metadata.assets.find((a) => a.assetId === audio.assetId);
-    if (existing && (existing.sha256 !== hash || existing.locator !== audio.locator))
-      throw new ServerOperationError(
-        'STALE_REVISION',
-        'Generated audio no longer matches this project',
-        409,
-      );
-    return existing ? metadata : { ...metadata, assets: [...metadata.assets, audio] };
+  async proposalMetadata(base: ProjectMetadata, proposal: Pick<ProposalRecord, 'commands'>) {
+    const { commands } = proposal;
+    const withSounds = await this.withLibrarySounds(base, commands);
+    return this.withGeneratedAudio(await this.withGeneratedClips(withSounds, commands), commands);
+  }
+
+  /** Adds the speech Kator made for this project, checked against the hash in its ID. */
+  private async withGeneratedAudio(
+    metadata: ProjectMetadata,
+    commands: readonly EditCommand[],
+  ): Promise<ProjectMetadata> {
+    const assets = [...metadata.assets];
+    for (const command of commands) {
+      const mediaId = command.kind === 'insertClip' ? command.mediaId : '';
+      const hash = /^generated-([a-f0-9]{64})$/.exec(mediaId)?.[1];
+      if (!hash || assets.some((asset) => asset.assetId === mediaId)) continue;
+      assets.push(await this.generatedAudio(hash));
+    }
+    return assets.length === metadata.assets.length ? metadata : { ...metadata, assets };
   }
 
   /** Uses the copy of a library sound the project already has, instead of adding it again. */
@@ -994,19 +992,15 @@ export class ProjectManager {
     readonly sessionId: string | null;
     readonly request: EditRequest;
     readonly summary: string;
-    readonly generatedAudio?: boolean;
     readonly replaces?: string | undefined;
   }): Promise<ProposalRecord> {
     return this.runSerialized(async () => {
       const { metadata: base, filmHtml } = this.readState();
       const commands = this.reuseLibrarySounds(base, input.request.commands);
       const now = new Date().toISOString();
-      const proposalId = `prop-${input.generatedAudio ? 'audio-' : ''}${randomUUID().slice(0, 8)}`;
+      const proposalId = `prop-${randomUUID().slice(0, 8)}`;
 
-      const metadata = await this.proposalMetadata(base, {
-        proposalId,
-        commands: commands,
-      });
+      const metadata = await this.proposalMetadata(base, { commands });
       const readShot = shotReader(this.projectDir);
       try {
         const compiled = validateAndCompileEditBatch({
