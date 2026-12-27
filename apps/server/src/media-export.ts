@@ -2639,7 +2639,10 @@ export async function renderComposition(
   await assertCaptionFilterAvailable(run.ffmpegBin);
   const cwd = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kator-render-'));
   try {
-    if (captions) writeCaptionScratch(cwd, captions, plan.captionSpec?.style.preset);
+    if (captions) {
+      if (!plan.captionSpec) throw new Error('CAPTION_SPEC_MISSING');
+      writeCaptionScratch(cwd, captions, plan.captionSpec.style.preset);
+    }
     if (shapes.size) {
       writeTitleFonts(
         path.join(cwd, SHAPE_FONTS_DIRNAME),
@@ -3110,6 +3113,7 @@ export class MediaExportManager {
                 chunkDurations.push(chunkDurSec);
 
                 let chunkCaptionAss: string | undefined;
+                let chunkCaptionSpec: ExportRenderPlan['captionSpec'];
                 if (plan.captionSpec) {
                   const offsetMs = Math.round(offsetSec * 1000);
                   const endMs = Math.round((offsetSec + chunkDurSec) * 1000);
@@ -3121,6 +3125,7 @@ export class MediaExportManager {
                       endMs: Math.min(endMs, cue.endMs) - offsetMs,
                     }));
                   if (visibleCues.length) {
+                    chunkCaptionSpec = { cues: visibleCues, style: plan.captionSpec.style };
                     chunkCaptionAss = buildCaptionAss({
                       cues: visibleCues,
                       style: plan.captionSpec.style,
@@ -3138,7 +3143,9 @@ export class MediaExportManager {
                   fpsDenominator: plan.fpsDenominator,
                   totalDurationSec: chunkDurSec,
                   ...(chunkRangeStart > 0 ? { rangeStartSec: chunkRangeStart } : {}),
-                  ...(chunkCaptionAss ? { captionAss: chunkCaptionAss } : {}),
+                  ...(chunkCaptionAss && chunkCaptionSpec
+                    ? { captionAss: chunkCaptionAss, captionSpec: chunkCaptionSpec }
+                    : {}),
                   clips: plan.clips,
                   ...(plan.pictureMatrix ? { pictureMatrix: plan.pictureMatrix } : {}),
                 };

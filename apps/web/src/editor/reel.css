@@ -1031,15 +1031,6 @@
   gap: var(--kator-space-1);
 }
 
-.kator-captions__style .kator-segmented {
-  width: max-content;
-  max-width: 100%;
-}
-
-.kator-captions__style .kator-segmented button {
-  flex-basis: auto;
-}
-
 .kator-captions__colors {
   display: flex;
   flex-wrap: wrap;
@@ -1466,51 +1457,56 @@
 }
 
 .kator-preview-caption-draft[data-preset='shadow'] .kator-preview-caption-draft__text {
-  text-shadow: 0 0.08em 0.14em color-mix(in srgb, var(--kator-stage-canvas) 62%, transparent);
+  text-shadow:
+    0 0.04em 0.1em color-mix(in srgb, var(--kator-stage-canvas) 78%, transparent),
+    0 0 0.28em color-mix(in srgb, var(--kator-stage-canvas) 68%, transparent);
 }
 
 .kator-preview-caption-draft[data-preset='solid_card'] .kator-preview-caption-draft__text {
-  padding: 0.22em 0.48em;
-  border-radius: 0.16em;
-  background-color: color-mix(in srgb, var(--kator-carbon) 92%, transparent);
+  padding: 0.28em 0.58em;
+  border: 1px solid color-mix(in srgb, var(--kator-chalk) 15%, transparent);
+  border-radius: 0.42em;
+  background-color: color-mix(in srgb, var(--kator-carbon) 88%, transparent);
+  box-shadow: 0 0.1em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 53%, transparent);
   text-shadow: none;
 }
 
 .kator-preview-caption-draft[data-preset='soft_bar'] .kator-preview-caption-draft__text {
-  padding: 0.16em 0.4em;
-  border-radius: 0.12em;
+  padding: 0.24em 0.54em;
+  border: 1px solid color-mix(in srgb, var(--kator-text-primary) 18%, transparent);
+  border-radius: 0.42em;
   font-weight: 400;
-  background-color: color-mix(in srgb, var(--kator-carbon) 56%, transparent);
+  background-color: color-mix(in srgb, var(--kator-carbon) 62%, transparent);
+  box-shadow: 0 0.08em 0.3em color-mix(in srgb, var(--kator-stage-canvas) 45%, transparent);
   text-shadow: none;
 }
 
 .kator-preview-caption-draft[data-preset='bold_impact'] .kator-preview-caption-draft__text {
   font-weight: 800;
   text-shadow:
-    -2px -2px 0 var(--kator-stage-canvas),
-    2px -2px 0 var(--kator-stage-canvas),
-    -2px 2px 0 var(--kator-stage-canvas),
-    2px 2px 0 var(--kator-stage-canvas),
-    0 0.06em 0.12em color-mix(in srgb, var(--kator-stage-canvas) 82%, transparent);
+    0 0.065em 0.12em color-mix(in srgb, var(--kator-stage-canvas) 87%, transparent),
+    0 0 0.38em color-mix(in srgb, var(--kator-stage-canvas) 84%, transparent);
 }
 
 .kator-preview-caption-draft[data-preset='editorial_serif'] .kator-preview-caption-draft__text {
   font-family: 'Kator Caption Khmer Serif', Georgia, serif;
   font-weight: 700;
   text-shadow:
-    -1px -1px 0 var(--kator-stage-canvas),
-    1px -1px 0 var(--kator-stage-canvas),
-    -1px 1px 0 var(--kator-stage-canvas),
-    1px 1px 0 var(--kator-stage-canvas),
-    0 0.05em 0.12em color-mix(in srgb, var(--kator-stage-canvas) 56%, transparent);
+    0 0.04em 0.11em color-mix(in srgb, var(--kator-stage-canvas) 81%, transparent),
+    0 0 0.32em color-mix(in srgb, var(--kator-stage-canvas) 72%, transparent);
 }
 
 .kator-preview-caption-draft[data-preset='classic_card'] .kator-preview-caption-draft__text {
-  padding: 0.2em 0.46em;
-  border-radius: 0.16em;
+  padding: 0.26em 0.56em 0.26em 0.72em;
+  border: 1px solid color-mix(in srgb, var(--kator-chalk) 15%, transparent);
+  border-radius: 0.28em;
   font-family: 'Kator Caption Khmer Serif', Georgia, serif;
   font-weight: 400;
-  background-color: color-mix(in srgb, var(--kator-carbon) 84%, transparent);
+  background:
+    linear-gradient(var(--kator-lime), var(--kator-lime)) 0.34em center / 0.12em calc(100% - 0.52em)
+      no-repeat,
+    color-mix(in srgb, var(--kator-carbon) 85%, transparent);
+  box-shadow: 0 0.09em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 53%, transparent);
   text-shadow: none;
 }
 

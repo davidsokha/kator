@@ -40,11 +40,42 @@ export const CAPTION_PRESETS = [
   'classic_card',
 ] as const satisfies readonly CaptionPreset[];
 
+export interface CaptionCardSpec {
+  /** ASS &HAABBGGRR fill colour. */
+  readonly fill: string;
+  /** Optional hairline border colour (&HAABBGGRR). */
+  readonly border?: string;
+  readonly borderWidthEm?: number;
+  /** Horizontal and vertical padding around the text, in ems. */
+  readonly padXEm: number;
+  readonly padYEm: number;
+  /** Corner radius in ems (clamped to half the card height for pill ends). */
+  readonly radiusEm: number;
+  /** Soft drop shadow under the card (ASS alpha hex 00=opaque..FF=transparent). */
+  readonly shadowAlpha: string;
+  readonly shadowBlurEm: number;
+  readonly shadowDownEm: number;
+  /** Optional left-edge vertical accent bar colour (&HAABBGGRR). */
+  readonly accentBar?: string;
+}
+
+export interface CaptionSoftShadowSpec {
+  /** Wide ambient diffused shadow behind glyphs. */
+  readonly ambientBlurEm: number;
+  readonly ambientAlpha: string;
+  /** Tighter grounding shadow shifted slightly downward. */
+  readonly dropBlurEm: number;
+  readonly dropDownEm: number;
+  readonly dropAlpha: string;
+  /** Optional blur applied to a tight core stroke on bold hook styles. */
+  readonly strokeBlurEm?: number;
+}
+
 export interface CaptionPresetSpec {
   readonly id: CaptionPreset;
   readonly khmerFont: TitleFontKey;
   readonly latinFont: TitleFontKey;
-  /** libass BorderStyle: 1 = outline + shadow, 4 = unified opaque/translucent box. */
+  /** libass BorderStyle: 1 = outline + shadow, 4 = unified sharp box (legacy `box` only). */
   readonly borderStyle: 1 | 4;
   /** Outline thickness (BorderStyle 1) or panel padding (BorderStyle 4), in ems. */
   readonly outlineEm: number;
@@ -54,6 +85,10 @@ export interface CaptionPresetSpec {
   readonly outlineColour: string;
   /** ASS &HAABBGGRR panel (BorderStyle 4) or shadow (BorderStyle 1) colour. */
   readonly backColour: string;
+  /** Optional rounded vector card/pill drawn beneath the text via libass `\p4`. */
+  readonly card?: CaptionCardSpec;
+  /** Optional layered diffused text shadow for clean cinema / modern hook presets. */
+  readonly softShadow?: CaptionSoftShadowSpec;
 }
 
 export const CAPTION_PRESET_SPECS: Readonly<Record<CaptionPreset, CaptionPresetSpec>> = {
@@ -83,59 +118,115 @@ export const CAPTION_PRESET_SPECS: Readonly<Record<CaptionPreset, CaptionPresetS
     latinFont: 'sans-bold',
     borderStyle: 1,
     outlineEm: 0,
-    shadowEm: 0.09,
+    shadowEm: 0,
     outlineColour: '&HFF000000',
-    backColour: '&H60000000',
+    backColour: '&HFF000000',
+    softShadow: {
+      ambientBlurEm: 0.14,
+      ambientAlpha: '52',
+      dropBlurEm: 0.05,
+      dropDownEm: 0.04,
+      dropAlpha: '38',
+    },
   },
   solid_card: {
     id: 'solid_card',
     khmerFont: 'khmer-sans-bold',
     latinFont: 'sans-bold',
-    borderStyle: 4,
-    outlineEm: 0.26,
+    borderStyle: 1,
+    outlineEm: 0,
     shadowEm: 0,
     outlineColour: '&HFF000000',
-    backColour: '&H14161917',
+    backColour: '&HFF000000',
+    card: {
+      fill: '&H1F161917',
+      border: '&HD9E9F2F0',
+      borderWidthEm: 0.025,
+      padXEm: 0.6,
+      padYEm: 0.36,
+      radiusEm: 0.44,
+      shadowAlpha: '78',
+      shadowBlurEm: 0.18,
+      shadowDownEm: 0.1,
+    },
   },
   soft_bar: {
     id: 'soft_bar',
     khmerFont: 'khmer-sans-regular',
     latinFont: 'sans-regular',
-    borderStyle: 4,
-    outlineEm: 0.2,
+    borderStyle: 1,
+    outlineEm: 0,
     shadowEm: 0,
     outlineColour: '&HFF000000',
-    backColour: '&H70161917',
+    backColour: '&HFF000000',
+    card: {
+      fill: '&H61171412',
+      border: '&HD1FFFFFF',
+      borderWidthEm: 0.022,
+      padXEm: 0.56,
+      padYEm: 0.3,
+      radiusEm: 0.44,
+      shadowAlpha: '8C',
+      shadowBlurEm: 0.15,
+      shadowDownEm: 0.08,
+    },
   },
   bold_impact: {
     id: 'bold_impact',
     khmerFont: 'khmer-sans-bold',
     latinFont: 'sans-heavy',
     borderStyle: 1,
-    outlineEm: 0.13,
-    shadowEm: 0.06,
-    outlineColour: '&H00000000',
-    backColour: '&H30000000',
+    outlineEm: 0.04,
+    shadowEm: 0,
+    outlineColour: '&H28000000',
+    backColour: '&HFF000000',
+    softShadow: {
+      ambientBlurEm: 0.2,
+      ambientAlpha: '2A',
+      dropBlurEm: 0.06,
+      dropDownEm: 0.065,
+      dropAlpha: '20',
+      strokeBlurEm: 0.02,
+    },
   },
   editorial_serif: {
     id: 'editorial_serif',
     khmerFont: 'khmer-serif-bold',
     latinFont: 'serif-bold',
     borderStyle: 1,
-    outlineEm: 0.055,
-    shadowEm: 0.045,
-    outlineColour: '&H00000000',
-    backColour: '&H70000000',
+    outlineEm: 0,
+    shadowEm: 0,
+    outlineColour: '&HFF000000',
+    backColour: '&HFF000000',
+    softShadow: {
+      ambientBlurEm: 0.16,
+      ambientAlpha: '48',
+      dropBlurEm: 0.055,
+      dropDownEm: 0.04,
+      dropAlpha: '30',
+    },
   },
   classic_card: {
     id: 'classic_card',
     khmerFont: 'khmer-serif-regular',
     latinFont: 'serif-regular',
-    borderStyle: 4,
-    outlineEm: 0.24,
+    borderStyle: 1,
+    outlineEm: 0,
     shadowEm: 0,
     outlineColour: '&HFF000000',
-    backColour: '&H28161917',
+    backColour: '&HFF000000',
+    card: {
+      fill: '&H26161917',
+      border: '&HD9E9F2F0',
+      borderWidthEm: 0.022,
+      padXEm: 0.58,
+      padYEm: 0.36,
+      radiusEm: 0.28,
+      shadowAlpha: '78',
+      shadowBlurEm: 0.18,
+      shadowDownEm: 0.09,
+      accentBar: '&H0D8DEFD3',
+    },
   },
 };
 

@@ -165,6 +165,8 @@ describe('CaptionOverlay', () => {
     expect(buttons).toHaveLength(CAPTION_PRESETS.length);
     const editorial = within(group).getByRole('button', { name: 'Editorial' });
     expect(editorial.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(within(group).getByRole('button', { name: 'Outline' }));
+    expect(onSubmitEdit).not.toHaveBeenCalled();
     fireEvent.click(editorial);
     expect(onSubmitEdit).toHaveBeenCalledTimes(1);
     expect(onSubmitEdit).toHaveBeenCalledWith(

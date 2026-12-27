@@ -8,6 +8,7 @@ import {
   CAPTION_PRESET_SPECS,
   CAPTION_RENDERER_VERSION,
   TITLE_FONTS,
+  areaOutline,
   breakPieces,
   canonicalJson,
   fontRuns,
@@ -88,7 +89,7 @@ export function captionFontSource(preset: CaptionPreset): {
 }
 
 /** Reads both bundled fonts for a caption preset and refuses any file that is not pinned. */
-export function captionFonts(preset: CaptionPreset = 'outline'): CaptionFonts {
+export function captionFonts(preset: CaptionPreset): CaptionFonts {
   const spec = CAPTION_PRESET_SPECS[preset];
   return {
     latin: loadVerifiedFont(spec.latinFont),
@@ -181,6 +182,34 @@ export interface CaptionScript {
   readonly fps: number;
 }
 
+/** libass blur standard deviation per unit of `\blur`. */
+const BLUR_SIGMA = 2 / Math.sqrt(Math.log(256));
+
+function assBlur(sigmaPx: number): string {
+  return (Math.max(0, sigmaPx) / BLUR_SIGMA).toFixed(2);
+}
+
+/** Splits `&HAABBGGRR` into `{ alpha, bgr }` for ASS override tags. */
+function splitAssColour(hex: string): { readonly alpha: string; readonly bgr: string } {
+  const body = hex.startsWith('&H') ? hex.slice(2) : hex;
+  return { alpha: body.slice(0, 2), bgr: body.slice(2, 8) };
+}
+
+/** Closed rounded rectangle ASS `\p4` drawing centred at `(cx, cy)`. */
+function roundedRectDrawing(
+  cx: number,
+  cy: number,
+  width: number,
+  height: number,
+  radius: number,
+): string {
+  const clampedRadius = Math.max(0, Math.min(radius, width / 2, height / 2));
+  const points = areaOutline('rectangle', { width, height, radius: clampedRadius }, 1);
+  const at = ([x, y]: readonly [number, number]) =>
+    `${String(Math.round((cx + x) * 8))} ${String(Math.round((cy + y) * 8))}`;
+  return `{\\p4}m ${at(points[0]!)} l ${points.slice(1).map(at).join(' ')}{\\p0}`;
+}
+
 /** Builds the ASS script. Cue text was validated by core and cannot contain ASS syntax. */
 export function buildCaptionAss(input: CaptionScript): string {
   const { width, height, style, fps } = input;
@@ -197,11 +226,109 @@ export function buildCaptionAss(input: CaptionScript): string {
     const frame = Math.ceil((ms / 1000) * fps - 1e-6);
     return Math.floor((frame / fps) * 100 + 1e-6);
   };
-  const y = Math.round(height * (1 - style.bottom / 100));
-  const events = input.cues.map((cue) => {
-    const text = assText(layoutCaption(cue.text, style, input), fonts);
-    return `Dialogue: 0,${assTime(boundary(cue.startMs))},${assTime(boundary(cue.endMs))},C,,0,0,0,,{\\pos(${String(Math.round(width / 2))},${String(y)})}${text}`;
-  });
+  const cx = Math.round(width / 2);
+  const bottomY = Math.round(height * (1 - style.bottom / 100));
+  const events: string[] = [];
+
+  for (const cue of input.cues) {
+    const layout = layoutCaption(cue.text, style, input);
+    const text = assText(layout, fonts);
+    const start = assTime(boundary(cue.startMs));
+    const end = assTime(boundary(cue.endMs));
+    const sizePx = layout.sizePx;
+
+    if (spec.card) {
+      const card = spec.card;
+      const isSerif = spec.khmerFont.includes('serif');
+      const lineGap = Math.round(sizePx * (isSerif ? 1.76 : 1.62));
+      const maxLineW = Math.max(
+        ...layout.lines.map((line) => measure(line.replaceAll('​', ''), fonts) * sizePx),
+      );
+      const accentW = card.accentBar ? Math.max(3, Math.round(sizePx * 0.12)) : 0;
+      const accentGap = card.accentBar ? Math.round(sizePx * 0.3) : 0;
+      const padX = Math.round(sizePx * card.padXEm);
+      const padY = Math.round(sizePx * card.padYEm);
+      const visualTextH =
+        layout.lines.length === 1
+          ? Math.round(sizePx * 1.18)
+          : (layout.lines.length - 1) * lineGap + Math.round(sizePx * 1.24);
+      const cardW = Math.round(maxLineW + padX * 2 + accentW + accentGap);
+      const cardH = Math.round(visualTextH + padY * 2);
+      const cardCy = Math.round(bottomY - cardH / 2);
+      const radius = sizePx * card.radiusEm;
+      const fill = splitAssColour(card.fill);
+      const border = card.border ? splitAssColour(card.border) : null;
+      const borderW =
+        border && card.borderWidthEm ? Math.max(1, Math.round(sizePx * card.borderWidthEm)) : 0;
+      const shadowDown = Math.round(sizePx * card.shadowDownEm);
+      const shadowBlur = assBlur(sizePx * card.shadowBlurEm);
+      const textCx = cx + Math.round((accentW + accentGap) / 2);
+      const firstLineCy = Math.round(cardCy - ((layout.lines.length - 1) * lineGap) / 2);
+
+      // Layer 0: soft diffused drop shadow beneath the card.
+      events.push(
+        `Dialogue: 0,${start},${end},C,,0,0,0,,{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H000000&\\1a&H${card.shadowAlpha}&\\blur${shadowBlur}}${roundedRectDrawing(cx, cardCy + shadowDown, cardW, cardH, radius)}`,
+      );
+      // Layer 1: rounded card fill with optional subtle hairline border.
+      const borderTags =
+        border && borderW > 0
+          ? `\\bord${String(borderW)}\\3c&H${border.bgr}&\\3a&H${border.alpha}&`
+          : '\\bord0';
+      events.push(
+        `Dialogue: 1,${start},${end},C,,0,0,0,,{\\an7\\pos(0,0)${borderTags}\\shad0\\1c&H${fill.bgr}&\\1a&H${fill.alpha}&}${roundedRectDrawing(cx, cardCy, cardW, cardH, radius)}`,
+      );
+      // Layer 2: optional left-edge vertical accent pill (Kator Lime).
+      if (card.accentBar) {
+        const bar = splitAssColour(card.accentBar);
+        const barH = Math.max(8, cardH - Math.round(padY * 1.45));
+        const barCx = Math.round(cx - cardW / 2 + padX * 0.72 + accentW / 2);
+        events.push(
+          `Dialogue: 2,${start},${end},C,,0,0,0,,{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H${bar.bgr}&\\1a&H${bar.alpha}&}${roundedRectDrawing(barCx, cardCy, accentW, barH, accentW / 2)}`,
+        );
+      }
+      // Layer 3: crisp foreground caption text, optically centred line by line inside the card.
+      layout.lines.forEach((line, index) => {
+        const lineText = fontRuns(line)
+          .map((run) => {
+            const tag = assFontTag(run.khmer ? fonts.khmer : fonts.latin, sizePx);
+            return `${tag}${run.text.replaceAll('​', '')}`;
+          })
+          .join('');
+        // Slight upward optical nudge keeps Khmer subscripts balanced inside the pill.
+        const lineCy = firstLineCy + index * lineGap - Math.round(sizePx * 0.08);
+        events.push(
+          `Dialogue: 3,${start},${end},C,,0,0,0,,{\\an5\\pos(${String(textCx)},${String(lineCy)})\\bord0\\shad0}${lineText}`,
+        );
+      });
+      continue;
+    }
+
+    if (spec.softShadow) {
+      const ss = spec.softShadow;
+      const dropDown = Math.round(sizePx * ss.dropDownEm);
+      const ambientBlur = assBlur(sizePx * ss.ambientBlurEm);
+      const dropBlur = assBlur(sizePx * ss.dropBlurEm);
+      const strokeBlur = ss.strokeBlurEm ? `\\blur${assBlur(sizePx * ss.strokeBlurEm)}` : '';
+      // Layer 0: wide diffused ambient dark halo for effortless legibility on bright footage.
+      events.push(
+        `Dialogue: 0,${start},${end},C,,0,0,0,,{\\pos(${String(cx)},${String(bottomY)})\\bord0\\shad0\\1c&H000000&\\1a&H${ss.ambientAlpha}&\\blur${ambientBlur}}${text}`,
+      );
+      // Layer 1: tighter grounding shadow offset slightly downward.
+      events.push(
+        `Dialogue: 1,${start},${end},C,,0,0,0,,{\\pos(${String(cx)},${String(bottomY + dropDown)})\\bord0\\shad0\\1c&H000000&\\1a&H${ss.dropAlpha}&\\blur${dropBlur}}${text}`,
+      );
+      // Layer 2: clean crisp foreground text (optional tight softened core stroke for bold hooks).
+      events.push(
+        `Dialogue: 2,${start},${end},C,,0,0,0,,{\\pos(${String(cx)},${String(bottomY)})${strokeBlur}}${text}`,
+      );
+      continue;
+    }
+
+    // Legacy `outline` and `box`: byte-for-byte unchanged output.
+    events.push(
+      `Dialogue: 0,${start},${end},C,,0,0,0,,{\\pos(${String(cx)},${String(bottomY)})}${text}`,
+    );
+  }
   return `${[
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -223,11 +350,7 @@ export function buildCaptionAss(input: CaptionScript): string {
 }
 
 /** Writes the script and the two verified fonts where the filter looks for them. */
-export function writeCaptionScratch(
-  dir: string,
-  ass: string,
-  preset: CaptionPreset = 'outline',
-): void {
+export function writeCaptionScratch(dir: string, ass: string, preset: CaptionPreset): void {
   const fonts = captionFonts(preset);
   const fontsDir = path.join(dir, CAPTION_FONTS_DIRNAME);
   fs.mkdirSync(fontsDir, { recursive: true });

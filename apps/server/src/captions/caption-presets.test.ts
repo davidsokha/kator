@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { CAPTION_PRESETS, CAPTION_PRESET_SPECS, TITLE_FONTS } from '@kator/core';
 import { afterEach, describe, expect, it } from 'vitest';
+import { renderComposition } from '../media-export.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import {
   CAPTION_FONTS_DIRNAME,
@@ -47,6 +48,16 @@ describe('caption presets rendering', () => {
       expect(ass).toContain(`,${String(spec.borderStyle)},`);
       expect(ass).toContain(`\\b${khmer.bold ? '1' : '0'}\\fn${khmer.family}\\fs`);
       expect(ass).toContain(`\\b${latin.bold ? '1' : '0'}\\fn${latin.family}\\fs`);
+      if (spec.card) {
+        expect(ass).toContain('\\p4');
+        expect(ass).toContain('\\blur');
+      }
+      if (spec.softShadow) {
+        expect(ass).toContain('Dialogue: 0,');
+        expect(ass).toContain('Dialogue: 1,');
+        expect(ass).toContain('Dialogue: 2,');
+        expect(ass).toContain('\\blur');
+      }
 
       const source = captionFontSource(preset);
       expect(source.fingerprint).toBe(khmer.sha256);
@@ -96,11 +107,12 @@ describe('caption presets rendering', () => {
     );
   });
 
-  it('renders transparent RGBA PNGs for every preset through real FFmpeg libass', async () => {
+  it('renders transparent RGBA PNGs for every preset through real FFmpeg libass', async (ctx) => {
     const ffmpegBin = resolveRuntimeTool('ffmpeg');
     try {
       await assertCaptionFilterAvailable(ffmpegBin);
     } catch {
+      ctx.skip();
       return;
     }
 
@@ -126,4 +138,36 @@ describe('caption presets rendering', () => {
       expect(png.length).toBeGreaterThan(500);
     }
   }, 60_000);
+
+  it('refuses to render captions without captionSpec instead of silently using outline fonts', async () => {
+    const dir = makeTempDir();
+    const style = { preset: 'editorial_serif' as const, size: 7, bottom: 24, color: 'FFFFFF' };
+    const captionAss = buildCaptionAss({
+      cues: [{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'សួស្តី' }],
+      style,
+      width: 540,
+      height: 320,
+      fps: 25,
+    });
+    await expect(
+      renderComposition(
+        {
+          width: 540,
+          height: 320,
+          fpsNumerator: 25,
+          fpsDenominator: 1,
+          totalDurationSec: 1,
+          captionAss,
+          clips: [],
+        },
+        path.join(dir, 'out.mp4'),
+        { videoEncoder: 'libx264', mode: 'video', threads: 1 },
+        {
+          ffmpegBin: resolveRuntimeTool('ffmpeg'),
+          signal: new AbortController().signal,
+          onProgress: () => undefined,
+        },
+      ),
+    ).rejects.toThrow('CAPTION_SPEC_MISSING');
+  });
 });
