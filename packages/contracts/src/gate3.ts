@@ -309,6 +309,8 @@ export type EditCommand =
       readonly trackKind: AddableTrackKind;
       /** Adds the track inside this group. */
       readonly groupId?: string;
+      /** Puts it right above this track of its kind, instead of above all of them. */
+      readonly above?: string;
     }
   | {
       /**

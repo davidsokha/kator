@@ -21,6 +21,8 @@ import {
   type ParsedFilmDocument,
   type TimebaseSpec,
 } from './film.js';
+import { groupFills } from './group-fill.js';
+import { contentsEnd, filmGroups, groupMiddle } from './groups.js';
 import { clipLinkId, clipPlaysEmbeddedAudio } from './links.js';
 import { clipKeyframes } from './keyframes.js';
 import { inferTrackKind } from './media-kind.js';
@@ -28,19 +30,21 @@ import { FADE_MAX_MS, clipFades, clipFraming, clipLook, clipVolume, turnedSize }
 import { clipShape } from './shape.js';
 import { CoreValidationError, createRationalTime, rationalTimeToSeconds } from './timing.js';
 import {
+  LOWER_FADE,
   applyEffect,
   readEffect,
   withoutEffect,
   type EffectResult,
+  type GroupPicture,
   type PictureEdge,
   type PictureSettings,
 } from './transition-effects.js';
 
 /**
- * Transitions between two pictures. A film holds no transition as an object: one is a pair of
- * fades, or an overlap of the two clips on two tracks with fades, movement or a mask, so everything it is made of
- * can be edited like any other clip. It is planned here once, for the editor and for agents, and
- * recognised again by what it is made of.
+ * Transitions between two pictures, which are videos, photos or groups. A film holds no transition
+ * as an object: one is a pair of fades, or an overlap of the two clips on two tracks with fades,
+ * movement or a mask, so everything it is made of can be edited like any other clip. It is planned
+ * here once, for the editor and for agents, and recognised again by what it is made of.
  */
 export const TRANSITION_TYPES = [
   'dissolve',
@@ -133,6 +137,8 @@ export interface TransitionClip {
   readonly keyframes: readonly ClipKeyframe[];
   /** Of the picture as it is shown, once turned; null when it is not known. */
   readonly size: { readonly width: number; readonly height: number } | null;
+  /** Set for a group. */
+  readonly group?: GroupPicture | undefined;
 }
 
 export interface TransitionFilm {
@@ -165,13 +171,18 @@ export type TransitionPlan =
   | { readonly ok: false; readonly reason: string };
 
 export function transitionFilm(
-  document: Pick<ParsedFilmDocument, 'tracks' | 'timebase' | 'markers' | 'width' | 'height'>,
+  document: Pick<
+    ParsedFilmDocument,
+    'tracks' | 'groups' | 'timebase' | 'markers' | 'width' | 'height'
+  >,
   metadata: Pick<ProjectMetadata, 'assets' | 'locks'>,
 ): TransitionFilm {
+  const stage = { width: document.width, height: document.height };
+  const groups = filmGroups(document);
   const assetOf = (sourcePath: string) =>
     metadata.assets.find((asset) => asset.aliasPath === sourcePath || asset.locator === sourcePath);
   return {
-    stage: { width: document.width, height: document.height },
+    stage,
     timebase: document.timebase,
     markers: document.markers ?? [],
     tracks: document.tracks.map((track) => ({
@@ -187,14 +198,15 @@ export function transitionFilm(
         .map((clip): TransitionClip => {
           const caption = isCaptionClip(clip) ? clipToCaptionCue(clip) : undefined;
           const asset = assetOf(clip.sourcePath);
-          const picture = clip.tag === 'video' || clip.tag === 'img';
+          const group = groups.get(clip.id);
+          const picture = clip.tag === 'video' || clip.tag === 'img' || group !== undefined;
           return {
             id: clip.id,
             trackId: track.id,
             name: caption?.text ?? clip.id,
             kind: caption
               ? 'caption'
-              : clip.tag === 'iframe'
+              : clip.tag === 'iframe' && !group
                 ? 'title'
                 : clip.tag === 'audio'
                   ? 'sound'
@@ -203,9 +215,13 @@ export function transitionFilm(
             duration: clipTimelineDuration(clip),
             sourceIn: clip.sourceIn,
             sourceOut: clip.sourceOut,
-            sourceDuration: clip.tag === 'img' ? null : (asset?.duration ?? clip.sourceOut),
+            sourceDuration: group
+              ? contentsEnd(group.tracks, document.timebase)
+              : clip.tag === 'img'
+                ? null
+                : (asset?.duration ?? clip.sourceOut),
             speed: clip.tag === 'video' || clip.tag === 'audio' ? clipSpeed(clip) : 1,
-            fades: clip.tag === 'iframe' ? null : clipFades(clip),
+            fades: clip.tag === 'iframe' && !group ? null : clipFades(clip),
             linkId: clipLinkId(clip),
             source: clip.sourcePath,
             volume:
@@ -218,10 +234,19 @@ export function transitionFilm(
             framing: picture ? clipFraming(clip) : null,
             shape: picture ? clipShape(clip) : null,
             keyframes: picture ? clipKeyframes(clip) : [],
-            size:
-              picture && asset?.width && asset.height
+            size: group
+              ? stage
+              : picture && asset?.width && asset.height
                 ? turnedSize({ width: asset.width, height: asset.height }, clipLook(clip))
                 : null,
+            ...(group
+              ? {
+                  group: {
+                    middle: groupMiddle(clip),
+                    full: groupFills(group, stage, (piece) => assetOf(piece.sourcePath)),
+                  },
+                }
+              : {}),
             ...(caption ? { caption } : {}),
           };
         }),
@@ -280,6 +305,7 @@ function edgeOf(
   return {
     ...{ name: clip.name, edge, frameMs, framing: clip.framing, size: clip.size },
     ...{ shape: clip.shape, keyframes: clip.keyframes, volume: clip.volume },
+    ...(clip.group ? { group: clip.group } : {}),
     startMs: startMs + from * frameMs,
     endMs: startMs + to * frameMs,
   };
@@ -464,6 +490,46 @@ function clipsAfter(
   return moving;
 }
 
+/** Whether a video plays below two groups while one follows the other, as under cards or labels. */
+function isOverFootage(film: TransitionFilm, clip: TransitionClip, before: TransitionClip) {
+  const levels = levelsOf(film);
+  const level = (item: TransitionClip) => levels.get(item.trackId) ?? Infinity;
+  const cut = seconds(clip.at);
+  return film.clips.some(
+    (item) =>
+      item.kind === 'picture' &&
+      !item.group &&
+      item.sourceDuration !== null &&
+      level(item) < Math.min(level(clip), level(before)) &&
+      seconds(item.at) < cut - 1e-6 &&
+      seconds(item.at) + seconds(item.duration) > cut + 1e-6,
+  );
+}
+
+/** A group with the titles and groups that follow it without a gap, each on or right after another. */
+function titlesFrom(film: TransitionFilm, clip: TransitionClip): ReadonlySet<string> {
+  const frames = new Frames(film.timebase);
+  const locked = new Set(film.tracks.filter((track) => track.locked).map(({ id }) => id));
+  const found = new Set([clip.id]);
+  const start = frames.of(clip.at);
+  let end = start + frames.of(clip.duration);
+  const later = film.clips
+    .filter(
+      (item) =>
+        (item.kind === 'title' || item.group) &&
+        frames.of(item.at) >= start &&
+        !locked.has(item.trackId) &&
+        !item.lockedProperties.length,
+    )
+    .sort((a, b) => frames.of(a.at) - frames.of(b.at));
+  for (const item of later) {
+    if (frames.of(item.at) > end) break;
+    found.add(item.id);
+    end = Math.max(end, frames.of(item.at) + frames.of(item.duration));
+  }
+  return found;
+}
+
 const isLocked = (clip: TransitionClip, property: string) =>
   clip.lockedProperties.some((item) => item === '*' || item === property);
 
@@ -541,7 +607,11 @@ function clearTracks(
       }
       commands.push({ kind: 'setCaption', trackId: clip.trackId, cue: { ...clip.caption, endMs } });
     } else {
-      if (clip.kind === 'picture' || late.start <= early.start || isLocked(clip, 'trim')) {
+      if (
+        (clip.kind === 'picture' && !clip.group) ||
+        late.start <= early.start ||
+        isLocked(clip, 'trim')
+      ) {
         return inTheWay;
       }
       commands.push(...retrim(frames, clip, 0, late.start - early.end));
@@ -561,13 +631,31 @@ export function planTransition(
   clipId: string,
   transition: ClipTransition | null,
 ): TransitionPlan {
+  const clip = film.clips.find((item) => item.id === clipId);
+  const before = clip?.group && cutBefore(film, clip)?.before;
+  if (!before || !before.group) return planWith(film, clipId, transition, clipsAfter);
+  // Footage below two groups goes on, with its sound and subtitles; only the groups move.
+  if (isOverFootage(film, clip, before)) return planWith(film, clipId, transition, titlesFrom);
+  const plan = planWith(film, clipId, transition, clipsAfter);
+  if (plan.ok) return plan;
+  const alone = planWith(film, clipId, transition, titlesFrom);
+  return alone.ok ? alone : plan;
+}
+
+function planWith(
+  film: TransitionFilm,
+  clipId: string,
+  transition: ClipTransition | null,
+  /** The clips that come earlier when there is not enough footage at the cut, or why not. */
+  follow: typeof clipsAfter,
+): TransitionPlan {
   const frames = new Frames(film.timebase);
   const clip = film.clips.find((item) => item.id === clipId);
   if (clip?.kind !== 'picture') {
-    return refuse('A transition goes between two videos or photos. Name the second of them.');
+    return refuse('A transition goes between two videos, photos or groups. Name the second one.');
   }
   const cut = cutBefore(film, clip);
-  if (!cut) return refuse('No video or photo ends right where this one starts.');
+  if (!cut) return refuse('No video, photo or group ends right where this one starts.');
   const { before } = cut;
   const trackOf = new Map(film.tracks.map((track) => [track.id, track]));
   const isTaken = (id: string) => trackOf.has(id) || Boolean(film.takenTrackIds?.has(id));
@@ -602,10 +690,20 @@ export function planTransition(
     const upperIsClip = levelsOf(film).get(clip.trackId)! > levelsOf(film).get(before.trackId)!;
     const faded = cut.type === 'dissolve' || cut.type === 'zoom';
     const through = cut.type === 'fade_black';
+    // The lower one fades along where the upper one is see-through.
+    const along = (item: TransitionClip, ms: number | undefined) =>
+      faded &&
+      (clip.group ?? before.group) !== undefined &&
+      Math.abs(frames.fromMs(ms ?? 0) - cut.overlap * LOWER_FADE) <= 1 &&
+      item === (upperIsClip ? before : clip);
     return done([
       ...plainCut,
-      ...(through || (faded && !upperIsClip) ? fadeCommand(before, { outMs: 0 }) : []),
-      ...(through || (faded && upperIsClip) ? fadeCommand(clip, { inMs: 0 }) : []),
+      ...(through || (faded && !upperIsClip) || along(before, before.fades?.outMs)
+        ? fadeCommand(before, { outMs: 0 })
+        : []),
+      ...(through || (faded && upperIsClip) || along(clip, clip.fades?.inMs)
+        ? fadeCommand(clip, { inMs: 0 })
+        : []),
       ...soundFades(0, 0),
     ]);
   }
@@ -628,7 +726,8 @@ export function planTransition(
     const lowest = Math.min(levels.get(clip.trackId)!, levels.get(before.trackId)!);
     const under = film.clips.find((item) => {
       const track = trackOf.get(item.trackId)!;
-      if (item === clip || item === before || item.kind !== 'picture' || track.hidden) return false;
+      if (item === clip || item === before || track.hidden) return false;
+      if (item.kind !== 'picture' && item.kind !== 'title') return false;
       const at = frames.of(item.at);
       return levels.get(item.trackId)! < lowest && at < to && at + frames.of(item.duration) > from;
     });
@@ -646,7 +745,7 @@ export function planTransition(
   const tail = Math.min(length, cut.overlap + spareFrames(frames, before, 'end'));
   const head = Math.min(length - tail, spareFrames(frames, clip, 'start'));
   const missing = length - tail - head;
-  const moving = missing ? clipsAfter(film, clip, before) : new Set<string>();
+  const moving = missing ? follow(film, clip, before) : new Set<string>();
   if (typeof moving === 'string') return refuse(moving);
 
   const newStart = start - missing - head;
@@ -717,7 +816,7 @@ export function planTransition(
   if (missing) {
     const delta = frames.time(-missing);
     commands.push({ kind: 'shiftClips', clipIds: [...moving], delta });
-    const markers = film.markers
+    const markers = (follow === clipsAfter ? film.markers : [])
       .filter((marker) => frames.of(marker.at) >= start)
       .map((marker) => ({ ...marker, at: frames.time(frames.of(marker.at) - missing) }));
     if (markers.length) commands.push({ kind: 'setMarkers', markers });
@@ -750,31 +849,45 @@ export function planTransition(
   }
   let clipOnTop = sameTrack || levels.get(trackId)! > levels.get(before.trackId)!;
   let effect = effectWith(clipOnTop);
-  // Where the first clip cannot be changed for it, the second one can come in above it.
-  const raised = sameTrack || (!effect.ok && !clipOnTop);
+  // Where the first clip cannot be changed for it, the second one can come in above it, unless
+  // that is among the titles, where a video cannot go.
+  const { kind: layer } = trackOf.get(before.trackId)!;
+  const canRaise = layer === 'video' || (layer === 'overlay' && clip.group !== undefined);
+  const raised = sameTrack || (!effect.ok && !clipOnTop && canRaise);
   if (raised) {
     clipOnTop = true;
     effect = effectWith(true);
   }
   if (!effect.ok) return refuse(effect.reason);
   if (raised) {
+    const trackKind = layer === 'overlay' ? 'overlay' : 'video';
     const own = film.tracks.findIndex((track) => track.id === before.trackId);
-    const above = film.tracks
-      .slice(own + 1)
-      .find(
-        (track) =>
-          track.kind === 'video' &&
-          !track.locked &&
-          !track.hidden &&
-          isFree(track.id, newStart, newEnd),
-      );
+    let above: TransitionTrack | undefined;
+    /** Whether something on a higher track would be covered. */
+    let covers = false;
+    for (const track of film.tracks.slice(own + 1)) {
+      if (track.kind === 'audio' || track.kind === 'captions') continue;
+      const free = isFree(track.id, newStart, newEnd);
+      if (free && track.kind === trackKind && !track.locked && !track.hidden) {
+        above = track;
+        break;
+      }
+      if (!free && !track.hidden) {
+        covers = true;
+        break;
+      }
+    }
     if (above) trackId = above.id;
     else {
       if (film.tracks.length >= MAX_TRACKS) return refuse('The project has no room for a track.');
+      const letter = trackKind === 'overlay' ? 't' : 'v';
       let n = 1;
-      while (isTaken(`v${String(n)}`)) n += 1;
-      trackId = `v${String(n)}`;
-      commands.push({ kind: 'addTrack', trackId, trackKind: 'video' });
+      while (isTaken(`${letter}${String(n)}`)) n += 1;
+      trackId = `${letter}${String(n)}`;
+      commands.push({
+        ...{ kind: 'addTrack', trackId, trackKind },
+        ...(covers ? { above: before.trackId } : {}),
+      });
     }
   }
   if (!isFree(before.trackId, frames.of(before.at), start + tail, before)) {
@@ -789,10 +902,9 @@ export function planTransition(
     ...settingsCommands(before, effect.before),
     ...settingsCommands(clip, effect.clip),
   );
-  const durationMs = effect.fades ? frames.ms(length) : 0;
   commands.push(
-    ...fadeCommand(before, { outMs: clipOnTop ? 0 : durationMs }),
-    ...fadeCommand(clip, { inMs: clipOnTop ? durationMs : 0 }),
+    ...fadeCommand(before, { outMs: frames.ms(Math.round(length * effect.fadeOut)) }),
+    ...fadeCommand(clip, { inMs: frames.ms(Math.round(length * effect.fadeIn)) }),
   );
   if (blend.out) {
     commands.push(
@@ -824,5 +936,9 @@ export function planTransition(
       ...fadeCommand(blend.in, { inMs: frames.ms(length) }),
     );
   }
-  return done(commands, missing);
+  if (follow === clipsAfter) return done(commands, missing);
+  const lastEnd = (list: readonly { readonly end: number }[]) =>
+    Math.max(...list.map(({ end }) => end));
+  const now = film.clips.map((item) => ({ end: frames.of(item.at) + frames.of(item.duration) }));
+  return done(commands, Math.max(0, lastEnd(now) - lastEnd([...placed, { end: newEnd }])));
 }

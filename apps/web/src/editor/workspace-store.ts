@@ -47,6 +47,7 @@ import {
   cutClip,
   filmGroups,
   filmScopes,
+  groupFills,
   groupMiddle,
   groupOrigin,
   placedContents,
@@ -151,6 +152,8 @@ export interface TimelineClipView {
         readonly middle: { readonly x: number; readonly y: number };
         /** The space its pieces take up, around that middle. */
         readonly box: PixelRect;
+        /** Whether it surely fills the stage, so that nothing below it shows through. */
+        readonly full: boolean;
       }
     | undefined;
   /** Pieces only, when their group is shorter than its contents: what it shows, or null. */
@@ -424,13 +427,15 @@ export function projectSnapshotToWorkspaceView(input: {
         ...(captions ? { captionStyle: captionTrackStyle(track) } : {}),
       };
     };
-    const clipView = (track: ParsedTrack, clip: ParsedClip): TimelineClipView => {
-      const matchedAsset = metadata.assets.find(
+    const assetFor = (sourcePath: string) =>
+      metadata.assets.find(
         (asset) =>
-          asset.aliasPath === clip.sourcePath ||
-          asset.locator === clip.sourcePath ||
-          asset.assetId === clip.sourcePath,
+          asset.aliasPath === sourcePath ||
+          asset.locator === sourcePath ||
+          asset.assetId === sourcePath,
       );
+    const clipView = (track: ParsedTrack, clip: ParsedClip): TimelineClipView => {
+      const matchedAsset = assetFor(clip.sourcePath);
       const rawLabel = clip.attrs['data-label'];
       const caption = isCaptionClip(clip) ? clipToCaptionCue(clip) : null;
       const template = templateView(
@@ -549,7 +554,16 @@ export function projectSnapshotToWorkspaceView(input: {
       return {
         ...clip,
         sourceDuration: contentsEnd(group.tracks, timebase),
-        group: { middle, box: spaceAround(middle, pieces, media, stage) },
+        group: {
+          middle,
+          box: spaceAround(middle, pieces, media, stage),
+          full: groupFills(
+            group,
+            stage,
+            (piece) => assetFor(piece.sourcePath),
+            (piece) => templateProps?.[piece.id] ?? propsBySource.get(piece.sourcePath),
+          ),
+        },
       };
     });
   }

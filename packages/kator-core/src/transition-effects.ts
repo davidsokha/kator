@@ -49,6 +49,15 @@ export interface PictureEdge extends PictureSettings {
   readonly volume: number | null;
   /** Of the picture as it is shown, once turned; null when it is not known. */
   readonly size: Size | null;
+  /** Set for a group, whose picture is as large as the stage and see-through where it is empty. */
+  readonly group?: GroupPicture | undefined;
+}
+
+export interface GroupPicture {
+  /** What it grows and turns around, as fractions of the stage. */
+  readonly middle: Point;
+  /** Whether it surely fills its whole picture, so that nothing below shows through. */
+  readonly full: boolean;
 }
 
 export interface TransitionEffect {
@@ -61,10 +70,17 @@ export type EffectResult =
       readonly ok: true;
       readonly clip: PictureSettings;
       readonly before: PictureSettings;
-      readonly fades: boolean;
+      /** The parts of the transition over which the first clip fades out and the second in. */
+      readonly fadeOut: number;
+      readonly fadeIn: number;
     }
   | { readonly ok: false; readonly reason: string };
 
+/**
+ * Where the upper picture is see-through, the one below fades as well, or it would jump. It does so
+ * while the upper one is at least half there, so that two full pictures hardly get darker.
+ */
+export const LOWER_FADE = 0.5;
 /** How much the first picture grows in a zoom. */
 const ZOOM_GROWTH = 1.6;
 /** Where the second picture is before it comes in, in stages from the middle. */
@@ -87,28 +103,70 @@ const turned = ({ x, y }: Point, degrees: number): Point => {
   };
 };
 
+/** Where a picture lies on the stage before it is turned, and the point it turns around. */
+function placedOn(edge: PictureEdge, framing: ClipFraming, size: Size, stage: Size) {
+  if (!edge.group) {
+    const rect = framingRect(framing, size, stage, true);
+    return { rect, pivot: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } };
+  }
+  const middle = { x: edge.group.middle.x * stage.width, y: edge.group.middle.y * stage.height };
+  const by = { x: framing.x * stage.width, y: framing.y * stage.height };
+  return {
+    rect: {
+      x: middle.x * (1 - framing.zoom) + by.x,
+      y: middle.y * (1 - framing.zoom) + by.y,
+      width: stage.width * framing.zoom,
+      height: stage.height * framing.zoom,
+    },
+    pivot: { x: middle.x + by.x, y: middle.y + by.y },
+  };
+}
+
+/** Whether what lies below a picture can show through it. A plain one is taken to hide it. */
+function showsThrough(edge: PictureEdge, stage: Size): boolean {
+  if (!edge.group) return false;
+  return (
+    !edge.group.full ||
+    (edge.shape !== null && edge.shape.open !== 100) ||
+    edge.keyframes.some((item) => item.opacity !== undefined) ||
+    !stageOn(edge, stage).fillsStage
+  );
+}
+
 /** The stage as seen from a picture, for a mask that lies on the stage. */
 function stageOn(edge: PictureEdge, stage: Size) {
   if (!edge.size) throw new Refusal(`The picture size of "${edge.name}" is not known.`);
   const atRest = edge.edge === 'start' ? edge.endMs : edge.startMs;
   const framing = framingWith(edge.framing, keyframeValuesAt(edge.keyframes, atRest));
-  const rect = framingRect(framing, edge.size, stage, true);
   const angle = framing.angle ?? 0;
+  const { rect, pivot } = placedOn(edge, framing, edge.size, stage);
   /** A distance on the stage, in fractions of the picture. */
   const toPicture = (by: Point): Point => {
     const { x, y } = turned(by, -angle);
     return { x: x / rect.width, y: y / rect.height };
   };
   const middle = toPicture({
-    x: stage.width / 2 - (rect.x + rect.width / 2),
-    y: stage.height / 2 - (rect.y + rect.height / 2),
+    x: stage.width / 2 - pivot.x,
+    y: stage.height / 2 - pivot.y,
   });
-  const { bounds } = shownPicture(framing, rect, true);
+  const upright = shownPicture(framing, rect, true).bounds;
+  const off = { x: rect.x + rect.width / 2 - pivot.x, y: rect.y + rect.height / 2 - pivot.y };
+  const swung = turned(off, angle);
+  const bounds = { ...upright, x: upright.x + swung.x - off.x, y: upright.y + swung.y - off.y };
   return {
     framing,
     rect,
     toPicture,
-    middle: { x: 0.5 + middle.x, y: 0.5 + middle.y },
+    middle: {
+      x: (pivot.x - rect.x) / rect.width + middle.x,
+      y: (pivot.y - rect.y) / rect.height + middle.y,
+    },
+    fillsStage:
+      !angle &&
+      bounds.x <= 1 &&
+      bounds.y <= 1 &&
+      bounds.x + bounds.width >= stage.width - 1 &&
+      bounds.y + bounds.height >= stage.height - 1,
     // The same way round, whatever the picture has turned.
     angle: Math.round((((((-angle + 180) % 360) + 360) % 360) - 180) * 10) / 10,
     /** Whether the picture sticks out of the stage to the left or right, or above or below it. */
@@ -389,33 +447,39 @@ export function applyEffect(
   stage: Size,
 ): EffectResult {
   const [into, out] = [new EdgeEdit(clip, stage), new EdgeEdit(before, stage)];
-  const upper = clipOnTop ? into : out;
+  const [upper, lower] = clipOnTop ? [into, out] : [out, into];
   const side = SIDES[from];
   const axis = side.x ? 'x' : 'y';
   const distance = side.x || side.y;
   try {
+    const seen = showsThrough(upper.edge, stage);
     if (type === 'slide' || type === 'push') {
       into.move(axis, distance, 0);
       if (type === 'push') out.move(axis, 0, -distance);
-      if (type === 'slide' && !clipOnTop) {
-        // It comes in underneath, so the first picture is cut away where it is.
-        out.wipe(side);
-      } else if (upper.view.sticksOut(side)) {
-        upper.window();
+      // It comes in underneath or is see-through, so the first picture is cut away where it is.
+      const cutAway = type === 'slide' && (seen || !clipOnTop);
+      if (cutAway) out.wipe(side);
+      for (const item of seen ? [upper, lower] : [upper]) {
+        if (!(cutAway && item === out) && item.view.sticksOut(side)) item.window();
       }
     } else if (type === 'wipe') {
       upper.wipe(side);
+      if (seen) lower.wipe(side);
     } else if (type === 'circle') {
       upper.circle();
+      if (seen) lower.circle();
     } else if (type === 'zoom') {
       const { zoom } = before.size ? out.view.framing : (before.framing ?? DEFAULT_FRAMING);
       out.change({ zoom }, { zoom: Math.min(FRAMING_ZOOM_MAX, zoom * ZOOM_GROWTH) }, 'in');
     }
     const fades = type === 'dissolve' || type === 'zoom';
+    const below = seen ? LOWER_FADE : 0;
+    const fadeIn = fades ? (clipOnTop ? 1 : below) : 0;
+    const fadeOut = fades ? (clipOnTop ? below : 1) : 0;
     // A picture that fades takes its own sound along.
-    if (!fades || !clipOnTop) into.blendSound();
-    if (!fades || clipOnTop) out.blendSound();
-    return { ok: true, clip: into.result(), before: out.result(), fades };
+    if (!fadeIn) into.blendSound();
+    if (!fadeOut) out.blendSound();
+    return { ok: true, clip: into.result(), before: out.result(), fadeIn, fadeOut };
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, reason: error.message };
     throw error;

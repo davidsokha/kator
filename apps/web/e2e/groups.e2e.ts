@@ -32,9 +32,9 @@ async function goToFrame(page: Page, frame: number) {
   await waitForMediaSettled(page);
 }
 
-const shape = (clipId: string, trackId: string, start: number, props: object) => ({
+const shape = (clipId: string, trackId: string, start: number, props: object, length = 60) => ({
   kind: 'applyTemplate',
-  ...{ clipId, trackId, at: at(start), duration: at(60) },
+  ...{ clipId, trackId, at: at(start), duration: at(length) },
   ...{ templateId: 'shape', version: 1, props },
 });
 
@@ -62,9 +62,11 @@ async function card(project: KatorProject, settings: readonly object[], withFoot
       trackId,
       trackKind: 'overlay',
     })),
-    shape('back', 'v11', 0, {
-      ...{ shape: 'rectangle', width: 1000, height: 1000, color: '5C7C8A' },
-    }),
+    shape(
+      ...(['back', 'v11', 0] as const),
+      { shape: 'rectangle', width: 1000, height: 1000, color: '5C7C8A' },
+      130,
+    ),
     // Without its fades, which FFmpeg rounds to whole frames.
     { kind: 'setKeyframes', clipId: 'back', keyframes: [{ atMs: 0, opacity: 100 }] },
     shape('card', 't12', 0, {
@@ -86,6 +88,7 @@ async function card(project: KatorProject, settings: readonly object[], withFoot
       ? [
           { kind: 'move', clipId: footage!.id, trackId: 'v14', at: at(0) },
           { kind: 'setFraming', clipId: footage!.id, framing: FOOTAGE },
+          { kind: 'trim', clipId: footage!.id, sourceIn: at(0), sourceOut: at(60) },
         ]
       : []),
     {
@@ -175,6 +178,45 @@ test('draws footage in a turned group as in the export', async ({ page, project 
   // Colours of decoded video differ a little more between the browser and FFmpeg.
   await compare(page, project, [12, 40], { mean: 6, far: 0.03 });
 });
+
+const TRANSITIONS = [
+  { type: 'dissolve' },
+  { type: 'slide', from: 'right' },
+  { type: 'push', from: 'bottom' },
+  { type: 'wipe', from: 'left' },
+  { type: 'circle' },
+  { type: 'zoom' },
+];
+
+/** A group with footage and one that is see-through around its card, turned and enlarged. */
+for (const { type, ...rest } of TRANSITIONS) {
+  test(`draws a ${type} between groups as in the export`, async ({ page, project }) => {
+    test.setTimeout(90_000);
+    await card(
+      project,
+      [
+        shape('next', 't13', 70, {
+          ...{ shape: 'ellipse', x: 60, y: 50, width: 70, height: 60, color: 'F2C14E' },
+        }),
+        {
+          ...{ kind: 'makeGroup', groupId: 'second', clipIds: ['next'] },
+          ...{ name: 'Next', middle: { x: 0.6, y: 0.5 } },
+        },
+        {
+          kind: 'setFraming',
+          clipId: 'second',
+          framing: { mode: 'fit', zoom: 1.4, x: 0.05, y: 0, angle: 15 },
+        },
+        {
+          ...{ kind: 'setTransition', clipId: 'second' },
+          transition: { type, durationMs: 1000, ...rest },
+        },
+      ],
+      true,
+    );
+    await compare(page, project, [50, 58], { mean: 6, far: 0.03 });
+  });
+}
 
 /** Real input: two shapes become one clip that is opened, changed and taken apart. */
 test('makes a group, opens it, moves a piece and ungroups', async ({ page, project }) => {

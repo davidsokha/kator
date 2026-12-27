@@ -778,7 +778,7 @@ export const EN_MESSAGES = {
   'transition.fade_black': 'Fade through black',
   'transition.length': 'Length',
   'transition.lengthAria': 'Transition length, seconds',
-  'transition.noCut': 'Place a video or photo right before this clip to use a transition.',
+  'transition.noCut': 'Place a video, photo or group right before this clip to use a transition.',
   'transition.shortens':
     'There is not enough unused footage at this cut. Every transition except Fade through black moves what follows earlier, and the film gets {seconds} s shorter.',
   'transition.longerShortens':

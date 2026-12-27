@@ -432,8 +432,8 @@ describe('what is refused', () => {
     );
 
   it('says why', () => {
-    bad(BARE, 'a', dissolve(), /No video or photo ends right where/);
-    bad(BARE, 'nope', dissolve(), /between two videos or photos/);
+    bad(BARE, 'a', dissolve(), /No video, photo or group ends right where/);
+    bad(BARE, 'nope', dissolve(), /between two videos, photos or groups/);
     bad(BARE, 'b', null, /no transition/);
     bad(BARE, 'b', dissolve(3000), /at most 2\.00 s/);
     bad(BARE, 'b', { type: 'spin', durationMs: 500 }, /must be one of dissolve, fade_black/);

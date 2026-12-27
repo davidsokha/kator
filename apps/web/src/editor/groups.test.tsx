@@ -29,6 +29,12 @@ import { ontoSheet } from './picture-layout.js';
 import { clipAtPreviewPoint } from './preview-hit-test.js';
 import { selectionReference } from './selection-reference.js';
 import { resolveGroupShortcut } from './shortcuts.js';
+import {
+  cutTransition,
+  planCutTransition,
+  planTransitionType,
+  transitionWarning,
+} from './transition-planning.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 beforeAll(() => {
@@ -261,6 +267,61 @@ it('Ctrl+G groups and Ctrl+Shift+G ungroups, also on a Khmer keyboard', () => {
   ).toBeNull();
 });
 
+/** Two groups of one box each that meet at frame 60; a `full` box fills the frame without fades. */
+function scenes(full = false) {
+  const film = new Film();
+  const box = (id: string, at: number) => ({
+    ...(shape(id, 't1', at, 50) as Extract<EditCommand, { kind: 'applyTemplate' }>),
+    ...(full ? { props: { shape: 'rectangle', width: 1000, height: 1000 } } : {}),
+  });
+  film.run(edit({ kind: 'addTrack', trackId: 't1', trackKind: 'overlay' }, box('x', 12)));
+  film.run(edit(box('y', 60)));
+  if (full) {
+    const keyframes = [{ atMs: 0, opacity: 100 }];
+    film.run(
+      edit(...['x', 'y'].map((clipId) => ({ kind: 'setKeyframes', clipId, keyframes }) as const)),
+    );
+  }
+  const [a, b] = ['x', 'y'].map((id) => {
+    const plan = planMakeGroup(film.view, [id], id.toUpperCase());
+    film.run(plan);
+    if (!plan.ok) throw new Error(plan.reason);
+    return plan.groupId;
+  }) as [string, string];
+  return { film, a, b };
+}
+
+describe('transitions of groups', () => {
+  it('overlap the two, and can be changed and removed', () => {
+    const { film, a, b } = scenes();
+    expect(cutTransition(film.view, b)).toMatchObject({ beforeId: a, transition: null });
+    // Only the group moves; the footage below it goes on, so the film is as long as before.
+    expect(transitionWarning(film.view, b)).toBeNull();
+    const footage = film.spans();
+    film.run(planTransitionType(film.view, b, 'push'));
+    expect(film.spans()[a]).toMatch(/ 12-60$/);
+    expect(film.spans()[b]).toMatch(/ 48-96$/);
+    expect(film.clip(b).trackId).not.toBe(film.clip(a).trackId);
+    expect(film.spans()).toMatchObject({ p2: footage['p2'], music: footage['music'] });
+    film.run(planTransitionType(film.view, b, 'wipe'));
+    expect(cutTransition(film.view, b)?.transition?.type).toBe('wipe');
+    // The pieces are still in there, as they were.
+    expect(spansOf(openGroup(film.view, b)!)).toEqual({ y: '48-96' });
+    film.run(planTransitionType(film.view, b, null));
+    expect(cutTransition(film.view, b)?.transition).toBeNull();
+    expect([a, b].map((id) => losesSettings(film.clip(id)))).toEqual([false, false]);
+  });
+
+  it('do not let two full pictures get darker', () => {
+    const outOf = ({ film, a, b }: ReturnType<typeof scenes>) => {
+      film.run(planCutTransition(film.view, b, { type: 'dissolve', durationMs: 1000 }));
+      return [film.clip(a).fades?.outMs ?? 0, film.clip(b).fades?.inMs];
+    };
+    expect(outOf(scenes(true))).toEqual([0, 1000]);
+    expect(outOf(scenes())).toEqual([500, 1000]);
+  });
+});
+
 describe('groups in the editor', () => {
   function open(film: Film) {
     const sent = vi.fn();
@@ -317,6 +378,20 @@ describe('groups in the editor', () => {
     await press('Escape');
     expect(shown()).toContain(id);
     expect(clipButton(id)!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('offers a transition in the Inspector of a group', async () => {
+    const { film, b } = scenes();
+    film.run(planTransitionType(film.view, b, 'slide'));
+    open(film);
+    fireEvent.click(clipButton(b)!);
+    const panel = document.getElementById('panel-inspector')!;
+    expect(within(panel).getByRole('combobox', { name: 'Transition' })).toBeTruthy();
+    const sides = within(panel).getByRole('group', { name: 'Side the next picture comes from' });
+    await act(async () => {
+      fireEvent.click(within(sides).getByRole('button', { name: 'Left' }));
+    });
+    expect(cutTransition(film.view, b)?.transition).toMatchObject({ type: 'slide', from: 'left' });
   });
 
   it('leaves the group when the last piece is removed', async () => {

@@ -538,7 +538,10 @@ export function validateEditCommand(raw: unknown): EditCommand {
     };
   }
   if (kind === 'addTrack') {
-    assertExactKeys(raw, ['kind', 'trackId', 'trackKind'], 'addTrack command', ['groupId']);
+    assertExactKeys(raw, ['kind', 'trackId', 'trackKind'], 'addTrack command', [
+      'groupId',
+      'above',
+    ]);
     const trackId = assertSafeIdentifier(raw['trackId'], 'addTrack.trackId');
     const trackKind = raw['trackKind'];
     if (
@@ -556,12 +559,16 @@ export function validateEditCommand(raw: unknown): EditCommand {
         `Track id "${trackId}" does not name a ${trackKind} track (use v2, a2, t1 or t-captions)`,
       );
     }
-    if (raw['groupId'] === undefined) return { kind, trackId, trackKind };
+    const place =
+      raw['above'] === undefined
+        ? {}
+        : { above: assertSafeIdentifier(raw['above'], 'addTrack.above') };
+    if (raw['groupId'] === undefined) return { kind, trackId, trackKind, ...place };
     if (trackKind === 'captions') {
       throw new CoreValidationError('UNSUPPORTED_MUTATION', 'A group cannot hold subtitles');
     }
     const groupId = assertSafeIdentifier(raw['groupId'], 'addTrack.groupId');
-    return { kind, trackId, trackKind, groupId };
+    return { kind, trackId, trackKind, groupId, ...place };
   }
   if (kind === 'makeGroup') {
     assertExactKeys(raw, ['kind', 'groupId', 'clipIds'], 'makeGroup command', [
@@ -965,9 +972,25 @@ function assertTrackUnlocked(track: MutableTrack): void {
  * Adds a track above the ones it must cover: pictures above pictures, titles above pictures and
  * captions above everything. Track order is drawing order.
  */
-function insertTrack(tracks: MutableTrack[], track: MutableTrack, kind: string): void {
+function insertTrack(
+  tracks: MutableTrack[],
+  track: MutableTrack,
+  kind: string,
+  above?: string,
+): void {
   const kindOf = (t: MutableTrack) =>
     isCaptionTrack(t) ? 'captions' : inferTrackKind(t.id, t.clips[0]?.tag);
+  if (above !== undefined) {
+    const own = tracks.findIndex((t) => t.id === above);
+    if (own < 0 || kindOf(tracks[own]!) !== kind) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `There is no ${kind} track "${above}" to put a track above`,
+      );
+    }
+    tracks.splice(own + 1, 0, track);
+    return;
+  }
   const below: Record<string, readonly string[]> = {
     video: ['video'],
     overlay: ['video', 'overlay'],
@@ -982,7 +1005,12 @@ function insertTrack(tracks: MutableTrack[], track: MutableTrack, kind: string):
   tracks.splice(index, 0, track);
 }
 
-function addTrack(tracks: MutableTrack[], trackId: string, kind: string, style?: string): void {
+function addTrack(
+  tracks: MutableTrack[],
+  trackId: string,
+  kind: string,
+  { style, above }: { readonly style?: string; readonly above?: string | undefined } = {},
+): void {
   if (tracks.some((t) => t.id === trackId)) {
     throw new CoreValidationError('UNSUPPORTED_MUTATION', `Track "${trackId}" already exists`);
   }
@@ -999,7 +1027,7 @@ function addTrack(tracks: MutableTrack[], trackId: string, kind: string, style?:
     kind === 'captions'
       ? { [CAPTION_STYLE_ATTR]: style ?? canonicalJson(DEFAULT_CAPTION_STYLE) }
       : {};
-  insertTrack(tracks, { id: trackId, locked: false, attrs, clips: [] }, kind);
+  insertTrack(tracks, { id: trackId, locked: false, attrs, clips: [] }, kind, above);
 }
 
 /** Settings of a title that are not part of its design. */
@@ -1050,6 +1078,8 @@ function applySingleCommand(
   markers: Map<string, TimelineMarker>,
   /** Set for the contents of a group, or in a film with groups: track IDs used elsewhere. */
   takenTrackIds?: ReadonlySet<string>,
+  /** The contents of the film's groups. */
+  groups: ParsedFilmDocument['groups'] = [],
 ): void {
   if (cmd.kind === 'setMarkers') {
     for (const marker of cmd.markers) markers.set(marker.markerId, marker);
@@ -1088,7 +1118,7 @@ function applySingleCommand(
     return;
   }
   if (cmd.kind === 'addTrack') {
-    addTrack(tracks, cmd.trackId, cmd.trackKind);
+    addTrack(tracks, cmd.trackId, cmd.trackKind, { above: cmd.above });
     return;
   }
   if (cmd.kind === 'removeTrack') {
@@ -1229,6 +1259,7 @@ function applySingleCommand(
     const film = {
       ...stage,
       tracks,
+      groups,
       timebase: metadata.defaultTimebase,
       markers: [...markers.values()],
     };
@@ -1797,8 +1828,9 @@ function applyCommand(film: MutableFilm, sent: EditCommand, state: EditState): v
     const taken = new Set(scopesOf(film).flatMap((item) => item.tracks.map((track) => track.id)));
     // The markers are on the film's timeline, which nothing inside a group moves.
     const own = groupId === null ? markers : new Map<string, TimelineMarker>();
+    const groups = [...film.groups].map(([id, contents]) => ({ id, tracks: contents }));
     for (const part of [cmd, ...extras]) {
-      applySingleCommand(tracks, metadata, part, shotFiles, affected, stage, own, taken);
+      applySingleCommand(tracks, metadata, part, shotFiles, affected, stage, own, taken, groups);
     }
     if (held && cmd.kind === 'removeClip') {
       for (const track of held) {
