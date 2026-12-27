@@ -1,4 +1,5 @@
 import type { GeneratedClipMaker } from '../clips/generated-clips.js';
+import type { AgentSpeechMaker } from './agent-speech.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
   CaptionCue,
@@ -126,6 +127,7 @@ export interface AgentMediaToolsHost {
   }): Promise<readonly { readonly startMs: number; readonly endMs: number }[]>;
   findBeats?(asset: MediaAssetRecord): Promise<MediaBeats>;
   readonly generatedClips?: GeneratedClipMaker | undefined;
+  readonly speech?: AgentSpeechMaker | undefined;
   sampleOcr?(input: {
     readonly asset: MediaAssetRecord;
     readonly atMs: number;
