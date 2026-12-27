@@ -605,7 +605,7 @@ test('accepts a staged edit directly in chat with one revision', async ({ page, 
   await openEditor(page);
   const before = await project.revision();
   await page.getByRole('tab', { name: /^Agent/ }).click();
-  await page.getByRole('textbox', { name: 'Message the agent' }).fill('Trim clip-01');
+  await page.getByRole('textbox', { name: 'Message the agent' }).fill('Trim clip-04');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const accept = page.getByRole('button', { name: 'Accept', exact: true });
   const allow = page.getByRole('button', { name: 'Allow', exact: true });
@@ -639,7 +639,7 @@ test('auto edit applies only new turns and persists on reload', async ({ page, p
   );
   await page.getByRole('button', { name: 'Auto edit', exact: true }).click();
   await expect(mode).toContainText('Auto edit');
-  await page.getByRole('textbox', { name: 'Message the agent' }).fill('Trim clip-01');
+  await page.getByRole('textbox', { name: 'Message the agent' }).fill('Trim clip-04');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const accepted = page
     .getByRole('log', { name: 'Agent chat' })
@@ -733,7 +733,7 @@ test('a message sent while the agent starts waits for its turn', async ({ page, 
     await route.continue();
   });
   const chat = page.getByRole('textbox', { name: 'Message the agent' });
-  await chat.fill('Trim clip-01');
+  await chat.fill('Trim clip-04');
   const send = page.getByRole('button', { name: 'Send', exact: true });
   const request = page.waitForRequest(
     (req) => req.method() === 'POST' && req.url().endsWith('/sessions'),
@@ -741,15 +741,20 @@ test('a message sent while the agent starts waits for its turn', async ({ page, 
   await send.click();
   await request;
   try {
-    await chat.fill('Trim it again');
+    await chat.fill('Trim clip-04 again');
     await chat.press('Enter');
-    await expect(page.getByRole('group', { name: 'Sends next' })).toContainText('Trim it again');
+    await expect(page.getByRole('group', { name: 'Sends next' })).toContainText(
+      'Trim clip-04 again',
+    );
     await expect(chat).toHaveValue('');
     await chat.fill('Next draft');
   } finally {
     release();
   }
   await expect(page.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(2);
-  await expect(page.locator('.kator-chat-bubble')).toHaveText(['Trim clip-01', 'Trim it again']);
+  await expect(page.locator('.kator-chat-bubble')).toHaveText([
+    'Trim clip-04',
+    'Trim clip-04 again',
+  ]);
   await expect(chat).toHaveValue('Next draft');
 });

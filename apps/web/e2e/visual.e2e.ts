@@ -185,9 +185,11 @@ async function settleAgent(page: Page, project: KatorProject): Promise<void> {
 for (const viewport of VIEWPORTS.filter((v) => v.name !== 'wide')) {
   test.describe(`agent panel ${viewport.name}`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height } });
-    // The running state shows elapsed time; a fixed clock keeps it at zero.
+    // The running state shows elapsed time; a fixed clock keeps it at zero. It stands at the real
+    // time, because media links carry the server's date: with a much older one, the page would
+    // renew them without a pause and restart the preview video each time.
     test.beforeEach(async ({ page }) => {
-      await page.clock.setFixedTime(new Date('2026-01-01T00:00:00Z'));
+      await page.clock.setFixedTime(new Date());
     });
 
     test('agent idle', async ({ page, project }) => {
@@ -202,7 +204,10 @@ for (const viewport of VIEWPORTS.filter((v) => v.name !== 'wide')) {
       await openEditor(page);
       await openAgent(page, 'hold here while I look');
       // The mock reads the project summary, then holds: one step, still working.
-      await expect(page.getByRole('status').filter({ hasText: 'Working' })).toContainText('1 step');
+      const log = page.getByRole('log', { name: 'Agent chat' });
+      await expect(log.getByText('Working', { exact: true })).toBeVisible();
+      await expect(log.getByText('Read the project', { exact: true })).toBeVisible();
+      await expect(log.getByRole('status')).toHaveText('Thinking');
       await settleAgent(page, project);
       await expect(page).toHaveScreenshot(`agent-running-${viewport.name}.png`);
     });
@@ -210,11 +215,11 @@ for (const viewport of VIEWPORTS.filter((v) => v.name !== 'wide')) {
     test('agent error', async ({ page, project }) => {
       await openEditor(page);
       await openAgent(page, 'try something unsafe');
-      await expect(page.getByRole('status').filter({ hasText: 'Working' })).toHaveCount(0, {
-        timeout: 15_000,
-      });
       // The refused tool fails the turn, and the reply says so instead of a progress note.
-      await expect(page.locator('.kator-chat-reply .kator-chat-error')).toBeVisible();
+      const log = page.getByRole('log', { name: 'Agent chat' });
+      await expect(log.getByText('The agent could not finish.')).toBeVisible({ timeout: 15_000 });
+      await expect(log.getByText('Working', { exact: true })).toHaveCount(0);
+      await expect(log.getByRole('button', { name: 'Try again' })).toBeVisible();
       await settleAgent(page, project);
       await expect(page).toHaveScreenshot(`agent-error-${viewport.name}.png`);
     });
