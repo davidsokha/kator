@@ -75,9 +75,8 @@ describe('ASR acquisition', () => {
         parserVersion: ASR_PARSER_VERSION,
         mode: 'fast',
         model: {
-          id: 'sensevoice-small',
+          id: 'cohere-transcribe-2-nano',
           modelSha256: 'b'.repeat(64),
-          tokensSha256: 'c'.repeat(64),
         },
       },
       language: { tag: 'zh', basis: 'user' },

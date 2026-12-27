@@ -40,7 +40,7 @@ export interface LocalModelsSnapshot {
 const NAMES: Partial<Record<LocalModelId, string>> = {
   'whisper-large-v3-turbo': 'Whisper Large v3 Turbo',
   'krama-km': 'Krama',
-  'sensevoice-small': 'SenseVoice Small',
+  'cohere-transcribe-2-nano': 'Cohere Transcribe 2 Nano',
   'pyannote-campplus': 'Pyannote 3 + CAM++',
   htdemucs: 'HTDemucs',
   voxcpm2: 'VoxCPM2',

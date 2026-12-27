@@ -3,10 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  crispasrBuildInputs,
+  crispasrCacheDirectory,
   sha256File,
   toolCacheDirectory,
   TOOL_METADATA_FILE,
+  verifyPreparedCrispasr,
   verifyPreparedTool,
+  writeCrispasrMetadata,
   writeToolMetadata,
 } from './runtime-cache.mjs';
 import { systemTar } from './native-build.mjs';
@@ -259,6 +263,68 @@ async function prepareSherpaOnnx(pin, target, cacheRoot, downloadsDir, force) {
   }
 }
 
+async function prepareCrispasr(pin, target, cacheRoot, downloadsDir, force) {
+  const buildInputs = crispasrBuildInputs(pin);
+  const cacheDir = crispasrCacheDirectory(cacheRoot, pin, buildInputs);
+  if (!force) {
+    const cached = verifyPreparedCrispasr(cacheDir, { target, pin });
+    if (cached.ok) {
+      console.log(`Using verified CrispASR ${pin.version} cache`);
+      return cacheDir;
+    }
+  }
+  const cpuArchive = await ensureVerifiedArchive(pin.cpu, downloadsDir, 'CrispASR CPU', force);
+  const vulkanArchive = await ensureVerifiedArchive(
+    pin.vulkan,
+    downloadsDir,
+    'CrispASR Vulkan',
+    force,
+  );
+  const extractDir = path.join(downloadsDir, `extract-crispasr-${process.pid}`);
+  try {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    for (const [variant, archive] of [
+      ['cpu', cpuArchive],
+      ['vulkan', vulkanArchive],
+    ]) {
+      const variantExtract = path.join(extractDir, variant);
+      fs.mkdirSync(variantExtract, { recursive: true });
+      extractZip(archive, variantExtract);
+      const binPath = findFile(
+        variantExtract,
+        (name) => name.toLowerCase() === pin.binaryName.toLowerCase(),
+        4,
+      );
+      if (!binPath) {
+        throw new Error(`${pin.binaryName} was not found in ${path.basename(archive)}`);
+      }
+      const sourceDir = path.dirname(binPath);
+      const destDir = path.join(cacheDir, variant);
+      fs.mkdirSync(destDir, { recursive: true });
+      for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        // Skip the offline quantizer CLI; Kator only runs transcription.
+        if (entry.name.toLowerCase() === 'crispasr-quantize.exe') continue;
+        fs.copyFileSync(path.join(sourceDir, entry.name), path.join(destDir, entry.name));
+      }
+    }
+    writeCrispasrMetadata(cacheDir, {
+      target,
+      pin,
+      buildInputs,
+      build: { source: 'prebuilt-release', upstreamTag: pin.upstreamTag },
+    });
+    const verified = verifyPreparedCrispasr(cacheDir, { target, pin });
+    if (!verified.ok) {
+      throw new Error(`Prepared CrispASR failed verification: ${verified.reason}`);
+    }
+    return cacheDir;
+  } finally {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+}
+
 const target = argValue('--target', `${process.platform}-${process.arch}`);
 const pinSet = RUNTIME_TARGETS[target];
 if (!pinSet) {
@@ -288,6 +354,9 @@ const sherpaOnnxCacheDir = await prepareSherpaOnnx(
   downloadsDir,
   force,
 );
+const crispasrCacheDir = pinSet.crispasrRuntime
+  ? await prepareCrispasr(pinSet.crispasrRuntime, target, cacheRoot, downloadsDir, force)
+  : null;
 
 const metadata = {
   schemaVersion: 1,
@@ -324,6 +393,18 @@ const metadata = {
       sha256: pinSet.sherpaOnnx.sha256,
       cacheDirectory: path.relative(repoRoot, sherpaOnnxCacheDir),
     },
+    ...(crispasrCacheDir && pinSet.crispasrRuntime
+      ? {
+          crispasrRuntime: {
+            version: pinSet.crispasrRuntime.version,
+            cpuArchive: pinSet.crispasrRuntime.cpu.archiveName,
+            cpuSha256: pinSet.crispasrRuntime.cpu.sha256,
+            vulkanArchive: pinSet.crispasrRuntime.vulkan.archiveName,
+            vulkanSha256: pinSet.crispasrRuntime.vulkan.sha256,
+            cacheDirectory: path.relative(repoRoot, crispasrCacheDir),
+          },
+        }
+      : {}),
   },
 };
 fs.writeFileSync(path.join(cacheRoot, 'tools.json'), `${JSON.stringify(metadata, null, 2)}\n`);
