@@ -946,6 +946,11 @@ export class SessionManager {
         threadId: session.threadId,
         baseRevision: session.baseRevision,
         prompt,
+        hearsAudio: Boolean(
+          this.providerCatalog
+            .find((entry) => entry.provider === session.provider)
+            ?.models.find((model) => model.id === session.model)?.hearsAudio,
+        ),
         consentGranted: session.consentGranted,
         policy: this.policy,
         sandboxRuntimeDir: this.projectManager.runtimeDir,
@@ -965,7 +970,11 @@ export class SessionManager {
           if (scope === 'write_blocked') {
             return false;
           }
-          if (this.autoApprovePermissions) {
+          // Listening is allowed for the whole chat, so that checking a sound twice asks once.
+          const allowed =
+            toolName === 'listen_to_edit' &&
+            this.projectManager.store.hasApprovedPermission(session.sessionId, toolName);
+          if (this.autoApprovePermissions || allowed) {
             approvedPermissions.add(toolName);
             return true;
           }

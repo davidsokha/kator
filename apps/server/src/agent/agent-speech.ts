@@ -10,8 +10,10 @@ import {
   type ProjectMetadata,
 } from '@kator/contracts';
 import { rationalTimeToSeconds } from '@kator/core';
+import { acquireAsrTranscript } from '../asr-acquisition.js';
 import { detectSourceLanguage } from '../dubbing-translation.js';
 import { MAX_GENTLE_TEMPO } from '../dubbing-tts.js';
+import { resolveKrama } from '../krama.js';
 import type { LocalModelManager } from '../local-models.js';
 import type { LocalTaskSupervisor } from '../local-tasks.js';
 import { ServerOperationError } from '../project/project-manager.js';
@@ -42,6 +44,8 @@ export interface SpeechLine {
   readonly text: string;
   readonly voiceId: string;
   readonly maxSeconds?: number | undefined;
+  /** Another number is another reading of the same words. */
+  readonly take?: number | undefined;
 }
 
 /** One recording, or without `mediaId` only the reason why there is none. */
@@ -50,6 +54,8 @@ interface SpokenLine {
   readonly seconds?: number;
   readonly sourceOutTicks?: string;
   readonly tempo?: number;
+  /** What speech recognition on this computer made of it. */
+  readonly heard?: string;
   readonly problem?: string;
 }
 
@@ -61,6 +67,9 @@ export type SpeakLine = (input: {
   readonly signal: AbortSignal;
 }) => Promise<string>;
 
+/** Writes down the Khmer speech in a recording; undefined when that is not possible here. */
+export type HearLine = (asset: MediaAssetRecord) => Promise<string | undefined>;
+
 const refuse = (message: string) => new ServerOperationError('UNSUPPORTED_MUTATION', message, 400);
 
 export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
@@ -69,7 +78,7 @@ export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
   }
   return value.map((item: unknown, index) => {
     const line = (item !== null && typeof item === 'object' ? item : {}) as Record<string, unknown>;
-    const { voiceId, maxSeconds } = line;
+    const { voiceId, maxSeconds, take } = line;
     const text = typeof line['text'] === 'string' ? line['text'].trim() : '';
     const name = `Line ${String(index + 1)}`;
     if (!text || text.length > MAX_SPEECH_LINE_CHARS) {
@@ -89,7 +98,10 @@ export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
     ) {
       throw refuse(`${name}: maxSeconds must be from 0.3 to 120`);
     }
-    return { text, voiceId: voiceId as string, maxSeconds };
+    if (take !== undefined && !(Number.isInteger(take) && Number(take) >= 1 && Number(take) <= 9)) {
+      throw refuse(`${name}: take must be a whole number from 1 to 9`);
+    }
+    return { text, voiceId: voiceId as string, maxSeconds, take: take as number | undefined };
   });
 }
 
@@ -130,6 +142,7 @@ export class AgentSpeechMaker {
     /** Refuses when nothing can be spoken now, before a job starts. */
     private readonly ready: () => Promise<void> = async () => undefined,
     waitMs?: number,
+    private readonly hear: HearLine = async () => undefined,
   ) {
     this.jobs = new WaitingJobs(
       'Still speaking. Call make_speech again with only this jobId to wait for it.',
@@ -224,6 +237,8 @@ export class AgentSpeechMaker {
         file = faster;
       }
       const asset = await keep(file, text);
+      const heard = await this.hear(asset);
+      signal.throwIfAborted();
       const seconds = rationalTimeToSeconds(asset.duration);
       const fps = timebase.rateNumerator / timebase.rateDenominator;
       // Changing the pace is exact to a few milliseconds only.
@@ -232,6 +247,7 @@ export class AgentSpeechMaker {
         mediaId: asset.assetId,
         seconds: Number(seconds.toFixed(2)),
         sourceOutTicks: String(Math.max(1, Math.floor(seconds * fps + 1e-6))),
+        ...(heard ? { heard: heard.slice(0, MAX_SPEECH_LINE_CHARS) } : {}),
         ...(tempo > 1 ? { tempo: Number(tempo.toFixed(2)) } : {}),
         ...(over
           ? {
@@ -277,6 +293,21 @@ export function localSpeech(input: {
       }
       if (!(await ttsModelAvailable(models))) {
         throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
+      }
+    },
+    undefined,
+    async (asset) => {
+      if (!tasks?.kramaAvailable() || !(await resolveKrama(models))) return undefined;
+      try {
+        const { transcript } = await acquireAsrTranscript({
+          ...{ asset, mode: 'accurate', language: 'km', models, tasks },
+          durationSeconds: rationalTimeToSeconds(asset.duration),
+          commit: () => undefined,
+        });
+        return transcript.cues.map((cue) => cue.text).join(' ');
+      } catch {
+        // The recording is still good; it is only not checked.
+        return undefined;
       }
     },
   );

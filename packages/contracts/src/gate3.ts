@@ -15,6 +15,8 @@ export interface ProviderModelOption {
   readonly label: string;
   readonly description?: string;
   readonly isDefault?: boolean;
+  /** Set when the model can hear, and Kator can send it sound. */
+  readonly hearsAudio?: boolean;
   readonly defaultReasoningEffort?: string;
   readonly reasoningEfforts: readonly ProviderReasoningOption[];
 }

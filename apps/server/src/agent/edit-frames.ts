@@ -88,7 +88,7 @@ function requestedSeconds(value: unknown, duration: number): number[] {
   return value;
 }
 
-function assertOriginalsPresent(files: Iterable<string>): void {
+export function assertOriginalsPresent(files: Iterable<string>): void {
   for (const file of files) {
     if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
       throw new ServerOperationError(

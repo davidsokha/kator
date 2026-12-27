@@ -1103,6 +1103,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.toolNow.list_sound_effects': 'កំពុងមើលសំឡេង',
   'agent.toolNow.make_clip': 'កំពុងបង្កើតឃ្លីប',
   'agent.toolNow.make_speech': 'កំពុងបង្កើតសំឡេងនិយាយ',
+  'agent.toolNow.listen_to_edit': 'កំពុងស្ដាប់ការកែសម្រួល',
   'agent.toolNow.get_clip_page': 'កំពុងអានរបៀបបង្កើតឃ្លីប',
   'agent.toolNow.sample_ocr': 'កំពុងសាកអានអក្សរលើរូប',
   'agent.toolNow.extract_subtitles': 'កំពុងស្រង់អត្ថបទរត់',
@@ -1137,6 +1138,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.tool.list_sound_effects': 'បានមើលសំឡេង',
   'agent.tool.make_clip': 'បានបង្កើតឃ្លីប',
   'agent.tool.make_speech': 'បានបង្កើតសំឡេងនិយាយ',
+  'agent.tool.listen_to_edit': 'បានស្ដាប់ការកែសម្រួល',
   'agent.tool.get_clip_page': 'បានអានរបៀបបង្កើតឃ្លីប',
   'agent.tool.sample_ocr': 'បានសាកអានអក្សរលើរូប',
   'agent.tool.extract_subtitles': 'បានស្រង់អត្ថបទរត់',
@@ -2086,6 +2088,9 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.permission.aria': 'សំណើសុំការអនុញ្ញាតពីភ្នាក់ងារ',
   'agent.permission.title': 'អនុញ្ញាតឱ្យភ្នាក់ងាររៀបចំការកែសម្រួលនេះឬ?',
   'agent.permission.hint': 'ការកែសម្រួលដែលបានរៀបចំ នៅតែត្រូវការការពិនិត្យពីអ្នក មុននឹងកែប្រែគម្រោង។',
+  'agent.permission.listenTitle': 'អនុញ្ញាតឱ្យភ្នាក់ងារស្ដាប់ការកែសម្រួលនេះឬ?',
+  'agent.permission.listenHint':
+    'Kator ផ្ញើសំឡេងនៃផ្នែកដែលភ្នាក់ងារពិនិត្យទៅ {provider} រួមទាំងសំឡេងមនុស្សនៅក្នុងវីដេអូរបស់អ្នក។ ឯកសារដើមរបស់អ្នកមិនត្រូវបានផ្ញើទេ។ បើអ្នកអនុញ្ញាត វាមានប្រសិទ្ធភាពសម្រាប់ការសន្ទនានេះទាំងមូល។',
   'agent.permission.decline': 'មិនអនុញ្ញាត',
   'agent.newSessionNote':
     'សារបន្ទាប់របស់អ្នកនឹងចាប់ផ្ដើមសម័យ {provider} ថ្មី។ ប្រវត្តិឧបករណ៍នៃការសន្ទនានេះនៅជាមួយ {previous}។',

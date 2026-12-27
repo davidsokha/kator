@@ -11,7 +11,13 @@ import type { LocalTaskSupervisor } from '../local-tasks.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { TtsGenerationError } from '../tts-generation.js';
 import type { AgentMediaToolsHost } from './agent-media-tools.js';
-import { AGENT_VOICES, AgentSpeechMaker, localSpeech, type SpeakLine } from './agent-speech.js';
+import {
+  AGENT_VOICES,
+  AgentSpeechMaker,
+  localSpeech,
+  type HearLine,
+  type SpeakLine,
+} from './agent-speech.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
 
 const cleanups: (() => void)[] = [];
@@ -61,7 +67,7 @@ function project(speech: AgentSpeechMaker) {
 }
 
 /** A tone in place of a voice: a quarter of a second for each character. */
-function standIn(waitMs?: number, delayMs = 0) {
+function standIn(waitMs?: number, delayMs = 0, hear?: HearLine) {
   const spoken: string[] = [];
   const speak: SpeakLine = async ({ text, outputDir, signal }) => {
     spoken.push(text);
@@ -74,7 +80,7 @@ function standIn(waitMs?: number, delayMs = 0) {
     return file;
   };
   const dir = temp();
-  return { spoken, dir, maker: new AgentSpeechMaker(dir, speak, undefined, waitMs) };
+  return { spoken, dir, maker: new AgentSpeechMaker(dir, speak, undefined, waitMs, hear) };
 }
 
 interface Line {
@@ -124,6 +130,22 @@ describe('make_speech', () => {
       HELLO,
       BYE,
     ]);
+  }, 30_000);
+
+  it('reads a line again for another take, and says what was heard in it', async () => {
+    const { maker, spoken } = standIn(undefined, 0, async ({ displayName }) =>
+      displayName === HELLO ? BYE : undefined,
+    );
+    const { run } = project(maker);
+    const say = async (line: object) =>
+      linesOf(await run('make_speech', { lines: [{ text: HELLO, voiceId, ...line }] }))[0]!;
+    expect(await say({})).toMatchObject({ heard: BYE });
+    await say({});
+    expect(spoken).toHaveLength(1);
+    await say({ take: 2 });
+    expect(spoken).toHaveLength(2);
+    expect(await say({ text: BYE })).not.toHaveProperty('heard');
+    await expect(say({ take: 0 })).rejects.toThrow(/take/);
   }, 30_000);
 
   it('makes only the lines that changed, and tries one that failed again', async () => {

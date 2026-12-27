@@ -325,6 +325,21 @@ describe('AgentChatPanel', () => {
     expect(onResolvePermission).toHaveBeenCalledWith('perm-1', false);
   });
 
+  it('says that sound is sent, and to whom, before an agent listens', () => {
+    renderPanel({
+      editMode: 'full',
+      pendingPermission: {
+        permissionId: 'perm-2',
+        toolName: 'listen_to_edit',
+        summary: 'codex: listen to the edit',
+      },
+    });
+    const card = screen.getByRole('group', { name: 'Agent permission request' });
+    expect(card.textContent).toContain('Let the agent hear this edit?');
+    expect(card.textContent).toContain('including voices in your footage');
+    expect(card.textContent).not.toContain('stage');
+  });
+
   it('sends without a separate permission step and names where messages go', () => {
     const props = renderPanel({
       provider: 'claude',

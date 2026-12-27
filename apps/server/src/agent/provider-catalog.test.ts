@@ -46,6 +46,7 @@ describe('provider model catalog', () => {
           description: 'Our most capable model.',
           hidden: false,
           isDefault: true,
+          inputModalities: ['text', 'image', 'audio'],
           defaultReasoningEffort: 'low',
           supportedReasoningEfforts: [
             { reasoningEffort: 'low', description: 'Fast responses' },
@@ -66,6 +67,7 @@ describe('provider model catalog', () => {
         label: 'GPT-6.3-Astra',
         description: 'Our most capable model.',
         isDefault: true,
+        hearsAudio: true,
         defaultReasoningEffort: 'low',
         reasoningEfforts: [
           { id: 'low', label: 'Low', description: 'Fast responses' },

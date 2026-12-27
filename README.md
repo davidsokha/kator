@@ -39,7 +39,7 @@ Import an SVG logo like any other picture. Kator leaves the file alone and draws
 
 Ask an agent for footage you do not have, such as an animated background or chart. It writes the picture as a page, and Kator draws it into a clip on your computer. Download the browser this needs once under **Settings → Local AI → Generated clips** (Windows and Linux; see [Generated clips](docs/generated-clips.md)).
 
-Ask an agent for Khmer narration, and it writes the lines, speaks them with one of Kator's own voices on your computer and fits them to the pictures in the same edit. This needs a voice model from **Settings → Local AI** (Windows). Listen before you accept it: the agent cannot hear the result. Voices you saved are only for you to choose.
+Ask an agent for Khmer narration, and it writes the lines, speaks them with one of Kator's own voices on your computer and fits them to the pictures in the same edit. This needs a voice model from **Settings → Local AI** (Windows). Listen before you accept it. In a Codex chat with a model that can hear, such as GPT-6.3-Astra, the agent can listen to its edit too and correct what sounds wrong. Kator asks you once in each chat before it sends sound. Voices you saved are only for you to choose.
 
 Switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Speech you add goes straight onto the timeline, and **Ctrl+Z** takes it off again. Approve a dub in **Version history** (the clock button in the title bar).
 
@@ -53,7 +53,7 @@ In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Rev
 
 Warnings and conflicts still require review. Undo restores the preceding revision. A project can have several chats: **Chats** opens, renames or deletes one, and **New chat** starts another. While the agent works in one chat, the others can only be read. Chats are kept on this computer, not in the project folder. Expand a work summary for tool activity or an accepted edit for its revision. **Jump to latest** resumes following replies.
 
-Speech processing and rendering run locally. Translation sends subtitle text to your provider. Agents can receive approved project context. See [Privacy](PRIVACY.md).
+Speech processing and rendering run locally. Translation sends subtitle text to your provider. Agents can receive approved project context, and sound only when you allow it. See [Privacy](PRIVACY.md).
 
 For a missing engine, use **Repair Whisper** in Transcript or **Repair voice engine** in Speak. If repair fails, update or reinstall Kator.
 

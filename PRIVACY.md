@@ -50,7 +50,7 @@ Translating captions or a dub sends the subtitle text to the provider you chose:
 
 ## Agents you connect
 
-You can connect an AI agent you already use by adding `kator mcp` to its settings. Adding it is your consent: Kator does not ask again for each project or tool. While connected, the agent can read project and file names, titles, captions, transcripts and still pictures from the video of the open project. It may send them to its own provider, under that provider's terms. Kator does not know which provider that is. Kator sends the agent no original media files and no full file paths.
+You can connect an AI agent you already use by adding `kator mcp` to its settings. Adding it is your consent: Kator does not ask again for each project or tool. While connected, the agent can read project and file names, titles, captions, transcripts and still pictures from the video of the open project. It may send them to its own provider, under that provider's terms. Kator does not know which provider that is. Kator sends the agent no sound, no original media files and no full file paths.
 
 If the agent translates captions, Kator sends their text to the translation provider signed in to Kator, as described under [Translation](#translation).
 
@@ -62,7 +62,13 @@ An agent can write a page that Kator draws into a video clip on your computer. T
 
 ## Speech made by agents
 
-An agent can have Kator speak Khmer text it wrote. The speech is made on your computer and is not sent to the AI provider. An agent can use only the synthetic voices that come with Kator, not voices you saved.
+An agent can have Kator speak Khmer text it wrote. The speech is made on your computer. If Khmer transcription is installed, Kator also turns the speech back into text there, and the agent gets that text to compare. The sound goes to the AI provider only if you let the agent [listen](#agents-that-listen). An agent can use only the synthetic voices that come with Kator, not voices you saved.
+
+## Agents that listen
+
+Some AI models can hear. In a chat with one, the agent can ask to listen to the edit, to check speech, music and volume. Kator asks you first, once in each chat and in every edit mode. If you allow it, Kator sends the sound of each part the agent checks, at most 60 seconds at a time, to the provider of that chat. That sound is the finished mix, so it includes voices and other sound in your footage. Your original files are not sent. If you decline, no sound is sent and the agent works without it.
+
+Today only Codex (OpenAI) receives sound, and only with a model that it lists as able to hear. Kator does not offer listening in chats with other models or to agents connected through `kator mcp`.
 
 ## Optional model downloads
 

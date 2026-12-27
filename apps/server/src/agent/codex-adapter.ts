@@ -1,13 +1,13 @@
 import { ServerOperationError } from '../project/project-manager.js';
 import {
   EDIT_COMMAND_REFERENCE,
-  KATOR_CHAT_INSTRUCTIONS,
+  chatInstructions,
   TRANSLATION_INSTRUCTIONS,
-  KATOR_NATIVE_TOOLS,
   assertAuthorizedCliInvocation,
   assertSafeAdapterInvocation,
   buildNativeTurnResult,
   callNativeKatorTool,
+  nativeTools,
   nativeStatePlan,
   runContainedNdjsonCli,
   type NativeToolOutcome,
@@ -33,7 +33,8 @@ const MAX_DELTA_EVENTS = 400;
 
 /**
  * Maps a Kator tool outcome to an App Server dynamic tool reply. Visual context is sent as an
- * `inputImage` data URL, so the model receives the picture itself, not a path to it.
+ * `inputImage` data URL, so the model receives the picture itself, not a path to it. Sound is sent
+ * the same way as `inputAudio`.
  */
 export function codexToolResult(outcome: NativeToolOutcome): Record<string, unknown> {
   if (outcome.isError) return { success: false, errorMessage: outcome.text };
@@ -46,6 +47,14 @@ export function codexToolResult(outcome: NativeToolOutcome): Record<string, unkn
             {
               type: 'inputImage',
               imageUrl: `data:${outcome.image.mimeType};base64,${outcome.image.base64}`,
+            },
+          ]
+        : []),
+      ...(outcome.audio
+        ? [
+            {
+              type: 'inputAudio',
+              audioUrl: `data:${outcome.audio.mimeType};base64,${outcome.audio.base64}`,
             },
           ]
         : []),
@@ -222,7 +231,7 @@ export class CodexCliAdapter implements ProviderAdapter {
                   text:
                     ctx.translationOnly || resumeThreadId
                       ? ctx.prompt
-                      : `${KATOR_CHAT_INSTRUCTIONS}\n\n${ctx.prompt}`,
+                      : `${chatInstructions(ctx.hearsAudio)}\n\n${ctx.prompt}`,
                   text_elements: [],
                 },
               ],
@@ -260,10 +269,10 @@ export class CodexCliAdapter implements ProviderAdapter {
                   allowProviderModelFallback: false,
                   developerInstructions: ctx.translationOnly
                     ? TRANSLATION_INSTRUCTIONS
-                    : KATOR_CHAT_INSTRUCTIONS,
+                    : chatInstructions(ctx.hearsAudio),
                   dynamicTools: ctx.translationOnly
                     ? []
-                    : KATOR_NATIVE_TOOLS.map((tool) => ({
+                    : nativeTools(ctx.hearsAudio).map((tool) => ({
                         type: 'function',
                         ...tool,
                         ...(tool.name === 'propose_revision'
