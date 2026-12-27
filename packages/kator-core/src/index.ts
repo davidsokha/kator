@@ -184,6 +184,7 @@ export {
 } from './templates.js';
 
 export {
+  CAPTION_PRESETS,
   CAPTION_RENDERER_VERSION,
   CAPTION_SOURCE,
   CAPTION_STYLE_ATTR,
@@ -358,6 +359,18 @@ export {
   type ExportPartRange,
 } from './export-parts.js';
 
+export {
+  ASSET_REGISTRY,
+  ASSET_REGISTRY_CATEGORIES,
+  filterAssets,
+  isAssetRegistryCategory,
+  type AssetDetailTool,
+  type AssetEditCommand,
+  type AssetRegistryCategory,
+  type AssetRegistryEntry,
+  type AssetRegistryQuery,
+  type AssetRendererKind,
+} from './asset-registry.js';
 export { MARKERS_ATTR, MARKER_NAME_MAX, MAX_MARKERS, sortMarkers } from './markers.js';
 export {
   DEFAULT_TRANSITION_MS,
