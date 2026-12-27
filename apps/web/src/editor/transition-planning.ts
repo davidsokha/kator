@@ -1,8 +1,15 @@
-import type { ClipTransition, TransitionSide, TransitionType } from '@kator/contracts';
+import type {
+  ClipBlend,
+  ClipTransition,
+  EditCommand,
+  TransitionSide,
+  TransitionType,
+} from '@kator/contracts';
 import {
   DEFAULT_TRANSITION_MS,
   TRANSITION_MIN_MS,
   compareRationalTime,
+  planBlending,
   planTransition,
   transitionAt,
   transitionHasSide,
@@ -59,6 +66,7 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
         volume: playsOwnSound(clip) ? (clip.volume ?? 100) : null,
         ...{ framing: clip.framing ?? null, shape: clip.shape ?? null },
         keyframes: clip.keyframes ?? [],
+        blend: clip.blend ?? null,
         size: clip.group ? stage : shownSize(clip, mediaOf.get(clip.mediaId)),
         ...(clip.group
           ? {
@@ -85,6 +93,13 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
 export function cutTransition(project: WorkspaceProjectView, clipId: string): CutTransition | null {
   return transitionAt(filmOf(project), clipId);
 }
+
+/** Changes how a clip blends, and the transitions at its ends with it. */
+export const blendCommands = (
+  project: WorkspaceProjectView,
+  clipId: string,
+  blend: ClipBlend | null,
+): readonly EditCommand[] => planBlending(filmOf(project), clipId, blend);
 
 export type TransitionEdit = (PlannedEdit & { readonly shorterMs: number }) | RefusedEdit;
 

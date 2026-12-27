@@ -77,7 +77,7 @@ import {
 } from './reel.js';
 import { SHAPE_ATTR, validateShape } from './shape.js';
 import { propsFrom, restingBox, type PropsOf, type ReadShot } from './title-props.js';
-import { planTransition, transitionFilm, validateTransition } from './transitions.js';
+import { planBlending, planTransition, transitionFilm, validateTransition } from './transitions.js';
 import {
   TEMPLATE_DURATION_ATTR,
   templateDurationSeconds,
@@ -1050,7 +1050,13 @@ function addTrack(
 }
 
 /** Settings of a title that are not part of its design. */
-const TITLE_SETTING_ATTRS = [FRAMING_ATTR, LOOK_ATTR, KEYFRAMES_ATTR, SHAPE_ATTR] as const;
+const TITLE_SETTING_ATTRS = [
+  FRAMING_ATTR,
+  LOOK_ATTR,
+  BLEND_ATTR,
+  KEYFRAMES_ATTR,
+  SHAPE_ATTR,
+] as const;
 
 /** Replaces or removes attributes on a clip of one of the `kinds`. */
 function setClipAttrs(
@@ -1233,7 +1239,7 @@ function applySingleCommand(
     return;
   }
   if (cmd.kind === 'setClipBlend') {
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipBlend', ['video', 'img'], {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipBlend', ['video', 'img', 'title', 'group'], {
       [BLEND_ATTR]: cmd.blend,
     });
     affected.add(cmd.clipId);
@@ -1879,7 +1885,20 @@ function applyCommand(film: MutableFilm, sent: EditCommand, state: EditState): v
     // The markers are on the film's timeline, which nothing inside a group moves.
     const own = groupId === null ? markers : new Map<string, TimelineMarker>();
     const groups = [...film.groups].map(([id, contents]) => ({ id, tracks: contents }));
-    for (const part of [cmd, ...extras]) {
+    // The editor sends what the transitions of the clip then need; for an agent it is worked out here.
+    const parts =
+      state.linked && cmd.kind === 'setClipBlend'
+        ? planBlending(
+            transitionFilm(
+              { ...stage, tracks, groups, timebase: film.timebase },
+              metadata,
+              propsOf,
+            ),
+            cmd.clipId,
+            cmd.blend,
+          )
+        : [cmd];
+    for (const part of [...parts, ...extras]) {
       applySingleCommand(
         tracks,
         metadata,

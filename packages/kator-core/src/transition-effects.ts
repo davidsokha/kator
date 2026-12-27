@@ -1,4 +1,5 @@
 import type {
+  ClipBlend,
   ClipFraming,
   ClipKeyframe,
   ClipShape,
@@ -49,6 +50,8 @@ export interface PictureEdge extends PictureSettings {
   readonly volume: number | null;
   /** Of the picture as it is shown, once turned; null when it is not known. */
   readonly size: Size | null;
+  /** How it mixes with what lies below it, which then always shows through. */
+  readonly blend?: ClipBlend | null | undefined;
   /** Set for a group, whose picture is as large as the stage and see-through where it is empty. */
   readonly group?: GroupPicture | undefined;
 }
@@ -78,9 +81,10 @@ export type EffectResult =
 
 /**
  * Where the upper picture is see-through, the one below fades as well, or it would jump. It does so
- * while the upper one is at least half there, so that two full pictures hardly get darker.
+ * while the upper one is at least half there, so that two full pictures hardly get darker. Below a
+ * blended one it takes as long as that: both are seen at once, and two lights together would flash.
  */
-export const LOWER_FADE = 0.5;
+export const lowerFade = (upper: Pick<PictureEdge, 'blend'>): number => (upper.blend ? 1 : 0.5);
 /** How much the first picture grows in a zoom. */
 const ZOOM_GROWTH = 1.6;
 /** Where the second picture is before it comes in, in stages from the middle. */
@@ -124,6 +128,7 @@ function placedOn(edge: PictureEdge, framing: ClipFraming, size: Size, stage: Si
 
 /** Whether what lies below a picture can show through it. A plain one is taken to hide it. */
 function showsThrough(edge: PictureEdge, stage: Size): boolean {
+  if (edge.blend) return true;
   if (!edge.group) return false;
   return (
     !edge.group.full ||
@@ -473,7 +478,7 @@ export function applyEffect(
       out.change({ zoom }, { zoom: Math.min(FRAMING_ZOOM_MAX, zoom * ZOOM_GROWTH) }, 'in');
     }
     const fades = type === 'dissolve' || type === 'zoom';
-    const below = seen ? LOWER_FADE : 0;
+    const below = seen ? lowerFade(upper.edge) : 0;
     const fadeIn = fades ? (clipOnTop ? 1 : below) : 0;
     const fadeOut = fades ? (clipOnTop ? below : 1) : 0;
     // A picture that fades takes its own sound along.

@@ -1,9 +1,15 @@
 import type { DiagnosticEntry, ProjectMetadata } from '@kator/contracts';
-import { clipTimelineDuration, type ParsedClip, type ParsedFilmDocument } from './film.js';
-import { filmGroups, flattenGroups } from './groups.js';
+import { isCaptionTrack } from './captions.js';
+import {
+  clipTimelineDuration,
+  type ParsedClip,
+  type ParsedFilmDocument,
+  type ParsedTrack,
+} from './film.js';
+import { filmGroups, filmScopes, flattenGroups } from './groups.js';
 import { inferTrackKind } from './media-kind.js';
 import { clipKeyframes, hasMotion, hasShapeMotion } from './keyframes.js';
-import { clipFraming, clipLook, framingRect, turnedSize } from './reel.js';
+import { clipBlend, clipFraming, clipLook, framingRect, turnedSize } from './reel.js';
 import { clipShape } from './shape.js';
 import { rationalTimeToSeconds } from './timing.js';
 import type { PropsOf } from './title-props.js';
@@ -27,19 +33,27 @@ interface Gap {
   readonly nextClipId: string;
 }
 
-/** Everything that puts a picture on the stage, titles included, in time order. */
-function shownClips(document: ParsedFilmDocument): Shown[] {
-  return flattenGroups(document)
-    .tracks.filter(
+/** The pictures of each track that is seen, lowest first. */
+function shownTracks(tracks: readonly ParsedTrack[]): Shown[][] {
+  return tracks
+    .filter(
       (track) =>
         track.attrs['hidden'] !== true && inferTrackKind(track.id, track.clips[0]?.tag) !== 'audio',
     )
-    .flatMap((track) => track.clips)
-    .filter((clip) => clip.tag !== 'audio' && !clip.disabled)
-    .map((clip) => {
-      const start = rationalTimeToSeconds(clip.at);
-      return { clip, start, end: start + rationalTimeToSeconds(clipTimelineDuration(clip)) };
-    })
+    .map((track) =>
+      track.clips
+        .filter((clip) => clip.tag !== 'audio' && !clip.disabled)
+        .map((clip) => {
+          const start = rationalTimeToSeconds(clip.at);
+          return { clip, start, end: start + rationalTimeToSeconds(clipTimelineDuration(clip)) };
+        }),
+    );
+}
+
+/** Everything that puts a picture on the stage, titles included, in time order. */
+function shownClips(document: ParsedFilmDocument): Shown[] {
+  return shownTracks(flattenGroups(document).tracks)
+    .flat()
     .sort((a, b) => a.start - b.start);
 }
 
@@ -99,6 +113,56 @@ function unfilledClips(
     if (fills) return [];
     // Not the clip id: cutting such a clip in two does not make a new mistake.
     return [{ clipId: clip.id, start, key: `${clip.sourcePath}|${JSON.stringify(rect)}` }];
+  });
+}
+
+/** With nothing below them, these turn the picture black. The others leave it as it is. */
+const BLACK_ALONE = new Set(['multiply', 'overlay', 'darken']);
+
+/**
+ * Blended clips that lie on nothing: at all, or for a part of their time in which they turn black.
+ * In a group, a piece with nothing below it keeps its colours.
+ */
+function blendsWithNothing(
+  document: ParsedFilmDocument,
+): { readonly clipId: string; readonly key: string; readonly message: string }[] {
+  return filmScopes(document).flatMap(({ groupId, tracks }) => {
+    const levels = shownTracks(tracks.filter((track) => !isCaptionTrack(track)));
+    return levels.flatMap((level, index) =>
+      level.flatMap(({ clip, start, end }) => {
+        const blend = clipBlend(clip);
+        if (!blend) return [];
+        const below = levels
+          .slice(0, index)
+          .flat()
+          .filter((item) => item.end > start && item.start < end)
+          .sort((a, b) => a.start - b.start);
+        const turnsBlack = groupId === null && BLACK_ALONE.has(blend);
+        const name = `The clip at ${start.toFixed(2)}s`;
+        const found = (what: string, message: string) => [
+          // Not the clip id: cutting such a clip in two does not make a new mistake.
+          { clipId: clip.id, key: `${clip.sourcePath}|${blend}|${what}`, message },
+        ];
+        if (!below.length) {
+          return found(
+            'always',
+            `${name} blends (${blend}) with what lies below it, but nothing does${groupId === null ? '' : ' in its group'}, so ${turnsBlack ? 'it is black' : 'it looks as if it did not blend'}`,
+          );
+        }
+        if (!turnsBlack) return [];
+        let covered = start;
+        for (const item of [...below, { start: end, end }]) {
+          if (item.start - covered > MIN_GAP_SECONDS) {
+            return found(
+              'partly',
+              `${name} blends (${blend}) with what lies below it and is black for ${(item.start - covered).toFixed(2)}s from ${covered.toFixed(2)}s, where nothing does`,
+            );
+          }
+          covered = Math.max(covered, item.end);
+        }
+        return [];
+      }),
+    );
   });
 }
 
@@ -193,6 +257,12 @@ export function lintEdit(
       message: `The clip at ${start.toFixed(2)}s is set to fill the frame but leaves part of it empty`,
       severity: 'warning',
     });
+  }
+
+  const aloneBefore = new Set(blendsWithNothing(before).map(({ key }) => key));
+  for (const { clipId, key, message } of blendsWithNothing(after)) {
+    if (aloneBefore.has(key)) continue;
+    warnings.push({ code: 'BLENDS_WITH_NOTHING', clipId, message, severity: 'warning' });
   }
 
   if (propsOf) {

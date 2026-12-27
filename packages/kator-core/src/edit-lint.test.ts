@@ -113,3 +113,50 @@ describe('pictures that should fill the frame', () => {
     expect(lint(before, film(clip('a', 0, 2, off) + clip('a2', 2, 2, off)))).toEqual([]);
   });
 });
+
+describe('blended clips with nothing below them', () => {
+  const blend = (mode: string) => ` data-kator-blend="${mode}"`;
+  const plain = film(clip('a', 0, 4));
+  const messages = (after: ReturnType<typeof film>, before = plain) =>
+    lintEdit(before, after, META)
+      .filter(({ code }) => code === 'BLENDS_WITH_NOTHING')
+      .map(({ clipId, message }) => `${String(clipId)}: ${message}`);
+  const over = (extra: string, at = 0, seconds = 4, id = 'o') =>
+    film(clip('a', 0, 4), `<section id="v2">${clip(id, at, seconds, extra)}</section>`);
+
+  it('are named, with what comes of it', () => {
+    expect(messages(film(clip('a', 0, 4, blend('screen'))))).toEqual([
+      'a: The clip at 0.00s blends (screen) with what lies below it, but nothing does, so it looks as if it did not blend',
+    ]);
+    expect(messages(film(clip('a', 0, 4, blend('multiply'))))[0]).toMatch(/so it is black$/);
+    expect(messages(over(blend('multiply'), 4, 2))[0]).toMatch(/nothing does, so it is black$/);
+  });
+
+  it('are named for a part of their time only where they turn black', () => {
+    expect(messages(over(blend('darken')))).toEqual([]);
+    expect(messages(over(blend('darken'), 1, 5))).toEqual([
+      'o: The clip at 1.00s blends (darken) with what lies below it and is black for 2.00s from 4.00s, where nothing does',
+    ]);
+    expect(messages(over(blend('screen'), 1, 5))).toEqual([]);
+  });
+
+  it('do not count what is hidden, or lies above them', () => {
+    const below = (attrs: string) =>
+      film(
+        clip('a', 0, 4, blend('screen')),
+        `<section id="v2"${attrs}>${clip('b', 0, 4)}</section>`,
+      );
+    expect(messages(below(''))).toHaveLength(1);
+    const hidden = parseFilmComposition(
+      `<!doctype html><html><body><section id="v1" hidden>${clip('a', 0, 4)}</section><section id="v2">${clip('b', 0, 4, blend('screen'))}</section></body></html>`,
+      META.defaultTimebase,
+    );
+    expect(messages(hidden)).toHaveLength(1);
+  });
+
+  it('are not named again, also after a cut', () => {
+    const before = film(clip('a', 0, 4, blend('multiply')));
+    const cut = film(clip('a', 0, 2, blend('multiply')) + clip('a2', 2, 2, blend('multiply')));
+    expect(messages(cut, before)).toEqual([]);
+  });
+});

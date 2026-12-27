@@ -117,6 +117,7 @@ describe('MediaPanel asset library shell', () => {
     expect(screen.getByRole('complementary', { name: 'Asset library' })).toBeTruthy();
     for (const category of [
       'Media',
+      'Built-in',
       'Voices',
       'Templates',
       'Sounds',
@@ -202,18 +203,28 @@ describe('MediaPanel asset library shell', () => {
     expect(screen.queryByRole('button', { name: 'More asset categories' })).toBeNull();
   });
 
-  it('switches categories with contextual scopes and honest unavailable states', () => {
+  it('switches categories with contextual scopes, derived voices, and honest unavailable states', () => {
     renderPanel();
 
     fireEvent.click(screen.getByRole('button', { name: 'Voices' }));
     expect(screen.getByRole('button', { name: 'Library' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
-    expect(screen.getByText('Voices library is not available yet')).toBeTruthy();
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Favorites' }));
-    expect(screen.getByText('No favorite Voices yet')).toBeTruthy();
+    expect(screen.getByText('No favorite assets yet')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     expect(screen.getByText('No imported Voices yet')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Templates' }));
+    expect(screen.getByRole('button', { name: 'Library' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(screen.getByText('Templates library is not available yet')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Favorites' }));
+    expect(screen.getByText('No favorite Templates yet')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(screen.getByText('No imported Templates yet')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Media' }));
     expect(screen.getAllByRole('option')).toHaveLength(3);

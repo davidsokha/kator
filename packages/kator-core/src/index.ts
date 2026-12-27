@@ -1,3 +1,19 @@
+export {
+  TITLE_PACK_DEFAULTS,
+  TITLE_PACK_IDS,
+  TITLE_PACK_TONES,
+  isTitlePackId,
+  opacityLook,
+  phraseUnits,
+  planTitlePackLayout,
+  wrapTitlePackText,
+  type TitlePackId,
+  type TitlePackInput,
+  type TitlePackLayout,
+  type TitlePackPiece,
+  type TitlePackTone,
+} from './title-packs.js';
+
 export { lintEdit } from './edit-lint.js';
 
 export {
@@ -414,6 +430,7 @@ export {
   TRANSITION_MIN_MS,
   TRANSITION_SIDES,
   TRANSITION_TYPES,
+  planBlending,
   planTransition,
   transitionAt,
   transitionFilm,

@@ -1,5 +1,6 @@
 import type {
   CaptionCue,
+  ClipBlend,
   ClipFades,
   ClipFraming,
   ClipKeyframe,
@@ -26,13 +27,21 @@ import { contentsEnd, filmGroups, groupMiddle } from './groups.js';
 import { clipLinkId, clipPlaysEmbeddedAudio } from './links.js';
 import { clipKeyframes } from './keyframes.js';
 import { inferTrackKind } from './media-kind.js';
-import { FADE_MAX_MS, clipFades, clipFraming, clipLook, clipVolume, turnedSize } from './reel.js';
+import {
+  FADE_MAX_MS,
+  clipBlend,
+  clipFades,
+  clipFraming,
+  clipLook,
+  clipVolume,
+  turnedSize,
+} from './reel.js';
 import { clipShape } from './shape.js';
 import { CoreValidationError, createRationalTime, rationalTimeToSeconds } from './timing.js';
 import type { PropsOf } from './title-props.js';
 import {
-  LOWER_FADE,
   applyEffect,
+  lowerFade,
   readEffect,
   withoutEffect,
   type EffectResult,
@@ -138,6 +147,7 @@ export interface TransitionClip {
   readonly keyframes: readonly ClipKeyframe[];
   /** Of the picture as it is shown, once turned; null when it is not known. */
   readonly size: { readonly width: number; readonly height: number } | null;
+  readonly blend?: ClipBlend | null | undefined;
   /** Set for a group. */
   readonly group?: GroupPicture | undefined;
 }
@@ -237,6 +247,7 @@ export function transitionFilm(
             framing: picture ? clipFraming(clip) : null,
             shape: picture ? clipShape(clip) : null,
             keyframes: picture ? clipKeyframes(clip) : [],
+            blend: picture ? clipBlend(clip) : null,
             size: group
               ? stage
               : picture && asset?.width && asset.height
@@ -308,6 +319,7 @@ function edgeOf(
   return {
     ...{ name: clip.name, edge, frameMs, framing: clip.framing, size: clip.size },
     ...{ shape: clip.shape, keyframes: clip.keyframes, volume: clip.volume },
+    blend: clip.blend,
     ...(clip.group ? { group: clip.group } : {}),
     startMs: startMs + from * frameMs,
     endMs: startMs + to * frameMs,
@@ -693,12 +705,13 @@ function planWith(
     const upperIsClip = levelsOf(film).get(clip.trackId)! > levelsOf(film).get(before.trackId)!;
     const faded = cut.type === 'dissolve' || cut.type === 'zoom';
     const through = cut.type === 'fade_black';
+    const upper = upperIsClip ? clip : before;
     // The lower one fades along where the upper one is see-through.
     const along = (item: TransitionClip, ms: number | undefined) =>
       faded &&
-      (clip.group ?? before.group) !== undefined &&
-      Math.abs(frames.fromMs(ms ?? 0) - cut.overlap * LOWER_FADE) <= 1 &&
-      item === (upperIsClip ? before : clip);
+      Boolean(upper.blend ?? clip.group ?? before.group) &&
+      Math.abs(frames.fromMs(ms ?? 0) - cut.overlap * lowerFade(upper)) <= 1 &&
+      item !== upper;
     return done([
       ...plainCut,
       ...(through || (faded && !upperIsClip) || along(before, before.fades?.outMs)
@@ -944,4 +957,61 @@ function planWith(
     Math.max(...list.map(({ end }) => end));
   const now = film.clips.map((item) => ({ end: frames.of(item.at) + frames.of(item.duration) }));
   return done(commands, Math.max(0, lastEnd(now) - lastEnd([...placed, { end: newEnd }])));
+}
+
+/**
+ * The commands that change how a picture blends. Where it lies above the other picture of a
+ * transition, that is put there anew when the picture begins or stops to blend: below a blended one
+ * the other has to leave as well, or it would vanish at the end.
+ */
+export function planBlending(
+  film: TransitionFilm,
+  clipId: string,
+  blend: ClipBlend | null,
+): readonly EditCommand[] {
+  const commands: EditCommand[] = [{ kind: 'setClipBlend', clipId, blend }];
+  const target = film.clips.find((clip) => clip.id === clipId);
+  if (target?.kind !== 'picture' || Boolean(target.blend) === Boolean(blend)) return commands;
+  const levels = levelsOf(film);
+  const level = (id: string) => {
+    const clip = film.clips.find((item) => item.id === id);
+    return (clip && levels.get(clip.trackId)) ?? -1;
+  };
+  const [from, to] = [seconds(target.at), seconds(target.at) + seconds(target.duration)];
+  let next: TransitionFilm = {
+    ...film,
+    clips: film.clips.map((clip) => (clip === target ? { ...clip, blend } : clip)),
+  };
+  // The transition into it, and those into what begins before it ends.
+  const following = film.clips.filter(
+    (clip) =>
+      clip.kind === 'picture' &&
+      (clip === target || (seconds(clip.at) > from && seconds(clip.at) < to)),
+  );
+  for (const { id } of following) {
+    const cut = transitionAt(next, id);
+    if (!cut?.transition || (id !== clipId && cut.beforeId !== clipId)) continue;
+    if (level(clipId) < level(id === clipId ? cut.beforeId : id)) continue;
+    const plan = planTransition(next, id, cut.transition);
+    // Already right, or it cannot be made with this picture: then it stays as it is.
+    if (!plan.ok) continue;
+    const changes = new Map<string, Partial<TransitionClip>>();
+    const change = (target: string, values: Partial<TransitionClip>) =>
+      changes.set(target, { ...changes.get(target), ...values });
+    let inPlace = true;
+    for (const command of plan.commands) {
+      if (command.kind === 'setClipFades') change(command.clipId, { fades: command.fades });
+      else if (command.kind === 'setShape') change(command.clipId, { shape: command.shape });
+      else if (command.kind === 'setKeyframes') {
+        change(command.clipId, { keyframes: command.keyframes });
+      } else inPlace = false;
+    }
+    if (!inPlace) continue;
+    commands.push(...plan.commands);
+    next = {
+      ...next,
+      clips: next.clips.map((clip) => ({ ...clip, ...changes.get(clip.id) })),
+    };
+  }
+  return commands;
 }

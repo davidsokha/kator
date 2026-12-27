@@ -17,6 +17,7 @@ import {
 } from './edit-planning.js';
 import { pastedKeyframes } from './keyframe-view.js';
 import { isSheet } from './picture-layout.js';
+import { blendCommands } from './transition-planning.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
 const round = (value: number) => Math.round(value * 10_000) / 10_000;
@@ -30,17 +31,21 @@ function isDefaultLook(look: ClipLook): boolean {
 export function planLook(
   clipId: string,
   look: ClipLook | null,
-  /** Changed in the same step when given. */
-  blend?: ClipBlend | null,
+  /** Done in the same step. */
+  more: readonly EditCommand[] = [],
 ): EditPlan {
   return clipSettingPlan('Change look', [
     { kind: 'setClipLook', clipId, look: look && isDefaultLook(look) ? null : look },
-    ...(blend === undefined ? [] : [{ kind: 'setClipBlend' as const, clipId, blend }]),
+    ...more,
   ]);
 }
 
-export function planBlend(clipId: string, blend: ClipBlend | null): EditPlan {
-  return clipSettingPlan('Change blending', [{ kind: 'setClipBlend', clipId, blend }]);
+export function planBlend(
+  project: WorkspaceProjectView,
+  clipId: string,
+  blend: ClipBlend | null,
+): EditPlan {
+  return clipSettingPlan('Change blending', blendCommands(project, clipId, blend));
 }
 
 /**

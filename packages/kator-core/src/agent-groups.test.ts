@@ -217,3 +217,25 @@ describe('words too small to read', () => {
     expect(lint(none, edit([...shrunk, grows]))).toEqual([]);
   });
 });
+
+describe('blending with nothing below', () => {
+  it('is judged among the pieces of a group, and for the group in the film', () => {
+    const multiply = (clipId: string): EditCommand => ({
+      kind: 'setClipBlend',
+      clipId,
+      blend: 'multiply',
+    });
+    const before = edit([box('card', {}, 2), words('label', {}, 2), group('g', ['card', 'label'])]);
+    const found = (clipId: string) =>
+      lintEdit(parse(before.nextHtml), parse(edit([multiply(clipId)], before).nextHtml), metadata)
+        .filter(({ code }) => code === 'BLENDS_WITH_NOTHING')
+        .map(({ message }) => message);
+    expect(found('label')).toEqual([]);
+    expect(found('card')).toEqual([
+      'The clip at 2.00s blends (multiply) with what lies below it, but nothing does in its group, so it looks as if it did not blend',
+    ]);
+    expect(found('g')).toEqual([
+      'The clip at 2.00s blends (multiply) with what lies below it, but nothing does, so it is black',
+    ]);
+  });
+});
