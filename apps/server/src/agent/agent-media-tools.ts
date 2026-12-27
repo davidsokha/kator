@@ -423,7 +423,7 @@ export async function readLocalTasks(input: {
 export function describeMediaJobError(code: string): string {
   switch (code) {
     case 'ASR_MODEL_NOT_INSTALLED':
-      return 'Required speech model is not installed. Ask the user to download SenseVoiceSmall INT8 (fast) or Whisper Large v3 Turbo (accurate) in Settings -> Local AI.';
+      return 'Required speech model is not installed. Ask the user to download Cohere Transcribe 2 Nano Q8_0 (fast) or Whisper Large v3 Turbo (accurate) in Settings -> Local AI.';
     case 'ASR_WORKER_UNAVAILABLE':
       return 'The local speech transcription worker is unavailable in this build.';
     case 'OCR_MODEL_NOT_INSTALLED':

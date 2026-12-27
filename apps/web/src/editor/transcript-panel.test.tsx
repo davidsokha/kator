@@ -257,7 +257,7 @@ describe('TranscriptPanel', () => {
       name: 'Transcribe speech',
     })) as HTMLButtonElement;
     expect(action.disabled).toBe(true);
-    await screen.findByText('Model · SenseVoiceSmall INT8');
+    await screen.findByText('Model · Cohere Transcribe 2 Nano Q8_0');
     for (const [name, label] of [
       ['Transcription mode', 'Accurate'],
       ['Speech language', 'Khmer'],
@@ -785,7 +785,7 @@ describe('TranscriptPanel', () => {
     const ready = { workerAvailable: true, modelInstalled: true, workerProblem: null };
     const api = { ...fakeApi(), asrReadiness: async () => ({ fast: ready, accurate: ready }) };
     render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
-    await screen.findByText('Model · SenseVoiceSmall INT8');
+    await screen.findByText('Model · Cohere Transcribe 2 Nano Q8_0');
     for (const [name, label] of [
       ['Transcription mode', 'Accurate'],
       ['Speech language', 'Khmer'],

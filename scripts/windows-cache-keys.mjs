@@ -48,8 +48,10 @@ export function buildCacheKey() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { node, git, ffmpeg, onnxruntime, sherpaOnnx } = pins;
-  console.log(`tools=${sha256(JSON.stringify([node, git, ffmpeg, onnxruntime, sherpaOnnx]))}`);
+  const { node, git, ffmpeg, onnxruntime, sherpaOnnx, crispasrRuntime } = pins;
+  console.log(
+    `tools=${sha256(JSON.stringify([node, git, ffmpeg, onnxruntime, sherpaOnnx, crispasrRuntime]))}`,
+  );
   console.log(`build=${buildCacheKey()}`);
   console.log(`paths<<END\n${BUILD_CACHE_PATHS.join('\n')}\nEND`);
 }

@@ -331,6 +331,49 @@ function verifyWhisperRuntime() {
   }
 }
 
+function verifyCrispasrRuntime() {
+  const runtime = manifest.crispasrRuntime;
+  if (!runtime) return;
+  for (const [relativePath, digest] of Object.entries(runtime.files ?? {})) {
+    const filePath = requireInside(relativePath);
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`CrispASR runtime file is not a regular file: ${relativePath}`);
+    }
+    if (sha256File(filePath) !== digest) {
+      throw new Error(`Staged CrispASR runtime file does not match its digest: ${relativePath}`);
+    }
+  }
+  if (!runtime.variants?.includes('cpu')) {
+    throw new Error('The bundled CrispASR runtime has no CPU build');
+  }
+  const vulkanLoader = path.join(
+    process.env['SystemRoot'] ?? 'C:\\Windows',
+    'System32',
+    'vulkan-1.dll',
+  );
+  for (const variant of runtime.variants) {
+    if (variant === 'vulkan' && !fs.existsSync(vulkanLoader)) {
+      console.log('Skipped the CrispASR Vulkan startup check: no Vulkan driver on this machine.');
+      continue;
+    }
+    const binaryPath = requireInside(
+      `${runtime.rootRelativePath}/${variant}/${runtime.binaryName}`,
+    );
+    const check = spawnSync(binaryPath, ['--help'], {
+      env: controlledEnv,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    const output = `${check.stdout ?? ''}${check.stderr ?? ''}`;
+    if (check.error || !output.includes('--model')) {
+      throw new Error(
+        `Bundled CrispASR ${variant} build failed its startup check: ${check.error?.message || output}`,
+      );
+    }
+  }
+}
+
 function verifyVoxpocketRuntime() {
   const runtime = manifest.voxpocketRuntime;
   if (!runtime) return;
@@ -606,6 +649,7 @@ try {
   verifySpeechWorker();
   verifyVoxpocketRuntime();
   verifyWhisperRuntime();
+  verifyCrispasrRuntime();
   verifyProviderSandbox();
   await verifyServer();
 } finally {

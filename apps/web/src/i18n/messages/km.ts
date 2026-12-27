@@ -1753,8 +1753,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.uploads.confirmBtn': 'ដកចេញ',
   'settings.localAi.whisperAbout': 'បម្លែងសំឡេងនិយាយជាច្រើនភាសាទៅជាអត្ថបទ។',
   'settings.localAi.kramaAbout': 'បម្លែងសំឡេងនិយាយខ្មែរទៅជាអត្ថបទ។ ក្នុងផ្ទាំងអត្ថបទ សូមជ្រើស ត្រឹមត្រូវ និង ខ្មែរ។',
-  'settings.localAi.senseVoiceAbout':
-    'បង្កើតសេចក្តីព្រាងរហ័សពីសំឡេងចិន អង់គ្លេស ជប៉ុន ឬកូរ៉េ។ មិនសម្រាប់ភាសាខ្មែរទេ។',
+  'settings.localAi.cohereNanoAbout':
+    'បម្លែងសំឡេងរហ័ស ១៤ ភាសា ដោយមានពេលវេលាតាមពាក្យ (រួមទាំងចិន អង់គ្លេស ជប៉ុន កូរ៉េ និងវៀតណាម)។ មិនសម្រាប់ភាសាខ្មែរទេ។',
   'settings.localAi.ocrAbout': 'អានអក្សររត់ដែលជាប់ក្នុងរូបភាពវីដេអូ។',
   'settings.localAi.speakersAbout': 'ដាក់ការសន្ទនាជាក្រុមតាមអ្នកនិយាយ។',
   'settings.localAi.voxCpmAbout': 'គុណភាពសំឡេងខ្មែរល្អបំផុត។ ប្រើសម្រាប់កម្រិតគុណភាព និងការបញ្ចូលសំឡេង។',
@@ -1803,7 +1803,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.localAi.offlineHint': 'ម៉ូដែលដំណើរការក្រៅបណ្ដាញលើកុំព្យូទ័រនេះ។ ការទាញយកមកពី Hugging Face។',
   'settings.localAi.whisper': 'បម្លែងសំឡេងជាអត្ថបទត្រឹមត្រូវ',
   'settings.localAi.krama': 'បម្លែងសំឡេងខ្មែរជាអត្ថបទ',
-  'settings.localAi.senseVoice': 'បម្លែងសំឡេងជាអត្ថបទរហ័ស មិនសម្រាប់ខ្មែរ',
+  'settings.localAi.cohereNano': 'បម្លែងសំឡេងជាអត្ថបទរហ័ស មិនសម្រាប់ខ្មែរ',
   'settings.localAi.ocr': 'អានអក្សររត់ក្នុងរូបភាព',
   'settings.localAi.speakers': 'សម្គាល់អ្នកនិយាយម្នាក់ៗ',
   'settings.localAi.voxCpm': 'សំឡេងខ្មែរល្អបំផុត',
