@@ -17,6 +17,7 @@ import type { ProjectInfo } from './project-info.js';
 import { isExistingProject, openProjectFolder, resolveStateDir } from './project-launch.js';
 import { defaultProjectLibrary } from './project-library.js';
 import { ProjectInUseError, readOpenProject } from './project-lock.js';
+import type { SvgRefusal } from './svg-file.js';
 import { assertRuntimeReady } from './runtime-tools.js';
 
 /**
@@ -347,7 +348,20 @@ interface ImportReply {
   readonly existingIds: readonly string[];
   readonly relinkedIds: readonly string[];
   readonly unreadable: readonly string[];
+  readonly refusedLogos: readonly { readonly name: string; readonly reason: SvgRefusal }[];
+  readonly logosWithText: readonly string[];
 }
+
+/** Why an SVG was not imported, after its name. */
+const LOGO_REFUSALS: Readonly<Record<SvgRefusal, string>> = {
+  unreadable: 'cannot be read',
+  script: 'contains a script; save it as a plain SVG',
+  link: 'uses pictures, fonts or styles from other files or websites; embed them, turn words into outlines and save it again',
+  page: 'contains a piece of a web page, which Kator cannot draw',
+  size: 'does not say how large it is; save it again with a size or a viewBox',
+  empty: 'shows nothing',
+  no_reader: 'needs an FFmpeg that can read SVG files (built with librsvg)',
+};
 
 async function importCommand(args: string[], context: Context, json: boolean): Promise<Result> {
   const { io, signal } = context;
@@ -372,6 +386,8 @@ async function importCommand(args: string[], context: Context, json: boolean): P
       alreadyThere: reply.existingIds.length,
       relinked: reply.relinkedIds.length,
       unreadable: reply.unreadable,
+      refusedLogos: reply.refusedLogos,
+      logosWithText: reply.logosWithText,
       revision: reply.result?.metadata.activeRevision ?? info.revision,
     };
     if (!json) {
@@ -386,7 +402,15 @@ async function importCommand(args: string[], context: Context, json: boolean): P
     if (reply.unreadable.length) {
       io.err(`Not a video, picture or sound Kator can read: ${reply.unreadable.join(', ')}\n`);
     }
-    return { ...summary, ok: reply.unreadable.length === 0 };
+    for (const { name, reason } of reply.refusedLogos) {
+      io.err(`Not imported: ${name} ${LOGO_REFUSALS[reason]}.\n`);
+    }
+    if (reply.logosWithText.length) {
+      io.err(
+        `Check how the words look, because they were drawn with this computer's fonts: ${reply.logosWithText.join(', ')}\n`,
+      );
+    }
+    return { ...summary, ok: !reply.unreadable.length && !reply.refusedLogos.length };
   });
 }
 

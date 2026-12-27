@@ -343,6 +343,7 @@ describe('Matroska registration (no FFmpeg needed)', () => {
         '.wav',
         '.webm',
         '.webp',
+        '.svg',
       ].sort(),
     );
     expect(SUPPORTED_MEDIA['.mkv']).toEqual({ kind: 'video' });

@@ -99,6 +99,40 @@ it('uploads dropped browser files at once, with measured progress and cancel', a
   expect(onClose).not.toHaveBeenCalled();
 });
 
+it('says why a logo was left out, and which words to check', async () => {
+  const onClose = vi.fn();
+  const onUpload = vi.fn(async () => ({
+    unreadable: [],
+    refusedLogos: [{ name: 'old.svg', reason: 'script' } as const],
+    logosWithText: ['new.svg'],
+    alreadyThere: 0,
+  }));
+  render(
+    <ImportDialog
+      open
+      timelineEmpty={false}
+      progress={null}
+      onClose={onClose}
+      onImport={vi.fn()}
+      onUpload={onUpload}
+      listFolder={vi.fn(async () => ({
+        path: '/m',
+        name: 'm',
+        parent: null,
+        entries: [],
+        truncated: false,
+        roots: [],
+      }))}
+      initialMedia={{ kind: 'files', files: [new File(['a'], 'old.svg')], place: false }}
+    />,
+  );
+  expect(
+    await screen.findByText(/old\.svg was not imported, because it contains a script/),
+  ).toBeTruthy();
+  expect(screen.getByText(/Imported: new\.svg\. The words were drawn/)).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
 it('creates a project from dropped media and hands the files over', async () => {
   const onCreate = vi.fn();
   const onCreateWithMedia = vi.fn(async () => {});

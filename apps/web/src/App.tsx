@@ -29,6 +29,7 @@ import {
   type MediaUploadProgress,
   type ProjectSnapshotResponse,
   type SessionSnapshotResponse,
+  type RefusedLogo,
 } from './agent-client.js';
 import { readInjectedConnection } from './desktop-connection.js';
 import { useI18n } from './i18n/index.js';
@@ -1306,6 +1307,8 @@ export function App() {
       const imported = await client.importMedia(activeProjectId, baseRevision, paths);
       outcome = {
         unreadable: imported.unreadable,
+        refusedLogos: imported.refusedLogos,
+        logosWithText: imported.logosWithText,
         alreadyThere: imported.existingIds.length,
       };
       placeIds = [...imported.importedIds, ...imported.existingIds];
@@ -1418,6 +1421,8 @@ export function App() {
     const supported = (file: File) => isImportableName(file.name);
     const unreadable = files.filter((file) => !supported(file)).map((file) => file.name);
     const queue = files.filter(supported);
+    const refusedLogos: RefusedLogo[] = [];
+    const logosWithText: string[] = [];
     const placeIds: string[] = [];
     let alreadyThere = 0;
     let cancelled = false;
@@ -1450,6 +1455,8 @@ export function App() {
           throw err;
         }
         unreadable.push(...imported.unreadable);
+        refusedLogos.push(...imported.refusedLogos);
+        logosWithText.push(...imported.logosWithText);
         alreadyThere += imported.existingIds.length;
         placeIds.push(...imported.importedIds, ...imported.existingIds);
         if (imported.result) {
@@ -1480,7 +1487,7 @@ export function App() {
     } else {
       void handleRefreshProject();
     }
-    return { unreadable, alreadyThere, cancelled };
+    return { unreadable, refusedLogos, logosWithText, alreadyThere, cancelled };
   }
 
   /**

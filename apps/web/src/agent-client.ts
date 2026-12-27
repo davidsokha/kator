@@ -235,6 +235,11 @@ export interface AudioTrackListing {
   readonly selectedIndex: number | null;
 }
 
+export interface RefusedLogo {
+  readonly name: string;
+  readonly reason: 'script' | 'link' | 'page' | 'size' | 'empty' | 'no_reader';
+}
+
 export interface MediaImportResponse {
   readonly result: {
     readonly metadata: ProjectMetadata;
@@ -244,6 +249,10 @@ export interface MediaImportResponse {
   readonly existingIds: readonly string[];
   readonly relinkedIds: readonly string[];
   readonly unreadable: readonly string[];
+  /** SVG files that Kator does not draw, with the reason. */
+  readonly refusedLogos: readonly RefusedLogo[];
+  /** Imported SVG files whose words were drawn with this computer's fonts. */
+  readonly logosWithText: readonly string[];
 }
 
 export interface MediaImportProgress {

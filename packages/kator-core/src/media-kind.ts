@@ -26,6 +26,8 @@ export const SUPPORTED_MEDIA = {
   '.jpeg': { kind: 'image' },
   '.png': { kind: 'image' },
   '.webp': { kind: 'image' },
+  // Drawn into a PNG when it is imported.
+  '.svg': { kind: 'image' },
 } as const;
 
 export function inferMediaKind(codec: string, aliasPath: string): 'video' | 'audio' | 'image' {

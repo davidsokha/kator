@@ -7,7 +7,7 @@ import { SUPPORTED_MEDIA } from '@kator/core';
 import { probeFileForImport, scanMediaFolder } from './media-import.js';
 import { resolveRuntimeTool, SELF_CONTAINED_FORMATS } from './runtime-tools.js';
 
-const ENCODERS: Record<keyof typeof SUPPORTED_MEDIA, readonly string[]> = {
+const ENCODERS: Record<Exclude<keyof typeof SUPPORTED_MEDIA, '.svg'>, readonly string[]> = {
   '.mp4': ['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
   '.mov': ['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
   '.mkv': ['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
@@ -44,7 +44,9 @@ afterAll(() => {
 describe('media import formats', () => {
   it('accepts every supported file type', async () => {
     for (const [extension, { kind }] of Object.entries(SUPPORTED_MEDIA)) {
-      const args = ENCODERS[extension as keyof typeof SUPPORTED_MEDIA];
+      // Drawn first: svg-picture.test.ts.
+      if (extension === '.svg') continue;
+      const args = ENCODERS[extension as keyof typeof ENCODERS];
       const file = generate(`real${extension}`, kind, args);
       expect(await probeFileForImport(file), extension).toMatchObject({ kind });
     }

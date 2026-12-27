@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import type { MediaImportProgress, MediaUploadProgress } from '../agent-client.js';
+import type { MediaImportProgress, MediaUploadProgress, RefusedLogo } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
 import { FolderOpenIcon, UploadIcon } from '../ui/icons.js';
@@ -10,6 +10,9 @@ import { UPLOAD_ACCEPT, type InitialMedia } from './media-files.js';
 export interface ImportOutcome {
   /** File names that could not be read as video, sound or a picture. */
   readonly unreadable: readonly string[];
+  readonly refusedLogos?: readonly RefusedLogo[];
+  /** SVG files that came in, but whose words may look different here. */
+  readonly logosWithText?: readonly string[];
   /** How many of the chosen files were already in the project. */
   readonly alreadyThere: number;
   /** True when an upload was cancelled; files finished before it stay imported. */
@@ -84,10 +87,7 @@ export function ImportDialog({
     try {
       const outcome = await action();
       setSelected([]);
-      if (outcome.unreadable.length === 0 && !outcome.cancelled) {
-        onClose();
-        return;
-      }
+      const { refusedLogos = [], logosWithText = [] } = outcome;
       const notes = [
         outcome.cancelled ? t('import.uploadCancelled') : '',
         outcome.unreadable.length > 0
@@ -95,8 +95,13 @@ export function ImportDialog({
               names: outcome.unreadable.join(', '),
             })
           : '',
+        ...refusedLogos.map(({ name, reason }) => t(`import.logo.${reason}`, { name })),
+        logosWithText.length > 0
+          ? t('import.logosWithText', { names: logosWithText.join(', ') })
+          : '',
       ].filter(Boolean);
-      setNotice(notes.join(' '));
+      if (notes.length === 0) onClose();
+      else setNotice(notes.join(' '));
     } catch (err) {
       setError(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
     } finally {

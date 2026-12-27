@@ -223,6 +223,19 @@ export const EN_MESSAGES = {
   'import.actionCount.other': 'Import {count} files',
   'import.unreadable.one': 'Not imported, because Kator could not read it: {names}.',
   'import.unreadable.other': 'Not imported, because Kator could not read them: {names}.',
+  'import.logo.script':
+    '{name} was not imported, because it contains a script. Save it as a plain SVG and try again.',
+  'import.logo.link':
+    '{name} was not imported, because it uses pictures, fonts or styles from other files or websites. Embed them, turn words into outlines, and save it again.',
+  'import.logo.page':
+    '{name} was not imported, because it contains a piece of a web page, which Kator cannot draw.',
+  'import.logo.size':
+    '{name} was not imported, because it does not say how large it is. Save it again from your drawing program.',
+  'import.logo.empty': '{name} was not imported, because nothing in it shows.',
+  'import.logo.no_reader':
+    '{name} was not imported, because the FFmpeg on this computer cannot read SVG files.',
+  'import.logosWithText':
+    'Imported: {names}. The words were drawn with this computer’s fonts, so check that they look right. If not, turn them into outlines in your drawing program and import the file again.',
   'export.invalidFilename':
     'Choose a shorter MP4 name using letters, numbers, spaces, dots, hyphens or underscores.',
   'export.title': 'Export MP4',
