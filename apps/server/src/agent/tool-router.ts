@@ -481,12 +481,15 @@ export class ScopedProjectToolRouter {
     }
 
     if (normalizedTool === 'list_assets') {
+      if (args === null || typeof args !== 'object') {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'list_assets expects a plain object',
+          400,
+        );
+      }
       const proto = Object.getPrototypeOf(args) as object | null;
-      if (
-        args === null ||
-        typeof args !== 'object' ||
-        (proto !== Object.prototype && proto !== null)
-      ) {
+      if (proto !== Object.prototype && proto !== null) {
         throw new ServerOperationError(
           'UNSUPPORTED_MUTATION',
           'list_assets expects a plain object',

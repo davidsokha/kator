@@ -773,6 +773,15 @@ describe('beats and library sounds', () => {
       router.execute({
         sessionId: 's',
         toolName: 'list_assets',
+        args: null as unknown as Record<string, unknown>,
+        permissionApproved: false,
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });
+
+    await expect(
+      router.execute({
+        sessionId: 's',
+        toolName: 'list_assets',
         args: { query: 'x'.repeat(121) },
         permissionApproved: false,
       }),
