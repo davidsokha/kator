@@ -1522,6 +1522,7 @@ export function EditorShell({
           c.caption,
           c.speed,
           c.look,
+          c.blend,
           c.fades,
           c.keyframes,
           c.group,

@@ -171,6 +171,9 @@ export interface ClipLook {
   readonly saturation: number;
 }
 
+/** How a picture mixes with what lies below it, by the formulas of the W3C compositing standard. */
+export type ClipBlend = 'screen' | 'multiply' | 'overlay' | 'lighten' | 'darken';
+
 /** Fades at the ends of a clip, in timeline milliseconds. */
 export interface ClipFades {
   readonly inMs: number;
@@ -358,6 +361,12 @@ export type EditCommand =
       readonly kind: 'setClipLook';
       readonly clipId: string;
       readonly look: ClipLook | null;
+    }
+  | {
+      /** Null draws the picture over what is below it, as usual. */
+      readonly kind: 'setClipBlend';
+      readonly clipId: string;
+      readonly blend: ClipBlend | null;
     }
   | {
       /**

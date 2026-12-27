@@ -58,10 +58,12 @@ import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
   DEFAULT_LOOK,
   DUCK_ATTR,
+  BLEND_ATTR,
   FADES_ATTR,
   FRAMING_ATTR,
   LOOK_ATTR,
   clipFades,
+  validateBlend,
   validateFades,
   validateLook,
   MASKS_ATTR,
@@ -660,6 +662,14 @@ export function validateEditCommand(raw: unknown): EditCommand {
       look: validateLook(raw['look']),
     };
   }
+  if (kind === 'setClipBlend') {
+    assertExactKeys(raw, ['kind', 'clipId', 'blend'], 'setClipBlend command');
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setClipBlend.clipId'),
+      blend: validateBlend(raw['blend']),
+    };
+  }
   if (kind === 'setClipFades') {
     assertExactKeys(raw, ['kind', 'clipId', 'fades'], 'setClipFades command');
     return {
@@ -1218,6 +1228,13 @@ function applySingleCommand(
     }
     setClipAttrs(tracks, metadata, cmd.clipId, 'setClipLook', ['video', 'img', 'title', 'group'], {
       [LOOK_ATTR]: cmd.look ? canonicalJson(cmd.look) : null,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setClipBlend') {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipBlend', ['video', 'img'], {
+      [BLEND_ATTR]: cmd.blend,
     });
     affected.add(cmd.clipId);
     return;

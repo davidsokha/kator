@@ -22,7 +22,7 @@ import {
   type PlannedEdit,
 } from './edit-planning.js';
 import { AudioTrackSection, type AudioTrackApi } from './AudioTrackSection.js';
-import { FadeSection, LookSection } from './LookSections.js';
+import { BlendField, FadeSection, LookSection } from './LookSections.js';
 import { CropSection, PositionSection } from './PictureSections.js';
 import { ShapeSection } from './ShapeSection.js';
 import { TimingSection } from './TimingSection.js';
@@ -167,6 +167,7 @@ export function ClipInspector({
               disabled={locked}
               onSend={send}
             />
+            <BlendField clip={clip} disabled={locked} onSend={send} />
           </LookSection>
           <LookSection part="color" clip={clip} disabled={locked} onSend={send} onDraft={onDraft} />
         </>
