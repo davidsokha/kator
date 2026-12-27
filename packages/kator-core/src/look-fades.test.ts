@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ClipLook, EditCommand, ProjectMetadata } from '@kator/contracts';
 import {
   DEFAULT_LOOK,
+  clipBlend,
   clipFades,
   clipLook,
   clipVolume,
@@ -117,6 +118,32 @@ describe('look and fades', () => {
     const batch = [setLook, setFades('v', 300, 300), split, setFades('v-2', 100, 0)];
     const undo = invertEditCommands(doc(FILM), batch)!;
     expect(run(run(FILM, ...batch), ...undo)).toBe(run(FILM, setLook, { ...setLook, look: null }));
+  });
+
+  it('blend a picture, which leaves no trace when it is taken away', () => {
+    const setBlend = { kind: 'setClipBlend', clipId: 'v', blend: 'screen' } as const;
+    const blended = run(FILM, setBlend);
+    expect(blended).toContain('data-kator-blend="screen"');
+    expect(clipBlend(clip(blended, 'v'))).toBe('screen');
+    expect(run(blended, { ...setBlend, blend: null })).toBe(
+      run(FILM, setLook, { ...setLook, look: null }),
+    );
+    // Both parts of a cut keep it, and one undo takes back the change and the cut.
+    const batch = [setBlend, split, { ...setBlend, clipId: 'v-2', blend: 'darken' }] as const;
+    const cut = run(FILM, ...batch.slice(0, 2));
+    expect(clipBlend(clip(cut, 'v-2'))).toBe('screen');
+    const undo = invertEditCommands(doc(FILM), batch)!;
+    expect(run(run(FILM, ...batch), ...undo)).toBe(run(FILM, setLook, { ...setLook, look: null }));
+    expect(() =>
+      run(run(FILM, ...batch), { kind: 'join', clipId: 'v', nextClipId: 'v-2' }),
+    ).toThrow();
+  });
+
+  it('refuse to blend sound, or in a way that does not exist', () => {
+    expect(() => run(FILM, { kind: 'setClipBlend', clipId: 'a', blend: 'screen' })).toThrow();
+    expect(() =>
+      run(FILM, { kind: 'setClipBlend', clipId: 'v', blend: 'dissolve' as 'screen' }),
+    ).toThrow(/screen, multiply/);
   });
 
   it('ramp evenly, and never past the clip', () => {

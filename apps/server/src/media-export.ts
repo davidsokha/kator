@@ -6,6 +6,7 @@ import path from 'node:path';
 import type {
   CaptionCue,
   CaptionStyle,
+  ClipBlend,
   ClipFades,
   ClipFraming,
   ClipKeyframe,
@@ -23,6 +24,7 @@ import {
   MASK_COLOR,
   captionTrackCues,
   captionTrackStyle,
+  clipBlend,
   clipFades,
   clipFraming,
   clipKeyframes,
@@ -45,6 +47,7 @@ import {
   filmGroups,
   flattenGroups,
   foldLinkedAudio,
+  groupBlends,
   groupDrawScale,
   groupMiddle,
   framingRect,
@@ -203,6 +206,8 @@ export interface PlannedExportClip {
   readonly ducks?: readonly DuckSpan[];
   /** How the picture is turned and coloured. */
   readonly look?: ClipLook;
+  /** How the picture mixes with what lies below it. */
+  readonly blend?: ClipBlend;
   /** Fades of the picture, and of the sound, which can come from a linked clip. */
   readonly fades?: ClipFades;
   readonly soundFades?: ClipFades;
@@ -575,7 +580,7 @@ export async function tryBuildStreamCopyArgs(
   if (activeVisual.length !== 1 || activeVisual[0]!.within) return null;
   const clip = activeVisual[0]!;
   if (clip.kind !== 'video' || clip.frame || clip.masks?.length || clip.speed) return null;
-  if (clip.look || clip.fades) return null;
+  if (clip.look || clip.fades || clip.blend) return null;
   if (activeAudio.some((a) => a !== clip)) return null;
 
   const headTrim = Math.max(0, rangeStart - clip.atSec);
@@ -1038,8 +1043,9 @@ export async function buildCompositionRenderPlan(
     const shape = clipShape(clip);
     const fades = clipFades(clip);
     const motion = framing || hasMotion(keyframes) ? titleMotion(framing, keyframes, doc) : null;
-    // Without settings the pieces are drawn straight on the film, as if they were not grouped.
-    const plain = !motion && !look && !shape && !fades && !keyframes.length;
+    // Without settings the pieces are drawn straight on the film, as if they were not grouped,
+    // unless one of them blends: it does so only with the others in the group.
+    const plain = !motion && !look && !shape && !fades && !keyframes.length && !groupBlends(group);
     const window = { x: 0, y: 0, width: doc.width, height: doc.height };
     const { x, y } = groupMiddle(clip);
     const middle = { x: x * doc.width, y: y * doc.height };
@@ -1263,6 +1269,7 @@ export async function buildCompositionRenderPlan(
 
       const endSec = atSec + durationSec;
       const look = clip.tag === 'audio' ? null : clipLook(clip);
+      const blend = clip.tag === 'audio' ? null : clipBlend(clip);
       const fades = clip.tag === 'audio' ? null : clipFades(clip);
       const soundFades = sound ? clipFades(linkedSound?.clip ?? clip) : null;
       // Everything after the turn, masks included, works on the turned picture.
@@ -1283,15 +1290,15 @@ export async function buildCompositionRenderPlan(
         pictureKeyframes.some((item) => item.opacity !== undefined) ||
         (shape !== null && hasShapeMotion(pictureKeyframes));
       const frame =
-        (framing || look || fades || motion || changes || shape || inside?.canvas) &&
+        (framing || look || blend || fades || motion || changes || shape || inside?.canvas) &&
         clip.tag !== 'audio' &&
         source.width > 0 &&
         source.height > 0
           ? framingRect(framing, source, stage)
           : null;
-      // On a group's picture a video is mixed as colours, so they are worked out here.
+      // Blended or on a group's picture a video is mixed as colours, so they are worked out here.
       const matrix =
-        inside?.canvas && clip.tag === 'video' && !hidden
+        (inside?.canvas || blend) && clip.tag === 'video' && !hidden
           ? await videoColorMatrix(asset.locator, Math.min(asset.width, asset.height), options)
           : null;
       clips.push({
@@ -1305,6 +1312,7 @@ export async function buildCompositionRenderPlan(
           : {}),
         ...(frame && shape ? { shape } : {}),
         ...(look ? { look } : {}),
+        ...(blend ? { blend } : {}),
         ...(fades ? { fades } : {}),
         ...(soundFades ? { soundFades } : {}),
         ...(motion ? { motion } : {}),
@@ -1356,7 +1364,9 @@ export async function buildCompositionRenderPlan(
   const footage = clips.find((item) => item.kind === 'video' && !item.hidden);
   const pictureMatrix =
     footage &&
-    clips.some((item) => (item.kind === 'image' || item.kind === 'group') && !item.hidden)
+    clips.some(
+      (item) => (item.kind === 'image' || item.kind === 'group' || item.blend) && !item.hidden,
+    )
       ? await videoColorMatrix(
           footage.sourcePath,
           Math.min(footage.sourceWidth ?? 0, footage.sourceHeight ?? 0),
@@ -1604,6 +1614,9 @@ function titleReach(
   const y = along('y', stage.height, Math.PI / 2);
   return { x: x.start, y: y.start, width: x.length, height: y.length };
 }
+
+/** Of what lies below a blended clip, one frame in this many is mixed while the clip is not seen. */
+const BLEND_IDLE_FRAMES = 10;
 
 /** Clear space around a moving picture, so its edges blend with what is below them. */
 const MOTION_BORDER = 4;
@@ -2160,6 +2173,7 @@ function buildComposition(
         clip.item.kind === 'video' &&
         !clip.item.canvasId &&
         !clip.item.frame &&
+        !clip.item.blend &&
         frameAligned &&
         !baseClips.some((b) => overlaps(b.clip, clip)) &&
         !overlayClips.some((o) => overlaps(o, clip));
@@ -2247,6 +2261,56 @@ function buildComposition(
 
     let overlayIdx = 0;
 
+    /**
+     * Mixes a clip's prepared picture with what is there, as `mix-blend-mode` does in the preview:
+     * the mixed colours are worked out in RGB and laid over with the clip's own opacity. On a
+     * group's clear picture the clip keeps its own colours where nothing lies below it.
+     */
+    const blendOver = (
+      below: string,
+      prepared: string,
+      clip: ActiveExportClip,
+      nextComposite: string,
+    ): void => {
+      const { item } = clip;
+      const id = `vblend${String(clip.inputIdx)}`;
+      const seen = `gte(t,${bound(clip.effectiveAt)})*lt(t,${bound(clip.effectiveEnd)})`;
+      const onCanvas = Boolean(item.canvasId);
+      const matrix = plan.pictureMatrix;
+      const toColours =
+        onCanvas || !matrix || matrix.stated ? '' : `scale=in_color_matrix=${matrix.name},`;
+      // Outside the clip a few frames still pass, unseen. With none, FFmpeg would keep every frame
+      // before the clip in memory until its first one arrives.
+      filters.push(
+        `[${below}]split[${id}below][${id}part]`,
+        `[${id}part]select='${seen}+not(mod(n,${String(BLEND_IDLE_FRAMES)}))',${toColours}format=${onCanvas ? 'rgba' : 'gbrp'},split=${onCanvas ? '3' : '2'}[${id}base][${id}sheet]${onCanvas ? `[${id}under]` : ''}`,
+        // The clip on a clear picture as large as what it is mixed with.
+        `[${id}sheet]format=rgba,lutrgb=r=0:g=0:b=0:a=0[${id}clear]`,
+        `[${id}clear][${prepared}]overlay=${overlayOrigin(item)}:enable='${seen}':eof_action=pass:format=rgb,format=gbrap,split=${onCanvas ? '3' : '2'}[${id}own][${id}solid]${onCanvas ? `[${id}top]` : ''}`,
+        `[${id}solid]alphaextract[${id}alpha]`,
+        `[${id}own]format=gbrp[${id}colours]`,
+        `[${id}base]format=gbrp[${id}ground]`,
+        `[${id}ground][${id}colours]blend=all_mode=${item.blend!}[${id}mixed]`,
+      );
+      let mixed = `${id}mixed`;
+      if (onCanvas) {
+        filters.push(
+          `[${id}under]alphaextract[${id}cover]`,
+          `[${mixed}][${id}cover]alphamerge[${id}covered]`,
+          `[${id}top]format=gbrp[${id}plain]`,
+          `[${id}plain][${id}covered]overlay=format=rgb,format=gbrp[${id}all]`,
+        );
+        mixed = `${id}all`;
+      }
+      const stored = onCanvas
+        ? 'format=rgba'
+        : `scale=out_color_matrix=${matrix?.name ?? 'bt601'}:out_range=tv,format=yuva420p${matrix?.stated ? '' : ',setparams=colorspace=unknown'}`;
+      filters.push(
+        `[${mixed}][${id}alpha]alphamerge,${stored}[${id}done]`,
+        `[${id}below][${id}done]overlay=0:0:enable='${seen}':eof_action=pass${onCanvas ? ':format=rgb' : ''}[${nextComposite}]`,
+      );
+    };
+
     /** When a clip is first seen, in the stream's own ticks. */
     const placeAt = (clip: ActiveExportClip): string => {
       // A piece that its group shows only from the middle on starts with the group.
@@ -2291,7 +2355,7 @@ function buildComposition(
       const nextComposite = `vcomp${String(overlayIdx++)}`;
       // Tagged only when the footage is: FFmpeg converts one of the two when they disagree.
       const matrixPart =
-        plan.pictureMatrix && !item.canvasId
+        plan.pictureMatrix && !item.canvasId && !item.blend
           ? `,scale=out_color_matrix=${plan.pictureMatrix.name}:out_range=tv,format=yuva420p${plan.pictureMatrix.stated ? '' : ',setparams=colorspace=unknown'}`
           : '';
       const startStr = bound(clip.localIn);
@@ -2429,6 +2493,10 @@ function buildComposition(
         }
       }
 
+      if (item.blend) {
+        blendOver(currentVideoLabel, prepared, clip, nextComposite);
+        return nextComposite;
+      }
       const origin = overlayOrigin(item);
       filters.push(
         `[${currentVideoLabel}][${prepared}]overlay=${origin}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass${blend}[${nextComposite}]`,

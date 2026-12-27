@@ -12,7 +12,7 @@ import {
   type RefusedEdit,
 } from './edit-planning.js';
 import { groupOf } from './group-view.js';
-import { isPlacedTitle, restingBoxes } from './picture-layout.js';
+import { hasOwnSettings, restingBoxes } from './picture-layout.js';
 import { stageOf, type TimelineClipView, type WorkspaceProjectView } from './workspace-store.js';
 
 const refuse = (reason: string): RefusedEdit => ({ ok: false, reason });
@@ -65,6 +65,24 @@ export function planMakeGroup(
     );
   }
 
+  // In a group a clip blends only with the others in it, so the picture would change.
+  for (const piece of pictures.filter((clip) => clip.blend)) {
+    const { start, end } = span(piece);
+    const below = project.clips.find((clip) => {
+      const at = level.get(clip.trackId);
+      if (at === undefined || at >= level.get(piece.trackId)! || clip.caption) return false;
+      const own = span(clip);
+      return (
+        !project.tracks[at]!.hidden && !pieces.includes(clip) && own.start < end && start < own.end
+      );
+    });
+    if (below) {
+      return refuse(
+        `${piece.label} blends with ${below.label} below it, but in a group only with the clips of that group. Select ${below.label} too, or set the blending to Normal first.`,
+      );
+    }
+  }
+
   const groupId = newGroupId();
   const stage = stageOf(project);
   const spans = pieces.map(span);
@@ -87,7 +105,8 @@ export function planMakeGroup(
 }
 
 /** Whether taking a group apart loses how it was moved, resized, masked, faded or animated. */
-export const losesSettings = (clip: TimelineClipView) => Boolean(clip.group) && isPlacedTitle(clip);
+export const losesSettings = (clip: TimelineClipView) =>
+  Boolean(clip.group) && hasOwnSettings(clip);
 
 /** Puts the pieces of the chosen groups back on the timeline. */
 export function planUngroup(

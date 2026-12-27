@@ -35,6 +35,7 @@ export const COMMAND_ACCESS = {
   makeGroup: 'agent',
   ungroup: 'agent',
   nameGroup: 'agent',
+  setClipBlend: 'manual_only',
   setLink: 'manual_only',
   setEmbeddedAudio: 'manual_only',
   setMarkers: 'manual_only',

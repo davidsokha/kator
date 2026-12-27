@@ -1172,6 +1172,8 @@
 
 .kator-preview-stage {
   position: relative;
+  /* Blended clips mix with the stage and what is on it, and with nothing behind it. */
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   align-items: center;

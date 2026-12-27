@@ -1,13 +1,13 @@
 import { type ReactNode } from 'react';
-import type { ClipLook } from '@kator/contracts';
-import { DEFAULT_LOOK, FADE_MAX_MS } from '@kator/core';
+import type { ClipBlend, ClipLook } from '@kator/contracts';
+import { CLIP_BLENDS, DEFAULT_LOOK, FADE_MAX_MS } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { FlipHorizontalIcon, FlipVerticalIcon, RotateIcon } from '../ui/icons.js';
-import { Button, IconButton, NumberField, RangeField } from '../ui/primitives.js';
+import { Button, IconButton, NumberField, RangeField, Select } from '../ui/primitives.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import type { EditPlan } from './edit-planning.js';
 import { InspectorSection } from './InspectorSection.js';
-import { planFades, planLook, planTurn } from './look-planning.js';
+import { planBlend, planFades, planLook, planTurn } from './look-planning.js';
 import type { TimelineClipView } from './workspace-store.js';
 
 const APPEARANCE = [['opacity', 'inspector.opacity', 0, '%']] as const;
@@ -68,7 +68,8 @@ export function LookSection({
   const sliders = part === 'color' ? COLOR : APPEARANCE;
   const { t } = useI18n();
   const look = clip.look ?? DEFAULT_LOOK;
-  const changed = sliders.some(([key]) => look[key] !== DEFAULT_LOOK[key]);
+  const blended = part === 'appearance' && Boolean(clip.blend);
+  const changed = blended || sliders.some(([key]) => look[key] !== DEFAULT_LOOK[key]);
   // Only this section's settings; turning belongs to the picture's position.
   const plain: ClipLook = {
     ...look,
@@ -89,7 +90,7 @@ export function LookSection({
           size="sm"
           variant="ghost"
           disabled={disabled || !changed}
-          onClick={() => onSend(planLook(clip.id, plain))}
+          onClick={() => onSend(planLook(clip.id, plain, blended ? null : undefined))}
         >
           {t('common.reset')}
         </Button>
@@ -113,6 +114,35 @@ export function LookSection({
       ))}
       {children}
     </InspectorSection>
+  );
+}
+
+/** How the picture mixes with what lies below it. */
+export function BlendField({ clip, disabled, onSend }: SectionProps) {
+  const { t } = useI18n();
+  const blend = clip.blend ?? 'normal';
+  return (
+    <>
+      <div className="kator-template-composer__field">
+        <span className="kator-template-composer__label">{t('inspector.blend')}</span>
+        <Select<ClipBlend | 'normal'>
+          ariaLabel={t('inspector.blendAria')}
+          size="sm"
+          value={blend}
+          options={(['normal', ...CLIP_BLENDS] as const).map((value) => ({
+            value,
+            label: t(`inspector.blend.${value}`),
+          }))}
+          disabled={disabled}
+          onChange={(value) => {
+            if (value !== blend) onSend(planBlend(clip.id, value === 'normal' ? null : value));
+          }}
+        />
+      </div>
+      {blend === 'normal' ? null : (
+        <p className="kator-inspector-hint">{t(`inspector.blendHint.${blend}`)}</p>
+      )}
+    </>
   );
 }
 

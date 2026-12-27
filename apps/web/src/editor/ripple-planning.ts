@@ -603,6 +603,9 @@ export function planFreezeFrame(
       ? [{ kind: 'setFraming' as const, clipId: newClipId, framing: tidyTurn(still.framing) }]
       : []),
     ...(still.look ? [{ kind: 'setClipLook' as const, clipId: newClipId, look: still.look }] : []),
+    ...(still.blend
+      ? [{ kind: 'setClipBlend' as const, clipId: newClipId, blend: still.blend }]
+      : []),
     ...(still.shape
       ? [{ kind: 'setShape' as const, clipId: newClipId, shape: tidyTurn(still.shape) }]
       : []),

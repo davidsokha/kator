@@ -4,6 +4,7 @@ import { clipTimelineDuration, type ParsedClip } from './film.js';
 import type { FilmGroup } from './groups.js';
 import { clipKeyframes } from './keyframes.js';
 import {
+  clipBlend,
   clipFades,
   clipFraming,
   clipLook,
@@ -17,6 +18,14 @@ import type { PropsOf } from './title-props.js';
 
 /** Pictures and footage in these formats have no see-through parts. */
 const OPAQUE_CODECS = new Set(['h264', 'hevc', 'av1', 'mpeg4', 'mjpeg', 'jpeg']);
+
+/**
+ * Whether a piece of the group blends. The group is then drawn on a picture of its own, so that the
+ * piece mixes with the others in it, whatever settings the group has.
+ */
+export function groupBlends(group: Pick<FilmGroup, 'tracks'>): boolean {
+  return group.tracks.some(({ clips }) => clips.some((piece) => clipBlend(piece) !== null));
+}
 
 /**
  * Whether a group surely fills the whole stage for as long as it is shown, because one footage or
@@ -35,6 +44,8 @@ export function groupFills(
   const fills = (piece: ParsedClip): boolean => {
     const at = rationalTimeToSeconds(piece.at);
     const end = at + rationalTimeToSeconds(clipTimelineDuration(piece));
+    // What lies below a blended picture is a part of what is seen.
+    if (clipBlend(piece)) return false;
     if (piece.disabled || at > from! + 0.001 || end < to! - 0.001) return false;
     const look = clipLook(piece);
     const framing = clipFraming(piece);

@@ -61,6 +61,7 @@ const SETTING_LABEL_KEYS: Record<
   | 'review.setting.ducking'
   | 'review.setting.speed'
   | 'review.setting.look'
+  | 'review.setting.blend'
   | 'review.setting.fades'
   | 'review.setting.keyframes'
 > = {
@@ -73,6 +74,7 @@ const SETTING_LABEL_KEYS: Record<
   ducking: 'review.setting.ducking',
   speed: 'review.setting.speed',
   look: 'review.setting.look',
+  blend: 'review.setting.blend',
   fades: 'review.setting.fades',
   keyframes: 'review.setting.keyframes',
 };
