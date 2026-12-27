@@ -97,6 +97,7 @@ const EXAMPLES: { [K in AgentCommandKind]: Extract<EditCommand, { kind: K }> } =
       saturation: -100,
     },
   },
+  setClipBlend: { kind: 'setClipBlend', clipId: 'clip-1', blend: 'screen' },
   setClipFades: { kind: 'setClipFades', clipId: 'clip-1', fades: { inMs: 500, outMs: 0 } },
   setSpeed: { kind: 'setSpeed', clipId: 'clip-1', speed: 2 },
   setTransition: {
@@ -200,6 +201,27 @@ describe('what an agent may send', () => {
     const framing = { mode: 'fit', zoom: 1, x: 0, y: 0, ...change } as const;
     const comparison = review([{ kind: 'setFraming', clipId: 'clip-1', framing }]);
     expect(hasVisibleChanges(comparison)).toBe(true);
+  });
+
+  it('names how a clip blends, and the fade its transition then needs', () => {
+    const dissolve = EXAMPLES.setTransition;
+    const changes = (...commands: EditCommand[]) =>
+      review(commands).settingChanges.map(
+        ({ clipId, setting, after }) => `${clipId} ${setting}: ${after}`,
+      );
+    const blend: EditCommand = { kind: 'setClipBlend', clipId: 'clip-2', blend: 'multiply' };
+    expect(changes(blend)).toEqual(['clip-2 blend: Multiply']);
+    const plain = changes(dissolve);
+    expect(plain.some((line) => line.startsWith('clip-1 fades'))).toBe(false);
+    // In either order.
+    for (const commands of [
+      [dissolve, blend],
+      [blend, dissolve],
+    ]) {
+      const lines = changes(...commands);
+      expect(lines).toContain('clip-2 blend: Multiply');
+      expect(lines).toContain('clip-1 fades: In 0 s, out 0.5 s');
+    }
   });
 
   it('has nothing to show for an edit that changes nothing', () => {
