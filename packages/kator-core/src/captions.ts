@@ -23,6 +23,7 @@ export const MAX_CAPTION_LINES = 4;
 export const MIN_CAPTION_MS = 100;
 export const MAX_SPEAKER_CHARS = 40;
 export const MAX_TIMELINE_MS = 24 * 60 * 60 * 1000;
+export const MIN_CAPTION_CARD_CONTRAST = 4.5;
 
 /**
  * Original Khmer-first cue-level caption presets, all rendered natively by libass using
@@ -32,20 +33,19 @@ export const MAX_TIMELINE_MS = 24 * 60 * 60 * 1000;
 export const CAPTION_PRESETS = [
   'outline',
   'box',
-  'shadow',
-  'solid_card',
-  'soft_bar',
-  'bold_impact',
-  'editorial_serif',
-  'classic_card',
+  'cinema',
+  'cream_pill',
+  'amber_pill',
+  'glow_hook',
+  'noir_strip',
+  'cobalt_pill',
 ] as const satisfies readonly CaptionPreset[];
 
 export interface CaptionCardSpec {
   /** ASS &HAABBGGRR fill colour. */
   readonly fill: string;
-  /** Optional hairline border colour (&HAABBGGRR). */
-  readonly border?: string;
-  readonly borderWidthEm?: number;
+  /** Default foreground ink RRGGBB when the track's chosen colour would lack contrast on this card. */
+  readonly ink?: string;
   /** Horizontal and vertical padding around the text, in ems. */
   readonly padXEm: number;
   readonly padYEm: number;
@@ -55,11 +55,15 @@ export interface CaptionCardSpec {
   readonly shadowAlpha: string;
   readonly shadowBlurEm: number;
   readonly shadowDownEm: number;
-  /** Optional left-edge vertical accent bar colour (&HAABBGGRR). */
-  readonly accentBar?: string;
+  /** Optional text alignment inside the card (defaults to centered). */
+  readonly align?: 'center' | 'left';
+  /** When true and `cue.speaker` is supplied, render speaker ID above the line (never fabricated). */
+  readonly showSpeaker?: boolean;
 }
 
 export interface CaptionSoftShadowSpec {
+  /** Optional signature hero text RRGGBB used when track colour is default white. */
+  readonly heroColor?: string;
   /** Wide ambient diffused shadow behind glyphs. */
   readonly ambientBlurEm: number;
   readonly ambientAlpha: string;
@@ -67,8 +71,10 @@ export interface CaptionSoftShadowSpec {
   readonly dropBlurEm: number;
   readonly dropDownEm: number;
   readonly dropAlpha: string;
-  /** Optional blur applied to a tight core stroke on bold hook styles. */
+  /** Optional blur applied to a restrained fine dark halo stroke for bright-footage contrast. */
   readonly strokeBlurEm?: number;
+  /** Scale of non-hero setup lines on multi-line cues (e.g. 0.72 for small-over-big hooks). */
+  readonly setupLineScale?: number;
 }
 
 export interface CaptionPresetSpec {
@@ -87,7 +93,7 @@ export interface CaptionPresetSpec {
   readonly backColour: string;
   /** Optional rounded vector card/pill drawn beneath the text via libass `\p4`. */
   readonly card?: CaptionCardSpec;
-  /** Optional layered diffused text shadow for clean cinema / modern hook presets. */
+  /** Optional layered diffused text shadow for clean cinema & dual-scale hook presets. */
   readonly softShadow?: CaptionSoftShadowSpec;
 }
 
@@ -112,25 +118,27 @@ export const CAPTION_PRESET_SPECS: Readonly<Record<CaptionPreset, CaptionPresetS
     outlineColour: '&HFF000000',
     backColour: '&H40000000',
   },
-  shadow: {
-    id: 'shadow',
-    khmerFont: 'khmer-sans-bold',
-    latinFont: 'sans-bold',
+  cinema: {
+    id: 'cinema',
+    khmerFont: 'khmer-serif-regular',
+    latinFont: 'serif-regular',
     borderStyle: 1,
-    outlineEm: 0,
+    outlineEm: 0.028,
     shadowEm: 0,
-    outlineColour: '&HFF000000',
+    outlineColour: '&H58000000',
     backColour: '&HFF000000',
     softShadow: {
-      ambientBlurEm: 0.14,
-      ambientAlpha: '52',
+      heroColor: 'F6F2E9',
+      ambientBlurEm: 0.16,
+      ambientAlpha: '42',
       dropBlurEm: 0.05,
       dropDownEm: 0.04,
-      dropAlpha: '38',
+      dropAlpha: '28',
+      strokeBlurEm: 0.015,
     },
   },
-  solid_card: {
-    id: 'solid_card',
+  cream_pill: {
+    id: 'cream_pill',
     khmerFont: 'khmer-sans-bold',
     latinFont: 'sans-bold',
     borderStyle: 1,
@@ -139,19 +147,80 @@ export const CAPTION_PRESET_SPECS: Readonly<Record<CaptionPreset, CaptionPresetS
     outlineColour: '&HFF000000',
     backColour: '&HFF000000',
     card: {
-      fill: '&H1F161917',
-      border: '&HD9E9F2F0',
-      borderWidthEm: 0.025,
-      padXEm: 0.6,
+      fill: '&H00EEF5F7',
+      ink: '171916',
+      padXEm: 0.62,
       padYEm: 0.36,
-      radiusEm: 0.44,
-      shadowAlpha: '78',
+      radiusEm: 0.48,
+      shadowAlpha: '82',
       shadowBlurEm: 0.18,
-      shadowDownEm: 0.1,
+      shadowDownEm: 0.09,
     },
   },
-  soft_bar: {
-    id: 'soft_bar',
+  amber_pill: {
+    id: 'amber_pill',
+    khmerFont: 'khmer-sans-bold',
+    latinFont: 'sans-heavy',
+    borderStyle: 1,
+    outlineEm: 0,
+    shadowEm: 0,
+    outlineColour: '&HFF000000',
+    backColour: '&HFF000000',
+    card: {
+      fill: '&H0023A6F5',
+      ink: '1A140C',
+      padXEm: 0.54,
+      padYEm: 0.38,
+      radiusEm: 0.24,
+      shadowAlpha: '82',
+      shadowBlurEm: 0.18,
+      shadowDownEm: 0.09,
+      align: 'left',
+      showSpeaker: true,
+    },
+  },
+  glow_hook: {
+    id: 'glow_hook',
+    khmerFont: 'khmer-sans-bold',
+    latinFont: 'sans-heavy',
+    borderStyle: 1,
+    outlineEm: 0.032,
+    shadowEm: 0,
+    outlineColour: '&H45000000',
+    backColour: '&HFF000000',
+    softShadow: {
+      heroColor: 'FFC857',
+      ambientBlurEm: 0.2,
+      ambientAlpha: '3C',
+      dropBlurEm: 0.06,
+      dropDownEm: 0.05,
+      dropAlpha: '22',
+      strokeBlurEm: 0.016,
+      setupLineScale: 0.72,
+    },
+  },
+  noir_strip: {
+    id: 'noir_strip',
+    khmerFont: 'khmer-serif-bold',
+    latinFont: 'serif-bold',
+    borderStyle: 1,
+    outlineEm: 0,
+    shadowEm: 0,
+    outlineColour: '&HFF000000',
+    backColour: '&HFF000000',
+    card: {
+      fill: '&H0F0E0F12',
+      ink: 'FBF3E4',
+      padXEm: 0.58,
+      padYEm: 0.46,
+      radiusEm: 0.14,
+      shadowAlpha: '66',
+      shadowBlurEm: 0.16,
+      shadowDownEm: 0.08,
+    },
+  },
+  cobalt_pill: {
+    id: 'cobalt_pill',
     khmerFont: 'khmer-sans-regular',
     latinFont: 'sans-regular',
     borderStyle: 1,
@@ -160,75 +229,83 @@ export const CAPTION_PRESET_SPECS: Readonly<Record<CaptionPreset, CaptionPresetS
     outlineColour: '&HFF000000',
     backColour: '&HFF000000',
     card: {
-      fill: '&H61171412',
-      border: '&HD1FFFFFF',
-      borderWidthEm: 0.022,
-      padXEm: 0.56,
-      padYEm: 0.3,
-      radiusEm: 0.44,
-      shadowAlpha: '8C',
-      shadowBlurEm: 0.15,
-      shadowDownEm: 0.08,
-    },
-  },
-  bold_impact: {
-    id: 'bold_impact',
-    khmerFont: 'khmer-sans-bold',
-    latinFont: 'sans-heavy',
-    borderStyle: 1,
-    outlineEm: 0.04,
-    shadowEm: 0,
-    outlineColour: '&H28000000',
-    backColour: '&HFF000000',
-    softShadow: {
-      ambientBlurEm: 0.2,
-      ambientAlpha: '2A',
-      dropBlurEm: 0.06,
-      dropDownEm: 0.065,
-      dropAlpha: '20',
-      strokeBlurEm: 0.02,
-    },
-  },
-  editorial_serif: {
-    id: 'editorial_serif',
-    khmerFont: 'khmer-serif-bold',
-    latinFont: 'serif-bold',
-    borderStyle: 1,
-    outlineEm: 0,
-    shadowEm: 0,
-    outlineColour: '&HFF000000',
-    backColour: '&HFF000000',
-    softShadow: {
-      ambientBlurEm: 0.16,
-      ambientAlpha: '48',
-      dropBlurEm: 0.055,
-      dropDownEm: 0.04,
-      dropAlpha: '30',
-    },
-  },
-  classic_card: {
-    id: 'classic_card',
-    khmerFont: 'khmer-serif-regular',
-    latinFont: 'serif-regular',
-    borderStyle: 1,
-    outlineEm: 0,
-    shadowEm: 0,
-    outlineColour: '&HFF000000',
-    backColour: '&HFF000000',
-    card: {
-      fill: '&H26161917',
-      border: '&HD9E9F2F0',
-      borderWidthEm: 0.022,
-      padXEm: 0.58,
-      padYEm: 0.36,
-      radiusEm: 0.28,
+      fill: '&H00D84E1D',
+      padXEm: 0.68,
+      padYEm: 0.38,
+      radiusEm: 0.9,
       shadowAlpha: '78',
       shadowBlurEm: 0.18,
       shadowDownEm: 0.09,
-      accentBar: '&H0D8DEFD3',
     },
   },
 };
+
+/** Relative luminance (0..1) of an RRGGBB colour per WCAG 2.x. */
+export function captionColorLuminance(rgb: string): number {
+  const ch = (start: number) => {
+    const v = parseInt(rgb.slice(start, start + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * ch(0) + 0.7152 * ch(2) + 0.0722 * ch(4);
+}
+
+/** WCAG contrast ratio (>= 1) between two RRGGBB colours. */
+export function captionContrastRatio(rgbA: string, rgbB: string): number {
+  const la = captionColorLuminance(rgbA);
+  const lb = captionColorLuminance(rgbB);
+  const lighter = Math.max(la, lb);
+  const darker = Math.min(la, lb);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/** Converts an ASS `&HAABBGGRR` fill colour to uppercase `RRGGBB`. */
+export function assFillToRgb(assFill: string): string {
+  const body = assFill.replace(/^&H/i, '').replace(/&$/, '').padStart(8, '0');
+  const bgr = body.slice(2, 8).toUpperCase();
+  return `${bgr.slice(4, 6)}${bgr.slice(2, 4)}${bgr.slice(0, 2)}`;
+}
+
+/**
+ * Effective foreground `RRGGBB` rendered for a caption style.
+ * Light cards (`cream_pill`, `amber_pill`) pair light track swatches with dark ink so text stays
+ * legible. Dark/saturated cards never silently override an explicit low-contrast dark colour;
+ * `setCaptionStyle` and `CaptionsPanel` surface that explicitly instead.
+ */
+export function captionEffectiveInk(style: CaptionStyle): string {
+  const spec = CAPTION_PRESET_SPECS[style.preset];
+  const color = style.color.toUpperCase();
+  if (
+    spec.card?.ink &&
+    (captionColorLuminance(spec.card.ink) < 0.2
+      ? captionColorLuminance(color) > 0.45
+      : color === 'FFFFFF')
+  ) {
+    return spec.card.ink;
+  }
+  if (spec.softShadow?.heroColor && color === 'FFFFFF') {
+    return spec.softShadow.heroColor;
+  }
+  return color;
+}
+
+export interface CaptionCardContrast {
+  readonly ratio: number;
+  readonly cardRgb: string;
+  readonly inkRgb: string;
+  readonly suggestedInk: string;
+}
+
+/** Returns card-vs-ink contrast metrics for card presets, or null for borderless presets. */
+export function captionCardContrast(style: CaptionStyle): CaptionCardContrast | null {
+  const spec = CAPTION_PRESET_SPECS[style.preset];
+  if (!spec.card) return null;
+  const cardRgb = assFillToRgb(spec.card.fill);
+  const inkRgb = captionEffectiveInk(style);
+  const ratio = captionContrastRatio(inkRgb, cardRgb);
+  const suggestedInk =
+    spec.card.ink ?? (captionColorLuminance(cardRgb) > 0.45 ? '171916' : 'FFFFFF');
+  return { ratio, cardRgb, inkRgb, suggestedInk };
+}
 
 /** Bottom position clears the Facebook Reels caption and button area. */
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {

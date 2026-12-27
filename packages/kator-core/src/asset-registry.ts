@@ -81,29 +81,29 @@ const CAPTION_META: Readonly<
     keywords: ['caption', 'subtitle', 'outline', 'stroke', 'khmer'],
   },
   box: { label: 'Boxed caption', keywords: ['caption', 'subtitle', 'box', 'background', 'khmer'] },
-  shadow: {
-    label: 'Shadow caption',
-    keywords: ['caption', 'subtitle', 'shadow', 'cinema', 'minimal', 'khmer'],
+  cinema: {
+    label: 'Cinema serif caption',
+    keywords: ['caption', 'subtitle', 'cinema', 'serif', 'film', 'quiet', 'khmer'],
   },
-  solid_card: {
-    label: 'Solid card caption',
-    keywords: ['caption', 'subtitle', 'card', 'dark', 'carbon', 'reels', 'khmer'],
+  cream_pill: {
+    label: 'Cream pill caption',
+    keywords: ['caption', 'subtitle', 'cream', 'pill', 'card', 'clean', 'reels', 'khmer'],
   },
-  soft_bar: {
-    label: 'Soft bar caption',
-    keywords: ['caption', 'subtitle', 'bar', 'soft', 'translucent', 'regular', 'vlog', 'khmer'],
+  amber_pill: {
+    label: 'Amber pill caption',
+    keywords: ['caption', 'subtitle', 'amber', 'gold', 'pill', 'capsule', 'warm', 'khmer'],
   },
-  bold_impact: {
-    label: 'Bold caption',
-    keywords: ['caption', 'subtitle', 'bold', 'heavy', 'hook', 'reels', 'khmer'],
+  glow_hook: {
+    label: 'Glow hook caption',
+    keywords: ['caption', 'subtitle', 'gold', 'hook', 'bold', 'hierarchy', 'reels', 'khmer'],
   },
-  editorial_serif: {
-    label: 'Editorial serif caption',
-    keywords: ['caption', 'subtitle', 'serif', 'editorial', 'drama', 'culture', 'khmer'],
+  noir_strip: {
+    label: 'Noir strip caption',
+    keywords: ['caption', 'subtitle', 'noir', 'strip', 'dark', 'serif', 'drama', 'khmer'],
   },
-  classic_card: {
-    label: 'Serif card caption',
-    keywords: ['caption', 'subtitle', 'serif', 'card', 'regular', 'classic', 'khmer'],
+  cobalt_pill: {
+    label: 'Cobalt pill caption',
+    keywords: ['caption', 'subtitle', 'cobalt', 'blue', 'pill', 'capsule', 'khmer'],
   },
 };
 

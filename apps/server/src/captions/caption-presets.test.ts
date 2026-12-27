@@ -83,6 +83,157 @@ describe('caption presets rendering', () => {
     expect(fingerprints.size).toBe(CAPTION_PRESETS.length);
   });
 
+  it('renders optional speaker ID only on amber_pill when supplied and never fabricates one', () => {
+    const style = { preset: 'amber_pill' as const, size: 6.5, bottom: 24, color: 'FFFFFF' };
+    const withoutSpeaker = buildCaptionAss({
+      cues: [{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'សួស្តី' }],
+      style,
+      width: 1080,
+      height: 1920,
+      fps: 25,
+    });
+    const withSpeaker = buildCaptionAss({
+      cues: [{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'សួស្តី', speaker: 'សុខា' }],
+      style,
+      width: 1080,
+      height: 1920,
+      fps: 25,
+    });
+    expect(withoutSpeaker).not.toContain('សុខា');
+    expect(withSpeaker).toContain('សុខា');
+    expect(withSpeaker).toContain('\\an4');
+    expect(
+      captionRasterFingerprint({ text: 'សួស្តី', speaker: 'សុខា', style, width: 1080, height: 1920 }),
+    ).not.toBe(captionRasterFingerprint({ text: 'សួស្តី', style, width: 1080, height: 1920 }));
+  });
+
+  it('bounds long 40-char speaker IDs inside safe stage margins without dropping text', () => {
+    const longSpeaker = 'អ្នករៀបរាប់រឿងប្រចាំកម្មវិធីពិសេស · Host';
+    const ass = buildCaptionAss({
+      cues: [{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'សួស្តី', speaker: longSpeaker }],
+      style: { preset: 'amber_pill', size: 12, bottom: 20, color: 'FFFFFF' },
+      width: 640,
+      height: 360,
+      fps: 25,
+    });
+    // Every vector drawing X coordinate (\p4 in eighths of a pixel) stays within 4%..96% of 640.
+    const drawLine = ass.split('\n').find((line) => line.startsWith('Dialogue: 1,'))!;
+    const coords = [...drawLine.matchAll(/(\d+)\s+(-?\d+)/g)].map((m) => Number(m[1]) / 8);
+    expect(coords.length).toBeGreaterThan(4);
+    expect(Math.min(...coords)).toBeGreaterThanOrEqual(640 * 0.03);
+    expect(Math.max(...coords)).toBeLessThanOrEqual(640 * 0.97);
+    expect(ass).toContain('អ្នករៀបរាប់');
+    expect(ass).toContain('Host');
+  });
+
+  it('keeps portrait 3-line mixed card presets within 5% horizontal safe margins', () => {
+    const mixed3 = 'សួស្តីអ្នកទាំងអស់គ្នា!\nWelcome to Kator Studio\nអត្ថបទ 3 ជួរជាមួយ subscripts';
+    const longSpeaker = 'អ្នករៀបរាប់រឿងប្រចាំកម្មវិធីពិសេស · Host';
+    for (const [preset, speaker] of [
+      ['cream_pill', undefined],
+      ['amber_pill', longSpeaker],
+      ['noir_strip', undefined],
+    ] as const) {
+      const ass = buildCaptionAss({
+        cues: [
+          { clipId: 'c1', startMs: 0, endMs: 1000, text: mixed3, ...(speaker ? { speaker } : {}) },
+        ],
+        style: { preset, size: 6.5, bottom: 24, color: 'FFFFFF' },
+        width: 540,
+        height: 960,
+        fps: 25,
+      });
+      const drawLine = ass.split('\n').find((line) => line.startsWith('Dialogue: 1,'))!;
+      const coords = [...drawLine.matchAll(/(\d+)\s+(-?\d+)/g)].map((m) => Number(m[1]) / 8);
+      expect(Math.min(...coords)).toBeGreaterThanOrEqual(540 * 0.05);
+      expect(Math.max(...coords)).toBeLessThanOrEqual(540 * 0.95);
+    }
+  });
+
+  it('matches preview PNG opacity to direct FFmpeg export on bright backgrounds', async (ctx) => {
+    const ffmpegBin = resolveRuntimeTool('ffmpeg');
+    try {
+      await assertCaptionFilterAvailable(ffmpegBin);
+    } catch {
+      ctx.skip();
+      return;
+    }
+
+    const width = 540;
+    const height = 320;
+    const text = 'សួស្តី EP 01\nរឿងនេះល្អណាស់!';
+    for (const preset of ['box', 'noir_strip'] as const) {
+      const scratch = makeTempDir();
+      const input = {
+        text,
+        style: { preset, size: 7, bottom: 24, color: 'FFFFFF' },
+        width,
+        height,
+      };
+      const pngPath = path.join(scratch, `${preset}.png`);
+      writeCaptionScratch(scratch, captionRasterAss(input), preset);
+      await execFileAsync(ffmpegBin, captionRasterArgs(input, pngPath), {
+        cwd: scratch,
+        timeout: 30_000,
+      });
+      const direct = (
+        await execFileAsync(
+          ffmpegBin,
+          [
+            '-hide_banner',
+            '-v',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            `color=c=0xFFFFFF:s=${String(width)}x${String(height)},format=rgb24`,
+            '-vf',
+            'ass=filename=captions.ass:fontsdir=fonts',
+            '-frames:v',
+            '1',
+            '-f',
+            'rawvideo',
+            '-pix_fmt',
+            'rgb24',
+            '-',
+          ],
+          { cwd: scratch, encoding: 'buffer', maxBuffer: 10 * 1024 * 1024 },
+        )
+      ).stdout;
+      const overlaid = (
+        await execFileAsync(
+          ffmpegBin,
+          [
+            '-hide_banner',
+            '-v',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            `color=c=0xFFFFFF:s=${String(width)}x${String(height)},format=rgb24`,
+            '-i',
+            pngPath,
+            '-filter_complex',
+            '[0:v][1:v]overlay=0:0:format=auto',
+            '-frames:v',
+            '1',
+            '-f',
+            'rawvideo',
+            '-pix_fmt',
+            'rgb24',
+            '-',
+          ],
+          { cwd: scratch, encoding: 'buffer', maxBuffer: 10 * 1024 * 1024 },
+        )
+      ).stdout;
+      let diffSum = 0;
+      for (let i = 0; i < direct.length; i++) {
+        diffSum += Math.abs(direct[i]! - overlaid[i]!);
+      }
+      expect(diffSum / direct.length).toBeLessThan(0.1);
+    }
+  }, 60_000);
+
   it('keeps outline and box ASS style lines identical to the original format', () => {
     const cues = [{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'សួស្តី EP' }];
     const outlineAss = buildCaptionAss({
@@ -141,7 +292,7 @@ describe('caption presets rendering', () => {
 
   it('refuses to render captions without captionSpec instead of silently using outline fonts', async () => {
     const dir = makeTempDir();
-    const style = { preset: 'editorial_serif' as const, size: 7, bottom: 24, color: 'FFFFFF' };
+    const style = { preset: 'noir_strip' as const, size: 7, bottom: 24, color: 'FFFFFF' };
     const captionAss = buildCaptionAss({
       cues: [{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'សួស្តី' }],
       style,

@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import type { ProjectMetadata } from '@kator/contracts';
 import {
   CAPTION_PRESETS,
   CAPTION_PRESET_SPECS,
   DEFAULT_CAPTION_STYLE,
+  MIN_CAPTION_CARD_CONTRAST,
   TITLE_FONTS,
+  captionCardContrast,
   filterAssets,
+  validateAndCompileEditBatch,
   validateCaptionStyle,
 } from './index.js';
 
@@ -64,8 +68,93 @@ describe('CAPTION_PRESETS and CAPTION_PRESET_SPECS', () => {
     const captions = filterAssets({ category: 'captions', khmerSupport: true });
     expect(captions.map((entry) => entry.nativeId)).toEqual([...CAPTION_PRESETS]);
     expect(filterAssets({ category: 'captions', query: 'serif' }).map((e) => e.nativeId)).toEqual([
-      'editorial_serif',
-      'classic_card',
+      'cinema',
+      'noir_strip',
     ]);
+  });
+
+  it('rejects low-contrast dark ink on noir_strip and cobalt_pill without overriding color or locks', () => {
+    const noirLow = captionCardContrast({
+      ...DEFAULT_CAPTION_STYLE,
+      preset: 'noir_strip',
+      color: '171916',
+    });
+    const cobaltLow = captionCardContrast({
+      ...DEFAULT_CAPTION_STYLE,
+      preset: 'cobalt_pill',
+      color: '171916',
+    });
+    expect(noirLow?.ratio).toBeLessThan(MIN_CAPTION_CARD_CONTRAST);
+    expect(noirLow?.suggestedInk).toBe('FBF3E4');
+    expect(cobaltLow?.ratio).toBeLessThan(MIN_CAPTION_CARD_CONTRAST);
+    expect(cobaltLow?.suggestedInk).toBe('FFFFFF');
+
+    // Standard light swatches stay legible on all card presets.
+    for (const preset of ['cream_pill', 'amber_pill', 'noir_strip', 'cobalt_pill'] as const) {
+      for (const color of ['FFFFFF', 'FFE14D', '7FE3FF', '9CF28A']) {
+        expect(
+          captionCardContrast({ ...DEFAULT_CAPTION_STYLE, preset, color })?.ratio,
+        ).toBeGreaterThanOrEqual(MIN_CAPTION_CARD_CONTRAST);
+      }
+    }
+
+    const emptyHtml =
+      '<!doctype html><html><head><meta name="viewport" content="width=1080, height=1920"></head><body><section id="v1"></section><section id="a1"></section></body></html>';
+    const meta: ProjectMetadata = {
+      schemaVersion: 1,
+      projectId: 'p',
+      name: 'P',
+      defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+      activeRevision: 'rev-0001',
+      locks: [],
+      assets: [],
+    };
+    const withCaptions = validateAndCompileEditBatch({
+      html: emptyHtml,
+      metadata: meta,
+      currentRevision: 'rev-0001',
+      request: {
+        projectId: 'p',
+        requestId: 'req-add',
+        baseRevision: 'rev-0001',
+        actor: 'human',
+        commands: [{ kind: 'addTrack', trackId: 't-captions', trackKind: 'captions' }],
+      },
+    }).nextHtml;
+    const runStyle = (html: string, preset: 'noir_strip' | 'cobalt_pill', color: string) =>
+      validateAndCompileEditBatch({
+        html,
+        metadata: meta,
+        currentRevision: 'rev-0001',
+        request: {
+          projectId: 'p',
+          requestId: 'req-1',
+          baseRevision: 'rev-0001',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'setCaptionStyle',
+              trackId: 't-captions',
+              style: { preset, size: 6.5, bottom: 24, color },
+            },
+          ],
+        },
+      });
+    expect(() => runStyle(withCaptions, 'noir_strip', '171916')).toThrow(/low contrast.*#FBF3E4/i);
+    expect(() => runStyle(withCaptions, 'cobalt_pill', '171916')).toThrow(/low contrast.*#FFFFFF/i);
+
+    const lockedHtml = validateAndCompileEditBatch({
+      html: withCaptions,
+      metadata: meta,
+      currentRevision: 'rev-0001',
+      request: {
+        projectId: 'p',
+        requestId: 'req-lock',
+        baseRevision: 'rev-0001',
+        actor: 'human',
+        commands: [{ kind: 'setTrack', trackId: 't-captions', locked: true }],
+      },
+    }).nextHtml;
+    expect(() => runStyle(lockedHtml, 'noir_strip', '171916')).toThrow(/locked/i);
   });
 });

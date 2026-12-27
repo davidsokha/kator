@@ -126,12 +126,12 @@ export interface ClipShape {
 export type CaptionPreset =
   | 'outline'
   | 'box'
-  | 'shadow'
-  | 'solid_card'
-  | 'soft_bar'
-  | 'bold_impact'
-  | 'editorial_serif'
-  | 'classic_card';
+  | 'cinema'
+  | 'cream_pill'
+  | 'amber_pill'
+  | 'glow_hook'
+  | 'noir_strip'
+  | 'cobalt_pill';
 
 /** One style for a whole caption track. Sizes and positions are percentages of the stage. */
 export interface CaptionStyle {

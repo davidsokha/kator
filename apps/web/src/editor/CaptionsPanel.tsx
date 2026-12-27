@@ -13,7 +13,9 @@ import {
   CAPTION_PRESETS,
   DEFAULT_CAPTION_STYLE,
   MAX_SPEAKER_CHARS,
+  MIN_CAPTION_CARD_CONTRAST,
   MIN_CAPTION_MS,
+  captionCardContrast,
   captionTextProblem,
   decodeSubtitleBytes,
   formatSrt,
@@ -664,6 +666,31 @@ export function CaptionsPanel({
   };
   const late = cues.filter((cue) => cue.startMs / 1000 >= mediaEndSeconds).length;
   const addingProblem = adding?.text.trim() ? captionTextProblem(adding.text) : null;
+  const [contrastPreset, setContrastPreset] = useState<CaptionStyle['preset'] | null>(null);
+  const currentContrast = captionCardContrast(style);
+  const pendingCandidate =
+    contrastPreset && contrastPreset !== style.preset
+      ? {
+          preset: contrastPreset,
+          contrast: captionCardContrast({ ...style, preset: contrastPreset }),
+        }
+      : null;
+  const contrastWarning =
+    pendingCandidate?.contrast && pendingCandidate.contrast.ratio < MIN_CAPTION_CARD_CONTRAST
+      ? {
+          preset: pendingCandidate.preset,
+          inkRgb: pendingCandidate.contrast.inkRgb,
+          suggestedInk: pendingCandidate.contrast.suggestedInk,
+          ratio: pendingCandidate.contrast.ratio.toFixed(1),
+        }
+      : currentContrast && currentContrast.ratio < MIN_CAPTION_CARD_CONTRAST
+        ? {
+            preset: style.preset,
+            inkRgb: currentContrast.inkRgb,
+            suggestedInk: currentContrast.suggestedInk,
+            ratio: currentContrast.ratio.toFixed(1),
+          }
+        : null;
 
   return (
     <div className="kator-captions" data-table={table ? 'true' : undefined}>
@@ -982,12 +1009,27 @@ export function CaptionsPanel({
                   <ToggleButton
                     key={preset}
                     variant="ghost"
+                    className="kator-captions__preset-btn"
                     pressed={style.preset === preset}
                     disabled={locked}
                     onPressedChange={() => {
-                      if (style.preset !== preset) commitStyle({ ...style, preset });
+                      if (style.preset === preset) return;
+                      const check = captionCardContrast({ ...style, preset });
+                      if (check && check.ratio < MIN_CAPTION_CARD_CONTRAST) {
+                        setContrastPreset(preset);
+                        return;
+                      }
+                      setContrastPreset(null);
+                      commitStyle({ ...style, preset });
                     }}
                   >
+                    <span
+                      className="kator-captions__preset-chip"
+                      data-preset={preset}
+                      aria-hidden="true"
+                    >
+                      កA
+                    </span>
                     <span>{t(`captions.preset.${preset}`)}</span>
                   </ToggleButton>
                 ))}
@@ -1019,8 +1061,37 @@ export function CaptionsPanel({
                 ariaLabel={t('captions.colorAria')}
                 value={style.color}
                 disabled={locked}
-                onChange={(color) => commitStyle({ ...style, color })}
+                onChange={(color) => {
+                  setContrastPreset(null);
+                  commitStyle({ ...style, color });
+                }}
               />
+              {contrastWarning ? (
+                <Notice tone="warning">
+                  <span>
+                    {t('captions.lowContrastWarning', {
+                      color: `#${contrastWarning.inkRgb}`,
+                      preset: t(`captions.preset.${contrastWarning.preset}`),
+                      ratio: contrastWarning.ratio,
+                    })}
+                  </span>{' '}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={locked}
+                    onClick={() => {
+                      setContrastPreset(null);
+                      commitStyle({
+                        ...style,
+                        preset: contrastWarning.preset,
+                        color: contrastWarning.suggestedInk,
+                      });
+                    }}
+                  >
+                    {t('captions.useReadableColor', { color: `#${contrastWarning.suggestedInk}` })}
+                  </Button>
+                </Notice>
+              ) : null}
             </div>
           ) : null}
           {table ? (

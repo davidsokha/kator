@@ -1031,6 +1031,89 @@
   gap: var(--kator-space-1);
 }
 
+.kator-captions__preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kator-captions__preset-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  font-family: 'Kator Caption Khmer', var(--kator-font-sans);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  background: var(--kator-surface-control);
+  color: var(--kator-text-primary);
+}
+
+.kator-captions__preset-chip[data-preset='outline'] {
+  background: transparent;
+  color: #f5f5f5;
+  text-shadow:
+    -1px -1px 0 #000000,
+    1px -1px 0 #000000,
+    -1px 1px 0 #000000,
+    1px 1px 0 #000000;
+}
+
+.kator-captions__preset-chip[data-preset='box'] {
+  background: rgba(0, 0, 0, 0.78);
+  color: #ffffff;
+  border-radius: 2px;
+}
+
+.kator-captions__preset-chip[data-preset='cinema'] {
+  background: transparent;
+  color: #f6f2e9;
+  font-family: 'Kator Caption Khmer Serif', Georgia, serif;
+  font-weight: 400;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.kator-captions__preset-chip[data-preset='cream_pill'] {
+  background: #f7f5ee;
+  color: #171916;
+  border-radius: 6px;
+}
+
+.kator-captions__preset-chip[data-preset='amber_pill'] {
+  background: #f5a623;
+  color: #1a140c;
+  font-weight: 800;
+  border-radius: 3px;
+}
+
+.kator-captions__preset-chip[data-preset='glow_hook'] {
+  background: transparent;
+  color: #ffc857;
+  font-weight: 800;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.kator-captions__preset-chip[data-preset='noir_strip'] {
+  background: #120f0e;
+  color: #fbf3e4;
+  font-family: 'Kator Caption Khmer Serif', Georgia, serif;
+  font-weight: 700;
+  border-radius: 2px;
+}
+
+.kator-captions__preset-chip[data-preset='cobalt_pill'] {
+  background: #1d4ed8;
+  color: #ffffff;
+  font-weight: 400;
+  border-radius: 999px;
+}
+
 .kator-captions__colors {
   display: flex;
   flex-wrap: wrap;
@@ -1456,56 +1539,60 @@
   text-shadow: none;
 }
 
-.kator-preview-caption-draft[data-preset='shadow'] .kator-preview-caption-draft__text {
-  text-shadow:
-    0 0.04em 0.1em color-mix(in srgb, var(--kator-stage-canvas) 78%, transparent),
-    0 0 0.28em color-mix(in srgb, var(--kator-stage-canvas) 68%, transparent);
-}
-
-.kator-preview-caption-draft[data-preset='solid_card'] .kator-preview-caption-draft__text {
-  padding: 0.28em 0.58em;
-  border: 1px solid color-mix(in srgb, var(--kator-chalk) 15%, transparent);
-  border-radius: 0.42em;
-  background-color: color-mix(in srgb, var(--kator-carbon) 88%, transparent);
-  box-shadow: 0 0.1em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 53%, transparent);
-  text-shadow: none;
-}
-
-.kator-preview-caption-draft[data-preset='soft_bar'] .kator-preview-caption-draft__text {
-  padding: 0.24em 0.54em;
-  border: 1px solid color-mix(in srgb, var(--kator-text-primary) 18%, transparent);
-  border-radius: 0.42em;
-  font-weight: 400;
-  background-color: color-mix(in srgb, var(--kator-carbon) 62%, transparent);
-  box-shadow: 0 0.08em 0.3em color-mix(in srgb, var(--kator-stage-canvas) 45%, transparent);
-  text-shadow: none;
-}
-
-.kator-preview-caption-draft[data-preset='bold_impact'] .kator-preview-caption-draft__text {
-  font-weight: 800;
-  text-shadow:
-    0 0.065em 0.12em color-mix(in srgb, var(--kator-stage-canvas) 87%, transparent),
-    0 0 0.38em color-mix(in srgb, var(--kator-stage-canvas) 84%, transparent);
-}
-
-.kator-preview-caption-draft[data-preset='editorial_serif'] .kator-preview-caption-draft__text {
+.kator-preview-caption-draft[data-preset='cinema'] .kator-preview-caption-draft__text {
+  color: #f6f2e9;
   font-family: 'Kator Caption Khmer Serif', Georgia, serif;
-  font-weight: 700;
+  font-weight: 400;
   text-shadow:
-    0 0.04em 0.11em color-mix(in srgb, var(--kator-stage-canvas) 81%, transparent),
+    0 0.04em 0.1em color-mix(in srgb, var(--kator-stage-canvas) 81%, transparent),
     0 0 0.32em color-mix(in srgb, var(--kator-stage-canvas) 72%, transparent);
 }
 
-.kator-preview-caption-draft[data-preset='classic_card'] .kator-preview-caption-draft__text {
-  padding: 0.26em 0.56em 0.26em 0.72em;
-  border: 1px solid color-mix(in srgb, var(--kator-chalk) 15%, transparent);
-  border-radius: 0.28em;
+.kator-preview-caption-draft[data-preset='cream_pill'] .kator-preview-caption-draft__text {
+  padding: 0.36em 0.62em;
+  color: var(--kator-carbon);
+  border-radius: 0.48em;
+  background-color: #f7f5ee;
+  box-shadow: 0 0.09em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 49%, transparent);
+  text-shadow: none;
+}
+
+.kator-preview-caption-draft[data-preset='amber_pill'] .kator-preview-caption-draft__text {
+  padding: 0.38em 0.54em;
+  color: #1a140c;
+  font-weight: 800;
+  text-align: left;
+  border-radius: 0.24em;
+  background-color: #f5a623;
+  box-shadow: 0 0.09em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 49%, transparent);
+  text-shadow: none;
+}
+
+.kator-preview-caption-draft[data-preset='glow_hook'] .kator-preview-caption-draft__text {
+  color: #ffc857;
+  font-weight: 800;
+  text-shadow:
+    0 0.05em 0.12em color-mix(in srgb, var(--kator-stage-canvas) 84%, transparent),
+    0 0 0.4em color-mix(in srgb, var(--kator-stage-canvas) 72%, transparent);
+}
+
+.kator-preview-caption-draft[data-preset='noir_strip'] .kator-preview-caption-draft__text {
+  padding: 0.46em 0.58em;
+  color: #fbf3e4;
   font-family: 'Kator Caption Khmer Serif', Georgia, serif;
+  font-weight: 700;
+  border-radius: 0.14em;
+  background-color: color-mix(in srgb, #120f0e 94%, transparent);
+  box-shadow: 0 0.08em 0.32em color-mix(in srgb, var(--kator-stage-canvas) 60%, transparent);
+  text-shadow: none;
+}
+
+.kator-preview-caption-draft[data-preset='cobalt_pill'] .kator-preview-caption-draft__text {
+  padding: 0.38em 0.68em;
+  color: #ffffff;
   font-weight: 400;
-  background:
-    linear-gradient(var(--kator-lime), var(--kator-lime)) 0.34em center / 0.12em calc(100% - 0.52em)
-      no-repeat,
-    color-mix(in srgb, var(--kator-carbon) 85%, transparent);
+  border-radius: 999px;
+  background-color: #1d4ed8;
   box-shadow: 0 0.09em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 53%, transparent);
   text-shadow: none;
 }

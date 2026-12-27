@@ -163,11 +163,11 @@ describe('CaptionOverlay', () => {
     const group = getByRole('group', { name: 'Subtitle background' });
     const buttons = within(group).getAllByRole('button');
     expect(buttons).toHaveLength(CAPTION_PRESETS.length);
-    const editorial = within(group).getByRole('button', { name: 'Editorial' });
-    expect(editorial.getAttribute('aria-pressed')).toBe('false');
+    const noir = within(group).getByRole('button', { name: 'Noir strip' });
+    expect(noir.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(within(group).getByRole('button', { name: 'Outline' }));
     expect(onSubmitEdit).not.toHaveBeenCalled();
-    fireEvent.click(editorial);
+    fireEvent.click(noir);
     expect(onSubmitEdit).toHaveBeenCalledTimes(1);
     expect(onSubmitEdit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -176,7 +176,43 @@ describe('CaptionOverlay', () => {
           {
             kind: 'setCaptionStyle',
             trackId: 't-captions',
-            style: { preset: 'editorial_serif', size: 6.5, bottom: 24, color: 'FFFFFF' },
+            style: { preset: 'noir_strip', size: 6.5, bottom: 24, color: 'FFFFFF' },
+          },
+        ],
+      }),
+    );
+  });
+
+  it('warns without silently overriding color when switching an explicit dark color onto noir_strip', () => {
+    const onSubmitEdit = vi.fn(async () => undefined);
+    const { getByRole } = render(
+      <CaptionsPanel
+        project={projectWithStyle({ preset: 'cream_pill', size: 6.5, bottom: 24, color: '171916' })}
+        playheadSeconds={0}
+        mediaEndSeconds={10}
+        selectedClipIds={[]}
+        disabled={false}
+        onSeekSeconds={() => undefined}
+        onSelectClip={() => undefined}
+        onPlayLine={() => undefined}
+        onDraft={() => undefined}
+        onSubmitEdit={onSubmitEdit}
+      />,
+    );
+    const group = getByRole('group', { name: 'Subtitle background' });
+    fireEvent.click(within(group).getByRole('button', { name: 'Noir strip' }));
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+    const fixBtn = getByRole('button', { name: 'Use #FBF3E4' });
+    fireEvent.click(fixBtn);
+    expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+    expect(onSubmitEdit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ok: true,
+        commands: [
+          {
+            kind: 'setCaptionStyle',
+            trackId: 't-captions',
+            style: { preset: 'noir_strip', size: 6.5, bottom: 24, color: 'FBF3E4' },
           },
         ],
       }),

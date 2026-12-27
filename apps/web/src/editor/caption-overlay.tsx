@@ -11,6 +11,7 @@ export interface CaptionImageInput {
   readonly style: CaptionStyle;
   readonly width: number;
   readonly height: number;
+  readonly speaker?: string | undefined;
 }
 
 /** Draws one subtitle with the export's renderer, as a transparent picture of the whole stage. */
@@ -58,10 +59,15 @@ export function CaptionOverlay({
     track?.hidden || firstAhead < 0
       ? []
       : [
-          ...new Set([
-            ...active.map((clip) => clip.caption!.text),
-            ...cues.slice(firstAhead, firstAhead + PREFETCH).map((clip) => clip.caption!.text),
-          ]),
+          ...new Map(
+            [...active, ...cues.slice(firstAhead, firstAhead + PREFETCH)].map((clip) => {
+              const speaker = clip.caption!.speaker;
+              const entry = speaker
+                ? { text: clip.caption!.text, speaker }
+                : { text: clip.caption!.text };
+              return [JSON.stringify(entry), entry] as const;
+            }),
+          ).values(),
         ],
   );
 
@@ -71,14 +77,14 @@ export function CaptionOverlay({
     if (!loadImage || isDraftingStyle) return undefined;
     const controller = new AbortController();
     const cache = cacheRef.current;
-    const texts = JSON.parse(wanted) as string[];
-    const wantedKeys = new Set(texts.map((text) => `${styleKey}\n${text}`));
+    const items = JSON.parse(wanted) as { text: string; speaker?: string }[];
+    const wantedKeys = new Set(items.map((item) => `${styleKey}\n${JSON.stringify(item)}`));
     void (async () => {
-      for (const text of texts) {
-        const key = `${styleKey}\n${text}`;
+      for (const item of items) {
+        const key = `${styleKey}\n${JSON.stringify(item)}`;
         if (cache.get(key)?.status === 'ready') continue;
         try {
-          const blob = await loadImage({ text, style, width, height }, controller.signal);
+          const blob = await loadImage({ ...item, style, width, height }, controller.signal);
           if (controller.signal.aborted) return;
           cache.set(key, { status: 'ready', url: URL.createObjectURL(blob) });
         } catch (err) {
@@ -118,9 +124,12 @@ export function CaptionOverlay({
     '--kator-caption-color': `#${style.color}`,
   } as CSSProperties;
   const layers = active.map((clip) => {
+    const item = clip.caption!.speaker
+      ? { text: clip.caption!.text, speaker: clip.caption!.speaker }
+      : { text: clip.caption!.text };
     const entry = isDraftingStyle
       ? undefined
-      : cacheRef.current.get(`${styleKey}\n${clip.caption!.text}`);
+      : cacheRef.current.get(`${styleKey}\n${JSON.stringify(item)}`);
     if (entry?.status === 'error') problem = entry.message;
     if (entry?.status === 'ready') {
       return (
