@@ -44,7 +44,7 @@ import {
 } from './templates/free-title-render.js';
 import { TEMPLATE_FONT_PATH, verifyTemplateFont } from './templates/font-file.js';
 import {
-  KHMER_FONT,
+  captionFontSource,
   assertCaptionFilterAvailable,
   captionRasterArgs,
   captionRasterAss,
@@ -2602,20 +2602,21 @@ export class MediaProxyManager {
       algorithmVersion: CAPTION_RENDERER_VERSION,
     });
     const finalPath = path.join(this.#cacheDir, `kator-caption-${key}.png`);
+    const { sourcePath, fingerprint } = captionFontSource(input.style.preset);
     await this.#generateDerivedAtomically({
       finalPath,
       tmpPrefix: `kator-caption-${key}`,
       ext: 'png',
       kind: 'caption',
-      sourcePath: KHMER_FONT.path,
-      fingerprint: KHMER_FONT.sha256,
+      sourcePath,
+      fingerprint,
       signal: input.signal,
       interactive: true,
       produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
         await assertCaptionFilterAvailable(this.#ffmpegBin);
         const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-caption-'));
         try {
-          writeCaptionScratch(scratch, captionRasterAss(input));
+          writeCaptionScratch(scratch, captionRasterAss(input), input.style.preset);
           await runFfmpeg(captionRasterArgs(input, tmpPath), {
             ffmpegBin: this.#ffmpegBin,
             signal: jobSignal,

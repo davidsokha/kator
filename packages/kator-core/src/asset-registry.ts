@@ -81,6 +81,30 @@ const CAPTION_META: Readonly<
     keywords: ['caption', 'subtitle', 'outline', 'stroke', 'khmer'],
   },
   box: { label: 'Boxed caption', keywords: ['caption', 'subtitle', 'box', 'background', 'khmer'] },
+  cinema: {
+    label: 'Cinema serif caption',
+    keywords: ['caption', 'subtitle', 'cinema', 'serif', 'film', 'quiet', 'khmer'],
+  },
+  cream_pill: {
+    label: 'Cream pill caption',
+    keywords: ['caption', 'subtitle', 'cream', 'pill', 'card', 'clean', 'reels', 'khmer'],
+  },
+  amber_pill: {
+    label: 'Amber pill caption',
+    keywords: ['caption', 'subtitle', 'amber', 'gold', 'pill', 'capsule', 'warm', 'khmer'],
+  },
+  glow_hook: {
+    label: 'Glow hook caption',
+    keywords: ['caption', 'subtitle', 'gold', 'hook', 'bold', 'hierarchy', 'reels', 'khmer'],
+  },
+  noir_strip: {
+    label: 'Noir strip caption',
+    keywords: ['caption', 'subtitle', 'noir', 'strip', 'dark', 'serif', 'drama', 'khmer'],
+  },
+  cobalt_pill: {
+    label: 'Cobalt pill caption',
+    keywords: ['caption', 'subtitle', 'cobalt', 'blue', 'pill', 'capsule', 'khmer'],
+  },
 };
 
 const TITLE_META: Readonly<

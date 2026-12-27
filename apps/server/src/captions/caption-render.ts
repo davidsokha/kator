@@ -3,17 +3,22 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CaptionCue, CaptionStyle } from '@kator/contracts';
+import type { CaptionCue, CaptionPreset, CaptionStyle } from '@kator/contracts';
 import {
+  CAPTION_PRESET_SPECS,
   CAPTION_RENDERER_VERSION,
-  TEMPLATE_FONT,
+  TITLE_FONTS,
+  areaOutline,
   breakPieces,
   canonicalJson,
+  captionEffectiveInk,
   fontRuns,
   measureText,
+  type TitleFont,
+  type TitleFontKey,
 } from '@kator/core';
 import { resolveRuntimeTool } from '../runtime-tools.js';
-import { readFontMetrics, verifyTemplateFont, type FontMetrics } from '../templates/font-file.js';
+import { readFontMetrics, type FontMetrics } from '../templates/font-file.js';
 
 /**
  * Draws timed captions with FFmpeg's `ass` filter (libass and HarfBuzz). Khmer needs real text
@@ -28,7 +33,6 @@ export const KHMER_FONT = {
   sha256: 'cc74e7ac685da9a84e18b773ec8d80d06765aa1754bb14acc390c3620023c4dc',
   family: 'Noto Sans Khmer',
 } as const;
-const LATIN_FAMILY = 'Inter SemiBold';
 
 /** File and folder names the filter refers to, relative to FFmpeg's working directory. */
 export const CAPTION_ASS_FILENAME = 'captions.ass';
@@ -37,54 +41,104 @@ export const CAPTION_FILTER = `ass=filename=${CAPTION_ASS_FILENAME}:fontsdir=${C
 
 /** Caption lines stay inside this share of the stage width. */
 const MAX_LINE_WIDTH = 0.86;
+/** Card presets keep at least 5% side margin on each side including horizontal card padding. */
+const MAX_CARD_WIDTH = 0.9;
 const MIN_SHRINK = 0.6;
 const MAX_WRAPPED_LINES = 3;
 
-interface CaptionFonts {
-  readonly latin: Buffer;
-  readonly khmer: Buffer;
-  readonly latinMetrics: FontMetrics;
-  readonly khmerMetrics: FontMetrics;
+interface LoadedFont {
+  readonly font: TitleFont;
+  readonly bytes: Buffer;
+  readonly metrics: FontMetrics;
 }
 
-let cachedFonts: CaptionFonts | null = null;
+interface CaptionFonts {
+  readonly latin: LoadedFont;
+  readonly khmer: LoadedFont;
+}
 
-/** Reads both bundled fonts and refuses any file that is not the pinned one. */
-export function captionFonts(): CaptionFonts {
-  if (cachedFonts) return cachedFonts;
-  const latin = verifyTemplateFont();
-  let khmer: Buffer;
+const loadedFontCache = new Map<TitleFontKey, LoadedFont>();
+
+function fontPathFor(key: TitleFontKey): string {
+  return fileURLToPath(new URL(`../../assets/fonts/${TITLE_FONTS[key].file}`, import.meta.url));
+}
+
+function loadVerifiedFont(key: TitleFontKey): LoadedFont {
+  const cached = loadedFontCache.get(key);
+  if (cached) return cached;
+  const font = TITLE_FONTS[key];
+  const isKhmer = key.startsWith('khmer-');
+  let bytes: Buffer;
   try {
-    khmer = fs.readFileSync(KHMER_FONT.path);
+    bytes = fs.readFileSync(fontPathFor(key));
   } catch {
-    throw new Error('CAPTION_FONT_MISSING');
+    throw new Error(isKhmer ? 'CAPTION_FONT_MISSING' : 'TEMPLATE_FONT_MISSING');
   }
-  if (createHash('sha256').update(khmer).digest('hex') !== KHMER_FONT.sha256) {
-    throw new Error('CAPTION_FONT_MISMATCH');
+  if (createHash('sha256').update(bytes).digest('hex') !== font.sha256) {
+    throw new Error(isKhmer ? 'CAPTION_FONT_MISMATCH' : 'TEMPLATE_FONT_MISMATCH');
   }
-  cachedFonts = {
-    latin,
-    khmer,
-    latinMetrics: readFontMetrics(latin),
-    khmerMetrics: readFontMetrics(khmer),
+  const loaded: LoadedFont = { font, bytes, metrics: readFontMetrics(bytes) };
+  loadedFontCache.set(key, loaded);
+  return loaded;
+}
+
+/** Source path and pinned SHA-256 of a caption preset's Khmer font (for cache job checks). */
+export function captionFontSource(preset: CaptionPreset): {
+  readonly sourcePath: string;
+  readonly fingerprint: string;
+} {
+  const key = CAPTION_PRESET_SPECS[preset].khmerFont;
+  return { sourcePath: fontPathFor(key), fingerprint: TITLE_FONTS[key].sha256 };
+}
+
+/** Reads both bundled fonts for a caption preset and refuses any file that is not pinned. */
+export function captionFonts(preset: CaptionPreset): CaptionFonts {
+  const spec = CAPTION_PRESET_SPECS[preset];
+  return {
+    latin: loadVerifiedFont(spec.latinFont),
+    khmer: loadVerifiedFont(spec.khmerFont),
   };
-  return cachedFonts;
 }
 
 /** Width of text at 1 px per em, in the caption fonts. */
 function measure(text: string, fonts: CaptionFonts): number {
   return measureText(text, (code, khmer) => {
-    const metrics = khmer ? fonts.khmerMetrics : fonts.latinMetrics;
+    const metrics = khmer ? fonts.khmer.metrics : fonts.latin.metrics;
     return (metrics.advances.get(code) ?? metrics.unitsPerEm) / metrics.unitsPerEm;
   });
 }
 
-function wrapLine(line: string, maxEm: number, fonts: CaptionFonts): string[] {
-  if (measure(line, fonts) <= maxEm) return [line];
+/**
+ * Width in ems for `amber_pill` left-aligned card sizing only (leaves shared `measureText`,
+ * `free-title.ts`, and all other presets untouched). Khmer two-part vowels (`ើ`, `ឿ`, `ៀ`, `ោ`,
+ * `ៅ`) carry unsplit dotted-circle widths in `NotoSansKhmer-Bold`'s `hmtx`, so decompose them into
+ * their shaped `េ` (`U+17C1`) and `ា` (`U+17B6`) components to match HarfBuzz shaping.
+ */
+function measureCardLine(text: string, fonts: CaptionFonts): number {
+  const advance = (code: number, khmer: boolean) => {
+    const metrics = khmer ? fonts.khmer.metrics : fonts.latin.metrics;
+    return (metrics.advances.get(code) ?? metrics.unitsPerEm) / metrics.unitsPerEm;
+  };
+  return measureText(text, (code, khmer) => {
+    if (khmer && code === 0x17be) return advance(0x17c1, true);
+    if (khmer && (code === 0x17bf || code === 0x17c0 || code === 0x17c4 || code === 0x17c5)) {
+      return advance(0x17c1, true) + advance(0x17b6, true);
+    }
+    return advance(code, khmer);
+  });
+}
+
+function wrapLine(
+  line: string,
+  maxEm: number,
+  fonts: CaptionFonts,
+  measureFn: (text: string, fonts: CaptionFonts) => number = measure,
+): string[] {
+  if (measureFn(line, fonts) <= maxEm) return [line];
   const out: string[] = [];
   let current = '';
   for (const piece of breakPieces(line)) {
-    if (current && measure((current + piece).trimEnd(), fonts) > maxEm) {
+    if (current && measureFn((current + piece).trimEnd(), fonts) > maxEm) {
       out.push(current.trimEnd());
       current = piece;
     } else {
@@ -106,15 +160,22 @@ export function layoutCaption(
   style: CaptionStyle,
   stage: { readonly width: number; readonly height: number },
 ): CaptionLayout {
-  const fonts = captionFonts();
+  const fonts = captionFonts(style.preset);
+  const spec = CAPTION_PRESET_SPECS[style.preset];
+  const measureFn = style.preset === 'amber_pill' ? measureCardLine : measure;
   const base = (style.size / 100) * Math.min(stage.width, stage.height);
   const typed = text.split('\n');
   const maxLines = Math.max(MAX_WRAPPED_LINES, typed.length);
+  const maxCardW = spec.card ? Math.floor(stage.width * MAX_CARD_WIDTH) : undefined;
   for (let scale = 1; ; scale -= 0.05) {
     const sizePx = Math.max(8, Math.round(base * scale));
-    const maxEm = (stage.width * MAX_LINE_WIDTH) / sizePx;
-    const lines = typed.flatMap((line) => wrapLine(line, maxEm, fonts));
-    const fits = lines.length <= maxLines && lines.every((l) => measure(l, fonts) <= maxEm);
+    const maxTextW =
+      spec.card && maxCardW !== undefined
+        ? Math.max(40, maxCardW - Math.round(sizePx * spec.card.padXEm) * 2)
+        : stage.width * MAX_LINE_WIDTH;
+    const maxEm = maxTextW / sizePx;
+    const lines = typed.flatMap((line) => wrapLine(line, maxEm, fonts, measureFn));
+    const fits = lines.length <= maxLines && lines.every((l) => measureFn(l, fonts) <= maxEm);
     if (fits || scale <= MIN_SHRINK) return { lines, sizePx };
   }
 }
@@ -124,9 +185,13 @@ function assFontSize(sizePx: number, metrics: FontMetrics): number {
   return Math.round(((metrics.ascender - metrics.descender) / metrics.unitsPerEm) * sizePx);
 }
 
+function assFontTag(loaded: LoadedFont, sizePx: number): string {
+  return `{\\b${loaded.font.bold ? '1' : '0'}\\fn${loaded.font.family}\\fs${String(assFontSize(sizePx, loaded.metrics))}}`;
+}
+
 function assText(layout: CaptionLayout, fonts: CaptionFonts): string {
-  const khmer = `{\\b1\\fn${KHMER_FONT.family}\\fs${String(assFontSize(layout.sizePx, fonts.khmerMetrics))}}`;
-  const latin = `{\\b0\\fn${LATIN_FAMILY}\\fs${String(assFontSize(layout.sizePx, fonts.latinMetrics))}}`;
+  const khmer = assFontTag(fonts.khmer, layout.sizePx);
+  const latin = assFontTag(fonts.latin, layout.sizePx);
   return layout.lines
     .map((line) =>
       fontRuns(line)
@@ -152,26 +217,219 @@ export interface CaptionScript {
   readonly fps: number;
 }
 
+/** libass blur standard deviation per unit of `\blur`. */
+const BLUR_SIGMA = 2 / Math.sqrt(Math.log(256));
+
+function assBlur(sigmaPx: number): string {
+  return (Math.max(0, sigmaPx) / BLUR_SIGMA).toFixed(2);
+}
+
+/** Splits `&HAABBGGRR` into `{ alpha, bgr }` for ASS override tags. */
+function splitAssColour(hex: string): { readonly alpha: string; readonly bgr: string } {
+  const body = hex.startsWith('&H') ? hex.slice(2) : hex;
+  return { alpha: body.slice(0, 2), bgr: body.slice(2, 8) };
+}
+
+function rgbToBgr(rgb: string): string {
+  return `${rgb.slice(4, 6)}${rgb.slice(2, 4)}${rgb.slice(0, 2)}`;
+}
+
+/** Formats one line of Khmer + Latin font runs at a specific pixel size. */
+function assLineRuns(line: string, fonts: CaptionFonts, sizePx: number): string {
+  const khmer = assFontTag(fonts.khmer, sizePx);
+  const latin = assFontTag(fonts.latin, sizePx);
+  return fontRuns(line)
+    .map((run) => `${run.khmer ? khmer : latin}${run.text.replaceAll('​', '')}`)
+    .join('');
+}
+
+/** Closed rounded rectangle ASS `\p4` drawing centred at `(cx, cy)`. */
+function roundedRectDrawing(
+  cx: number,
+  cy: number,
+  width: number,
+  height: number,
+  radius: number,
+): string {
+  const clampedRadius = Math.max(0, Math.min(radius, width / 2, height / 2));
+  const points = areaOutline('rectangle', { width, height, radius: clampedRadius }, 1);
+  const at = ([x, y]: readonly [number, number]) =>
+    `${String(Math.round((cx + x) * 8))} ${String(Math.round((cy + y) * 8))}`;
+  return `{\\p4}m ${at(points[0]!)} l ${points.slice(1).map(at).join(' ')}{\\p0}`;
+}
+
 /** Builds the ASS script. Cue text was validated by core and cannot contain ASS syntax. */
 export function buildCaptionAss(input: CaptionScript): string {
   const { width, height, style, fps } = input;
-  const fonts = captionFonts();
+  const spec = CAPTION_PRESET_SPECS[style.preset];
+  const fonts = captionFonts(style.preset);
   const short = Math.min(width, height);
   const em = (style.size / 100) * short;
-  const bgr = `${style.color.slice(4, 6)}${style.color.slice(2, 4)}${style.color.slice(0, 2)}`;
-  const box = style.preset === 'box';
-  const outline = Math.max(1, Math.round(em * (box ? 0.22 : 0.075)));
+  const primaryRgb = captionEffectiveInk(style);
+  const bgr = rgbToBgr(primaryRgb);
+  const outline = spec.outlineEm > 0 ? Math.max(1, Math.round(em * spec.outlineEm)) : 0;
+  const shadow = spec.shadowEm > 0 ? Math.max(1, Math.round(em * spec.shadowEm)) : 0;
   // ASS times are centiseconds. Frame n is drawn when start <= n/fps < end, so a time just at or
   // below the first frame inside (or after) the cue selects exactly the half-open [start, end).
   const boundary = (ms: number) => {
     const frame = Math.ceil((ms / 1000) * fps - 1e-6);
     return Math.floor((frame / fps) * 100 + 1e-6);
   };
-  const y = Math.round(height * (1 - style.bottom / 100));
-  const events = input.cues.map((cue) => {
-    const text = assText(layoutCaption(cue.text, style, input), fonts);
-    return `Dialogue: 0,${assTime(boundary(cue.startMs))},${assTime(boundary(cue.endMs))},C,,0,0,0,,{\\pos(${String(Math.round(width / 2))},${String(y)})}${text}`;
-  });
+  const cx = Math.round(width / 2);
+  const bottomY = Math.round(height * (1 - style.bottom / 100));
+  const events: string[] = [];
+
+  for (const cue of input.cues) {
+    const layout = layoutCaption(cue.text, style, input);
+    const text = assText(layout, fonts);
+    const start = assTime(boundary(cue.startMs));
+    const end = assTime(boundary(cue.endMs));
+    const sizePx = layout.sizePx;
+
+    if (spec.card) {
+      const card = spec.card;
+      const isSerif = spec.khmerFont.includes('serif');
+      const leftAligned = card.align === 'left';
+      const padX = Math.round(sizePx * card.padXEm);
+      const padY = Math.round(sizePx * card.padYEm);
+      const maxCardW = Math.floor(width * MAX_CARD_WIDTH);
+      const maxInnerW = Math.max(40, maxCardW - padX * 2);
+      const hasKhmerText = (value: string) => /[\u1780-\u17FF\u19E0-\u19FF]/.test(value);
+      const rawSpeaker = card.showSpeaker ? cue.speaker?.trim() : undefined;
+      const speakerLabel = rawSpeaker && !/[{}\\]/.test(rawSpeaker) ? rawSpeaker : null;
+      const cardMeasure = style.preset === 'amber_pill' ? measureCardLine : measure;
+      const textWidth = (line: string, px: number) =>
+        cardMeasure(line.replaceAll('​', ''), fonts) * px;
+      // Fit long speaker IDs inside safe margins without truncating or inventing text.
+      let speakerSize = speakerLabel ? Math.max(10, Math.round(sizePx * 0.68)) : 0;
+      let speakerLines: string[] = [];
+      if (speakerLabel) {
+        const minSpeakerPx = Math.max(8, Math.round(speakerSize * 0.6));
+        while (speakerSize > minSpeakerPx && textWidth(speakerLabel, speakerSize) > maxInnerW) {
+          speakerSize -= 1;
+        }
+        speakerLines = wrapLine(
+          speakerLabel,
+          maxInnerW / Math.max(1, speakerSize),
+          fonts,
+          cardMeasure,
+        );
+      }
+      const speakerLineGap = Math.round(speakerSize * 1.42);
+      const speakerBlockH = speakerLines.length
+        ? (speakerLines.length - 1) * speakerLineGap + Math.round(speakerSize * 1.46)
+        : 0;
+      const anyKhmer = layout.lines.some(hasKhmerText);
+      const firstLineH = Math.round(sizePx * (hasKhmerText(layout.lines[0]!) ? 1.4 : 1.06));
+      const lineGap = Math.round(sizePx * (anyKhmer ? (isSerif ? 1.58 : 1.52) : 1.34));
+      const maxLineW = Math.min(
+        maxInnerW,
+        Math.max(
+          ...layout.lines.map((line) => textWidth(line, sizePx)),
+          ...speakerLines.map((line) => textWidth(line, speakerSize)),
+        ),
+      );
+      const visualTextH =
+        speakerBlockH +
+        (layout.lines.length === 1 ? firstLineH : (layout.lines.length - 1) * lineGap + firstLineH);
+      const cardW = Math.min(maxCardW, Math.round(maxLineW + padX * 2));
+      const cardH = Math.round(visualTextH + padY * 2);
+      const cardCy = Math.round(bottomY - cardH / 2);
+      const radius = sizePx * card.radiusEm;
+      const fill = splitAssColour(card.fill);
+      const shadowDown = Math.round(sizePx * card.shadowDownEm);
+      const shadowBlur = assBlur(sizePx * card.shadowBlurEm);
+      const cardLeftX = Math.round(cx - cardW / 2 + padX);
+      const anchorX = leftAligned ? cardLeftX : cx;
+      const alignment = leftAligned ? '\\an4' : '\\an5';
+      const blockTopCy = Math.round(cardCy - visualTextH / 2 + firstLineH / 2);
+
+      // Layer 0: clean soft drop shadow beneath the card silhouette.
+      events.push(
+        `Dialogue: 0,${start},${end},C,,0,0,0,,{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H000000&\\1a&H${card.shadowAlpha}&\\blur${shadowBlur}}${roundedRectDrawing(cx, cardCy + shadowDown, cardW, cardH, radius)}`,
+      );
+      // Layer 1: flat rounded card silhouette (no borders, no accent stripes).
+      events.push(
+        `Dialogue: 1,${start},${end},C,,0,0,0,,{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H${fill.bgr}&\\1a&H${fill.alpha}&}${roundedRectDrawing(cx, cardCy, cardW, cardH, radius)}`,
+      );
+      // Layer 2: optional subordinate speaker ID (only when `cue.speaker` is supplied).
+      speakerLines.forEach((sLine, index) => {
+        const speakerCy = Math.round(
+          cardCy - visualTextH / 2 + speakerSize * 0.56 + index * speakerLineGap,
+        );
+        const speakerRuns = assLineRuns(sLine, fonts, speakerSize);
+        events.push(
+          `Dialogue: 2,${start},${end},C,,0,0,0,,{${alignment}\\pos(${String(anchorX)},${String(speakerCy)})\\bord0\\shad0\\1a&H38&}${speakerRuns}`,
+        );
+      });
+      // Layer 2: crisp foreground caption text, balanced by font metric bounds (no upward skew).
+      layout.lines.forEach((line, index) => {
+        const lineText = assLineRuns(line, fonts, sizePx);
+        const hasKhmer = hasKhmerText(line);
+        const nudge = Math.round(
+          sizePx * (hasKhmer ? (layout.lines.length === 1 ? 0.1 : 0.03) : 0.06),
+        );
+        const lineCy = blockTopCy + speakerBlockH + index * lineGap - nudge;
+        events.push(
+          `Dialogue: 2,${start},${end},C,,0,0,0,,{${alignment}\\pos(${String(anchorX)},${String(lineCy)})\\bord0\\shad0}${lineText}`,
+        );
+      });
+      continue;
+    }
+
+    if (spec.softShadow) {
+      const ss = spec.softShadow;
+      const dropDown = Math.round(sizePx * ss.dropDownEm);
+      const ambientBlur = assBlur(sizePx * ss.ambientBlurEm);
+      const dropBlur = assBlur(sizePx * ss.dropBlurEm);
+      const fineHaloTag =
+        ss.strokeBlurEm && outline > 0 ? `\\blur${assBlur(sizePx * ss.strokeBlurEm)}` : '\\bord0';
+
+      if (ss.setupLineScale && layout.lines.length > 1) {
+        // Dual-scale typographic hierarchy: smaller crisp setup line(s) above full-size hero line.
+        const heroIdx = layout.lines.length - 1;
+        const setupSize = Math.max(10, Math.round(sizePx * ss.setupLineScale));
+        const heroGap = Math.round(sizePx * 1.48);
+        const setupGap = Math.round(setupSize * 1.5);
+        layout.lines.forEach((line, index) => {
+          const isHero = index === heroIdx;
+          const lineY = isHero ? bottomY : bottomY - heroGap - (heroIdx - 1 - index) * setupGap;
+          const lineSize = isHero ? sizePx : setupSize;
+          const lineRuns = assLineRuns(line, fonts, lineSize);
+          const colorTag = isHero ? `\\1c&H${bgr}&` : '\\1c&HE9F2F0&';
+          events.push(
+            `Dialogue: 0,${start},${end},C,,0,0,0,,{\\an2\\pos(${String(cx)},${String(lineY)})\\bord0\\shad0\\1c&H000000&\\1a&H${ss.ambientAlpha}&\\blur${ambientBlur}}${lineRuns}`,
+          );
+          events.push(
+            `Dialogue: 1,${start},${end},C,,0,0,0,,{\\an2\\pos(${String(cx)},${String(lineY + dropDown)})\\bord0\\shad0\\1c&H000000&\\1a&H${ss.dropAlpha}&\\blur${dropBlur}}${lineRuns}`,
+          );
+          events.push(
+            `Dialogue: 2,${start},${end},C,,0,0,0,,{\\an2\\pos(${String(cx)},${String(lineY)})${colorTag}${fineHaloTag}\\shad0}${lineRuns}`,
+          );
+        });
+        continue;
+      }
+
+      // Layer 0: wide diffused ambient shadow behind glyphs.
+      events.push(
+        `Dialogue: 0,${start},${end},C,,0,0,0,,{\\pos(${String(cx)},${String(bottomY)})\\bord0\\shad0\\1c&H000000&\\1a&H${ss.ambientAlpha}&\\blur${ambientBlur}}${text}`,
+      );
+      // Layer 1: tighter grounding shadow offset slightly downward.
+      events.push(
+        `Dialogue: 1,${start},${end},C,,0,0,0,,{\\pos(${String(cx)},${String(bottomY + dropDown)})\\bord0\\shad0\\1c&H000000&\\1a&H${ss.dropAlpha}&\\blur${dropBlur}}${text}`,
+      );
+      // Layer 2: clean foreground text with optional restrained fine dark halo for bright detail.
+      events.push(
+        `Dialogue: 2,${start},${end},C,,0,0,0,,{\\pos(${String(cx)},${String(bottomY)})${fineHaloTag}\\shad0}${text}`,
+      );
+      continue;
+    }
+
+    // Legacy `outline` and `box`: byte-for-byte unchanged output.
+    events.push(
+      `Dialogue: 0,${start},${end},C,,0,0,0,,{\\pos(${String(cx)},${String(bottomY)})}${text}`,
+    );
+  }
   return `${[
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -183,8 +441,8 @@ export function buildCaptionAss(input: CaptionScript): string {
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    // Box: one translucent panel behind all lines, padded by an invisible outline.
-    `Style: C,${KHMER_FONT.family},${String(assFontSize(em, fonts.khmerMetrics))},&H00${bgr},&H00${bgr},${box ? '&HFF000000' : '&H00000000'},&H40000000,1,0,0,0,100,100,0,0,${box ? '4' : '1'},${String(outline)},0,2,0,0,0,1`,
+    // BorderStyle 4 draws one unified panel behind all lines, padded by an invisible outline.
+    `Style: C,${fonts.khmer.font.family},${String(assFontSize(em, fonts.khmer.metrics))},&H00${bgr},&H00${bgr},${spec.outlineColour},${spec.backColour},${fonts.khmer.font.bold ? '1' : '0'},0,0,0,100,100,0,0,${String(spec.borderStyle)},${String(outline)},${String(shadow)},2,0,0,0,1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -193,12 +451,12 @@ export function buildCaptionAss(input: CaptionScript): string {
 }
 
 /** Writes the script and the two verified fonts where the filter looks for them. */
-export function writeCaptionScratch(dir: string, ass: string): void {
-  const fonts = captionFonts();
+export function writeCaptionScratch(dir: string, ass: string, preset: CaptionPreset): void {
+  const fonts = captionFonts(preset);
   const fontsDir = path.join(dir, CAPTION_FONTS_DIRNAME);
   fs.mkdirSync(fontsDir, { recursive: true });
-  fs.writeFileSync(path.join(fontsDir, 'Inter-SemiBold.ttf'), fonts.latin);
-  fs.writeFileSync(path.join(fontsDir, 'NotoSansKhmer-Bold.ttf'), fonts.khmer);
+  fs.writeFileSync(path.join(fontsDir, fonts.latin.font.file), fonts.latin.bytes);
+  fs.writeFileSync(path.join(fontsDir, fonts.khmer.font.file), fonts.khmer.bytes);
   fs.writeFileSync(path.join(dir, CAPTION_ASS_FILENAME), ass, 'utf8');
 }
 
@@ -207,12 +465,21 @@ export interface CaptionRasterInput {
   readonly style: CaptionStyle;
   readonly width: number;
   readonly height: number;
+  readonly speaker?: string | undefined;
 }
 
 /** One caption as a transparent PNG of the stage size, for the preview. */
 export function captionRasterAss(input: CaptionRasterInput): string {
   return buildCaptionAss({
-    cues: [{ clipId: 'preview', startMs: 0, endMs: 10_000, text: input.text }],
+    cues: [
+      {
+        clipId: 'preview',
+        startMs: 0,
+        endMs: 10_000,
+        text: input.text,
+        ...(input.speaker ? { speaker: input.speaker } : {}),
+      },
+    ],
     style: input.style,
     width: input.width,
     height: input.height,
@@ -221,18 +488,28 @@ export function captionRasterAss(input: CaptionRasterInput): string {
 }
 
 export function captionRasterArgs(input: CaptionRasterInput, outputPath: string): string[] {
+  const size = `${String(input.width)}x${String(input.height)}`;
+  // Recover straight RGBA via exact black+white Porter-Duff matte instead of `ass=...:alpha=1`,
+  // which squares semi-transparent alpha in FFmpeg's `vf_subtitles.c` (e.g. `box` and `noir_strip`).
+  const filterComplex = [
+    `color=c=black:s=${size}:r=25,format=gbrp,${CAPTION_FILTER},format=gbrp,split=2[b][b2]`,
+    `color=c=white:s=${size}:r=25,format=gbrp,${CAPTION_FILTER},format=gbrp[w]`,
+    `[w][b]blend=all_expr='255-clip(A-B,0,255)':shortest=1[a3]`,
+    `[a3]split=2[a3u][a3m]`,
+    `[b2][a3u]blend=all_expr='if(gt(B,0),clip(A*255/B,0,255),0)':shortest=1[rgb]`,
+    `[a3m]extractplanes=g[alpha]`,
+    `[rgb][alpha]alphamerge,format=rgba[out]`,
+  ].join(';');
   return [
     '-hide_banner',
     '-v',
     'error',
     '-nostdin',
     '-y',
-    '-f',
-    'lavfi',
-    '-i',
-    `color=c=black@0:s=${String(input.width)}x${String(input.height)},format=rgba`,
-    '-vf',
-    `${CAPTION_FILTER}:alpha=1`,
+    '-filter_complex',
+    filterComplex,
+    '-map',
+    '[out]',
     '-frames:v',
     '1',
     '-update',
@@ -246,12 +523,16 @@ export function captionRasterArgs(input: CaptionRasterInput, outputPath: string)
 }
 
 export function captionRasterFingerprint(input: CaptionRasterInput): string {
+  const spec = CAPTION_PRESET_SPECS[input.style.preset];
+  const speaker = spec.card?.showSpeaker && input.speaker ? input.speaker : undefined;
   return createHash('sha256')
     .update(
       canonicalJson({
         renderer: CAPTION_RENDERER_VERSION,
-        fonts: [TEMPLATE_FONT.sha256, KHMER_FONT.sha256],
+        rasterizer: 'matte-v1',
+        fonts: [TITLE_FONTS[spec.latinFont].sha256, TITLE_FONTS[spec.khmerFont].sha256],
         text: input.text,
+        ...(speaker ? { speaker } : {}),
         style: input.style,
         stage: [input.width, input.height],
       }),

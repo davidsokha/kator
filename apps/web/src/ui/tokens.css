@@ -83,6 +83,20 @@
   --kator-on-overlay-accent: #171717;
   --kator-overlay-accent-hover: #d6d6d6;
   --kator-stage-canvas: #000000;
+  /* Built-in caption preset preview swatches & draft overlays (same in both themes; match export). */
+  --kator-caption-outline-ink: #f5f5f5;
+  --kator-caption-box-bg: rgba(0, 0, 0, 0.78);
+  --kator-caption-white-ink: #ffffff;
+  --kator-caption-cinema-ink: #f6f2e9;
+  --kator-caption-cream-bg: #f7f5ee;
+  --kator-caption-amber-bg: #f5a623;
+  --kator-caption-amber-ink: #1a140c;
+  --kator-caption-glow-ink: #ffc857;
+  --kator-caption-noir-bg: #120f0e;
+  --kator-caption-noir-ink: #fbf3e4;
+  --kator-caption-cobalt-bg: #1d4ed8;
+  --kator-caption-shadow-85: rgba(0, 0, 0, 0.85);
+  --kator-caption-shadow-90: rgba(0, 0, 0, 0.9);
   --kator-safezone-fill: rgba(232, 196, 104, 0.12);
   --kator-safezone-border: rgba(232, 196, 104, 0.5);
   --kator-meter-low: #3ba55d;

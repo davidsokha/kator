@@ -209,6 +209,7 @@ export {
 
 export {
   CAPTION_PRESETS,
+  CAPTION_PRESET_SPECS,
   CAPTION_RENDERER_VERSION,
   CAPTION_SOURCE,
   CAPTION_STYLE_ATTR,
@@ -220,7 +221,13 @@ export {
   MAX_CAPTION_CHARS,
   MAX_CAPTION_CUES,
   MAX_CAPTION_LINES,
+  MIN_CAPTION_CARD_CONTRAST,
   MIN_CAPTION_MS,
+  assFillToRgb,
+  captionCardContrast,
+  captionColorLuminance,
+  captionContrastRatio,
+  captionEffectiveInk,
   captionFontCovers,
   captionTextProblem,
   captionTrackCues,
@@ -233,6 +240,8 @@ export {
   normalizeCaptionText,
   parseSrt,
   validateCaptionStyle,
+  type CaptionCardContrast,
+  type CaptionPresetSpec,
   type SrtCue,
   type SrtParseResult,
 } from './captions.js';
