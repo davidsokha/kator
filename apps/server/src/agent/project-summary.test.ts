@@ -84,6 +84,41 @@ async function summaryOf(router: ScopedProjectToolRouter): Promise<Summary> {
 }
 
 describe('get_project_summary', () => {
+  it('tells a drawn shape from a title', async () => {
+    const { pm, router } = fixture();
+    const props = { shape: 'rectangle', x: 50, y: 80, width: 60, height: 12, color: '101820' };
+    const staged = await router.execute({
+      sessionId: 'sess-1',
+      toolName: 'propose_revision',
+      permissionApproved: true,
+      args: {
+        summary: 'Add a bar',
+        requestId: 'req-bar',
+        commands: [
+          {
+            kind: 'applyTemplate',
+            clipId: 'bar',
+            trackId: 'v2',
+            at: f(0),
+            duration: f(60),
+            templateId: 'shape',
+            version: 1,
+            props,
+          },
+        ],
+      },
+    });
+    await pm.approveProposal(staged.stagedProposal!.proposalId, 'rev-0001');
+    expect((await summaryOf(router)).clips).toContainEqual(
+      expect.objectContaining({
+        id: 'bar',
+        kind: 'shape',
+        templateId: 'shape',
+        props: expect.objectContaining(props),
+      }),
+    );
+  });
+
   it('gives an agent enough to shorten the intro title without being told its ID', async () => {
     const { pm, router } = fixture();
     const titled = await router.execute({

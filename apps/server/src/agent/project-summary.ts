@@ -37,7 +37,10 @@ const flagOn = (value: string | true | undefined) => value === true || value ===
 
 function clipKind(clip: ParsedClip): string {
   if (isCaptionClip(clip)) return 'subtitle';
-  if (clip.tag === 'iframe') return clip.attrs['data-kator-template'] ? 'title' : 'html';
+  if (clip.tag === 'iframe') {
+    const template = clip.attrs['data-kator-template'];
+    return template === 'shape' ? 'shape' : template ? 'title' : 'html';
+  }
   return clip.tag === 'img' ? 'image' : clip.tag;
 }
 

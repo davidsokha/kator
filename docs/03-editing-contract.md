@@ -68,7 +68,7 @@ type EditCommand =
       trackId: string;
       at: Time;
       duration: Time;
-      templateId: 'editorial_title' | 'lower_third' | 'callout';
+      templateId: 'editorial_title' | 'lower_third' | 'callout' | 'free_text' | 'shape';
       version: number;
       props: Readonly<Record<string, SafeScalar>>;
     }
@@ -114,6 +114,8 @@ Framing can also carry `crop` (`top`, `right`, `bottom` and `left` as fractions 
 `setKeyframes` replaces every keyframe of a clip; an empty list removes them. A keyframe has a time and at least one of `zoom`, `x`, `y`, `angle`, `opacity`, `volume` and, for the clip's shape, `shapeX`, `shapeY`, `shapeWidth`, `shapeHeight`, `shapeAngle` and `shapeOpen`, with the same meaning and limits as on the whole clip, except that `angle` may go to ±3600 for a picture that spins. Each setting moves between the keyframes that name it, and holds before the first and after the last; a setting no keyframe names keeps the clip's own value. `ease` says how it goes to the next one: `smooth` (the default, not saved), `linear`, `in`, `out` or `hold`. A clip holds up to 60. They are stored on the clip (`data-kator-keyframes`) in milliseconds of its source, like `sourceIn`, so trims, splits, moves and speed changes leave the movement on the same footage. With `fromClipStart`, which agents use, times count from the clip's start on the timeline and Core converts them. Stills and titles take no volume, and sound clips take only volume. See [keyframes](08-roadmap-decisions.md#keyframes-2026-12-26).
 
 A title takes `setFraming`, `setShape`, `setKeyframes` and `setClipLook` too; a subtitle does not. For these it is a see-through picture as large as the stage. `zoom` and `angle` work around the middle of its words, and `x` and `y` move it from where its design puts it. `mode` has no meaning, `crop` is refused, and the look may change only the opacity. The shape is measured on the stage before the title is moved, and moves with it. A design's own slide is added to the movement. Keyframes of the opacity replace the design's fades, so a title can start and end hard. `applyTemplate` on an existing title keeps these settings. See [titles that move and take a mask](08-roadmap-decisions.md#titles-that-move-and-take-a-mask-2026-12-26).
+
+A box, circle, line or arrow is placed with `applyTemplate` too, with `templateId: 'shape'` and no `text`. `shape` is `rectangle`, `ellipse`, `line` or `arrow`. All take `color`, `shadow`, `x`, `y` and `motion`; a box and a circle also take `width`, `height`, `filled`, `outline` and `outlineColor`, a box `round`, and a line and an arrow `toX`, `toY` and `thickness`. Places are in % of the stage's width and height, sizes in % of its short side. A prop of another kind of shape is refused, and so is a shape that is neither filled nor outlined. Everything said above about titles holds for shapes. The code calls them drawn shapes, because `setShape` already means a clip's mask. See [shapes](08-roadmap-decisions.md#shapes-2026-12-27).
 
 `setMarkers` adds markers or replaces those with the same ID; `removeMarker` removes one and `removeMarkers` several, so undoing a batch of added markers stays one command. A marker has a time and an optional one-line name of up to 120 characters, and a film holds up to 500. They are stored together on the `<body>` of `film.html` (`data-kator-markers`), which is absent when there are none. Markers never affect preview or export. See [playback keys, markers and freeze frames](08-roadmap-decisions.md#playback-keys-markers-and-freeze-frames-2026-12-24).
 

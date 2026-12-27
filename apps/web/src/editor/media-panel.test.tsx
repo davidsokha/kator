@@ -122,6 +122,7 @@ describe('MediaPanel asset library shell', () => {
       'Sounds',
       'Music',
       'Text',
+      'Shapes',
       'Stickers',
       'Filters',
       'Effects',

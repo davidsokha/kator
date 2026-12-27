@@ -36,6 +36,7 @@ import {
   type TimelineClipView,
   type WorkspaceProjectView,
 } from './workspace-store.js';
+import { planShapeDesign, shapeDesign } from './drawn-shape-planning.js';
 import { planRippleRemove, planRippleTrim } from './ripple-planning.js';
 import { replaceInLines } from './script-lines.js';
 import { nearestShape } from './project-shapes.js';
@@ -712,6 +713,12 @@ function trimSingleEdge(
     );
     const newOut = clamp(f.sourceOut + deltaFrames, f.sourceIn + 1, Math.max(maxOut, f.sourceOut));
     if (newOut === f.sourceOut) return noChange();
+    // A shape lasts as long as it is pulled, which a title does not.
+    const design = shapeDesign(clip);
+    const own = clip.template?.durationSeconds ?? 0;
+    if (design && newOut > Math.round((own * tb.fpsNumerator) / tb.fpsDenominator)) {
+      return planShapeDesign(project, clip, design, newOut);
+    }
     return {
       ok: true,
       commands: [

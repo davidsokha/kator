@@ -960,6 +960,7 @@ describe('native agent captions', () => {
     }
     expect(EDIT_COMMAND_REFERENCE).toContain('{kind: "trim", clipId: string, sourceIn: TIME,');
     expect(EDIT_COMMAND_REFERENCE).toContain('editorial_title: centred title');
+    expect(EDIT_COMMAND_REFERENCE).toContain('templateId: "shape"');
 
     const guessed = await propose({ kind: 'addTitle', text: 'Hello' });
     expect(guessed.isError).toBe(true);

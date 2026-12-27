@@ -495,8 +495,8 @@ describe('template clips in the workspace view', () => {
       document: parseFilmComposition(result.nextHtml, timebase),
     });
     expect(view.clips.map((clip) => [clip.id, clip.missing, clip.template])).toEqual([
-      ['lt', false, { templateId: 'lower_third' }],
-      ['lt-b', false, { templateId: 'lower_third' }],
+      ['lt', false, { templateId: 'lower_third', durationSeconds: 1 }],
+      ['lt-b', false, { templateId: 'lower_third', durationSeconds: 1 }],
     ]);
   });
 });

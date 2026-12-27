@@ -36,8 +36,11 @@ export type AgentSessionStatus =
 
 export type SessionContinuityMode = 'event_replay' | 'provider_resumed';
 
-/** `free_text` is any words placed and styled freely; the others are fixed designs. */
-export type TemplateId = 'editorial_title' | 'lower_third' | 'callout' | 'free_text';
+/**
+ * `free_text` is any words placed and styled freely, and `shape` a drawn box, circle, line or
+ * arrow; the others are fixed designs.
+ */
+export type TemplateId = 'editorial_title' | 'lower_third' | 'callout' | 'free_text' | 'shape';
 
 export type SafeScalar = string | number | boolean;
 

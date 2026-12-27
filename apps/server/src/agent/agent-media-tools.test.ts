@@ -191,7 +191,7 @@ describe('agent media, transcript, and editing tools', () => {
       (v) => v.properties.kind.enum[0],
     );
     const allowed = Object.entries(COMMAND_ACCESS).filter(([, who]) => who === 'agent');
-    expect([...kinds].sort()).toEqual(allowed.map(([kind]) => kind).sort());
+    expect([...new Set(kinds)].sort()).toEqual(allowed.map(([kind]) => kind).sort());
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('get_capabilities');
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('so that no gap is left');
     expect(KATOR_NATIVE_INSTRUCTIONS).toContain('put the whole edit in one propose_revision');

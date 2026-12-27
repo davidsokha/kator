@@ -1,6 +1,7 @@
-import type { EditCommand, ProjectMetadata } from '@kator/contracts';
+import type { EditCommand, ProjectMetadata, SafeScalar } from '@kator/contracts';
 import {
   CoreValidationError,
+  normalizeTemplateProps,
   serializeFilmComposition,
   validateAndCompileEditBatch,
   type ParsedFilmDocument,
@@ -64,6 +65,27 @@ export function predictEdit(
     }
     return { ok: false, message: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/**
+ * What titles and shapes look like after `commands`, by clip. Their files are not part of the
+ * timeline, so a new design is shown from here until the server's answer brings it.
+ */
+export function predictTemplateProps(
+  commands: readonly EditCommand[],
+): Record<string, Readonly<Record<string, SafeScalar>>> {
+  return Object.fromEntries(
+    commands.flatMap((command) =>
+      command.kind === 'applyTemplate'
+        ? [
+            [
+              command.clipId,
+              { ...normalizeTemplateProps(command.templateId, command.version, command.props) },
+            ] as const,
+          ]
+        : [],
+    ),
+  ) as Record<string, Readonly<Record<string, SafeScalar>>>;
 }
 
 /**

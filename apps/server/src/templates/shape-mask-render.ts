@@ -1,6 +1,7 @@
 import type { ClipKeyframe, ClipShape } from '@kator/contracts';
 import {
   TITLE_FONTS,
+  areaOutline,
   fontRuns,
   hasShapeMotion,
   keyframeValuesAt,
@@ -9,8 +10,10 @@ import {
   shapeWith,
   type PixelRect,
   type ShapeGeometry,
+  type ShapePoint,
   type TitleFontKey,
 } from '@kator/core';
+import { assOutline } from './drawn-shape-render.js';
 import {
   DRAW_FPS,
   assScript,
@@ -26,10 +29,8 @@ import {
  */
 export const SHAPE_FONTS_DIRNAME = 'shape-fonts';
 
-type Point = readonly [number, number];
-
 /** Cuts a polygon at the canvas, because the renderer holds the whole of what it draws. */
-function clipToCanvas(points: readonly Point[], width: number, height: number): Point[] {
+function clipToCanvas(points: readonly ShapePoint[], width: number, height: number): ShapePoint[] {
   const edges = [
     [0, 0, 1],
     [0, width, -1],
@@ -38,7 +39,7 @@ function clipToCanvas(points: readonly Point[], width: number, height: number): 
   ] as const;
   let shape = [...points];
   for (const [axis, limit, side] of edges) {
-    const kept: Point[] = [];
+    const kept: ShapePoint[] = [];
     shape.forEach((to, i) => {
       const from = shape.at(i - 1)!;
       const fromIn = (from[axis] - limit) * side >= 0;
@@ -52,31 +53,6 @@ function clipToCanvas(points: readonly Point[], width: number, height: number): 
     shape = kept;
   }
   return shape;
-}
-
-/** The edge of a rectangle or an ellipse, around its middle and not turned. */
-function outline(kind: ClipShape['kind'], { width, height, radius }: ShapeGeometry): Point[] {
-  const w = width / 2;
-  const h = height / 2;
-  const [rx, ry] = kind === 'ellipse' ? [w, h] : [radius, radius];
-  if (rx <= 0 || ry <= 0) {
-    return [
-      [-w, -h],
-      [w, -h],
-      [w, h],
-      [-w, h],
-    ];
-  }
-  // Enough corners that the straight lines between them stay within a twentieth of a pixel.
-  const steps = Math.min(400, Math.max(6, Math.ceil(Math.sqrt(Math.max(rx, ry)) * 2.5)));
-  return [0, 1, 2, 3].flatMap((quarter) => {
-    const x = (quarter === 0 || quarter === 3 ? 1 : -1) * (w - rx);
-    const y = (quarter < 2 ? 1 : -1) * (h - ry);
-    return Array.from({ length: steps + 1 }, (_, i): Point => {
-      const turn = ((quarter + i / steps) * Math.PI) / 2;
-      return [x + rx * Math.cos(turn), y + ry * Math.sin(turn)];
-    });
-  });
 }
 
 interface Canvas {
@@ -116,7 +92,7 @@ function drawing(shape: ClipShape, geometry: ShapeGeometry, canvas: Canvas): str
   const turn = (angle * Math.PI) / 180;
   const [cos, sin] = [Math.cos(turn) / step, Math.sin(turn) / step];
   const points = clipToCanvas(
-    outline(shape.kind, geometry).map(([x, y]): Point => [
+    areaOutline(shape.kind, geometry).map(([x, y]): ShapePoint => [
       cx + x * cos - y * sin,
       cy + x * sin + y * cos,
     ]),
@@ -124,9 +100,7 @@ function drawing(shape: ClipShape, geometry: ShapeGeometry, canvas: Canvas): str
     canvas.height,
   );
   if (points.length < 3) return [];
-  // `\p4` counts in eighths of a pixel.
-  const at = ([x, y]: Point) => `${String(Math.round(x * 8))} ${String(Math.round(y * 8))}`;
-  return [`{\\an7\\pos(0,0)\\p4}m ${at(points[0]!)} l ${points.slice(1).map(at).join(' ')}{\\p0}`];
+  return [`{\\an7\\pos(0,0)}${assOutline([points])}`];
 }
 
 /** A sheet over the whole canvas that lets what the shape hides through, or nothing. */

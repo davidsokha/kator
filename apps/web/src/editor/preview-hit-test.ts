@@ -2,6 +2,7 @@ import type { RationalTime } from '@kator/contracts';
 import {
   DEFAULT_CAPTION_STYLE,
   isInShape,
+  isOnDrawnShape,
   measureTemplateText,
   shownPicture,
   type PixelRect,
@@ -41,7 +42,7 @@ function contains(rect: PixelRect, x: number, y: number, slop = 0): boolean {
 function templateRects(clip: TimelineClipView, stage: StageSize): PixelRect[] {
   const layout = titleLayout(clip, stage);
   if (!layout) return [];
-  const boxes = layout.free ? [layout.free.box] : layout.boxes;
+  const boxes = layout.shape ? [layout.shape.box] : layout.free ? [layout.free.box] : layout.boxes;
   return boxes.map((box) => ({ x: box.x, y: box.y, width: box.w, height: box.h }));
 }
 
@@ -61,8 +62,12 @@ function isOnTitle(
   const zoom = whole.width / stage.width;
   const x = (cx + upright.x - whole.x) / zoom;
   const y = (cy + upright.y - whole.y) / zoom;
+  const drawn = titleLayout(clip, stage)?.shape;
   return (
-    templateRects(clip, stage).some((box) => contains(box, x, y, slop / zoom)) &&
+    (drawn
+      ? // Inside a frame or beside a slanted line is what lies below it.
+        isOnDrawnShape(drawn, { x, y }, slop / zoom)
+      : templateRects(clip, stage).some((box) => contains(box, x, y, slop / zoom))) &&
     (!clip.shape || isInShape(clip.shape, stage, { x, y }))
   );
 }

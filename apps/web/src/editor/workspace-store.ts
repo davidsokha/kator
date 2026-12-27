@@ -40,6 +40,9 @@ import {
   createRationalTime,
   rationalTimeToSeconds,
   toStageSide,
+  isDrawnShapeKind,
+  templateDurationSeconds,
+  type DrawnShapeKind,
   type ParsedClip,
   type ParsedFilmDocument,
 } from '@kator/core';
@@ -126,6 +129,8 @@ export interface TimelineClipView {
     | {
         readonly templateId: string;
         readonly props?: Readonly<Record<string, SafeScalar>> | undefined;
+        /** How long the design itself lasts, of which the clip can show a part. */
+        readonly durationSeconds?: number | undefined;
       }
     | undefined;
   /** Set for captions: the text, with times in whole milliseconds. */
@@ -335,6 +340,15 @@ export function projectSnapshotToWorkspaceView(input: {
   const clips: TimelineClipView[] = [];
 
   if (document) {
+    // The parts of a cut title share its file, and the newest part is not in the list yet.
+    const propsBySource = new Map(
+      document.tracks
+        .flatMap((track) => track.clips)
+        .flatMap((clip) => {
+          const props = clip.tag === 'iframe' ? templateProps?.[clip.id] : undefined;
+          return props ? [[clip.sourcePath, props] as const] : [];
+        }),
+    );
     for (const track of document.tracks) {
       const firstClip = track.clips[0];
       const captions = isCaptionTrack(track);
@@ -357,12 +371,16 @@ export function projectSnapshotToWorkspaceView(input: {
         );
         const rawLabel = clip.attrs['data-label'];
         const caption = isCaptionClip(clip) ? clipToCaptionCue(clip) : null;
-        const template = templateView(clip, templateProps?.[clip.id]);
+        const template = templateView(
+          clip,
+          templateProps?.[clip.id] ?? propsBySource.get(clip.sourcePath),
+        );
         const label =
           typeof rawLabel === 'string' && rawLabel.trim()
             ? rawLabel
             : (caption?.text.replace(/\n/g, ' ') ??
               (typeof template?.props?.['text'] === 'string' ? template.props['text'] : null) ??
+              shapeLabel(template) ??
               generatedLabel(matchedAsset) ??
               fileLabel(matchedAsset?.aliasPath) ??
               clip.id);
@@ -478,7 +496,25 @@ function templateView(
 ): TimelineClipView['template'] | null {
   const templateId = clip.attrs['data-kator-template'];
   if (clip.tag !== 'iframe' || typeof templateId !== 'string') return null;
-  return { templateId, ...(props ? { props } : {}) };
+  const durationSeconds = templateDurationSeconds(clip.attrs);
+  return {
+    templateId,
+    ...(props ? { props } : {}),
+    ...(durationSeconds === null ? {} : { durationSeconds }),
+  };
+}
+
+const SHAPE_LABELS: Readonly<Record<DrawnShapeKind, string>> = {
+  rectangle: 'Box',
+  ellipse: 'Circle',
+  line: 'Line',
+  arrow: 'Arrow',
+};
+
+function shapeLabel(template: TimelineClipView['template'] | null): string | null {
+  if (template?.templateId !== 'shape') return null;
+  const kind = template.props?.['shape'];
+  return isDrawnShapeKind(kind) ? SHAPE_LABELS[kind] : 'Shape';
 }
 
 /** Transient UI-only workspace state. Never creates project revisions or Git history. */

@@ -575,6 +575,27 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'The transitions, to put at the cut of the selected clip.',
   },
   {
+    name: 'ShapeLibrary',
+    displayName: 'ShapeLibrary',
+    source: 'apps/web/src/editor/ShapeLibrary.tsx',
+    group: 'media',
+    summary: 'Boxes, circles, lines and arrows, to put at the playhead.',
+  },
+  {
+    name: 'DrawnShapeSection',
+    displayName: 'DrawnShapeSection',
+    source: 'apps/web/src/editor/DrawnShapeSection.tsx',
+    group: 'timeline',
+    summary: 'Kind, size, colors and entrance of a drawn shape.',
+  },
+  {
+    name: 'DrawnShape',
+    displayName: 'DrawnShape',
+    source: 'apps/web/src/editor/DrawnShape.tsx',
+    group: 'preview',
+    summary: 'A box, circle, line or arrow drawn over the stage as the export draws it.',
+  },
+  {
     name: 'BeatMarkersDialog',
     displayName: 'BeatMarkersDialog',
     source: 'apps/web/src/editor/BeatMarkersDialog.tsx',

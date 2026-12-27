@@ -1067,6 +1067,14 @@
   white-space: normal;
 }
 
+.kator-shapes__item {
+  gap: var(--kator-space-2);
+}
+
+.kator-shapes__item svg {
+  flex: none;
+}
+
 .kator-transitions__text {
   display: flex;
   flex-direction: column;
