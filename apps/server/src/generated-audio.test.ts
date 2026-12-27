@@ -41,7 +41,6 @@ it('keeps that name on the asset once the proposal is approved', async () => {
   const zero = createRationalTime('0', rateNumerator, rateDenominator);
   const proposal = await manager.stageProposal({
     sessionId: null,
-    generatedAudio: true,
     summary: 'Speech',
     request: {
       requestId: 'speech-test',

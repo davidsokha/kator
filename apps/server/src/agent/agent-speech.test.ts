@@ -1,0 +1,248 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { ProjectMetadata } from '@kator/contracts';
+import { createRationalTime } from '@kator/core';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ProjectManager } from '../index.js';
+import { LocalModelManager } from '../local-models.js';
+import type { LocalTaskSupervisor } from '../local-tasks.js';
+import { resolveRuntimeTool } from '../runtime-tools.js';
+import { TtsGenerationError } from '../tts-generation.js';
+import type { AgentMediaToolsHost } from './agent-media-tools.js';
+import { AGENT_VOICES, AgentSpeechMaker, localSpeech, type SpeakLine } from './agent-speech.js';
+import { ScopedProjectToolRouter } from './tool-router.js';
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const clean of cleanups.splice(0).reverse()) clean();
+});
+const f = (frames: number) => createRationalTime(String(frames), 30, 1);
+const temp = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-speech-'));
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+const HELLO = 'សួស្តី';
+const BYE = 'លាហើយ';
+const voiceId = AGENT_VOICES[0]!.id;
+
+function project(speech: AgentSpeechMaker) {
+  const root = temp();
+  const metadata: ProjectMetadata = {
+    schemaVersion: 1,
+    projectId: 'proj-speech',
+    name: 'Speech',
+    defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+    activeRevision: 'rev-0001',
+    locks: [],
+    assets: [],
+  };
+  const pm = ProjectManager.initialize({
+    projectDir: path.join(root, 'Speech.kator'),
+    runtimeDir: path.join(root, 'runtime'),
+    metadata,
+    initialFilmHtml:
+      '<!doctype html><html><head><meta name="viewport" content="width=320, height=180"></head><body>\n<section id="v1"></section>\n</body></html>',
+  });
+  cleanups.push(
+    () => pm.close(),
+    () => speech.close(),
+  );
+  const router = new ScopedProjectToolRouter(pm, undefined, {
+    speech,
+  } as unknown as AgentMediaToolsHost);
+  const run = async (toolName: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+    (await router.execute({ sessionId: 's', toolName, args, permissionApproved: true, signal }))
+      .result as Record<string, unknown>;
+  return { pm, router, run };
+}
+
+/** A tone in place of a voice: a quarter of a second for each character. */
+function standIn(waitMs?: number, delayMs = 0) {
+  const spoken: string[] = [];
+  const speak: SpeakLine = async ({ text, outputDir, signal }) => {
+    spoken.push(text);
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    signal.throwIfAborted();
+    if (text.includes('ខូច')) throw new TtsGenerationError('TTS_INVALID_OUTPUT');
+    const file = path.join(outputDir, 'take.wav');
+    const tone = `sine=f=${String(200 + 10 * text.length)}:r=24000:d=${String(text.length / 4)}`;
+    execFileSync(resolveRuntimeTool('ffmpeg'), ['-v', 'error', '-f', 'lavfi', '-i', tone, file]);
+    return file;
+  };
+  const dir = temp();
+  return { spoken, dir, maker: new AgentSpeechMaker(dir, speak, undefined, waitMs) };
+}
+
+interface Line {
+  readonly mediaId: string;
+  readonly seconds: number;
+  readonly sourceOutTicks: string;
+  readonly tempo?: number;
+  readonly problem?: string;
+}
+const linesOf = (result: Record<string, unknown>) => result['lines'] as Line[];
+
+describe('make_speech', () => {
+  it('speaks lines that join the project with an edit, named by their words', async () => {
+    const { maker, dir } = standIn();
+    const { pm, run } = project(maker);
+    const made = await run('make_speech', {
+      lines: [
+        { text: HELLO, voiceId },
+        { text: BYE, voiceId },
+      ],
+    });
+    expect(made).toMatchObject({ status: 'completed' });
+    const [hello, bye] = linesOf(made);
+    expect(hello).toMatchObject({ seconds: HELLO.length / 4 });
+    expect(hello).not.toHaveProperty('problem');
+    expect(hello!.sourceOutTicks).toBe(String(Math.floor((HELLO.length / 4) * 30)));
+    // Nothing of the work is left behind, and nothing is in the project yet.
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(pm.readState().metadata.assets).toEqual([]);
+
+    const insert = (clipId: string, line: Line, at: number, cut = 0) => ({
+      ...{ kind: 'insertClip', clipId, mediaId: line.mediaId, trackId: 'a1', at: f(at) },
+      ...{ sourceIn: f(0), sourceOut: f(Number(line.sourceOutTicks) - cut) },
+    });
+    const track = { kind: 'addTrack', trackId: 'a1', trackKind: 'audio' };
+    const propose = (...commands: object[]) =>
+      run('propose_revision', { summary: 'Say it', commands: [track, ...commands] });
+    const warnings = (result: Record<string, unknown>) =>
+      (result['diff'] as { diagnostics: { code: string }[] }).diagnostics.map(({ code }) => code);
+
+    expect(warnings(await propose(insert('a', hello!, 0, 15)))).toEqual(['SPEECH_CUT_OFF']);
+    const proposal = await propose(insert('a', hello!, 0), insert('b', bye!, 60));
+    expect(proposal['status'], JSON.stringify(proposal['diff'])).toBe('reviewable');
+    expect(warnings(proposal)).toEqual([]);
+    await pm.approveProposal(String(proposal['proposalId']), 'rev-0001');
+    expect(pm.readState().metadata.assets.map(({ displayName }) => displayName)).toEqual([
+      HELLO,
+      BYE,
+    ]);
+  }, 30_000);
+
+  it('makes only the lines that changed, and tries one that failed again', async () => {
+    const { maker, spoken } = standIn();
+    const { run } = project(maker);
+    const failing = `${HELLO} ខូច`;
+    const lines = [HELLO, failing].map((text) => ({ text, voiceId }));
+    const first = linesOf(await run('make_speech', { lines }));
+    expect(first[1]).toEqual({ problem: expect.stringContaining('Word it differently') as string });
+    const second = linesOf(await run('make_speech', { lines: [...lines, { text: BYE, voiceId }] }));
+    expect(second[0]).toEqual(first[0]);
+    expect(spoken).toEqual([HELLO, failing, failing, BYE]);
+  }, 30_000);
+
+  it('speaks a line faster to fit its time, but only as fast as sounds natural', async () => {
+    const { maker } = standIn();
+    const { run } = project(maker);
+    const natural = HELLO.length / 4;
+    const say = async (maxSeconds: number) =>
+      linesOf(await run('make_speech', { lines: [{ text: HELLO, voiceId, maxSeconds }] }))[0]!;
+    expect(await say(natural)).toMatchObject({ seconds: natural });
+    const fits = await say(natural / 1.2);
+    expect(fits.tempo).toBe(1.2);
+    expect(Math.abs(fits.seconds - natural / 1.2)).toBeLessThan(0.05);
+    expect(fits.problem).toBeUndefined();
+    const over = await say(natural / 2);
+    expect(over.tempo).toBe(1.3);
+    expect(over.problem).toMatch(/Too long/);
+  }, 30_000);
+
+  it('can be waited for in several calls, and stops with the turn', async () => {
+    const { maker, spoken } = standIn(20, 150);
+    const { run } = project(maker);
+    let reply = await run('make_speech', { lines: [{ text: HELLO, voiceId }] });
+    expect(reply).toMatchObject({ status: 'running', jobId: expect.any(String) as string });
+    const { jobId } = reply;
+    for (let left = 400; reply['status'] === 'running' && left > 0; left -= 1) {
+      reply = await run('make_speech', { jobId });
+    }
+    expect(reply).toMatchObject({ status: 'completed' });
+    await expect(run('make_speech', { jobId: 'unknown' })).rejects.toMatchObject({
+      code: 'MISSING_ASSET',
+    });
+
+    const turn = new AbortController();
+    const waiting = new AgentSpeechMaker(temp(), async ({ signal }) => {
+      spoken.push('stopping');
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true }),
+      );
+    });
+    const stopped = project(waiting).run(
+      'make_speech',
+      { lines: [{ text: BYE, voiceId }] },
+      turn.signal,
+    );
+    await expect.poll(() => spoken.at(-1)).toBe('stopping');
+    turn.abort();
+    await expect(stopped).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+  }, 30_000);
+
+  it.each([
+    [[]],
+    [[{ text: ' ', voiceId }]],
+    [[{ text: 'Hello there', voiceId }]],
+    [[{ text: HELLO }]],
+    // A voice of a person: one the user saved, and one of the private pack.
+    [[{ text: HELLO, voiceId: 'uv-0123456789ab' }]],
+    [[{ text: HELLO, voiceId: 'km-drama-female-lead' }]],
+    [[{ text: HELLO, voiceId, maxSeconds: 0 }]],
+    [[{ text: HELLO.repeat(100), voiceId }]],
+    [Array.from({ length: 41 }, () => ({ text: HELLO, voiceId }))],
+  ])('refuses request %#', async (lines) => {
+    const { maker, spoken } = standIn();
+    const { run } = project(maker);
+    await expect(run('make_speech', { lines })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_MUTATION',
+    });
+    expect(spoken).toEqual([]);
+  });
+
+  it('needs the session permission, and says what is missing on this computer', async () => {
+    const models = new LocalModelManager({ modelsDir: temp() });
+    const args = { lines: [{ text: HELLO, voiceId }] };
+    const withEngine = (available: boolean) =>
+      project(
+        localSpeech({
+          ...{ stateDir: temp(), models },
+          tasks: {
+            ttsWorkerAvailability: () => ({ available, problem: null }),
+          } as unknown as LocalTaskSupervisor,
+        }),
+      );
+    const { router, run } = withEngine(true);
+    await expect(
+      router.execute({ sessionId: 's', toolName: 'make_speech', args }),
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    await expect(run('make_speech', args)).rejects.toThrow(/Settings → Local AI/);
+    await expect(withEngine(false).run('make_speech', args)).rejects.toThrow(/no voice engine/);
+  });
+
+  it('refuses a recording that was not made here, and one that changed', async () => {
+    const { pm, run } = project(standIn().maker);
+    const hash = 'a'.repeat(64);
+    const insert = {
+      summary: 'x',
+      commands: [
+        { kind: 'addTrack', trackId: 'a1', trackKind: 'audio' },
+        {
+          ...{ kind: 'insertClip', clipId: 'c', mediaId: `generated-${hash}`, trackId: 'a1' },
+          ...{ at: f(0), sourceIn: f(0), sourceOut: f(5) },
+        },
+      ],
+    };
+    await expect(run('propose_revision', insert)).rejects.toMatchObject({ code: 'MISSING_ASSET' });
+    const dir = path.join(pm.madeMediaDir, 'generated-audio');
+    fs.mkdirSync(dir, { recursive: true });
+    const tone = ['-f', 'lavfi', '-i', 'sine=d=1', path.join(dir, `${hash}.wav`)];
+    execFileSync(resolveRuntimeTool('ffmpeg'), ['-v', 'error', ...tone]);
+    await expect(run('propose_revision', insert)).rejects.toMatchObject({ code: 'MISSING_ASSET' });
+  }, 20_000);
+});

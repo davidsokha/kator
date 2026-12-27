@@ -972,7 +972,7 @@ Owner-approved after the Kator promo, whose agent could edit but had to export t
 
 ## Beats and library sounds for agents (2026-12-26)
 
-Owner-approved after the Kator promo, whose agent placed 13 sounds and every cut on the beat by hand. It lifts the hold on sound effects and beats; dubbing stays on hold. It changes "agent access" and "Agents cannot add beat markers" in the [sound effects](#sound-effects-2026-12-25) and [beat markers](#beat-markers-2026-12-25) decisions only as stated here.
+Owner-approved after the Kator promo, whose agent placed 13 sounds and every cut on the beat by hand. It lifts the hold on sound effects and beats; dubbing stays on hold (lifted by [speech for agents](#speech-for-agents-2026-12-28)). It changes "agent access" and "Agents cannot add beat markers" in the [sound effects](#sound-effects-2026-12-25) and [beat markers](#beat-markers-2026-12-25) decisions only as stated here.
 
 - **Beats.** `find_beats` runs the same detector as **Add markers on beats**, on this computer. For a clip it returns timeline frames, counting its trim and speed, so an agent has no arithmetic to do. It also says how clear the beat is. Only numbers go to the provider.
 - **Markers stay manual.** An agent uses the beats for cuts and sounds, not to fill the ruler.
@@ -1197,6 +1197,19 @@ Owner-approved plan in three steps. The first is blending for videos and photos,
 - **Live runs.** The built-in Claude agent got three requests in one made-up project: footage, two light leaks on black and a logo on white. Asked only to hide the black and the white box, it chose Screen for the leaks and Multiply for the logo, and dissolved between the leaks inside a group. Asked to take the group apart, it kept the picture. Asked to remove the background below the logo, it got the warning and told the user that the logo can no longer be seen.
 - **Cost.** 40 seconds of 1080p with a blended clip over 3 of them exported in 26 s on a 12-core computer, and in 20 s with the clip drawn as usual. Single runs, for scale only.
 - **Not checked.** The desktop app, which can use another browser engine.
+
+## Speech for agents (2026-12-28)
+
+Owner-approved plan in four steps. It lifts the hold on dubbing for agents. The first step, this one, is narration. Still to come: agents that can hear listen to their edit, dubbing a clip, and keeping its music.
+
+- **What it is.** `make_speech` speaks Khmer lines with the voice engine of **Voice**, on this computer. It returns a recording for each line and its length, so that titles, cuts and speech fit together in one edit. A line can have a time it must fit: Kator speaks it up to 1.3 times as fast, the limit of **Dub**, and says when that is not enough. It never cuts words off.
+- **Voices.** Only the six that come with Kator, which are synthetic. A voice the user saved, or one of the optional Drama pack, belongs to a person, and an agent could make that person say something they never said. The user can still choose them under **Voice**.
+- **Joins with the edit.** A recording is named by its content and joins the project's media when the edit is approved, like a generated clip. The same rule now covers takes from **Voice** and **Dub**, which had one of their own.
+- **Lines, not one long recording.** Each line can start with its picture and be changed alone. Lines that did not change are not spoken again.
+- **What an agent cannot hear.** The voice engine's own checks refuse silent, distorted and repeating takes. After an edit, Kator warns when speech does not play whole (`SPEECH_CUT_OFF`) or starts before other speech ends (`SPEECH_OVERLAPS`). Warnings hold the edit for the user, also in Auto edit. The dub track is not judged, because a dub is one recording with pauses.
+- **What leaves the computer.** Nothing new: the agent writes the text, and the sound stays here.
+- **Live run.** The built-in Claude agent made an eight-second film with three spoken sentences, a title for each and music that is quieter under them, in one edit and 31 seconds. Tones of about the length of the words stood in for the voice.
+- **Not checked.** Real voices: the voice engine is built for Windows only, and this was made on Linux. How Khmer speech sounds, how long lines take there, and whether the lengths suit an agent's plan are open until a run on Windows with a Khmer speaker.
 
 ## ADR-AL-02 — Original Khmer-first cue-level caption presets (2026-12-27)
 
