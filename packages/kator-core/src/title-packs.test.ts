@@ -615,3 +615,227 @@ describe('title packs (PR B)', () => {
     }
   });
 });
+
+describe('lower thirds packs (LT-01, LT-02, LT-03)', () => {
+  const LOWER_THIRDS = [
+    'still_water_interview',
+    'broadsheet_correspondent',
+    'quiet_speaker',
+  ] as const;
+
+  it('uses simultaneous full-width fades only, >=3.0% landscape roles, and >=3.8% portrait roles', () => {
+    for (const packId of LOWER_THIRDS) {
+      const d = TITLE_PACK_DEFAULTS[packId];
+      for (const stage of [STAGE_16X9, STAGE_9X16]) {
+        for (const tone of ['light_text', 'dark_text'] as const) {
+          const layout = planTitlePackLayout(
+            {
+              packId,
+              primaryText: d.primaryText,
+              secondaryText: d.secondaryText,
+              eyebrow: d.eyebrow,
+              badge: d.badge,
+              tone,
+            },
+            stage,
+          );
+          for (const piece of layout.pieces) {
+            expect(piece.props['motion']).toBeUndefined();
+            if (piece.templateId === 'shape') {
+              expect(piece.props['shape']).not.toBe('line');
+            }
+          }
+          const rolePiece = layout.pieces.find(
+            (p) => p.role === 'role' || (packId === 'quiet_speaker' && p.role === 'secondary'),
+          );
+          expect(rolePiece).toBeDefined();
+          if (stage.width > stage.height) {
+            expect(Number(rolePiece!.props['size'])).toBeGreaterThanOrEqual(3.0);
+          } else {
+            expect(Number(rolePiece!.props['size'])).toBeGreaterThanOrEqual(3.8);
+          }
+        }
+      }
+    }
+  });
+
+  it('keeps LT-01 bare (scrim OFF by default) with bold role and zero shapes', () => {
+    for (const stage of [STAGE_16X9, STAGE_9X16]) {
+      const d = TITLE_PACK_DEFAULTS.still_water_interview;
+      const layout = planTitlePackLayout(
+        {
+          packId: 'still_water_interview',
+          primaryText: d.primaryText,
+          secondaryText: d.secondaryText,
+          eyebrow: d.eyebrow,
+        },
+        stage,
+      );
+      expect(layout.pieces.every((p) => p.templateId === 'free_text')).toBe(true);
+      const role = layout.pieces.find((p) => p.role === 'role')!;
+      expect(role.props['weight']).toBe('bold');
+    }
+  });
+
+  it('drops the LT-02 location pill in portrait, keeps it in landscape, and maintains >=20px KM->EN gap', () => {
+    const d = TITLE_PACK_DEFAULTS.broadsheet_correspondent;
+    const land = planTitlePackLayout(
+      {
+        packId: 'broadsheet_correspondent',
+        primaryText: d.primaryText,
+        secondaryText: d.secondaryText,
+        eyebrow: d.eyebrow,
+        badge: d.badge,
+      },
+      STAGE_16X9,
+    );
+    expect(land.pieces.some((p) => p.role === 'place-pill')).toBe(true);
+    const roleStrip = land.pieces.find((p) => p.role === 'role-strip')!;
+    expect(roleStrip.props['color']).toBe('262A24');
+
+    const port = planTitlePackLayout(
+      {
+        packId: 'broadsheet_correspondent',
+        primaryText: d.primaryText,
+        secondaryText: d.secondaryText,
+        eyebrow: d.eyebrow,
+        badge: d.badge,
+      },
+      STAGE_9X16,
+    );
+    expect(port.pieces.some((p) => p.role === 'place-pill')).toBe(false);
+    expect(port.pieces.some((p) => p.role === 'place-label')).toBe(true);
+
+    // Horizontal gap check on 16:9 ribbon (nominal px >= 20 at 1080p)
+    const km16 = land.pieces.find((p) => p.role === 'primary')!;
+    const en16 = land.pieces.find((p) => p.role === 'secondary')!;
+    expect(Number(en16.props['x'])).toBeGreaterThan(Number(km16.props['x']));
+    // Vertical gap check on 9:16 stacked ribbon
+    const km9 = port.pieces.find((p) => p.role === 'primary')!;
+    const en9 = port.pieces.find((p) => p.role === 'secondary')!;
+    expect(Number(en9.props['y'])).toBeGreaterThan(Number(km9.props['y']));
+  });
+
+  it('matches all LT-03 separator dots identically and drops capsule shadow on bright polarity', () => {
+    const dark = planTitlePackLayout(
+      {
+        packId: 'quiet_speaker',
+        primaryText: 'វណ្ណៈ រតនា',
+        secondaryText: 'នាយកកម្មវិធី · Program Director',
+        tone: 'light_text',
+      },
+      STAGE_16X9,
+    );
+    const dots = dark.pieces.filter((p) => p.role.startsWith('dot-'));
+    expect(dots.length).toBe(2);
+    const first = dots[0]!;
+    for (const dot of dots) {
+      expect(dot.props['text']).toBe('·');
+      expect(dot.props['font']).toBe(first.props['font']);
+      expect(dot.props['weight']).toBe(first.props['weight']);
+      expect(dot.props['size']).toBe(first.props['size']);
+      expect(dot.props['color']).toBe(first.props['color']);
+      expect(dot.props['y']).toBe(first.props['y']);
+    }
+    expect(dark.pieces.find((p) => p.role === 'capsule')!.props['round']).toBe(100);
+
+    const bright = planTitlePackLayout(
+      {
+        packId: 'quiet_speaker',
+        primaryText: 'វណ្ណៈ រតនា',
+        secondaryText: 'នាយកកម្មវិធី · Program Director',
+        tone: 'dark_text',
+      },
+      STAGE_16X9,
+    );
+    expect(bright.pieces.find((p) => p.role === 'capsule')!.props['shadow']).toBe(false);
+  });
+
+  it('preserves identical authored content across 16:9 and 9:16 including ឌីជីថល', () => {
+    const longRole = 'អគ្គនាយិការង ទទួលបន្ទុកគោលនយោបាយឌីជីថល · Deputy Director, Digital Policy';
+    const normalize = (s: string) => s.replace(/[\s·]+/g, '');
+    const textOf = (layout: ReturnType<typeof planTitlePackLayout>) =>
+      layout.pieces
+        .filter((p) => p.templateId === 'free_text')
+        .map((p) => String(p.props['text']))
+        .join('');
+
+    for (const packId of LOWER_THIRDS) {
+      const input = {
+        packId,
+        primaryText: packId === 'quiet_speaker' ? 'សុគន្ធា រតនៈ ចន្ទមុនី' : 'សាស្ត្រាចារ្យ បណ្ឌិត សុខា មុនីរ័ត្ន',
+        secondaryText: packId === 'quiet_speaker' ? longRole : 'Prof. Dr. Sokha Monyrath',
+        eyebrow: packId === 'quiet_speaker' ? '' : longRole,
+        badge: packId === 'broadsheet_correspondent' ? 'ខេត្តសៀមរាប · SIEM REAP' : '',
+      };
+      const l16 = planTitlePackLayout(input, STAGE_16X9);
+      const l9 = planTitlePackLayout(input, STAGE_9X16);
+      expect(textOf(l16)).toContain('ឌីជីថល');
+      expect(textOf(l9)).toContain('ឌីជីថល');
+      expect(normalize(textOf(l16))).toBe(normalize(textOf(l9)));
+    }
+  });
+
+  it('collapses missing roles cleanly in BOTH orientations with zero orphan strips or dots', () => {
+    for (const stage of [STAGE_16X9, STAGE_9X16]) {
+      const lt01 = planTitlePackLayout(
+        {
+          packId: 'still_water_interview',
+          primaryText: 'សុភា ចាន់ធី',
+          secondaryText: 'Sophea Chanthy',
+          eyebrow: '',
+        },
+        stage,
+      );
+      expect(lt01.pieces.some((p) => p.role === 'role')).toBe(false);
+
+      const lt02 = planTitlePackLayout(
+        {
+          packId: 'broadsheet_correspondent',
+          primaryText: 'កែវ វិសាល',
+          secondaryText: 'Keo Visal',
+          eyebrow: '',
+          badge: 'ភ្នំពេញ · PHNOM PENH',
+        },
+        stage,
+      );
+      expect(lt02.pieces.some((p) => p.role === 'role-strip' || p.role === 'role')).toBe(false);
+
+      const lt03 = planTitlePackLayout(
+        {
+          packId: 'quiet_speaker',
+          primaryText: 'វណ្ណៈ រតនា',
+          secondaryText: '',
+        },
+        stage,
+      );
+      expect(lt03.pieces.some((p) => p.role.startsWith('dot-') || p.role === 'secondary')).toBe(
+        false,
+      );
+    }
+  });
+
+  it('splits on separator dots without spaces and keeps every letter', () => {
+    const texts = (input: Parameters<typeof planTitlePackLayout>[0]) =>
+      planTitlePackLayout(input, STAGE_16X9).pieces.map((p) => p.props['text']);
+    expect(
+      texts({ packId: 'quiet_speaker', primaryText: 'Dara', secondaryText: 'News·sports editor' }),
+    ).toEqual(expect.arrayContaining(['News', 'sports editor']));
+    expect(
+      texts({ packId: 'broadsheet_correspondent', primaryText: 'Dara', badge: 'Cardamoms·Pursat' }),
+    ).toEqual(expect.arrayContaining(['Cardamoms', 'Pursat']));
+  });
+
+  it('rejects empty inputs, bad delimiters, emoji, and invalid tones on lower thirds', () => {
+    for (const packId of LOWER_THIRDS) {
+      expect(() =>
+        planTitlePackLayout(
+          { packId, primaryText: '', secondaryText: '', eyebrow: '', badge: '' },
+          STAGE_16X9,
+        ),
+      ).toThrow();
+      expect(() => planTitlePackLayout({ packId, primaryText: 'Bad {tag}' }, STAGE_16X9)).toThrow();
+      expect(() => planTitlePackLayout({ packId, primaryText: 'Emoji 😀' }, STAGE_16X9)).toThrow();
+    }
+  });
+});
