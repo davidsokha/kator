@@ -14,6 +14,7 @@ import {
   cutClip,
   groupOrigin,
   withoutRaw,
+  type GroupMiddle,
 } from './groups.js';
 import { clipLinkId } from './links.js';
 import { inferTrackKind } from './media-kind.js';
@@ -211,6 +212,7 @@ export function makeGroup(
   cmd: Extract<EditCommand, { kind: 'makeGroup' }>,
   affected: Set<string>,
   assertNotLocked: Checked,
+  middleOf: (pictures: readonly ParsedClip[]) => GroupMiddle,
 ): void {
   const { tracks, timebase } = film;
   const { groupId } = cmd;
@@ -297,6 +299,7 @@ export function makeGroup(
     home = { id, locked: false, attrs: { id }, clips: [] };
     tracks.splice(tracks.indexOf(top.track) + 1, 0, home);
   }
+  const middle = cmd.middle ?? middleOf(pictures.flatMap((source) => source.clips));
   home.clips.push({
     id: groupId,
     tag: 'iframe',
@@ -308,9 +311,9 @@ export function makeGroup(
     disabled: false,
     attrs: {
       ...(cmd.name ? { [GROUP_NAME_ATTR]: cmd.name } : {}),
-      ...(cmd.middle
-        ? { [GROUP_MIDDLE_ATTR]: `${String(cmd.middle.x)},${String(cmd.middle.y)}` }
-        : {}),
+      ...(middle.x === 0.5 && middle.y === 0.5 && !cmd.middle
+        ? {}
+        : { [GROUP_MIDDLE_ATTR]: `${String(middle.x)},${String(middle.y)}` }),
     },
   });
 

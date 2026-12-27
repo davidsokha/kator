@@ -1143,7 +1143,7 @@ The third step of the plan above.
 
 ## Groups (2026-12-27)
 
-Owner-approved plan in three steps, after the second promo test showed that a card and its words could not move as one. The first step is groups themselves, for people. The second will allow transitions between groups, the third gives agents the commands.
+Owner-approved plan in three steps, after the second promo test showed that a card and its words could not move as one. The first step is groups themselves, for people. The second is transitions between groups, the third gives agents the commands.
 
 - **One clip that opens.** The other choice was to keep the pieces on the timeline and only select them together. One clip was chosen because it can fade, take a mask and later a transition as one picture, and because it keeps the timeline short.
 - **Still one composition.** The pieces are in `film.html`, in sections that name their group. There is no second file, and a group is not rendered to a video first, so every piece stays editable and as sharp as before.
@@ -1162,7 +1162,16 @@ The second step of the plan above: all seven transitions between groups, and bet
 
 - **A group is a picture.** The same planner is used as for footage, with the group's own middle, around which it grows and turns. What a trim hides of a group is used first; where there is nothing, the film gets shorter, as with footage.
 - **Over footage.** While a video plays below both groups, as under cards or labels, it goes on as it is with its sound and subtitles. Only the second group comes earlier, with the titles and groups on it or right after it, and the film keeps its length. Kator does the same when moving everything is not possible.
-- **See-through groups.** Under a video or photo the first clip can simply stay until the end, because the second one hides it. A group can have empty places, where the first clip would show and then vanish at once. So there the lower clip leaves or arrives as well: along the same edge for a slide, wipe and circle, and for a dissolve and zoom with a fade over the half in which the upper one is mostly there. Two full pictures would get up to an eighth darker by that, so it is left out when Kator knows that the upper group fills the frame: by footage, or in the editor by a box without fades.
+- **See-through groups.** Under a video or photo the first clip can simply stay until the end, because the second one hides it. A group can have empty places, where the first clip would show and then vanish at once. So there the lower clip leaves or arrives as well: along the same edge for a slide, wipe and circle, and for a dissolve and zoom with a fade over the half in which the upper one is mostly there. Two full pictures would get up to an eighth darker by that, so it is left out when Kator knows that the upper group fills the frame: by footage, or by a box without fades.
 - **Layers.** A group stays among the titles and a video among the videos. The second clip goes on the next free track above the first. Where something on a higher track would then be covered, such as a logo or another title, it gets a new track right above the first instead. This also corrects cuts between videos with a logo above them.
 - **Checked.** Core tests go through every kind, in both directions and back to a plain cut, and look at points on both sides of the edge for groups that are enlarged, turned and off-centre. A browser test compares the preview with the export for each kind that overlaps.
 - **Not included.** Blending the sound inside groups: both are heard in full while they overlap.
+
+### Groups for agents
+
+The third step of the plan: agents can send `makeGroup`, `ungroup` and `nameGroup`, and add a track inside a group. They change a piece directly, by its own ID, without opening or taking apart the group.
+
+- **No arithmetic.** Kator works out what a group turns and grows around: the middle of what its pieces cover, by the rule the editor uses. An agent cannot send that point or the track.
+- **Designs.** The size and text of titles and shapes are in their shot files, which Core did not see until now. The server passes them in when it stages, reviews and saves an edit, so all three come to the same result. With them, Kator also knows for agents when a box fills the frame.
+- **Review.** A new group is shown with its name and number of pieces.
+- **Readable words.** After the promo tests, the instructions name sizes for labels, running text and titles, and ask for one font per film unless the user wants more. Kator also warns (`TEXT_TOO_SMALL`) when an edit leaves words of a `free_text` title under 3% of the stage's short side at their largest, counting the zoom of the title and its group. Like the other warnings, it never refuses the edit. Mixed fonts are not judged, because a pair can be on purpose.

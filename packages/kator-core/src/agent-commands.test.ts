@@ -104,6 +104,9 @@ const EXAMPLES: { [K in AgentCommandKind]: Extract<EditCommand, { kind: K }> } =
     clipId: 'clip-2',
     transition: { type: 'dissolve', durationMs: 500 },
   },
+  makeGroup: { kind: 'makeGroup', groupId: 'card', clipIds: ['clip-1'], name: 'Card' },
+  ungroup: { kind: 'ungroup', groupId: 'group-1' },
+  nameGroup: { kind: 'nameGroup', groupId: 'group-1', name: 'New name' },
   setKeyframes: {
     kind: 'setKeyframes',
     clipId: 'clip-1',
@@ -148,12 +151,18 @@ const request = (commands: readonly unknown[], actor = 'agent') => ({
   commands,
 });
 
-/** Has captions already, so that each example is one command and nothing else can make it visible. */
+/** Has captions and a group already, so that each example is one command and nothing else can make it visible. */
 const BASE = validateAndCompileEditBatch({
   html: HTML,
   metadata: META,
   currentRevision: 'rev-1',
-  request: validateEditRequest(request([setCaptions])),
+  request: validateEditRequest(
+    request([
+      setCaptions,
+      { ...EXAMPLES.insertClip, clipId: 'clip-9', at: f(300) },
+      { kind: 'makeGroup', groupId: 'group-1', clipIds: ['clip-9'], name: 'Old name' },
+    ]),
+  ),
 }).nextHtml;
 
 function review(commands: readonly EditCommand[]) {
@@ -210,6 +219,9 @@ describe('what an agent may send', () => {
   it.each([
     ['insertClip.linkId', { ...EXAMPLES.insertClip, linkId: 'link-1' }],
     ['insertClip.embeddedAudio', { ...EXAMPLES.insertClip, embeddedAudio: false }],
+    ['addTrack.above', { ...EXAMPLES.addTrack, above: 'a1' }],
+    ['makeGroup.middle', { ...EXAMPLES.makeGroup, middle: { x: 0.5, y: 0.5 } }],
+    ['makeGroup.trackId', { ...EXAMPLES.makeGroup, trackId: 't1' }],
   ])('refuses the editor-only field %s', (field, command) => {
     expect(() => validateEditRequest(request([command]))).toThrow(
       `${field} is not available to agents`,

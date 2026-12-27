@@ -1,4 +1,4 @@
-import type { MediaAssetRecord, SafeScalar } from '@kator/contracts';
+import type { MediaAssetRecord } from '@kator/contracts';
 import { layoutDrawnShape } from './drawn-shape.js';
 import { clipTimelineDuration, type ParsedClip } from './film.js';
 import type { FilmGroup } from './groups.js';
@@ -13,6 +13,7 @@ import {
 } from './reel.js';
 import { clipShape } from './shape.js';
 import { rationalTimeToSeconds } from './timing.js';
+import type { PropsOf } from './title-props.js';
 
 /** Pictures and footage in these formats have no see-through parts. */
 const OPAQUE_CODECS = new Set(['h264', 'hevc', 'av1', 'mpeg4', 'mjpeg', 'jpeg']);
@@ -25,8 +26,7 @@ export function groupFills(
   group: FilmGroup,
   stage: { readonly width: number; readonly height: number },
   assetOf: (piece: ParsedClip) => Pick<MediaAssetRecord, 'codec' | 'width' | 'height'> | undefined,
-  propsOf: (piece: ParsedClip) => Readonly<Record<string, SafeScalar>> | undefined = () =>
-    undefined,
+  propsOf: PropsOf = () => undefined,
 ): boolean {
   if ((clipLook(group.clip)?.opacity ?? 100) < 100) return false;
   const [from, to] = [group.clip.sourceIn, group.clip.sourceOut].map(rationalTimeToSeconds);

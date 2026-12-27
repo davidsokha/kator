@@ -159,7 +159,7 @@ import {
 import { resolveStateDir } from './project-launch.js';
 import {
   findTemplateClip,
-  isTemplateClip,
+  readShotFiles,
   readTemplateProps,
   readTemplateShot,
   templateClipTiming,
@@ -2392,24 +2392,12 @@ async function handleProjectApiRequest(
       return;
     }
     const state = projectManager.readState();
-    const baseShotFiles: Record<string, string> = {};
-    for (const clip of everyClip(state.document)) {
-      if (!isTemplateClip(clip)) continue;
-      try {
-        const shotPath = resolveContainedPath(projectManager.projectDir, clip.sourcePath);
-        if (fs.existsSync(shotPath)) {
-          baseShotFiles[clip.sourcePath] = fs.readFileSync(shotPath, 'utf8');
-        }
-      } catch {
-        // Ignore missing/uncontained shot files; baseProps will simply be omitted.
-      }
-    }
     const { comparison } = buildProposalComparison({
       baseHtml: state.filmHtml,
       metadata: await projectManager.proposalMetadata(state.metadata, proposal),
       currentRevision: state.metadata.activeRevision,
       proposal,
-      baseShotFiles,
+      baseShotFiles: readShotFiles(projectManager.projectDir, state.document),
     });
     writeJson(res, 200, { proposal, comparison });
     return;
@@ -2443,6 +2431,7 @@ async function handleProjectApiRequest(
       metadata: await projectManager.proposalMetadata(state.metadata, proposal),
       currentRevision: state.metadata.activeRevision,
       proposal,
+      baseShotFiles: readShotFiles(projectManager.projectDir, state.document),
     });
     const proposedDoc = comparison.proposedDocument;
     const clip = proposedDoc ? findTemplateClip(proposedDoc, clipId) : null;

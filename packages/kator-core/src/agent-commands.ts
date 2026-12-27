@@ -32,9 +32,9 @@ export const COMMAND_ACCESS = {
   setClipFades: 'agent',
   setSpeed: 'agent',
   setTransition: 'agent',
-  makeGroup: 'manual_only',
-  ungroup: 'manual_only',
-  nameGroup: 'manual_only',
+  makeGroup: 'agent',
+  ungroup: 'agent',
+  nameGroup: 'agent',
   setLink: 'manual_only',
   setEmbeddedAudio: 'manual_only',
   setMarkers: 'manual_only',
@@ -49,7 +49,9 @@ export type AgentCommandKind = {
 /** Fields of agent commands that only the editor sends. A track lock has its own refusal. */
 const MANUAL_ONLY_FIELDS: Partial<Record<AgentCommandKind, readonly string[]>> = {
   insertClip: ['linkId', 'embeddedAudio'],
-  addTrack: ['groupId', 'above'],
+  addTrack: ['above'],
+  // Kator finds the middle of the pieces and the track itself.
+  makeGroup: ['middle', 'trackId'],
 };
 
 function refuse(what: string): never {

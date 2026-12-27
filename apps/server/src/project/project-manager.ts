@@ -23,6 +23,7 @@ import {
   lintEdit,
   inferMediaKind,
   parseFilmComposition,
+  propsFrom,
   validateAndCompileEditBatch,
   validateEditRequest,
   type AssembleRoughCutPlan,
@@ -41,6 +42,7 @@ import {
   librarySoundMediaId,
 } from '../sound-effects.js';
 import { MADE_MEDIA_DIR, locateMedia, withLocatedMedia } from './locate-media.js';
+import { shotReader } from '../templates/template-clips.js';
 import { probeFileForImport, sha256FileContents, type ImportedAsset } from '../media-import.js';
 
 export type CrashFaultStage =
@@ -1005,12 +1007,14 @@ export class ProjectManager {
         proposalId,
         commands: commands,
       });
+      const readShot = shotReader(this.projectDir);
       try {
         const compiled = validateAndCompileEditBatch({
           html: filmHtml,
           metadata,
           currentRevision: metadata.activeRevision,
           request: { ...input.request, commands },
+          readShot,
         });
         const warnings =
           input.sessionId === null
@@ -1019,6 +1023,10 @@ export class ProjectManager {
                 parseFilmComposition(filmHtml, metadata.defaultTimebase),
                 compiled.document,
                 metadata,
+                {
+                  before: propsFrom(readShot),
+                  after: propsFrom((path) => compiled.shotFiles[path] ?? readShot(path)),
+                },
               );
         return this.saveReviewableProposal({
           proposalId,
@@ -1398,6 +1406,7 @@ export class ProjectManager {
         metadata,
         currentRevision: metadata.activeRevision,
         request,
+        readShot: shotReader(this.projectDir),
       });
     } catch (err) {
       if (err instanceof CoreValidationError) {
