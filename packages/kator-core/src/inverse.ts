@@ -14,6 +14,7 @@ import { clipLinkId, clipPlaysEmbeddedAudio } from './links.js';
 import {
   applyFramingEdit,
   clipDuckOthers,
+  clipBlend,
   clipFades,
   clipFraming,
   clipLook,
@@ -125,6 +126,7 @@ export function invertEditCommands(
   const masks = new Map([...clipsById].map(([id, clip]) => [id, clipMasks(clip)]));
   const shapes = new Map([...clipsById].map(([id, clip]) => [id, clipShape(clip)]));
   const looks = new Map([...clipsById].map(([id, clip]) => [id, clipLook(clip)]));
+  const blends = new Map([...clipsById].map(([id, clip]) => [id, clipBlend(clip)]));
   const fades = new Map([...clipsById].map(([id, clip]) => [id, clipFades(clip)]));
   const audio = new Map(
     [...clipsById].map(([id, clip]) => [
@@ -183,6 +185,11 @@ export function invertEditCommands(
       if (prev === undefined) return null;
       inverse.unshift({ kind: 'setClipLook', clipId: cmd.clipId, look: prev });
       looks.set(cmd.clipId, cmd.look);
+    } else if (cmd.kind === 'setClipBlend') {
+      const prev = blends.get(cmd.clipId);
+      if (prev === undefined) return null;
+      inverse.unshift({ kind: 'setClipBlend', clipId: cmd.clipId, blend: prev });
+      blends.set(cmd.clipId, cmd.blend);
     } else if (cmd.kind === 'setClipFades') {
       const prev = fades.get(cmd.clipId);
       if (prev === undefined) return null;
@@ -291,6 +298,7 @@ export function invertEditCommands(
       masks.set(cmd.clipId, []);
       shapes.set(cmd.clipId, null);
       looks.set(cmd.clipId, null);
+      blends.set(cmd.clipId, null);
       fades.set(cmd.clipId, null);
       audio.set(cmd.clipId, { volume: 100, duckOthers: null });
     } else if (cmd.kind === 'setTrack') {
@@ -386,6 +394,7 @@ export function invertEditCommands(
       fades.set(cmd.clipId, whole?.inMs ? { inMs: whole.inMs, outMs: 0 } : null);
       fades.set(cmd.newClipId, whole?.outMs ? { inMs: 0, outMs: whole.outMs } : null);
       looks.set(cmd.newClipId, looks.get(cmd.clipId) ?? null);
+      blends.set(cmd.newClipId, blends.get(cmd.clipId) ?? null);
     } else if (cmd.kind === 'join') {
       const a = state.get(cmd.clipId);
       const b = state.get(cmd.nextClipId);

@@ -11,7 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import type { ClipFraming, OcrRegion, RationalTime } from '@kator/contracts';
+import type { ClipBlend, ClipFraming, OcrRegion, RationalTime } from '@kator/contracts';
 import {
   DEFAULT_FRAMING,
   addRationalTime,
@@ -233,6 +233,7 @@ interface StandbyClip {
   readonly picture: ShapedPicture;
   /** How solid the picture is at its first frame. */
   readonly opacity: number;
+  readonly blend: ClipBlend | 'normal';
 }
 
 function isMediaElementReadyForStart(el: HTMLMediaElement): boolean {
@@ -1016,6 +1017,7 @@ export function PreviewMonitor({
           frameStyle: framedPictureStyle(firstFrame, nextMedia, stage),
           picture: { clip: firstFrame, media: nextMedia },
           opacity: nextClip.fades?.inMs ? 0 : (firstFrame.look?.opacity ?? 100) / 100,
+          blend: nextClip.blend ?? 'normal',
         };
       }
     }
@@ -1125,6 +1127,7 @@ export function PreviewMonitor({
   const primaryGroupStyle: CSSProperties = {
     zIndex: primaryZIndex,
     opacity: active ? pictureOpacity(active) : 1,
+    mixBlendMode: active?.clip.blend ?? 'normal',
   };
   const primaryMasks =
     active && !pictureHidden ? (
@@ -1384,7 +1387,10 @@ export function PreviewMonitor({
     incoming.style.opacity = '';
     incoming.classList.remove('kator-preview-video--standby');
     outgoing.style.opacity = '0';
-    if (incoming.parentElement) incoming.parentElement.style.opacity = String(standby.opacity);
+    if (incoming.parentElement) {
+      incoming.parentElement.style.opacity = String(standby.opacity);
+      incoming.parentElement.style.mixBlendMode = standby.blend;
+    }
     outgoing.pause();
     outgoing.muted = true;
     if (incoming.paused) playMediaElement(incoming);
@@ -2120,6 +2126,7 @@ export function PreviewMonitor({
         style={{
           zIndex: zOrder?.get(layer.clip.id) ?? index + 1,
           opacity: upcoming ? 0 : pictureOpacity(layer),
+          mixBlendMode: layer.clip.blend ?? 'normal',
         }}
       >
         <OverlayVisualLayer

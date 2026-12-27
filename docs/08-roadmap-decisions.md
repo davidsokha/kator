@@ -1177,6 +1177,22 @@ The third step of the plan: agents can send `makeGroup`, `ungroup` and `nameGrou
 - **Tracks in one edit.** Making a group takes away the tracks it empties. A track that a later command of the same edit names now stays, and its ID is not given to a track inside the group. The live runs below were refused for this at first.
 - **Live runs.** The promo brief was run twice with the built-in Claude agent. In the first run Kator refused to show frames of a group with settings, so the agent spent its 15 minutes looking for the cause and delivered nothing; that is fixed. The second run delivered the whole film in 13 minutes, with 12 titles in one font of at least 3.5% and six groups. It did not use Kator's transitions between groups, because they made the film shorter and moved the cuts off the music; it made fades, slides and zooms by hand.
 - **Readable words.** After the promo tests, the instructions name sizes for labels, running text and titles, and ask for one font per film unless the user wants more. Kator also warns (`TEXT_TOO_SMALL`) when an edit leaves words of a `free_text` title under 3% of the stage's short side at their largest, counting the zoom of the title and its group. Like the other warnings, it never refuses the edit. Mixed fonts are not judged, because a pair can be on purpose.
+
+## Blending (2026-12-27)
+
+Owner-approved plan in three steps. The first is blending for videos and photos, for people. The second adds titles, shapes, groups as a whole and transitions, the third gives agents the command.
+
+- **What it is.** A setting of the clip, next to its opacity: Normal, Screen, Multiply, Overlay, Lighten or Darken. It works together with opacity, fades, masks, crop and keyframes, and does not itself change over time.
+- **Why these.** FFmpeg and browsers compute them alike: in a test of all 256 levels against each other, at full and at half opacity, they differ by at most 2. FFmpeg's Soft Light differs by up to 31 levels. Add and Color Dodge would need formulas of their own.
+- **In the project.** One optional attribute, apart from the look, because an agent replaces the whole look. Films without blending do not change. Versions of Kator from before this open such a film and draw the clip as usual.
+- **Same as the export.** The preview uses `mix-blend-mode`. The export mixes the colours in RGB with the same formulas and lays the result over the film with the clip's own opacity. Frames in which the clip is not seen are not converted.
+- **No black bars.** A blended picture is placed exactly, like one with opacity. Bars beside it would turn the film black under Multiply.
+- **Groups.** A piece blends only with the others in its group, whether or not the group has settings. Otherwise a group would look different as soon as it is moved. Kator refuses to group a blended clip without the clip it lies on, and says which one to add.
+- **Memory.** The export has to split the picture in two for this. FFmpeg would keep every frame before the clip in memory; for a clip 36 seconds into a 1080p film that was 3.9 GB. Now one in ten of those frames goes through as well, unseen, and the same export took 738 MB, against 556 MB without blending.
+- **Checked.** Export tests compare every mode with the formulas, for see-through photos, for footage with and without stated colours, and for a group with empty places, on FFmpeg 8.0 and the bundled 9.1. A browser test compares moving footage in the preview with the exported frame for every mode, also in a turned group, and plays through cuts between modes.
+- **Cost.** 40 seconds of 1080p with a blended clip over 3 of them exported in 26 s on a 12-core computer, and in 20 s with the clip drawn as usual. Single runs, for scale only.
+- **Not checked.** The desktop app, which can use another browser engine.
+
 ## ADR-AL-02 — Original Khmer-first cue-level caption presets (2026-12-27)
 
 - **Status:** Implemented in PR 2, independent of Gate 6.

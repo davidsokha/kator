@@ -68,7 +68,7 @@ export {
   type FilmGroup,
   type GroupMiddle,
 } from './groups.js';
-export { groupFills } from './group-fill.js';
+export { groupBlends, groupFills } from './group-fill.js';
 export { propsFrom, restingBox, type PropsOf, type ReadShot } from './title-props.js';
 
 export {
@@ -331,6 +331,8 @@ export {
 
 export {
   MASK_MIN_SIDE,
+  BLEND_ATTR,
+  CLIP_BLENDS,
   DEFAULT_FRAMING,
   DEFAULT_LOOK,
   FADES_ATTR,
@@ -348,6 +350,7 @@ export {
   MAX_CLIP_MASKS,
   VOLUME_ATTR,
   clipDuckOthers,
+  clipBlend,
   clipFades,
   clipFraming,
   clipLook,

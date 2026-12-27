@@ -122,19 +122,20 @@ function clipCommands(
   ];
 }
 
-type Setting = 'framing' | 'masks' | 'shape' | 'look' | 'fades' | 'keyframes';
+type Setting = 'framing' | 'masks' | 'shape' | 'look' | 'blend' | 'fades' | 'keyframes';
 
 /** The commands that give a new clip those settings of another that it has. */
 function settingCommands(
   clipId: string,
   clip: Pick<TimelineClipView, Setting>,
 ): readonly EditCommand[] {
-  const { framing, masks, shape, look, fades, keyframes } = clip;
+  const { framing, masks, shape, look, blend, fades, keyframes } = clip;
   return [
     ...(framing ? [{ kind: 'setFraming' as const, clipId, framing }] : []),
     ...(masks?.length ? [{ kind: 'setMasks' as const, clipId, masks }] : []),
     ...(shape ? [{ kind: 'setShape' as const, clipId, shape }] : []),
     ...(look ? [{ kind: 'setClipLook' as const, clipId, look }] : []),
+    ...(blend ? [{ kind: 'setClipBlend' as const, clipId, blend }] : []),
     ...(fades ? [{ kind: 'setClipFades' as const, clipId, fades }] : []),
     ...(keyframes?.length ? [{ kind: 'setKeyframes' as const, clipId, keyframes }] : []),
   ];

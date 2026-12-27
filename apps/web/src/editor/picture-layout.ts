@@ -65,8 +65,16 @@ export function isSheet(clip: TimelineClipView): boolean {
   return Boolean(clip.template || clip.group);
 }
 
-/** Whether a title or group has settings of its own, which move, mask or fade it as one picture. */
+/**
+ * Whether a title or group is drawn as one picture: it has settings of its own, which move, mask or
+ * fade it, or its pieces blend with each other.
+ */
 export function isPlacedTitle(clip: TimelineClipView): boolean {
+  return hasOwnSettings(clip) || Boolean(clip.group?.blends);
+}
+
+/** Whether a title or group is itself moved, masked, faded or animated. */
+export function hasOwnSettings(clip: TimelineClipView): boolean {
   return Boolean(
     (clip.template || clip.group) &&
     (clip.framing || clip.look || clip.shape || clip.keyframes || clip.fades),
@@ -113,7 +121,9 @@ export function shownSize(
 
 /** Whether a clip's picture is drawn exactly where it is, not fitted between black bars. */
 export function isPlaced(clip: TimelineClipView): boolean {
-  return Boolean(clip.framing || clip.look || clip.fades || clip.shape || clip.piece?.boxed);
+  return Boolean(
+    clip.framing || clip.look || clip.blend || clip.fades || clip.shape || clip.piece?.boxed,
+  );
 }
 
 /** The turn and colours of a clip's picture, by the same rule export uses. */
