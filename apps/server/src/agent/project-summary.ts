@@ -1,6 +1,7 @@
 import type { ProjectMetadata, RationalTime } from '@kator/contracts';
 import {
   GROUP_NAME_ATTR,
+  clipBlend,
   clipDuckOthers,
   clipFades,
   clipFraming,
@@ -101,6 +102,7 @@ export function buildProjectSummary(input: {
     const linkId = clipLinkId(clip);
     const framing = clipFraming(clip);
     const look = clipLook(clip);
+    const blend = clipBlend(clip);
     const fades = clipFades(clip);
     const keyframes = keyframesToClipStart(clipKeyframes(clip), clip);
     const masks = clipMasks(clip);
@@ -134,6 +136,7 @@ export function buildProjectSummary(input: {
       // An edit command replaces a whole setting, so the agent has to see what is there.
       ...(framing ? { framing } : {}),
       ...(look ? { look } : {}),
+      ...(blend ? { blend } : {}),
       ...(fades ? { fades } : {}),
       // Timed from the clip's start, as an agent sends them.
       ...(keyframes.length ? { keyframes } : {}),
