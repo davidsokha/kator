@@ -166,7 +166,8 @@ test('adds a shape from the library, changes it and drags it', async ({ page, pr
 
   await page.getByRole('button', { name: 'Shapes', exact: true }).click();
   await page.screenshot({ path: test.info().outputPath('library.png') });
-  await page.getByRole('button', { name: 'Insert Box at playhead' }).click();
+  await page.getByRole('option', { name: /^Box/ }).click();
+  await page.getByRole('button', { name: 'Add shape' }).click();
   await expect.poll(revision).toBe(start + 1);
   const drawn = page.locator('svg[data-template-clip]');
   await expect(drawn).toHaveCount(1);

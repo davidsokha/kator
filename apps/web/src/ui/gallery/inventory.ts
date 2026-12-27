@@ -355,6 +355,22 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
       'Asset library shell with categories, scopes, favorites, compact search/filter/sort/view toolbar, and grid/list cards.',
   },
   {
+    name: 'AssetBrowser',
+    displayName: 'AssetBrowser',
+    source: 'apps/web/src/editor/AssetBrowser.tsx',
+    group: 'media',
+    summary:
+      'Derived visual browser over ASSET_REGISTRY with search, category and Khmer filtering, favorites, inline preview, and validated apply.',
+  },
+  {
+    name: 'AssetThumbnail',
+    displayName: 'AssetThumbnail',
+    source: 'apps/web/src/editor/AssetThumbnail.tsx',
+    group: 'media',
+    summary:
+      'Accurate visual thumbnails and preview specimens for captions, titles, drawn shapes, transitions, sounds, and Khmer voices.',
+  },
+  {
     name: 'FileBrowser',
     displayName: 'FileBrowser',
     source: 'apps/web/src/editor/FileBrowser.tsx',

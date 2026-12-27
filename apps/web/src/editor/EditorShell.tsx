@@ -19,6 +19,7 @@ import {
   type OcrRegion,
   type RationalTime,
   type TranslationProviderKind,
+  type CaptionPreset,
   type SoundEffectId,
 } from '@kator/contracts';
 import {
@@ -27,6 +28,7 @@ import {
   rationalTimeToSeconds,
   secondsToRationalTime,
   type DrawnShapeKind,
+  type TitleTemplateId,
 } from '@kator/core';
 import {
   AlertTriangleIcon,
@@ -150,6 +152,7 @@ function pickKeyFields(event: globalThis.KeyboardEvent) {
 }
 import {
   fromFrames,
+  planApplyTemplate,
   planEditIntent,
   planFraming,
   planMasks,
@@ -162,6 +165,7 @@ import {
   type MediaParts,
   type SourceRange,
 } from './edit-planning.js';
+import { defaultTitleInput, planCaptionPresetApply } from './asset-browser.js';
 import type { SoundLibraryApi } from './SoundLibrary.js';
 import { planAddShape } from './drawn-shape-planning.js';
 import type { TemplateComposerProps } from './TemplateComposer.js';
@@ -369,7 +373,7 @@ function ProjectStatus({
   readonly pendingEdits: number;
   readonly serverStatusLabel: string;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const state = saveStateOf(connected, pendingEdits);
 
@@ -562,7 +566,7 @@ const EditorHeader = memo(function EditorHeader({
   reviewPending,
   onToggleReview,
 }: EditorHeaderProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const desktopShell = isDesktopShell();
   /** The home screen fills the window under this bar, which then shares its surface. */
   const home = Boolean(projects) && (!project || Boolean(showHome));
@@ -828,7 +832,7 @@ const SidebarTabs = memo(function SidebarTabs({
   readonly agentBusy: boolean | undefined;
   readonly onSelect: (view: 'media' | 'agent') => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return (
     <Tabs
       ariaLabel={t('shell.sidebarTabsAria')}
@@ -1542,7 +1546,7 @@ export function EditorShell({
     return { addedIds, modifiedIds };
   }, [project, previewProject]);
 
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   useEffect(() => {
     if (!onSelectionSummaryChange) return;
     if (!activePreviewProject) {
@@ -1844,6 +1848,50 @@ export function EditorShell({
     },
     [project, submitEdit],
   );
+  const handleAddTitle = useCallback(
+    (templateId: TitleTemplateId) => {
+      if (!project) return;
+      const defaults = defaultTitleInput(templateId, locale);
+      const plan = planApplyTemplate(project, {
+        templateId,
+        frame: toFrames(playheadRef.current, project),
+        ...defaults,
+      });
+      if (!plan.ok) {
+        setEditNotice(plan.reason);
+        return;
+      }
+      const clipId = plan.commands.find((cmd) => cmd.kind === 'applyTemplate')?.clipId;
+      afterEditRef.current = clipId
+        ? {
+            arrived: (next) => next.clips.some((clip) => clip.id === clipId),
+            select: [clipId],
+          }
+        : null;
+      void submitEdit(plan);
+    },
+    [project, locale, submitEdit],
+  );
+  const handleApplyCaptionPreset = useCallback(
+    async (preset: CaptionPreset) => {
+      if (!film) return;
+      const plan = planCaptionPresetApply(film, preset);
+      if (!plan.ok) {
+        setEditNotice(plan.reason);
+        return;
+      }
+      setEditNotice(null);
+      await submitEdit(plan);
+    },
+    [film, submitEdit],
+  );
+  const handleOpenVoiceFromAssets = useCallback(() => {
+    setVoiceToolMode('tts');
+    dispatch({ type: 'set_right_tab', tab: 'voice' });
+  }, []);
+  const handleOpenSubtitlesFromAssets = useCallback(() => {
+    dispatch({ type: 'set_right_tab', tab: 'captions' });
+  }, []);
   const handleTitleWithWhoosh = useCallback<
     NonNullable<TemplateComposerProps['onSubmitWithWhoosh']>
   >(
@@ -2850,6 +2898,10 @@ export function EditorShell({
                     soundLibrary={soundLibrary}
                     onAddSound={canSubmitEdits && soundLibrary ? handleAddSound : undefined}
                     onAddShape={canSubmitEdits ? handleAddShape : undefined}
+                    onAddTitle={canSubmitEdits ? handleAddTitle : undefined}
+                    onApplyCaptionPreset={canSubmitEdits ? handleApplyCaptionPreset : undefined}
+                    onOpenVoice={transcripts?.tts ? handleOpenVoiceFromAssets : undefined}
+                    onOpenSubtitles={handleOpenSubtitlesFromAssets}
                     timelineSelection={state.timelineSelection}
                     onSubmitEdit={canSubmitEdits ? submitEdit : undefined}
                     onPreviewMedia={previewProject ? undefined : handlePreviewMedia}
