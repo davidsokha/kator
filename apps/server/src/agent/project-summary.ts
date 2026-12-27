@@ -1,5 +1,6 @@
 import type { ProjectMetadata, RationalTime } from '@kator/contracts';
 import {
+  GROUP_NAME_ATTR,
   clipDuckOthers,
   clipFades,
   clipFraming,
@@ -14,7 +15,9 @@ import {
   clipTimelineDuration,
   clipVolume,
   compareRationalTime,
+  filmScopes,
   findCaptionTrack,
+  isGroupClip,
   isCaptionClip,
   rationalTimeToSeconds,
   type ParsedFilmDocument,
@@ -37,6 +40,7 @@ const flagOn = (value: string | true | undefined) => value === true || value ===
 
 function clipKind(clip: ParsedClip): string {
   if (isCaptionClip(clip)) return 'subtitle';
+  if (isGroupClip(clip)) return 'group';
   if (clip.tag === 'iframe') {
     const template = clip.attrs['data-kator-template'];
     return template === 'shape' ? 'shape' : template ? 'title' : 'html';
@@ -71,13 +75,22 @@ export function buildProjectSummary(input: {
   readonly cursor?: unknown;
 }) {
   const { metadata, document } = input;
-  const ordered = document.tracks
-    .flatMap((track) => track.clips.map((clip) => ({ trackId: track.id, clip })))
+  // The pieces of a group are listed as clips too, at their times on the timeline.
+  const scopes = filmScopes(document).map(({ groupId, tracks }) => ({
+    groupId,
+    tracks,
+    film: transitionFilm({ ...document, tracks }, metadata),
+  }));
+  const ordered = scopes
+    .flatMap((scope) =>
+      scope.tracks.flatMap((track) =>
+        track.clips.map((clip) => ({ scope, trackId: track.id, clip })),
+      ),
+    )
     .sort((a, b) => compareRationalTime(a.clip.at, b.clip.at));
-  const film = transitionFilm(document, metadata);
   const templateProps = readTemplateProps(input.projectDir, document);
 
-  const describe = ({ trackId, clip }: (typeof ordered)[number]) => {
+  const describe = ({ scope, trackId, clip }: (typeof ordered)[number]) => {
     const asset = metadata.assets.find(
       (a) => a.aliasPath === clip.sourcePath || a.locator === clip.sourcePath,
     );
@@ -94,11 +107,14 @@ export function buildProjectSummary(input: {
     const shape = clipShape(clip);
     const volume = clipVolume(clip);
     const duckOthers = clipDuckOthers(clip);
-    const transition = transitionAt(film, clip.id)?.transition;
+    const name = isGroupClip(clip) ? clip.attrs[GROUP_NAME_ATTR] : undefined;
+    const transition = transitionAt(scope.film, clip.id)?.transition;
     return {
       id: clip.id,
       trackId,
+      ...(scope.groupId ? { groupId: scope.groupId } : {}),
       kind: clipKind(clip),
+      ...(typeof name === 'string' ? { name } : {}),
       startSeconds: seconds(clip.at),
       durationSeconds: seconds(duration),
       at: clip.at,
@@ -153,13 +169,16 @@ export function buildProjectSummary(input: {
           cueCount: captionTrack.clips.filter((c) => !c.disabled && isCaptionClip(c)).length,
         }
       : null,
-    tracks: document.tracks.map((t) => ({
-      id: t.id,
-      locked: t.locked,
-      ...(flagOn(t.attrs['muted']) ? { muted: true } : {}),
-      ...(flagOn(t.attrs['hidden']) ? { hidden: true } : {}),
-      clipCount: t.clips.length,
-    })),
+    tracks: scopes.flatMap(({ groupId, tracks }) =>
+      tracks.map((t) => ({
+        id: t.id,
+        ...(groupId ? { groupId } : {}),
+        locked: t.locked,
+        ...(flagOn(t.attrs['muted']) ? { muted: true } : {}),
+        ...(flagOn(t.attrs['hidden']) ? { hidden: true } : {}),
+        clipCount: t.clips.length,
+      })),
+    ),
     locks: metadata.locks,
     // Bounded like the clips, and the same on every page, so only the first one has them.
     ...(offset === 0 && document.markers ? { markers: document.markers.slice(0, 50) } : {}),

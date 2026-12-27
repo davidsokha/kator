@@ -33,6 +33,19 @@ import {
 } from './keyframes.js';
 import { EMBEDDED_AUDIO_ATTR, LINK_ATTR, linkedCommands } from './links.js';
 import { MAX_MARKERS, sortMarkers, validateMarkerName } from './markers.js';
+import {
+  MAX_TRACKS,
+  dropEmptyGroups,
+  fitGroup,
+  groupPlace,
+  makeGroup,
+  scopedCommands,
+  scopesOf,
+  ungroup,
+  type MutableFilm,
+  type MutableTrack,
+} from './group-edits.js';
+import { GROUP_NAME_ATTR, contentsEnd, validateGroupMiddle, validateGroupName } from './groups.js';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
   DEFAULT_LOOK,
@@ -68,6 +81,7 @@ import {
   clipSpeed,
   clipTimelineDuration,
   computeCompositionDuration,
+  isGroupClip,
   parseFilmComposition,
   reconstructRationalSeconds,
   serializeFilmComposition,
@@ -524,7 +538,7 @@ export function validateEditCommand(raw: unknown): EditCommand {
     };
   }
   if (kind === 'addTrack') {
-    assertExactKeys(raw, ['kind', 'trackId', 'trackKind'], 'addTrack command');
+    assertExactKeys(raw, ['kind', 'trackId', 'trackKind'], 'addTrack command', ['groupId']);
     const trackId = assertSafeIdentifier(raw['trackId'], 'addTrack.trackId');
     const trackKind = raw['trackKind'];
     if (
@@ -542,7 +556,41 @@ export function validateEditCommand(raw: unknown): EditCommand {
         `Track id "${trackId}" does not name a ${trackKind} track (use v2, a2, t1 or t-captions)`,
       );
     }
-    return { kind, trackId, trackKind };
+    if (raw['groupId'] === undefined) return { kind, trackId, trackKind };
+    if (trackKind === 'captions') {
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', 'A group cannot hold subtitles');
+    }
+    const groupId = assertSafeIdentifier(raw['groupId'], 'addTrack.groupId');
+    return { kind, trackId, trackKind, groupId };
+  }
+  if (kind === 'makeGroup') {
+    assertExactKeys(raw, ['kind', 'groupId', 'clipIds'], 'makeGroup command', [
+      'name',
+      'middle',
+      'trackId',
+    ]);
+    return {
+      kind,
+      groupId: assertSafeIdentifier(raw['groupId'], 'makeGroup.groupId'),
+      clipIds: validateClipIdList(raw['clipIds'], 'makeGroup.clipIds'),
+      ...(raw['name'] === undefined ? {} : { name: validateGroupName(raw['name']) }),
+      ...(raw['middle'] === undefined ? {} : { middle: validateGroupMiddle(raw['middle']) }),
+      ...(raw['trackId'] === undefined
+        ? {}
+        : { trackId: assertSafeIdentifier(raw['trackId'], 'makeGroup.trackId') }),
+    };
+  }
+  if (kind === 'ungroup') {
+    assertExactKeys(raw, ['kind', 'groupId'], 'ungroup command');
+    return { kind, groupId: assertSafeIdentifier(raw['groupId'], 'ungroup.groupId') };
+  }
+  if (kind === 'nameGroup') {
+    assertExactKeys(raw, ['kind', 'groupId', 'name'], 'nameGroup command');
+    return {
+      kind,
+      groupId: assertSafeIdentifier(raw['groupId'], 'nameGroup.groupId'),
+      name: validateGroupName(raw['name']),
+    };
   }
   if (kind === 'removeTrack') {
     assertExactKeys(raw, ['kind', 'trackId'], 'removeTrack command');
@@ -732,13 +780,6 @@ export function validateEditRequest(raw: unknown): EditRequest {
   return { projectId, baseRevision, requestId, actor, commands };
 }
 
-interface MutableTrack {
-  id: string;
-  locked: boolean;
-  attrs: Record<string, string | true>;
-  clips: ParsedClip[];
-}
-
 function findClipLocation(
   tracks: readonly MutableTrack[],
   clipId: string,
@@ -832,10 +873,17 @@ function assertClipSourceBounds(
   assertWithinSourceBounds(sourceIn, sourceOut, asset.duration);
 }
 
+/** Every clip of a film, those in groups included. */
+function clipsOf(film: MutableFilm): { readonly track: MutableTrack; readonly clip: ParsedClip }[] {
+  return scopesOf(film).flatMap(({ tracks }) =>
+    tracks.flatMap((track) => track.clips.map((clip) => ({ track, clip }))),
+  );
+}
+
 /** An agent that only zooms a clip does not mean to undo its crop or angle. */
-function keepFraming(tracks: readonly MutableTrack[], cmd: EditCommand): EditCommand {
+function keepFraming(film: MutableFilm, cmd: EditCommand): EditCommand {
   if (cmd.kind !== 'setFraming' || !cmd.framing) return cmd;
-  const clip = tracks.flatMap((track) => track.clips).find(({ id }) => id === cmd.clipId);
+  const clip = clipsOf(film).find((item) => item.clip.id === cmd.clipId)?.clip;
   return clip ? { ...cmd, framing: applyFramingEdit(cmd.framing, clipFraming(clip)) } : cmd;
 }
 
@@ -938,8 +986,11 @@ function addTrack(tracks: MutableTrack[], trackId: string, kind: string, style?:
   if (tracks.some((t) => t.id === trackId)) {
     throw new CoreValidationError('UNSUPPORTED_MUTATION', `Track "${trackId}" already exists`);
   }
-  if (tracks.length >= 24) {
-    throw new CoreValidationError('UNSUPPORTED_MUTATION', 'A project can hold at most 24 tracks');
+  if (tracks.length >= MAX_TRACKS) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      `A project can hold at most ${String(MAX_TRACKS)} tracks`,
+    );
   }
   if (kind === 'captions' && tracks.some(isCaptionTrack)) {
     throw new CoreValidationError('UNSUPPORTED_MUTATION', 'The project already has captions');
@@ -960,14 +1011,21 @@ function setClipAttrs(
   metadata: ProjectMetadata,
   clipId: string,
   property: string,
-  kinds: readonly (Exclude<ParsedClip['tag'], 'iframe'> | 'title')[],
+  kinds: readonly (Exclude<ParsedClip['tag'], 'iframe'> | 'title' | 'group')[],
   values: Readonly<Record<string, string | null>>,
 ): void {
   const loc = findClipLocation(tracks, clipId);
   if (!loc) throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${clipId}"`);
   assertNotLocked(metadata, loc.track, clipId, property);
   const { tag } = loc.clip;
-  const kind = tag !== 'iframe' ? tag : isCaptionClip(loc.clip) ? null : 'title';
+  const kind =
+    tag !== 'iframe'
+      ? tag
+      : isCaptionClip(loc.clip)
+        ? null
+        : isGroupClip(loc.clip)
+          ? 'group'
+          : 'title';
   if (!kind || !kinds.includes(kind)) {
     throw new CoreValidationError(
       'UNSUPPORTED_MUTATION',
@@ -990,6 +1048,8 @@ function applySingleCommand(
   affected: Set<string>,
   stage: { width: number; height: number },
   markers: Map<string, TimelineMarker>,
+  /** Set for the contents of a group, or in a film with groups: track IDs used elsewhere. */
+  takenTrackIds?: ReadonlySet<string>,
 ): void {
   if (cmd.kind === 'setMarkers') {
     for (const marker of cmd.markers) markers.set(marker.markerId, marker);
@@ -1049,18 +1109,21 @@ function applySingleCommand(
     tracks.splice(tracks.indexOf(track), 1);
     return;
   }
-  const isTitle = (clipId: string): boolean => {
+  /** What a clip is called when its picture is as large as the stage, or null. */
+  const stagePicture = (clipId: string): 'title' | 'group' | null => {
     const clip = findClipLocation(tracks, clipId)?.clip;
-    return clip?.tag === 'iframe' && !isCaptionClip(clip);
+    if (clip?.tag !== 'iframe' || isCaptionClip(clip)) return null;
+    return isGroupClip(clip) ? 'group' : 'title';
   };
   if (cmd.kind === 'setFraming') {
-    if (cmd.framing?.crop && isTitle(cmd.clipId)) {
+    const picture = stagePicture(cmd.clipId);
+    if (cmd.framing?.crop && picture) {
       throw new CoreValidationError(
         'UNSUPPORTED_MUTATION',
-        `Clip "${cmd.clipId}" is a title, which has no crop; use setShape to hide part of it`,
+        `Clip "${cmd.clipId}" is a ${picture}, which has no crop; use setShape to hide part of it`,
       );
     }
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setFraming', ['video', 'img', 'title'], {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setFraming', ['video', 'img', 'title', 'group'], {
       [FRAMING_ATTR]: cmd.framing ? canonicalJson(applyFramingEdit(cmd.framing, null)) : null,
     });
     affected.add(cmd.clipId);
@@ -1080,14 +1143,15 @@ function applySingleCommand(
     if ((clip?.tag === 'img' || clip?.tag === 'iframe') && has('volume')) {
       throw new CoreValidationError('UNSUPPORTED_MUTATION', `Clip "${cmd.clipId}" has no sound`);
     }
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setKeyframes', ['video', 'img', 'audio', 'title'], {
+    const kinds = ['video', 'img', 'audio', 'title', 'group'] as const;
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setKeyframes', kinds, {
       [KEYFRAMES_ATTR]: keyframes.length ? canonicalJson(keyframes) : null,
     });
     affected.add(cmd.clipId);
     return;
   }
   if (cmd.kind === 'setShape') {
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setShape', ['video', 'img', 'title'], {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setShape', ['video', 'img', 'title', 'group'], {
       [SHAPE_ATTR]: cmd.shape ? canonicalJson(cmd.shape) : null,
     });
     affected.add(cmd.clipId);
@@ -1102,23 +1166,24 @@ function applySingleCommand(
   }
   if (cmd.kind === 'setClipLook') {
     const { opacity: _opacity, ...rest } = cmd.look ?? DEFAULT_LOOK;
+    const picture = stagePicture(cmd.clipId);
     if (
-      isTitle(cmd.clipId) &&
+      picture &&
       Object.entries(rest).some(([key, value]) => value !== DEFAULT_LOOK[key as keyof ClipLook])
     ) {
       throw new CoreValidationError(
         'UNSUPPORTED_MUTATION',
-        `Clip "${cmd.clipId}" is a title: its look can only change the opacity`,
+        `Clip "${cmd.clipId}" is a ${picture}: its look can only change the opacity`,
       );
     }
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipLook', ['video', 'img', 'title'], {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipLook', ['video', 'img', 'title', 'group'], {
       [LOOK_ATTR]: cmd.look ? canonicalJson(cmd.look) : null,
     });
     affected.add(cmd.clipId);
     return;
   }
   if (cmd.kind === 'setClipFades') {
-    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipFades', ['video', 'img', 'audio'], {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipFades', ['video', 'img', 'audio', 'group'], {
       [FADES_ATTR]: cmd.fades ? canonicalJson(cmd.fades) : null,
     });
     affected.add(cmd.clipId);
@@ -1167,7 +1232,11 @@ function applySingleCommand(
       timebase: metadata.defaultTimebase,
       markers: [...markers.values()],
     };
-    const plan = planTransition(transitionFilm(film, metadata), cmd.clipId, cmd.transition);
+    const plan = planTransition(
+      { ...transitionFilm(film, metadata), takenTrackIds },
+      cmd.clipId,
+      cmd.transition,
+    );
     if (!plan.ok) throw new CoreValidationError('UNSUPPORTED_MUTATION', plan.reason);
     for (const part of plan.commands) {
       applySingleCommand(tracks, metadata, part, shotFiles, affected, stage, markers);
@@ -1204,7 +1273,7 @@ function applySingleCommand(
         if (rationalTimeToSeconds(at) < 0) {
           throw new CoreValidationError(
             'SOURCE_RANGE_OUT_OF_BOUNDS',
-            `Clip "${clip.id}" cannot start before the timeline`,
+            `Clip "${clip.id}" cannot start before the timeline or its group`,
           );
         }
         track.clips[index] = updateClipRecord(clip, { at });
@@ -1383,7 +1452,7 @@ function applySingleCommand(
         );
       }
       assertClipSourceBounds(cmd.sourceIn, cmd.sourceOut, asset);
-    } else if (!isCaptionClip(loc.clip)) {
+    } else if (!isCaptionClip(loc.clip) && !isGroupClip(loc.clip)) {
       assertTemplateTrim(loc.clip, cmd.sourceIn, cmd.sourceOut);
     }
     loc.track.clips[loc.clipIndex] = updateClipRecord(loc.clip, {
@@ -1416,6 +1485,12 @@ function applySingleCommand(
       );
     }
     assertNotLocked(metadata, loc.track, cmd.clipId, 'split');
+    if (isGroupClip(loc.clip)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `"${cmd.clipId}" is a group, which cannot be cut in two; cut its pieces, or ungroup it first`,
+      );
+    }
 
     const offsetIntoClip = subtractRationalTime(cmd.at, loc.clip.at);
     const clipDuration = clipTimelineDuration(loc.clip);
@@ -1574,6 +1649,9 @@ function applySingleCommand(
     }
 
     const existingLoc = findClipLocation(tracks, cmd.clipId);
+    if (existingLoc && isGroupClip(existingLoc.clip)) {
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', `Clip "${cmd.clipId}" is a group`);
+    }
     if (existingLoc && existingLoc.track.id !== targetTrack.id) {
       throw new CoreValidationError(
         'UNSUPPORTED_MUTATION',
@@ -1594,16 +1672,6 @@ function applySingleCommand(
     const props = normalizeTemplateProps(cmd.templateId, cmd.version, cmd.props);
     layoutTemplate(cmd.templateId, props, stage);
     const shotRelPath = `shots/${cmd.clipId}.html`;
-    // Split parts share their template's shot file. Rewriting it would change those parts too.
-    for (const track of tracks) {
-      const sharing = track.clips.find((c) => c.id !== cmd.clipId && c.sourcePath === shotRelPath);
-      if (sharing) {
-        throw new CoreValidationError(
-          'UNSUPPORTED_MUTATION',
-          `Clip "${sharing.id}" shares the template of "${cmd.clipId}"; join the parts or use a new clip id`,
-        );
-      }
-    }
     shotFiles[shotRelPath] = renderTemplateShot(cmd.templateId, cmd.version, props);
 
     const existingIdx = targetTrack.clips.findIndex((c) => c.id === cmd.clipId);
@@ -1666,6 +1734,104 @@ function applySingleCommand(
   );
 }
 
+interface EditState {
+  readonly metadata: ProjectMetadata;
+  readonly shotFiles: Record<string, string>;
+  readonly affected: Set<string>;
+  readonly stage: { width: number; height: number };
+  readonly markers: Map<string, TimelineMarker>;
+  /** For an agent, what the clips linked to the ones it names need too. */
+  readonly linked:
+    ((tracks: readonly MutableTrack[], cmd: EditCommand) => readonly EditCommand[]) | null;
+}
+
+/** Applies a command to the film, or to the groups whose pieces it names. */
+function applyCommand(film: MutableFilm, sent: EditCommand, state: EditState): void {
+  const { metadata, shotFiles, affected, stage, markers } = state;
+  const unlocked = (track: MutableTrack, clipId: string, property: string) =>
+    assertNotLocked(metadata, track, clipId, property);
+  if (sent.kind === 'makeGroup') return makeGroup(film, sent, affected, unlocked);
+  if (sent.kind === 'ungroup') {
+    return ungroup(film, sent.groupId, affected, unlocked, (clip, head, tail) => {
+      const fades = clipFades(clip);
+      const attrs = withFades(
+        clip.attrs,
+        head ? 0 : (fades?.inMs ?? 0),
+        tail ? 0 : (fades?.outMs ?? 0),
+      );
+      return updateClipRecord(clip, { attrs });
+    });
+  }
+  if (sent.kind === 'nameGroup') {
+    const { track, index, clip } = groupPlace(film, sent.groupId);
+    unlocked(track, sent.groupId, 'nameGroup');
+    track.clips[index] = updateClipRecord(clip, {
+      attrs: { ...clip.attrs, [GROUP_NAME_ATTR]: sent.name },
+    });
+    affected.add(sent.groupId);
+    return;
+  }
+
+  for (const { scope, cmd } of scopedCommands(film, sent)) {
+    const { tracks, groupId } = scope;
+    if (groupId !== null) {
+      const { track } = groupPlace(film, groupId);
+      assertNotLocked(metadata, track, groupId, 'editGroup');
+    }
+    if (cmd.kind === 'applyTemplate') assertOwnShot(film, cmd.clipId);
+    const held = 'clipId' in cmd && groupId === null ? film.groups.get(cmd.clipId) : undefined;
+    if (held && cmd.kind === 'trim') {
+      const end = rationalTimeToSeconds(contentsEnd(held, film.timebase));
+      if (
+        rationalTimeToSeconds(cmd.sourceIn) < 0 ||
+        rationalTimeToSeconds(cmd.sourceOut) > end + 0.001
+      ) {
+        throw new CoreValidationError(
+          'SOURCE_RANGE_OUT_OF_BOUNDS',
+          `Group "${cmd.clipId}" cannot extend past the ${end.toFixed(3)} s its pieces last`,
+        );
+      }
+    }
+    const endBefore = groupId === null ? null : contentsEnd(tracks, film.timebase);
+    const extras = state.linked?.(tracks, cmd) ?? [];
+    const taken = new Set(scopesOf(film).flatMap((item) => item.tracks.map((track) => track.id)));
+    // The markers are on the film's timeline, which nothing inside a group moves.
+    const own = groupId === null ? markers : new Map<string, TimelineMarker>();
+    for (const part of [cmd, ...extras]) {
+      applySingleCommand(tracks, metadata, part, shotFiles, affected, stage, own, taken);
+    }
+    if (held && cmd.kind === 'removeClip') {
+      for (const track of held) {
+        for (const clip of track.clips) {
+          unlocked(track, clip.id, 'removeClip');
+          if (metadata.locks.some((lock) => lock.clipId === clip.id)) {
+            throw new CoreValidationError(
+              'LOCKED_PROPERTY',
+              `Clip "${clip.id}" in the group has property locks, so the group cannot be removed`,
+            );
+          }
+          affected.add(clip.id);
+        }
+      }
+      film.groups.delete(cmd.clipId);
+    }
+    if (groupId !== null && endBefore && fitGroup(film, groupId, endBefore)) affected.add(groupId);
+  }
+}
+
+/** Split parts share their template's shot file. Rewriting it would change those parts too. */
+function assertOwnShot(film: MutableFilm, clipId: string): void {
+  const sharing = scopesOf(film)
+    .flatMap((scope) => scope.tracks.flatMap((track) => track.clips))
+    .find((clip) => clip.id !== clipId && clip.sourcePath === `shots/${clipId}.html`);
+  if (sharing) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      `Clip "${sharing.id}" shares the template of "${clipId}"; join the parts or use a new clip id`,
+    );
+  }
+}
+
 /**
  * Validates and compiles an EditRequest against current canonical film.html and project metadata
  * atomically. Partial batches never produce partial state.
@@ -1696,12 +1862,18 @@ export function validateAndCompileEditBatch(input: {
 
   const parsed = parseFilmComposition(html, metadata.defaultTimebase);
   const beforeDuration = computeCompositionDuration(parsed);
-  const mutableTracks: MutableTrack[] = parsed.tracks.map((track) => ({
-    id: track.id,
-    locked: track.locked,
-    attrs: { ...track.attrs },
-    clips: [...track.clips],
-  }));
+  const mutable = (tracks: readonly ParsedTrack[]): MutableTrack[] =>
+    tracks.map((track) => ({
+      id: track.id,
+      locked: track.locked,
+      attrs: { ...track.attrs },
+      clips: [...track.clips],
+    }));
+  const film: MutableFilm = {
+    tracks: mutable(parsed.tracks),
+    groups: new Map((parsed.groups ?? []).map(({ id, tracks }) => [id, mutable(tracks)])),
+    timebase: parsed.timebase,
+  };
 
   const shotFiles: Record<string, string> = {};
   const affected = new Set<string>();
@@ -1730,27 +1902,31 @@ export function validateAndCompileEditBatch(input: {
       cmd.kind === 'split' ? [cmd.newClipId] : 'clipId' in cmd ? [cmd.clipId] : [],
     ),
   );
-  for (const sent of request.commands) {
-    const cmd = request.actor === 'agent' ? keepFraming(mutableTracks, sent) : sent;
-    const linked =
-      request.actor === 'agent' ? linkedCommands(mutableTracks, cmd, explicit, reservedIds) : [];
-    applySingleCommand(mutableTracks, metadata, cmd, shotFiles, affected, stage, markers);
-    for (const extra of linked) {
-      applySingleCommand(mutableTracks, metadata, extra, shotFiles, affected, stage, markers);
-    }
+  for (const { clip } of clipsOf(film)) reservedIds.add(clip.id);
+  const state: EditState = {
+    metadata,
+    shotFiles,
+    affected,
+    stage,
+    markers,
+    linked:
+      request.actor === 'agent'
+        ? (tracks, cmd) => linkedCommands(tracks, cmd, explicit, reservedIds)
+        : null,
+  };
+  for (const cmd of request.commands) {
+    applyCommand(film, request.actor === 'agent' ? keepFraming(film, cmd) : cmd, state);
   }
+  dropEmptyGroups(film, affected);
 
-  const nextTracks: ParsedTrack[] = mutableTracks.map((t) => ({
-    id: t.id,
-    locked: t.locked,
-    attrs: t.attrs,
-    clips: t.clips,
-  }));
   const nextDoc: ParsedFilmDocument = {
     width: stage.width,
     height: stage.height,
     timebase: parsed.timebase,
-    tracks: nextTracks,
+    tracks: film.tracks,
+    ...(film.groups.size
+      ? { groups: [...film.groups].map(([id, tracks]) => ({ id, tracks })) }
+      : {}),
     ...(markers.size ? { markers: sortMarkers([...markers.values()]) } : {}),
   };
 
@@ -1763,7 +1939,10 @@ export function validateAndCompileEditBatch(input: {
     // Check the exact representation that will be saved. Millisecond rounding can collapse
     // a positive interval or extend a source range past the registered duration.
     document = parseFilmComposition(nextHtml, metadata.defaultTimebase);
-    for (const track of document.tracks) {
+    for (const track of [
+      ...document.tracks,
+      ...(document.groups ?? []).flatMap((group) => group.tracks),
+    ]) {
       for (const clip of track.clips) {
         if (!insertedIds.has(clip.id) || clip.tag === 'iframe') continue;
         const asset = resolveAssetForClip(metadata, clip);

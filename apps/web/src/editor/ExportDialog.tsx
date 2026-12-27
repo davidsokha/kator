@@ -22,6 +22,7 @@ import {
 } from '../ui/primitives.js';
 import { formatClock, parseClock } from './clock.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
+import { flatProject } from './group-view.js';
 import { formatTimecode, stageOf, type WorkspaceProjectView } from './workspace-store.js';
 
 export interface ExportState {
@@ -186,8 +187,9 @@ export function ExportDialog({
   const pct = Math.max(0, Math.min(100, Math.round((exportState?.progress ?? 0) * 100)));
   const fps = project.fpsNumerator / project.fpsDenominator;
   const isReel = stage.width * 16 === stage.height * 9;
-  const hasAudio = project.clips.some((clip) => {
-    const track = project.tracks.find((t) => t.id === clip.trackId);
+  const sounding = flatProject(project);
+  const hasAudio = sounding.clips.some((clip) => {
+    const track = sounding.tracks.find((t) => t.id === clip.trackId);
     const media = project.media.find((m) => m.id === clip.mediaId);
     return (
       !track?.muted &&

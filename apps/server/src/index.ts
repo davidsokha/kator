@@ -30,6 +30,7 @@ import {
   compareRationalTime,
   buildProposalComparison,
   createRationalTime,
+  everyClip,
   secondsToRationalTime,
   captionTextProblem,
   validateShape,
@@ -158,6 +159,7 @@ import {
 import { resolveStateDir } from './project-launch.js';
 import {
   findTemplateClip,
+  isTemplateClip,
   readTemplateProps,
   readTemplateShot,
   templateClipTiming,
@@ -2391,17 +2393,15 @@ async function handleProjectApiRequest(
     }
     const state = projectManager.readState();
     const baseShotFiles: Record<string, string> = {};
-    for (const track of state.document.tracks) {
-      for (const clip of track.clips) {
-        if (clip.tag !== 'iframe') continue;
-        try {
-          const shotPath = resolveContainedPath(projectManager.projectDir, clip.sourcePath);
-          if (fs.existsSync(shotPath)) {
-            baseShotFiles[clip.sourcePath] = fs.readFileSync(shotPath, 'utf8');
-          }
-        } catch {
-          // Ignore missing/uncontained shot files; baseProps will simply be omitted.
+    for (const clip of everyClip(state.document)) {
+      if (!isTemplateClip(clip)) continue;
+      try {
+        const shotPath = resolveContainedPath(projectManager.projectDir, clip.sourcePath);
+        if (fs.existsSync(shotPath)) {
+          baseShotFiles[clip.sourcePath] = fs.readFileSync(shotPath, 'utf8');
         }
+      } catch {
+        // Ignore missing/uncontained shot files; baseProps will simply be omitted.
       }
     }
     const { comparison } = buildProposalComparison({

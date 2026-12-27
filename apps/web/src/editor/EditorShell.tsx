@@ -121,6 +121,7 @@ import { TimelinePanel, toolPanelButtonId, type ToolPanelId } from './TimelinePa
 import {
   isPlayPauseKey,
   resolveClipboardShortcut,
+  resolveGroupShortcut,
   type ShuttleKey,
   nextShuttleRate,
   resolveEditPointShortcut,
@@ -169,6 +170,9 @@ import { markerAt, nextMarkerFrame, planAddMarker } from './marker-planning.js';
 import { chooseFreezeFrame } from './ripple-planning.js';
 import { nextEditPoint, planPasteSettings } from './look-planning.js';
 import { copyClips, planPaste, type ClipClipboard } from './clipboard-planning.js';
+import { inOpenGroup, losesSettings, planMakeGroup, planUngroup } from './group-planning.js';
+import { allClips, flatProject, groupHolding, openGroup } from './group-view.js';
+import { isSheet } from './picture-layout.js';
 import {
   createInitialWorkspaceState,
   formatTimecode,
@@ -303,10 +307,11 @@ export interface EditorShellProps {
 }
 
 function hasPlayableVideoAtPlayhead(
-  project: WorkspaceProjectView | null,
+  film: WorkspaceProjectView | null,
   playhead: RationalTime,
 ): boolean {
-  if (!project) return false;
+  if (!film) return false;
+  const project = flatProject(film);
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
   const trackOrder = new Map<string, number>();
   project.tracks.forEach((track, index) => {
@@ -319,7 +324,9 @@ function hasPlayableVideoAtPlayhead(
         entry,
       ): entry is { clip: (typeof project.clips)[number]; clipIndex: number; trackIdx: number } =>
         entry.trackIdx !== undefined &&
-        !entry.clip.template &&
+        !isSheet(entry.clip) &&
+        // Drawn into its group's picture, never as the main one.
+        !entry.clip.piece?.boxed &&
         clipCoversTime(entry.clip, playhead),
     )
     .sort((a, b) => a.trackIdx - b.trackIdx || a.clipIndex - b.clipIndex);
@@ -915,8 +922,16 @@ export function EditorShell({
   outsideAgents,
   requestedSettings,
 }: EditorShellProps) {
-  const project = initialProject;
-  const activePreviewProject = previewProject ?? project;
+  const film = initialProject;
+  // While a group is open, the timeline and the Inspector have only its pieces. The preview, the
+  // subtitles and everything about the whole project keep the film.
+  const [openGroupId, setOpenGroupId] = useState<string | null>(null);
+  const project = useMemo(() => openGroup(film, openGroupId) ?? film, [film, openGroupId]);
+  const shownFilm = previewProject ?? film;
+  const activePreviewProject = useMemo(
+    () => openGroup(shownFilm, openGroupId) ?? shownFilm,
+    [shownFilm, openGroupId],
+  );
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) => {
     let saved: string | null = null;
     try {
@@ -1017,8 +1032,7 @@ export function EditorShell({
     }
   }, [statePreviewPlayhead, state.isPlaying, playbackClock]);
   const subscribeClock = playbackClock.subscribe;
-  const readOnPlayableVideo = () =>
-    hasPlayableVideoAtPlayhead(activePreviewProject, playheadRef.current);
+  const readOnPlayableVideo = () => hasPlayableVideoAtPlayhead(shownFilm, playheadRef.current);
   const isOnPlayableVideo = useSyncExternalStore(
     subscribeClock,
     readOnPlayableVideo,
@@ -1229,15 +1243,17 @@ export function EditorShell({
       if (!project) {
         return { ok: false, error: { code: 'UNAVAILABLE', message: 'No project active.' } };
       }
-      const orderedIds = project.clips.map((c) => c.id);
       if (clipId === null) {
-        dispatch({ type: 'select_timeline', id: undefined, mode: 'clear', orderedIds });
+        dispatch({ type: 'select_timeline', id: undefined, mode: 'clear', orderedIds: [] });
         return { ok: true, state: { selectedClipId: null } };
       }
+      const inside = film ? groupHolding(film, clipId) : null;
+      const orderedIds = (openGroup(film, inside) ?? film)?.clips.map((c) => c.id) ?? [];
       if (!orderedIds.includes(clipId)) {
         return { ok: false, error: { code: 'NOT_FOUND', message: `Clip "${clipId}" not found.` } };
       }
       setSourceMediaId(null);
+      setOpenGroupId(inside);
       dispatch({ type: 'select_timeline', id: clipId, mode: 'replace', orderedIds });
       return { ok: true, state: { selectedClipId: clipId } };
     },
@@ -1477,10 +1493,10 @@ export function EditorShell({
 
   const proposalDiff = useMemo(() => {
     if (!project || !previewProject) return null;
-    const baseById = new Map(project.clips.map((c) => [c.id, c]));
+    const baseById = new Map(allClips(project).map((c) => [c.id, c]));
     const addedIds = new Set<string>();
     const modifiedIds = new Set<string>();
-    for (const clip of previewProject.clips) {
+    for (const clip of allClips(previewProject)) {
       const prev = baseById.get(clip.id);
       if (!prev) {
         addedIds.add(clip.id);
@@ -1508,10 +1524,19 @@ export function EditorShell({
           c.look,
           c.fades,
           c.keyframes,
+          c.group,
         ]);
       if (moved || resized || trimmed || settings(prev) !== settings(clip)) {
         modifiedIds.add(clip.id);
       }
+    }
+    // A change inside a group shows on the group's own clip too.
+    for (const { id, clips } of previewProject.groups ?? []) {
+      const before = (project.inside?.film ?? project).groups?.find((group) => group.id === id);
+      const same =
+        before?.clips.length === clips.length &&
+        clips.every((clip) => !addedIds.has(clip.id) && !modifiedIds.has(clip.id));
+      if (before && !same) modifiedIds.add(id);
     }
     return { addedIds, modifiedIds };
   }, [project, previewProject]);
@@ -1714,6 +1739,7 @@ export function EditorShell({
       setSourceMediaId(null);
       setSourceRanges({});
       setClipboard(null);
+      setOpenGroupId(null);
       setSeekIntent('commit');
       setSeekVersion((prev) => prev + 1);
     }
@@ -1727,13 +1753,51 @@ export function EditorShell({
   );
 
   const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled && !previewProject;
-  const submitEdit = useCallback(
+  /** Sends an edit planned on the whole film, also while a group is open. */
+  const submitFilmEdit = useCallback(
     (plan: PlannedEdit) => {
       setEditNotice(null);
       return onSubmitEdit ? onSubmitEdit(plan) : Promise.resolve();
     },
     [onSubmitEdit],
   );
+  const submitEdit = useCallback(
+    (plan: PlannedEdit) => {
+      const aimed = project ? inOpenGroup(project, plan) : plan;
+      if (aimed.ok) return submitFilmEdit(aimed);
+      setEditNotice(aimed.reason);
+      return Promise.resolve();
+    },
+    [project, submitFilmEdit],
+  );
+  const openGroupIdRef = useRef(openGroupId);
+  openGroupIdRef.current = openGroupId;
+  const handleOpenGroup = useCallback(
+    (groupId: string) => {
+      const clip = film?.clips.find((item) => item.id === groupId && item.group);
+      if (!clip) return;
+      dispatch({ type: 'select_timeline', id: undefined, mode: 'clear', orderedIds: [] });
+      setOpenGroupId(groupId);
+      // So that its pieces are on screen, in the preview and on the timeline.
+      if (!clipCoversTime(clip, playheadRef.current)) handleUserSeek(clip.startTime);
+    },
+    [film, playheadRef, handleUserSeek],
+  );
+  const handleCloseGroup = useCallback(() => {
+    const groupId = openGroupIdRef.current;
+    if (!groupId) return;
+    setOpenGroupId(null);
+    dispatch({ type: 'select_timeline', id: groupId, mode: 'replace', orderedIds: [groupId] });
+  }, []);
+  // Taken apart, removed or undone while it was open.
+  const openGroupGone = openGroupId !== null && !project?.inside && !activePreviewProject?.inside;
+  useEffect(() => {
+    if (openGroupGone) setOpenGroupId(null);
+  }, [openGroupGone]);
+  // Imported media goes on the film's own timeline.
+  useEffect(() => {
+    if (openDialog === 'import') setOpenGroupId(null);
+  }, [openDialog]);
   const mediaTimelineDrag = useMediaTimelineDrag({
     project,
     zoomPxPerSecond: state.timelineZoom,
@@ -1746,7 +1810,9 @@ export function EditorShell({
       if (!project || !soundLibrary) return;
       setEditNotice(null);
       try {
-        await soundLibrary.add(soundId, toFrames(playheadRef.current, project));
+        await soundLibrary.add(soundId, toFrames(playheadRef.current, project), {
+          groupId: openGroupIdRef.current,
+        });
       } catch (error) {
         setEditNotice(describeEditError(error instanceof Error ? error.message : String(error)));
       }
@@ -1783,7 +1849,11 @@ export function EditorShell({
     async (alongside, frame) => {
       setEditNotice(null);
       // At half volume, so that it stays under speech.
-      await soundLibrary?.add('whoosh-low', frame, { volume: 50, alongside });
+      await soundLibrary?.add('whoosh-low', frame, {
+        volume: 50,
+        alongside,
+        groupId: openGroupIdRef.current,
+      });
     },
     [soundLibrary],
   );
@@ -1852,7 +1922,11 @@ export function EditorShell({
     onCancel: () => setDraft(null),
   }));
   const [voiceToolMode, setVoiceToolMode] = useState<'dub' | 'tts' | 'voices'>('dub');
-  const drafted = useMemo(() => applyDraft(project, draft), [project, draft]);
+  const draftedFilm = useMemo(() => applyDraft(film, draft), [film, draft]);
+  const drafted = useMemo(
+    () => openGroup(draftedFilm, openGroupId) ?? draftedFilm,
+    [draftedFilm, openGroupId],
+  );
   // The same object while no selected clip has keyframes, so a moving playhead redraws nothing.
   const inspected = useMemo(
     () => projectAtTime(drafted, state.timelineSelection, previewPlayhead),
@@ -1871,16 +1945,16 @@ export function EditorShell({
   );
   const dubClips = useMemo(
     () =>
-      project?.clips.filter(
+      film?.clips.filter(
         (c) =>
           !c.caption &&
-          !c.template &&
+          !isSheet(c) &&
           // A dub follows its source second by second, so a clip at another speed cannot take one.
           !c.speed &&
-          !isSoundOfPicture(project, c) &&
-          project.media.some((m) => m.id === c.mediaId && m.kind !== 'image'),
+          !isSoundOfPicture(film, c) &&
+          film.media.some((m) => m.id === c.mediaId && m.kind !== 'image'),
       ) ?? [],
-    [project],
+    [film],
   );
   const activeIds =
     state.activeSelectionContext === 'timeline'
@@ -1899,7 +1973,7 @@ export function EditorShell({
     ? dubClips.filter((c) =>
         state.activeSelectionContext === 'timeline'
           ? activeIds.includes(c.id) ||
-            (project && linkedPartners(project, c).some((other) => activeIds.includes(other.id)))
+            (film && linkedPartners(film, c).some((other) => activeIds.includes(other.id)))
           : activeIds.includes(c.mediaId),
       )
     : dubClips;
@@ -1945,10 +2019,10 @@ export function EditorShell({
   // Memoized so the inspector panel is not rendered again on every playback frame.
   const transcriptSlot = useMemo(
     () =>
-      drafted && transcripts && transcriptOpened ? (
+      draftedFilm && transcripts && transcriptOpened ? (
         <TranscriptPanel
-          key={drafted.projectId}
-          project={drafted}
+          key={draftedFilm.projectId}
+          project={draftedFilm}
           api={transcripts}
           preferredAssetId={dubClip?.mediaId}
           onOpenModels={() => {
@@ -1986,15 +2060,15 @@ export function EditorShell({
           onOcrBoundaryActiveChange={setOcrBoundaryActive}
           previewSeconds={playheadSeconds}
           disabled={!canSubmitEdits}
-          onSubmitEdit={submitEdit}
+          onSubmitEdit={submitFilmEdit}
           onOpenSubtitles={() => dispatch({ type: 'set_right_tab', tab: 'captions' })}
           onUndo={onUndo}
         />
-      ) : drafted && transcripts ? (
+      ) : draftedFilm && transcripts ? (
         <></>
       ) : undefined,
     [
-      drafted,
+      draftedFilm,
       transcripts,
       transcriptOpened,
       desktopUpdate?.status.supported,
@@ -2005,7 +2079,7 @@ export function EditorShell({
       dubbingClient,
       dubRunning,
       canSubmitEdits,
-      submitEdit,
+      submitFilmEdit,
       localModelRevision,
       ocrRegion,
       handleOcrRegionChange,
@@ -2024,12 +2098,12 @@ export function EditorShell({
     [transcriptAvailable, voiceAvailable],
   );
   const draftedPreview = useMemo(
-    () => applyDraft(activePreviewProject, draft),
-    [activePreviewProject, draft],
+    () => (previewProject ? applyDraft(previewProject, draft) : draftedFilm),
+    [previewProject, draftedFilm, draft],
   );
   const mediaEndSeconds = useMemo(
     () =>
-      (project?.clips ?? [])
+      (film?.clips ?? [])
         .filter((clip) => !clip.caption && !clip.template)
         .reduce(
           (end, clip) =>
@@ -2039,15 +2113,16 @@ export function EditorShell({
             ),
           0,
         ),
-    [project],
+    [film],
   );
   const selectCaption = (clipId: string) => {
-    if (!project) return;
+    if (!film) return;
+    setOpenGroupId(null);
     dispatch({
       type: 'select_timeline',
       id: clipId,
       mode: 'replace',
-      orderedIds: project.clips.map((clip) => clip.id),
+      orderedIds: film.clips.map((clip) => clip.id),
     });
   };
   // Playing one subtitle: from its start to its end, then back to its start to hear it again.
@@ -2234,6 +2309,52 @@ export function EditorShell({
     void submitEdit(plan);
   };
 
+  /** Whether Ctrl+G or Ctrl+Shift+G has something to work on. If not, the browser keeps it. */
+  const canRunGroupRef = useRef(false);
+  canRunGroupRef.current =
+    canSubmitEdits &&
+    state.activeSelectionContext === 'timeline' &&
+    state.timelineSelection.length > 0;
+  /** Groups to take apart, once the person agrees to lose the settings of the groups themselves. */
+  const [ungrouping, setUngrouping] = useState<readonly string[] | null>(null);
+  const ungroup = (clipIds: readonly string[]) => {
+    if (!project) return;
+    const plan = planUngroup(project, clipIds);
+    if (plan.ok) {
+      const { pieceIds } = plan;
+      afterEditRef.current = {
+        arrived: (next) => pieceIds.every((id) => next.clips.some((clip) => clip.id === id)),
+        select: pieceIds,
+      };
+    }
+    submitPlan(plan);
+  };
+  const runGroupIntent = (kind: 'group' | 'ungroup' | 'open_group') => {
+    if (!project || !canRunGroupRef.current) return;
+    const chosen = project.clips.filter((clip) => state.timelineSelection.includes(clip.id));
+    if (kind === 'open_group') {
+      if (chosen.length === 1 && chosen[0]!.group) handleOpenGroup(chosen[0]!.id);
+      return;
+    }
+    if (kind === 'ungroup') {
+      if (chosen.some(losesSettings)) setUngrouping(chosen.map((clip) => clip.id));
+      else ungroup(chosen.map((clip) => clip.id));
+      return;
+    }
+    const names = new Set(project.clips.map((clip) => clip.label));
+    let n = 1;
+    while (names.has(t('group.defaultName', { n }))) n += 1;
+    const plan = planMakeGroup(project, state.timelineSelection, t('group.defaultName', { n }));
+    if (plan.ok) {
+      const { groupId } = plan;
+      afterEditRef.current = {
+        arrived: (next) => next.clips.some((clip) => clip.id === groupId),
+        select: [groupId],
+      };
+    }
+    submitPlan(plan);
+  };
+
   const [openMarkerId, setOpenMarkerId] = useState<string | null>(null);
   const [freezing, setFreezing] = useState(false);
   const runEditIntent = (intent: EditIntent) => {
@@ -2246,6 +2367,10 @@ export function EditorShell({
       intent.kind === 'paste_settings'
     ) {
       runClipboard(intent.kind);
+      return;
+    }
+    if (intent.kind === 'group' || intent.kind === 'ungroup' || intent.kind === 'open_group') {
+      runGroupIntent(intent.kind);
       return;
     }
     if (!project || !canSubmitEdits) return;
@@ -2327,6 +2452,8 @@ export function EditorShell({
     [],
   );
 
+  const closeGroupRef = useRef(handleCloseGroup);
+  closeGroupRef.current = handleCloseGroup;
   const reversingRef = useRef(reversing);
   reversingRef.current = reversing;
   const shuttleRef = useRef(handleShuttle);
@@ -2343,7 +2470,7 @@ export function EditorShell({
     () => undefined,
   );
   seekEditPointRef.current = (to, direction) => {
-    const shown = previewProject ?? project;
+    const shown = activePreviewProject;
     if (!shown) return;
     const find = to === 'marker' ? nextMarkerFrame : nextEditPoint;
     const frame = find(shown, toFrames(playheadRef.current, shown), direction);
@@ -2463,6 +2590,12 @@ export function EditorShell({
         runEditIntentRef.current(clipboardIntent);
         return;
       }
+      const groupIntent = resolveGroupShortcut(event);
+      if (groupIntent && canRunGroupRef.current) {
+        event.preventDefault();
+        runEditIntentRef.current(groupIntent);
+        return;
+      }
       if (sourceOpenRef.current) {
         const action = resolveSourceShortcut(event);
         if (action) {
@@ -2508,6 +2641,16 @@ export function EditorShell({
         return;
       }
       const action = resolveEditorShortcut(event, shortcutContextRef.current);
+      if (
+        !action &&
+        event.key === 'Escape' &&
+        openGroupIdRef.current &&
+        !shouldSuppressShortcut(event.target, event.key)
+      ) {
+        event.preventDefault();
+        closeGroupRef.current();
+        return;
+      }
       if (!action) return;
       event.preventDefault();
       // While a source is open, the playback keys move through it and leave the timeline alone.
@@ -2583,7 +2726,7 @@ export function EditorShell({
         onOpenUpdate={openUpdate}
         localAiApi={localAiApi}
         onOpenLocalAi={openLocalAi}
-        project={project}
+        project={film}
         resolvedTheme={resolvedTheme}
         projects={projects}
         connected={connected}
@@ -2777,6 +2920,8 @@ export function EditorShell({
                           zoom={state.previewZoom}
                           onClearSelection={handleClearSelection}
                           onSelectClip={handleSelectPreviewClip}
+                          openGroupId={openGroupId}
+                          onOpenGroup={handleOpenGroup}
                           seekVersion={seekVersion}
                           seekIntent={seekIntent}
                           onTogglePlay={handleTogglePlay}
@@ -3011,7 +3156,7 @@ export function EditorShell({
                             ) : undefined
                           }
                           captionsSlot={
-                            drafted ? (
+                            draftedFilm ? (
                               <LivePlayhead
                                 clock={playbackClock}
                                 live={state.isPlaying && state.activeRightTab === 'captions'}
@@ -3019,8 +3164,8 @@ export function EditorShell({
                               >
                                 {(time) => (
                                   <CaptionsPanel
-                                    key={drafted.projectId}
-                                    project={drafted}
+                                    key={draftedFilm.projectId}
+                                    project={draftedFilm}
                                     playheadSeconds={Math.max(0, rationalTimeToSeconds(time))}
                                     mediaEndSeconds={mediaEndSeconds}
                                     selectedClipIds={state.timelineSelection}
@@ -3032,7 +3177,7 @@ export function EditorShell({
                                     table={state.scriptTable}
                                     newLineRef={newLineRef}
                                     onDraft={setDraft}
-                                    onSubmitEdit={submitEdit}
+                                    onSubmitEdit={submitFilmEdit}
                                     onTranslate={
                                       translateCaptions && translationPicker
                                         ? (input, signal) =>
@@ -3055,6 +3200,8 @@ export function EditorShell({
                           }
                           onDraft={setDraft}
                           onSubmitEdit={onSubmitEdit ? submitInspectorEdit : undefined}
+                          onEditIntent={handleEditIntent}
+                          onOpenGroup={handleOpenGroup}
                           editingDisabled={!canSubmitEdits}
                           onClosePanel={handleClosePanel}
                         />
@@ -3097,6 +3244,8 @@ export function EditorShell({
                     onSubmitTitleWithWhoosh={soundLibrary ? handleTitleWithWhoosh : undefined}
                     editingDisabled={!canSubmitEdits}
                     onEditIntent={handleEditIntent}
+                    onOpenGroup={handleOpenGroup}
+                    onCloseGroup={handleCloseGroup}
                     onFindBeats={handleFindBeats}
                     openMarkerId={openMarkerId}
                     onOpenMarkerChange={setOpenMarkerId}
@@ -3131,7 +3280,7 @@ export function EditorShell({
         <ExportDialog
           open
           onClose={() => setOpenDialog(null)}
-          project={project}
+          project={film ?? project}
           durationSeconds={Math.max(0, rationalTimeToSeconds(projectDuration))}
           playheadSeconds={Math.max(0, rationalTimeToSeconds(playheadRef.current))}
           exportState={exportState}
@@ -3149,7 +3298,7 @@ export function EditorShell({
               setImportInitial(undefined);
             }}
             listFolder={projects.listFolder}
-            timelineEmpty={project.clips.length === 0}
+            timelineEmpty={film?.clips.length === 0}
             progress={importing.progress}
             onImport={importing.onImport}
             onUpload={uploadAvailable ? importing.onUpload : undefined}
@@ -3158,6 +3307,35 @@ export function EditorShell({
             initialMedia={importInitial}
           />
         ) : null
+      ) : null}
+      {project && ungrouping ? (
+        <Modal
+          open
+          size="sm"
+          title={t('group.ungroupTitle')}
+          description={project.clips
+            .filter((clip) => ungrouping.includes(clip.id) && losesSettings(clip))
+            .map((clip) => clip.label)
+            .join(', ')}
+          onClose={() => setUngrouping(null)}
+          footer={
+            <>
+              <Button onClick={() => setUngrouping(null)}>{t('common.cancel')}</Button>
+              <Button
+                variant="primary"
+                data-agent-confirm="Takes a group apart and drops the group's own settings"
+                onClick={() => {
+                  ungroup(ungrouping);
+                  setUngrouping(null);
+                }}
+              >
+                {t('group.ungroup')}
+              </Button>
+            </>
+          }
+        >
+          <p>{t('group.ungroupHint')}</p>
+        </Modal>
       ) : null}
       {openDialog === 'settings' ? (
         <SettingsDialog

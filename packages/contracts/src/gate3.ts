@@ -303,7 +303,35 @@ export type EditCommand =
       readonly muted?: boolean;
       readonly hidden?: boolean;
     }
-  | { readonly kind: 'addTrack'; readonly trackId: string; readonly trackKind: AddableTrackKind }
+  | {
+      readonly kind: 'addTrack';
+      readonly trackId: string;
+      readonly trackKind: AddableTrackKind;
+      /** Adds the track inside this group. */
+      readonly groupId?: string;
+    }
+  | {
+      /**
+       * Makes one clip of several. It takes the place of its topmost piece, and it moves, grows,
+       * turns, fades and is masked as one picture. Linked clips come along. Every other command
+       * still reaches the pieces by their own IDs, with times on the film's timeline.
+       */
+      readonly kind: 'makeGroup';
+      /** The ID the new clip gets. */
+      readonly groupId: string;
+      readonly clipIds: readonly string[];
+      readonly name?: string;
+      /** What it grows and turns around, as fractions of the stage; the stage's middle if absent. */
+      readonly middle?: { readonly x: number; readonly y: number };
+      /** A free title track for the new clip, in place of the topmost piece's. */
+      readonly trackId?: string;
+    }
+  | {
+      /** Puts a group's pieces back on the timeline. The group's own settings are lost. */
+      readonly kind: 'ungroup';
+      readonly groupId: string;
+    }
+  | { readonly kind: 'nameGroup'; readonly groupId: string; readonly name: string }
   | {
       /** Removes a track. Only an empty track, or a caption track with its cues, can be removed. */
       readonly kind: 'removeTrack';

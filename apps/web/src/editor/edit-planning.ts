@@ -36,6 +36,9 @@ import {
   type TimelineClipView,
   type WorkspaceProjectView,
 } from './workspace-store.js';
+import { inOpenGroup } from './group-planning.js';
+import { openGroup, takenIds } from './group-view.js';
+import { isSheet } from './picture-layout.js';
 import { planShapeDesign, shapeDesign } from './drawn-shape-planning.js';
 import { planRippleRemove, planRippleTrim } from './ripple-planning.js';
 import { replaceInLines } from './script-lines.js';
@@ -142,6 +145,16 @@ const LOCK_REASONS: Record<EditProperty, string> = {
  * start of the nearest clip after it. Clips that already overlap it are ignored, so an
  * intentional overlap never forces the clip to jump.
  */
+/** Where the first clip can start: at the film's start, or that of the group that is open. */
+export function firstFrame(project: WorkspaceProjectView): number {
+  const { inside } = project;
+  const group = inside?.film.clips.find((clip) => clip.id === inside.groupId);
+  if (!group) return 0;
+  const start = rationalTimeToSeconds(group.startTime);
+  const hidden = group.sourceIn ? rationalTimeToSeconds(group.sourceIn) : 0;
+  return Math.ceil(((start - hidden) * project.fpsNumerator) / project.fpsDenominator - 1e-6);
+}
+
 function neighbourBounds(
   project: WorkspaceProjectView,
   clip: TimelineClipView,
@@ -149,7 +162,7 @@ function neighbourBounds(
   timebase: Timebase,
 ): { readonly prevEnd: number; readonly nextStart: number } {
   const end = frames.start + toFrames(clip.durationTime, timebase);
-  let prevEnd = 0;
+  let prevEnd = firstFrame(project);
   let nextStart = Number.POSITIVE_INFINITY;
   for (const other of project.clips) {
     if (other.id === clip.id || other.trackId !== clip.trackId) continue;
@@ -252,7 +265,7 @@ export function withLinkedClips(
 export function planLink(project: WorkspaceProjectView, clipIds: readonly string[]): EditPlan {
   const clips = project.clips.filter((clip) => clipIds.includes(clip.id));
   const kinds = new Map(project.tracks.map((track) => [track.id, track.kind]));
-  const media = clips.filter((clip) => !clip.caption && !clip.template);
+  const media = clips.filter((clip) => !clip.caption && !isSheet(clip));
   const sounds = media.filter((clip) => kinds.get(clip.trackId) === 'audio').length;
   if (media.length !== clips.length || !sounds || sounds === media.length) {
     return { ok: false, reason: 'Select a video clip and an audio clip to link them.' };
@@ -522,7 +535,9 @@ function nearestSharedDelta(
     else joined.push({ ...span });
   }
   // A subtitle can start between frames; rounding up would let it pass the start.
-  const earliest = -Math.min(...parts.map(({ clip }) => wholeFrames(clip.startTime, project)));
+  const earliest =
+    firstFrame(project) -
+    Math.min(...parts.map(({ clip }) => wholeFrames(clip.startTime, project)));
   const desired = Math.max(earliest, wanted);
   const allowed = (delta: number) =>
     delta >= earliest && !joined.some(({ from, to }) => delta > from && delta < to);
@@ -776,9 +791,9 @@ function nearestFreeStart(
     })
     .sort((a, b) => a.start - b.start);
   const ranges: { readonly min: number; readonly max: number }[] = [];
-  let cursor = 0;
+  let cursor = firstFrame(project);
   for (const interval of occupied) {
-    const start = Math.max(0, interval.start);
+    const start = Math.max(cursor, interval.start);
     const end = Math.max(start, interval.end);
     if (end <= cursor) continue;
     if (start - cursor >= length) ranges.push({ min: cursor, max: start - length });
@@ -826,7 +841,7 @@ export function planMove(
   const f = clipFrames(clip, tb);
   const length = toFrames(clip.durationTime, tb);
   const end = f.start + length;
-  const desiredStart = Math.max(0, f.start + deltaFrames);
+  const desiredStart = Math.max(firstFrame(project), f.start + deltaFrames);
   const desiredEnd = desiredStart + length;
   const neighbours = project.clips
     .filter((other) => other.id !== clip.id && other.trackId === destinationTrackId)
@@ -925,7 +940,7 @@ export function snapDelta(
 
 /** A clip id not used anywhere in the project, following the `clip-NN` pattern. */
 export function nextClipId(project: WorkspaceProjectView): string {
-  const used = new Set(project.clips.map((clip) => clip.id));
+  const used = takenIds(project).clips;
   let highest = 0;
   for (const id of used) {
     const match = /^clip-(\d+)$/.exec(id);
@@ -943,8 +958,9 @@ export function clipAtFrame(
   preferredIds: readonly string[],
 ): TimelineClipView | undefined {
   const covering = project.clips.filter((clip) => {
-    // A subtitle is cut only when it is the selected clip, never because it lies on the playhead.
-    if (clip.caption && !preferredIds.includes(clip.id)) return false;
+    // A subtitle or group is cut only when it is the selected clip, never because it lies on the
+    // playhead.
+    if ((clip.caption || clip.group) && !preferredIds.includes(clip.id)) return false;
     const start = toFrames(clip.startTime, project);
     return frame > start && frame < start + toFrames(clip.durationTime, project);
   });
@@ -960,6 +976,12 @@ export function planSplit(project: WorkspaceProjectView, clipId: string, frame: 
     return {
       ok: false,
       reason: 'A subtitle cannot be split. Shorten this one and add another after it.',
+    };
+  }
+  if (clip.group) {
+    return {
+      ok: false,
+      reason: 'A group cannot be split. Open it to split what is in it, or ungroup it first.',
     };
   }
   const f = clipFrames(clip, project);
@@ -1303,7 +1325,7 @@ export function planInsertMedia(
 
 /** The first unused track id with this prefix: `a1`, `a2`, … */
 export function nextTrackId(project: WorkspaceProjectView, prefix: string): string {
-  const used = new Set(project.tracks.map((track) => track.id));
+  const used = takenIds(project).tracks;
   let n = 1;
   while (used.has(`${prefix}${String(n)}`)) n += 1;
   return `${prefix}${String(n)}`;
@@ -1434,8 +1456,13 @@ export function planPlaceSound(
   options: {
     readonly volume?: number;
     readonly alongside?: (project: WorkspaceProjectView) => EditPlan;
+    /** Places both in this group, while it is there. */
+    readonly groupId?: string | null;
   } = {},
 ): EditPlan {
+  const { groupId, ...rest } = options;
+  const group = openGroup(project, groupId ?? null);
+  if (group) return inOpenGroup(group, planPlaceSound(group, mediaId, frame, rest));
   const plan = planPlaceMedia(project, mediaId, frame);
   if (!plan.ok) return plan;
   const { volume } = options;

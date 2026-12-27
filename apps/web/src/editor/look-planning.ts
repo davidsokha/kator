@@ -9,6 +9,7 @@ import {
   type EditPlan,
 } from './edit-planning.js';
 import { pastedKeyframes } from './keyframe-view.js';
+import { isSheet } from './picture-layout.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
 const round = (value: number) => Math.round(value * 10_000) / 10_000;
@@ -104,7 +105,7 @@ export function planPasteSettings(
   const kindOf = (trackId: string) =>
     project.tracks.find((track) => track.id === trackId)?.kind ?? clipboard.trackKinds.get(trackId);
   const isSound = (clip: TimelineClipView) => kindOf(clip.trackId) === 'audio';
-  const usable = (clip: TimelineClipView) => !clip.template && !clip.caption;
+  const usable = (clip: TimelineClipView) => !isSheet(clip) && !clip.caption;
   const picture = clipboard.clips.find((clip) => usable(clip) && !isSound(clip));
   const sound =
     clipboard.clips.find((clip) => usable(clip) && isSound(clip)) ??

@@ -17,8 +17,10 @@ import {
   ListIcon,
   LockIcon,
   ShapesIcon,
+  StackIcon,
 } from '../ui/icons.js';
 import {
+  Button,
   EmptyState,
   IconButton,
   PanelHeader,
@@ -30,6 +32,7 @@ import { toFrames } from './edit-planning.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
 import { AlignControls } from './AlignControls.js';
 import { alignableClips } from './align-planning.js';
+import { GroupSection } from './GroupSection.js';
 import { FadeSection } from './LookSections.js';
 import { playsSound, SharedVolumeSection } from './SharedVolumeSection.js';
 import { ClipInspector } from './ClipInspector.js';
@@ -40,6 +43,8 @@ import { StageSettings } from './StageSettings.js';
 import { TemplateComposer } from './TemplateComposer.js';
 import { DrawnShapeSection } from './DrawnShapeSection.js';
 import { isDrawnShape } from './drawn-shape-planning.js';
+import { isSheet } from './picture-layout.js';
+import type { EditIntent } from './shortcuts.js';
 import { TitleSections } from './TitleSections.js';
 import {
   formatTimecode,
@@ -69,6 +74,9 @@ export interface RightPanelProps {
   readonly onDraft?: ((draft: WorkspaceDraft | null) => void) | undefined;
   /** Saves a project-level edit, such as the stage size, through the timeline's edit path. */
   readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  /** Requests an edit of the selection as a whole, such as grouping it. */
+  readonly onEditIntent?: ((intent: EditIntent) => void) | undefined;
+  readonly onOpenGroup?: ((groupId: string) => void) | undefined;
   readonly editingDisabled?: boolean | undefined;
   /** Leaves an opened panel for what was shown before it. */
   readonly onClosePanel?: (() => void) | undefined;
@@ -113,6 +121,8 @@ const InspectorBody = memo(function InspectorBody({
   timelineSelection,
   onSubmitEdit,
   onDraft,
+  onEditIntent,
+  onOpenGroup,
   editingDisabled,
   audioTracks,
   keyframeTools,
@@ -124,6 +134,8 @@ const InspectorBody = memo(function InspectorBody({
   | 'timelineSelection'
   | 'onSubmitEdit'
   | 'onDraft'
+  | 'onEditIntent'
+  | 'onOpenGroup'
   | 'editingDisabled'
   | 'audioTracks'
   | 'keyframeTools'
@@ -176,6 +188,19 @@ const InspectorBody = memo(function InspectorBody({
               <dt>{t('right.revision')}</dt>
               <dd className="kator-num">{project.revision}</dd>
             </dl>
+            {onEditIntent && !project.inside ? (
+              <div className="kator-group-actions">
+                <Button
+                  size="sm"
+                  disabled={Boolean(editingDisabled)}
+                  title={`${t('group.make')} (Ctrl+G)`}
+                  onClick={() => onEditIntent({ kind: 'group' })}
+                >
+                  <StackIcon size={14} />
+                  {t('group.make')}
+                </Button>
+              </div>
+            ) : null}
           </div>
           {onSubmitEdit && pictures.length > 0 ? (
             <InspectorSection title={t('inspector.align')}>
@@ -220,7 +245,9 @@ const InspectorBody = memo(function InspectorBody({
           ? ImageIcon
           : isDrawnShape(clip)
             ? ShapesIcon
-            : FilmIcon;
+            : clip.group
+              ? StackIcon
+              : FilmIcon;
     const clipStartSec = rationalTimeToSeconds(clip.startTime);
     const clipDurationSec = Number(rationalTimeToSeconds(clip.durationTime).toFixed(3));
     const clipEndTime = secondsToRationalTime(
@@ -229,7 +256,7 @@ const InspectorBody = memo(function InspectorBody({
       project.fpsDenominator,
       'round',
     );
-    const editable = onSubmitEdit && onDraft && !clip.template && !clip.caption;
+    const editable = onSubmitEdit && onDraft && !isSheet(clip) && !clip.caption;
     return (
       <div className="kator-inspector-stack">
         <div className="kator-inspector-header">
@@ -261,6 +288,17 @@ const InspectorBody = memo(function InspectorBody({
             onSubmitEdit={onSubmitEdit}
             audioTracks={audioTracks}
             keyframeTools={keyframeTools}
+          />
+        ) : null}
+
+        {clip.group && onSubmitEdit ? (
+          <GroupSection
+            key={`group-${clip.id}:${clip.label}`}
+            clip={clip}
+            disabled={Boolean(editingDisabled) || clip.locked}
+            onSubmitEdit={onSubmitEdit}
+            onEditIntent={onEditIntent}
+            onOpen={onOpenGroup}
           />
         ) : null}
 
@@ -310,7 +348,7 @@ const InspectorBody = memo(function InspectorBody({
           </InspectorSection>
         ) : null}
 
-        {clip.template && onSubmitEdit && onDraft ? (
+        {isSheet(clip) && onSubmitEdit && onDraft ? (
           <TitleSections
             key={`settings-${clip.id}`}
             project={project}
@@ -319,6 +357,16 @@ const InspectorBody = memo(function InspectorBody({
             onDraft={onDraft}
             onSubmitEdit={onSubmitEdit}
             keyframeTools={keyframeTools}
+          />
+        ) : null}
+
+        {clip.group && onSubmitEdit ? (
+          <FadeSection
+            clips={[clip]}
+            disabled={Boolean(editingDisabled) || clip.locked}
+            onSend={(plan) => {
+              if (plan.ok) void onSubmitEdit(plan);
+            }}
           />
         ) : null}
 
@@ -435,6 +483,8 @@ export const RightPanel = memo(function RightPanel({
   onScriptTableChange,
   onSubmitEdit,
   onDraft,
+  onEditIntent,
+  onOpenGroup,
   editingDisabled,
   onClosePanel,
   audioTracks,
@@ -488,6 +538,8 @@ export const RightPanel = memo(function RightPanel({
           timelineSelection={timelineSelection}
           onSubmitEdit={onSubmitEdit}
           onDraft={onDraft}
+          onEditIntent={onEditIntent}
+          onOpenGroup={onOpenGroup}
           editingDisabled={editingDisabled}
           audioTracks={audioTracks}
           keyframeTools={keyframeTools}

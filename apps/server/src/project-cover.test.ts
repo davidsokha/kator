@@ -87,6 +87,13 @@ it('shows the part of the video that the first clip plays', async () => {
   expect(fs.readdirSync(project).sort()).toEqual(['film.html', 'project.json']);
 });
 
+it('looks for the first picture inside a group too', async () => {
+  write(`<section id="v2"><iframe id="card" src="kator:group#t=0.5,1" at="0"></iframe></section>
+    <section data-kator-group="card" data-kator-track="v3">
+    <video id="first" ${VIDEO}#t=2,4" at="0"></video></section>`);
+  expect(await coverColor()).toBe('blue');
+});
+
 it('skips hidden tracks and originals that are gone', async () => {
   const logo = `<section id="v2"><img id="logo" ${LOGO}#t=0,1" at="1"></section>`;
   const video = `<video id="a" ${VIDEO}#t=0,1" at="0"></video></section>${logo}`;

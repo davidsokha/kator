@@ -45,24 +45,36 @@ export function titleLayout(clip: TimelineClipView, stage: StageSize): TemplateL
   return layout;
 }
 
-/** The middle a clip's picture has when it is not moved: the stage's, or where a title's design is. */
+/**
+ * The middle a clip's picture has when it is not moved: the stage's, where a title's design is, or
+ * what a group turns around.
+ */
 export function homeMiddle(
   clip: TimelineClipView,
   stage: StageSize,
 ): { readonly x: number; readonly y: number } {
+  if (clip.group) return clip.group.middle;
   const layout = titleLayout(clip, stage);
   if (!layout) return { x: stage.width / 2, y: stage.height / 2 };
   const box = titleBox(layout);
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
-/** Whether a title has settings of its own, which move, mask or fade it as one picture. */
+/** Titles and groups: drawn on a see-through picture as large as the stage, which is then placed. */
+export function isSheet(clip: TimelineClipView): boolean {
+  return Boolean(clip.template || clip.group);
+}
+
+/** Whether a title or group has settings of its own, which move, mask or fade it as one picture. */
 export function isPlacedTitle(clip: TimelineClipView): boolean {
-  return Boolean(clip.template && (clip.framing || clip.look || clip.shape || clip.keyframes));
+  return Boolean(
+    (clip.template || clip.group) &&
+    (clip.framing || clip.look || clip.shape || clip.keyframes || clip.fades),
+  );
 }
 
 /**
- * How a title is shown by its own settings, for an element that covers the stage, by the rule
+ * How a title or group is shown by its own settings, for an element that covers the stage, by the rule
  * export uses. `slide` is what its design moves it by now, in stage pixels.
  */
 export function placedTitleStyle(
@@ -101,7 +113,7 @@ export function shownSize(
 
 /** Whether a clip's picture is drawn exactly where it is, not fitted between black bars. */
 export function isPlaced(clip: TimelineClipView): boolean {
-  return Boolean(clip.framing || clip.look || clip.fades || clip.shape);
+  return Boolean(clip.framing || clip.look || clip.fades || clip.shape || clip.piece?.boxed);
 }
 
 /** The turn and colours of a clip's picture, by the same rule export uses. */
@@ -127,12 +139,43 @@ export function lookStyle(clip: TimelineClipView): CSSProperties {
   };
 }
 
-/** Where a clip's picture, or the space of a title, lies on the stage, as export puts it. */
+/** What the pieces of a group cover of the stage where they rest. */
+export function restingBoxes(
+  pieces: readonly TimelineClipView[],
+  media: readonly MediaItemView[],
+  stage: StageSize,
+): PixelRect[] {
+  const whole = { x: 0, y: 0, ...stage };
+  return pieces.flatMap((clip) => {
+    const item = media.find(({ id }) => id === clip.mediaId);
+    const rect = pictureRect(clip, item, stage) ?? whole;
+    // What lies outside the stage is not drawn.
+    return visibleRect(shownPicture(clip.framing ?? null, rect).bounds, stage) ?? [];
+  });
+}
+
+/** The smallest box around `middle` that holds the pieces of a group where they rest. */
+export function spaceAround(
+  middle: { readonly x: number; readonly y: number },
+  pieces: readonly TimelineClipView[],
+  media: readonly MediaItemView[],
+  stage: StageSize,
+): PixelRect {
+  let [across, down] = [2, 2];
+  for (const box of restingBoxes(pieces, media, stage)) {
+    across = Math.max(across, 2 * (middle.x - box.x), 2 * (box.x + box.width - middle.x));
+    down = Math.max(down, 2 * (middle.y - box.y), 2 * (box.y + box.height - middle.y));
+  }
+  return { x: middle.x - across / 2, y: middle.y - down / 2, width: across, height: down };
+}
+
+/** Where a clip's picture, or the space of a title or group, lies on the stage, as export puts it. */
 export function pictureRect(
   clip: TimelineClipView,
   media: MediaItemView | undefined,
   stage: StageSize,
 ): PixelRect | null {
+  if (clip.group) return placedTitleBox(clip.group.box, clip.framing ?? null, stage);
   if (clip.template) {
     const layout = titleLayout(clip, stage);
     return layout && placedTitleBox(titleBox(layout), clip.framing ?? null, stage);
@@ -142,15 +185,15 @@ export function pictureRect(
 }
 
 /**
- * What a clip's mask is measured on: its picture, or for a title the stage it was designed on, as
- * large and where the title's settings put it. It turns around the middle of `pictureRect`.
+ * What a clip's mask is measured on: its picture, or for a title or group the stage it was made
+ * on, as large and where its settings put it. It turns around the middle of `pictureRect`.
  */
 export function shapeRect(
   clip: TimelineClipView,
   media: MediaItemView | undefined,
   stage: StageSize,
 ): PixelRect | null {
-  if (!clip.template) return pictureRect(clip, media, stage);
+  if (!isSheet(clip)) return pictureRect(clip, media, stage);
   const { zoom = 1, x = 0, y = 0 } = clip.framing ?? {};
   const middle = homeMiddle(clip, stage);
   return {
@@ -309,6 +352,60 @@ export function turnVector(
 export function maskBlur(rect: PixelRect, source: StageSize, stage: StageSize): string {
   const stagePx = maskBlurSigma(source) * (rect.width / source.width);
   return `blur(${String((stagePx / stage.width) * 100)}cqw)`;
+}
+
+/** Where a point of the stage is on the stage a title or group was made on, before it was placed. */
+export function ontoSheet(
+  clip: TimelineClipView,
+  stage: StageSize,
+  point: { readonly x: number; readonly y: number },
+): { readonly x: number; readonly y: number; readonly zoom: number } {
+  const { zoom = 1, x = 0, y = 0, angle = 0 } = clip.framing ?? {};
+  const middle = homeMiddle(clip, stage);
+  const upright = turnVector(
+    { x: point.x - middle.x - x * stage.width, y: point.y - middle.y - y * stage.height },
+    -angle,
+  );
+  return { x: middle.x + upright.x / zoom, y: middle.y + upright.y / zoom, zoom };
+}
+
+/** Where a clip is seen when its group is moved, enlarged or turned; without a group, where it is. */
+export function throughGroup(
+  group: TimelineClipView | undefined,
+  stage: StageSize,
+  /** Both turn around the middle of `rect`. */
+  own: { readonly rect: PixelRect; readonly masked: PixelRect; readonly angle: number },
+): {
+  readonly rect: PixelRect;
+  readonly masked: PixelRect;
+  readonly angle: number;
+  /** The group's own part of it. */
+  readonly zoom: number;
+  readonly turned: number;
+} {
+  const { zoom = 1, x = 0, y = 0, angle: turned = 0 } = group?.framing ?? {};
+  const { rect, masked, angle } = own;
+  if (!group) return { ...own, zoom, turned };
+  const middle = homeMiddle(group, stage);
+  const from = turnVector(
+    { x: rect.x + rect.width / 2 - middle.x, y: rect.y + rect.height / 2 - middle.y },
+    turned,
+  );
+  const [width, height] = [rect.width * zoom, rect.height * zoom];
+  const left = middle.x + x * stage.width + from.x * zoom - width / 2;
+  const top = middle.y + y * stage.height + from.y * zoom - height / 2;
+  return {
+    rect: { x: left, y: top, width, height },
+    masked: {
+      x: left + (masked.x - rect.x) * zoom,
+      y: top + (masked.y - rect.y) * zoom,
+      width: masked.width * zoom,
+      height: masked.height * zoom,
+    },
+    angle: angle + turned,
+    zoom,
+    turned,
+  };
 }
 
 /** One full turn has many names; the saved one is from -180 to 180. */

@@ -589,6 +589,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Kind, size, colors and entrance of a drawn shape.',
   },
   {
+    name: 'GroupSection',
+    displayName: 'GroupSection',
+    source: 'apps/web/src/editor/GroupSection.tsx',
+    group: 'timeline',
+    summary: 'Name of a group, with buttons to open it and to ungroup it.',
+  },
+  {
     name: 'DrawnShape',
     displayName: 'DrawnShape',
     source: 'apps/web/src/editor/DrawnShape.tsx',

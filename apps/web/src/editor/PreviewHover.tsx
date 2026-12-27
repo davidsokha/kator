@@ -10,18 +10,20 @@ export function PreviewHover({
   project,
   playhead,
   boxedClipId,
+  openGroupId,
 }: {
   readonly stageRef: RefObject<HTMLElement | null>;
   readonly project: WorkspaceProjectView;
   readonly playhead: RationalTime;
   /** The clip that already has its box and handles. */
   readonly boxedClipId: string | undefined;
+  readonly openGroupId: string | null;
 }) {
   /** Changes only when the pointer reaches another clip, so most moves redraw nothing. */
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const stage = stageOf(project);
-  const shown = useRef({ project, playhead });
-  shown.current = { project, playhead };
+  const shown = useRef({ project, playhead, openGroupId });
+  shown.current = { project, playhead, openGroupId };
 
   useEffect(() => {
     const element = stageRef.current;
@@ -36,10 +38,11 @@ export function PreviewHover({
       if (!box.width || !box.height) return;
       const now = shown.current;
       const { width, height } = stageOf(now.project);
-      const hit = clipAtPreviewPoint(now.project, now.playhead, {
+      const point = {
         x: ((event.clientX - box.left) / box.width) * width,
         y: ((event.clientY - box.top) / box.height) * height,
-      });
+      };
+      const hit = clipAtPreviewPoint(now.project, now.playhead, point, now.openGroupId);
       setHoveredId(hit?.id ?? null);
     };
     const leave = () => setHoveredId(null);
@@ -55,7 +58,7 @@ export function PreviewHover({
   const clip = project.clips.find((item) => item.id === hoveredId);
   // The playhead can leave the clip while the pointer stays.
   if (!clip || !clipCoversTime(clip, playhead)) return null;
-  const outline = clipOutline(project, clip);
+  const outline = clipOutline(project, clip, playhead);
   if (!outline) return null;
   return (
     <div

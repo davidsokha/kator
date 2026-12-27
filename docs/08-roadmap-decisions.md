@@ -1140,3 +1140,18 @@ The third step of the plan above.
 - **Timing constraint.** `splitWords` is suitable for decorative text entrances only. Speech-synchronized captions must use measured Krama alignment marks, with static cue-level fallback when unavailable.
 - **Themes.** Shared theme tokens wait until multiple original presets demonstrate the need.
 - **Not included in PR 1.** New assets, theme tokens, UI asset-browser redesign, renderer changes, manual procedural-clip creation UI, or any amendment to [ADR-GC-01](#adr-gc-01--generated-clips-drawn-by-a-sandboxed-browser-owner-approved-2026-12-26).
+
+## Groups (2026-12-27)
+
+Owner-approved plan in three steps, after the second promo test showed that a card and its words could not move as one. The first step is groups themselves, for people. The second will allow transitions between groups, the third gives agents the commands.
+
+- **One clip that opens.** The other choice was to keep the pieces on the timeline and only select them together. One clip was chosen because it can fade, take a mask and later a transition as one picture, and because it keeps the timeline short.
+- **Still one composition.** The pieces are in `film.html`, in sections that name their group. There is no second file, and a group is not rendered to a video first, so every piece stays editable and as sharp as before.
+- **One rule.** Core puts the pieces at their film times for the preview, the export, the agent's summary and the review. Without settings of its own, a group is drawn exactly as its pieces would be. With settings, its pieces are drawn on a see-through picture as large as the stage, which is then moved, turned, masked and faded. What lies outside the stage is therefore cut off, also when the group moves back into view.
+- **Open.** The timeline and the Inspector show only the pieces, at the film's times. The preview, the playhead, subtitles, dubbing and the export keep the whole film. Opening is not an edit. New sounds and titles go into the open group; imported media goes on the film, so importing leaves the group.
+- **Nothing in between.** All pieces end up at the height of the topmost one. If a clip that was not chosen lies between them and covers one, Kator asks to add it or move it, because otherwise the picture would change without a word.
+- **Ungrouping.** The pieces go back as they are inside. Kator does not work the group's size or movement into them, because that cannot be done for turned masks and fades, and asks first when something is lost.
+- **Copying.** A copy has pieces of its own, so changing one group does not change the other.
+- **Older versions.** Kator versions from before this refuse to open a film with a group, instead of leaving it out.
+- **Checked.** A browser test compares preview and export for a group that grows, turns, fades and has a soft mask, for one without settings, and for one with footage that is turned and see-through. Export tests check groups against the same pieces ungrouped, a mask, fades over covered pieces, trims in picture and sound, and hidden and muted tracks.
+- **Not included.** Groups in groups, subtitles in a group, changing a group's speed, splitting a group, and dragging clips into or out of an open one; cut and paste does that.

@@ -32,6 +32,9 @@ export const COMMAND_ACCESS = {
   setClipFades: 'agent',
   setSpeed: 'agent',
   setTransition: 'agent',
+  makeGroup: 'manual_only',
+  ungroup: 'manual_only',
+  nameGroup: 'manual_only',
   setLink: 'manual_only',
   setEmbeddedAudio: 'manual_only',
   setMarkers: 'manual_only',
@@ -46,6 +49,7 @@ export type AgentCommandKind = {
 /** Fields of agent commands that only the editor sends. A track lock has its own refusal. */
 const MANUAL_ONLY_FIELDS: Partial<Record<AgentCommandKind, readonly string[]>> = {
   insertClip: ['linkId', 'embeddedAudio'],
+  addTrack: ['groupId'],
 };
 
 function refuse(what: string): never {

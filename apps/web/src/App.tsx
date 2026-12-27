@@ -130,8 +130,11 @@ import {
   type FreezeFrameRequest,
   type RightPanelTab,
   type WorkspaceProjectView,
+  mapClips,
 } from './editor/workspace-store.js';
 import { planFreezeFrame } from './editor/ripple-planning.js';
+import { inOpenGroup } from './editor/group-planning.js';
+import { allClips, groupHolding, openGroup } from './editor/group-view.js';
 import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
 import { HistoryIcon, NewChatIcon } from './ui/icons.js';
 import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
@@ -169,11 +172,10 @@ function enrichProjectWithDevMedia(
     };
   });
   const thumbByMediaId = new Map(media.map((item) => [item.id, item.thumbnailUrl]));
-  const clips = view.clips.map((clip) => ({
+  return mapClips({ ...view, media }, (clip) => ({
     ...clip,
     thumbnailUrl: thumbByMediaId.get(clip.mediaId) ?? clip.thumbnailUrl,
   }));
-  return { ...view, media, clips };
 }
 
 /** The model a provider starts with before the person chooses one. Only the mock has a fixed model. */
@@ -1387,7 +1389,10 @@ export function App() {
         client!.takeStillFrame(projectId, activeRevision, request.mediaId, request.atSeconds),
       'That frame could not be read.',
     );
-    const plan = planFreezeFrame(view, request, mediaId);
+    const group = openGroup(view, groupHolding(view, request.clipId));
+    const plan = group
+      ? inOpenGroup(group, planFreezeFrame(group, request, mediaId))
+      : planFreezeFrame(view, request, mediaId);
     if (!plan.ok) throw new Error(plan.reason);
     enqueueEdit(plan.commands, 'edit');
   }
@@ -2111,8 +2116,9 @@ export function App() {
     ],
   );
   const clipNames = useMemo(
-    () => new Map(workspaceProject?.clips.map(({ id, label }) => [id, label])),
-    [workspaceProject?.clips],
+    () =>
+      new Map(workspaceProject && allClips(workspaceProject).map(({ id, label }) => [id, label])),
+    [workspaceProject],
   );
   // The project's list is authoritative; the session's covers a proposal staged since the last
   // project refresh.

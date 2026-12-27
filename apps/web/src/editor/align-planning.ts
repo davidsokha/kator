@@ -1,7 +1,7 @@
 import type { ClipFraming } from '@kator/contracts';
 import { DEFAULT_FRAMING, FRAMING_OFFSET_MAX, shownPicture } from '@kator/core';
 import { MAX_EDIT_COMMANDS, clipSettingPlan, type EditPlan } from './edit-planning.js';
-import { homeMiddle, pictureRect, pictureSize } from './picture-layout.js';
+import { homeMiddle, isSheet, pictureRect, pictureSize } from './picture-layout.js';
 import {
   stageOf,
   type StageSize,
@@ -35,7 +35,7 @@ export function alignableClips(
       chosen.has(clip.id) &&
       pictureTracks.has(clip.trackId) &&
       !clip.caption &&
-      (clip.template !== undefined ||
+      (isSheet(clip) ||
         pictureSize(project.media.find((item) => item.id === clip.mediaId)) !== null),
   );
 }

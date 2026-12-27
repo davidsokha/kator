@@ -22,6 +22,8 @@ export const EDITOR_SHORTCUTS = [
   { id: 'remove', group: 'editing', keys: ['Delete'] },
   { id: 'ripple_remove', group: 'editing', keys: ['Shift+Delete'] },
   { id: 'toggle_link', group: 'editing', keys: ['Shift+L'] },
+  { id: 'group', group: 'editing', keys: ['Ctrl+G'] },
+  { id: 'ungroup', group: 'editing', keys: ['Ctrl+Shift+G'] },
   { id: 'add_marker', group: 'editing', keys: ['M'] },
   { id: 'freeze_frame', group: 'editing', keys: ['Shift+F'] },
   { id: 'undo', group: 'editing', keys: ['Ctrl+Z'] },
@@ -70,6 +72,10 @@ export type EditIntent =
       readonly ripple?: boolean;
     }
   | ClipboardIntent
+  /** Makes one clip of the selected ones, takes it apart, or shows what is in it. */
+  | { readonly kind: 'group' }
+  | { readonly kind: 'ungroup' }
+  | { readonly kind: 'open_group' }
   | { readonly kind: 'nudge'; readonly frames: number };
 
 export interface ShortcutTargetLike {
@@ -284,6 +290,8 @@ export function resolveLogicalKey(
       return 'i';
     case 'KeyF':
       return 'f';
+    case 'KeyG':
+      return 'g';
     case 'KeyJ':
       return 'j';
     case 'KeyK':
@@ -462,6 +470,18 @@ export function resolveClipboardShortcut(event: ShortcutKeyEventLike): Clipboard
   }
   const kind = CLIPBOARD_KEYS[resolveLogicalKey(event).toLowerCase()];
   return kind && !shouldSuppressShortcut(event.target) ? { kind } : null;
+}
+
+/** Ctrl/Cmd+G groups the selected clips; with Shift it takes a group apart. */
+export function resolveGroupShortcut(
+  event: ShortcutKeyEventLike,
+): Extract<EditIntent, { kind: 'group' | 'ungroup' }> | null {
+  if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey) return null;
+  if (!(event.ctrlKey || event.metaKey)) return null;
+  if (resolveLogicalKey(event).toLowerCase() !== 'g' || shouldSuppressShortcut(event.target)) {
+    return null;
+  }
+  return { kind: event.shiftKey ? 'ungroup' : 'group' };
 }
 
 /** I, O and Shift+I while a source is open in the preview panel. */

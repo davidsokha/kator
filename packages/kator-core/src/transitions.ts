@@ -142,6 +142,8 @@ export interface TransitionFilm {
   readonly tracks: readonly TransitionTrack[];
   readonly clips: readonly TransitionClip[];
   readonly markers: readonly TimelineMarker[];
+  /** Track IDs used elsewhere, inside or outside a group, which a new track cannot have. */
+  readonly takenTrackIds?: ReadonlySet<string> | undefined;
 }
 
 export interface CutTransition {
@@ -568,6 +570,7 @@ export function planTransition(
   if (!cut) return refuse('No video or photo ends right where this one starts.');
   const { before } = cut;
   const trackOf = new Map(film.tracks.map((track) => [track.id, track]));
+  const isTaken = (id: string) => trackOf.has(id) || Boolean(film.takenTrackIds?.has(id));
   for (const item of [clip, before]) {
     if (trackOf.get(item.trackId)?.locked || item.lockedProperties.length) {
       return refuse('One of the two clips is locked. Unlock it first.');
@@ -769,7 +772,7 @@ export function planTransition(
     else {
       if (film.tracks.length >= MAX_TRACKS) return refuse('The project has no room for a track.');
       let n = 1;
-      while (trackOf.has(`v${String(n)}`)) n += 1;
+      while (isTaken(`v${String(n)}`)) n += 1;
       trackId = `v${String(n)}`;
       commands.push({ kind: 'addTrack', trackId, trackKind: 'video' });
     }
@@ -801,7 +804,7 @@ export function planTransition(
     let soundTrack = blend.trackId;
     if (!soundTrack) {
       let n = 1;
-      while (trackOf.has(`a${String(n)}`)) n += 1;
+      while (isTaken(`a${String(n)}`)) n += 1;
       soundTrack = `a${String(n)}`;
       commands.push({ kind: 'addTrack', trackId: soundTrack, trackKind: 'audio' });
     }

@@ -25,6 +25,7 @@ import {
   type RefusedEdit,
 } from './edit-planning.js';
 import { clipAtSource, sourceMsAt, tidyTurn } from './keyframe-view.js';
+import { isSheet } from './picture-layout.js';
 import type {
   FreezeFrameRequest,
   TimelineClipView,
@@ -178,7 +179,8 @@ function retimeCommands(input: RetimeInput): readonly EditCommand[] | RefusedEdi
   }));
 
   if (tracks === null) {
-    const markers = (project.markers ?? []).flatMap((marker) => {
+    // Markers are on the film, which nothing in an open group moves.
+    const markers = (project.inside ? [] : (project.markers ?? [])).flatMap((marker) => {
       const frame = toFrames(marker.at, project);
       const to = map(frame);
       return to === frame ? [] : [{ ...marker, at: fromFrames(to, project) }];
@@ -373,7 +375,7 @@ export function planSpeed(
   if (!clip) return refuse('That clip is no longer on the timeline.');
   const playable = (item: TimelineClipView) =>
     !item.caption &&
-    !item.template &&
+    !isSheet(item) &&
     project.media.find((media) => media.id === item.mediaId)?.kind !== 'image';
   if (!playable(clip)) return refuse('Only video and audio clips have a speed.');
   if (!Number.isFinite(speed) || speed < SPEED_MIN || speed > SPEED_MAX) {

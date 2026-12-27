@@ -36,6 +36,8 @@ import {
   MarkerIcon,
   ScissorsIcon,
   ShapesIcon,
+  ArrowLeftIcon,
+  StackIcon,
   TextTIcon,
   UnlinkIcon,
   UnlockIcon,
@@ -90,6 +92,7 @@ import { clipBeatsUrl } from './beat-markers.js';
 import { TimelineMarkers } from './TimelineMarkers.js';
 import { planRippleTrim } from './ripple-planning.js';
 import { isDrawnShape } from './drawn-shape-planning.js';
+import { isSheet } from './picture-layout.js';
 import { TemplateComposer, type TemplateComposerProps } from './TemplateComposer.js';
 import { speakerColors } from './script-lines.js';
 import { planFades } from './look-planning.js';
@@ -160,6 +163,9 @@ export interface TimelinePanelProps {
   readonly editingDisabled?: boolean | undefined;
   /** Requests a toolbar edit (split at the playhead). */
   readonly onEditIntent?: ((intent: EditIntent) => void) | undefined;
+  /** Shows only the pieces of a group, and goes back to the film. */
+  readonly onOpenGroup?: ((groupId: string) => void) | undefined;
+  readonly onCloseGroup?: (() => void) | undefined;
   /** Opens the beat dialog for a clip that plays sound. */
   readonly onFindBeats?: ((clipId: string) => void) | undefined;
   /** The marker whose name is being edited. */
@@ -566,6 +572,7 @@ interface TimelineClipHandlers {
   readonly pointerMove: (event: PointerEvent<HTMLButtonElement>) => void;
   readonly pointerEnd: (event: PointerEvent<HTMLButtonElement>, commit: boolean) => void;
   readonly click: (event: MouseEvent<HTMLButtonElement>, clip: TimelineClipView) => void;
+  readonly doubleClick: (clip: TimelineClipView) => void;
   readonly contextMenu: (event: MouseEvent<HTMLElement>, clip: TimelineClipView) => void;
 }
 
@@ -726,6 +733,7 @@ const TimelineClip = memo(function TimelineClip({
           track: trackKind === 'captions' ? t('timeline.subtitlesTrack') : trackLabel,
           locked: clip.locked ? t('timeline.clipLockedSuffix') : '',
           missing: clip.missing ? t('timeline.clipMissingSuffix') : '',
+          group: clip.group ? t('timeline.clipGroupSuffix') : '',
           linked: clip.linkId ? t('timeline.clipLinkedSuffix') : '',
           speed: speedLabel ? t('timeline.clipSpeedSuffix', { speed: speedLabel }) : '',
         })}
@@ -746,6 +754,7 @@ const TimelineClip = memo(function TimelineClip({
         onPointerUp={(event) => handlers.pointerEnd(event, true)}
         onPointerCancel={(event) => handlers.pointerEnd(event, false)}
         onClick={(event) => handlers.click(event, clip)}
+        onDoubleClick={() => handlers.doubleClick(clip)}
       >
         {canTrim ? (
           <>
@@ -772,6 +781,8 @@ const TimelineClip = memo(function TimelineClip({
                 <ShapesIcon size={11} className="kator-timeline-clip__kind-icon" />
               ) : clip.template ? (
                 <TextTIcon size={11} className="kator-timeline-clip__kind-icon" />
+              ) : clip.group ? (
+                <StackIcon size={11} className="kator-timeline-clip__kind-icon" />
               ) : null}
               <span className="kator-timeline-clip__label">{clip.label}</span>
               {showDuration ? (
@@ -940,6 +951,7 @@ const TimelineTracks = memo(function TimelineTracks({
   snapping,
   rippleTrim,
   onEditIntent,
+  onOpenGroup,
   onFindBeats,
   canPaste,
   mediaDropTrackId,
@@ -951,6 +963,7 @@ const TimelineTracks = memo(function TimelineTracks({
   readonly snapping: boolean;
   readonly rippleTrim: boolean;
   readonly onEditIntent?: ((intent: EditIntent) => void) | undefined;
+  readonly onOpenGroup?: ((groupId: string) => void) | undefined;
   readonly onFindBeats?: ((clipId: string) => void) | undefined;
   readonly canPaste: boolean;
   readonly onNotice: (message: string | null) => void;
@@ -1324,6 +1337,9 @@ const TimelineTracks = memo(function TimelineTracks({
       }
       onSelectClip(clip.id, getSelectionMode(event), orderedClipIds);
     },
+    doubleClick: (clip) => {
+      if (clip.group) onOpenGroup?.(clip.id);
+    },
     contextMenu: (event, clip) => {
       event.stopPropagation();
       if (!selectedClipIdSet.has(clip.id)) onSelectClip(clip.id, 'replace', orderedClipIds);
@@ -1335,6 +1351,7 @@ const TimelineTracks = memo(function TimelineTracks({
       pointerMove: (event) => latestClipHandlers.current?.pointerMove(event),
       pointerEnd: (event, commit) => latestClipHandlers.current?.pointerEnd(event, commit),
       click: (event, clip) => latestClipHandlers.current?.click(event, clip),
+      doubleClick: (clip) => latestClipHandlers.current?.doubleClick(clip),
       contextMenu: (event, clip) => latestClipHandlers.current?.contextMenu(event, clip),
     }),
     [],
@@ -1385,8 +1402,10 @@ const TimelineTracks = memo(function TimelineTracks({
               ? null
               : () => planRestoreAudio(project, clip.id);
       const dissolve =
-        onPicture && !clip.template ? planTransitionType(project, clip.id, 'dissolve') : null;
+        onPicture && !isSheet(clip) ? planTransitionType(project, clip.id, 'dissolve') : null;
       const hasBeats = Boolean(onFindBeats && clipBeatsUrl(project, clip));
+      const hasGroupEntry =
+        Boolean(onEditIntent) && (Boolean(clip.group) || (removeIds.length > 1 && !project.inside));
       const hasLinkEntry = Boolean(clip.linkId) || (removeIds.length > 1 && !clip.caption);
       // Planned again when chosen: the playhead may have moved since the menu opened.
       const action = (intent: Parameters<typeof planEditIntent>[1], clipIds = [clip.id]) => {
@@ -1477,6 +1496,35 @@ const TimelineTracks = memo(function TimelineTracks({
           ...action({ kind: 'nudge', frames: 1 }, removeIds),
         },
         { type: 'separator', id: 'sep-clip-2' },
+        ...(onEditIntent && clip.group
+          ? [
+              {
+                id: 'open-group',
+                label: t('group.open'),
+                icon: <StackIcon size={14} />,
+                onSelect: () => onOpenGroup?.(clip.id),
+              },
+              {
+                id: 'ungroup',
+                label: t('group.ungroup'),
+                shortcut: 'Ctrl+Shift+G',
+                disabled: !canEdit || clip.locked,
+                onSelect: () => onEditIntent({ kind: 'ungroup' }),
+              },
+            ]
+          : onEditIntent && hasGroupEntry
+            ? [
+                {
+                  id: 'group',
+                  label: t('group.make'),
+                  shortcut: 'Ctrl+G',
+                  icon: <StackIcon size={14} />,
+                  // Not greyed out when it cannot be done: the reason says what to change.
+                  disabled: !canEdit,
+                  onSelect: () => onEditIntent({ kind: 'group' }),
+                },
+              ]
+            : []),
         ...(hasLinkEntry
           ? [
               {
@@ -1540,7 +1588,7 @@ const TimelineTracks = memo(function TimelineTracks({
               },
             ]
           : []),
-        ...(hasLinkEntry || soundPlan || hasBeats || (onPicture && !clip.template)
+        ...(hasLinkEntry || soundPlan || hasBeats || hasGroupEntry || (onPicture && !isSheet(clip))
           ? [{ type: 'separator' as const, id: 'sep-clip-3' }]
           : []),
         {
@@ -2051,6 +2099,8 @@ export const TimelinePanel = memo(function TimelinePanel({
   onSubmitTitleWithWhoosh,
   editingDisabled = false,
   onEditIntent,
+  onOpenGroup,
+  onCloseGroup,
   onFindBeats,
   toolPanels,
   openToolPanel = null,
@@ -2074,6 +2124,9 @@ export const TimelinePanel = memo(function TimelinePanel({
   const playheadFrameRef = useRef(0);
   playheadFrameRef.current = project ? toFrames(playheadRef.current, project) : 0;
   const playheadMarkerRefs = useRef<(HTMLDivElement | null)[]>([null, null, null]);
+  const openGroupName = project?.inside?.film.clips.find(
+    (clip) => clip.id === project.inside?.groupId,
+  )?.label;
   const rows = useMemo(() => timelineRows(project?.tracks ?? []), [project?.tracks]);
   // Shift-click ranges run the way the rows read: top to bottom.
   const orderedClipIds = useMemo(() => {
@@ -2577,6 +2630,21 @@ export const TimelinePanel = memo(function TimelinePanel({
         </div>
       </div>
 
+      {project?.inside ? (
+        <div className="kator-timeline-group" role="group" aria-label={t('group.openAria')}>
+          <Button
+            size="sm"
+            variant="ghost"
+            title={`${t('group.back')} (Esc)`}
+            onClick={onCloseGroup}
+          >
+            <ArrowLeftIcon size={14} />
+            {t('group.back')}
+          </Button>
+          <StackIcon size={14} />
+          <strong>{openGroupName}</strong>
+        </div>
+      ) : null}
       {notice || dropNotice ? (
         <div className="kator-timeline-notice" role="status">
           <AlertTriangleIcon size={14} />
@@ -2719,6 +2787,7 @@ export const TimelinePanel = memo(function TimelinePanel({
               snapping={snapping}
               rippleTrim={rippleTrim}
               onEditIntent={onEditIntent}
+              onOpenGroup={onOpenGroup}
               onFindBeats={onFindBeats}
               canPaste={canPaste}
               proposalDiff={proposalDiff}

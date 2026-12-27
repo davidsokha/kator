@@ -4,11 +4,12 @@ import { useI18n } from '../i18n/index.js';
 import { RangeField } from '../ui/primitives.js';
 import { canInsertPart, planClipsVolume, type EditPlan } from './edit-planning.js';
 import { InspectorSection } from './InspectorSection.js';
+import { isSheet } from './picture-layout.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
 /** Whether a clip is heard itself: sound, or a video whose sound was not moved elsewhere. */
 export function playsSound(project: WorkspaceProjectView, clip: TimelineClipView): boolean {
-  if (clip.template || clip.caption || clip.embeddedAudio === false) return false;
+  if (isSheet(clip) || clip.caption || clip.embeddedAudio === false) return false;
   const media = project.media.find((item) => item.id === clip.mediaId);
   return media ? media.kind === 'audio' || canInsertPart(media, 'audio') : false;
 }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import type { TemplateId } from '@kator/contracts';
 import {
+  everyClip,
   isTemplateId,
   parseTemplateShot,
   rationalTimeToSeconds,
@@ -67,12 +68,10 @@ export function templateClipTiming(
 
 /** Finds an enabled template clip by ID. */
 export function findTemplateClip(doc: ParsedFilmDocument, clipId: string): ParsedClip | null {
-  for (const track of doc.tracks) {
-    for (const clip of track.clips) {
-      if (clip.id === clipId && !clip.disabled && isTemplateClip(clip)) return clip;
-    }
-  }
-  return null;
+  return (
+    everyClip(doc).find((clip) => clip.id === clipId && !clip.disabled && isTemplateClip(clip)) ??
+    null
+  );
 }
 
 /** The text of every readable title clip, so the editor can show it for editing. */
@@ -81,7 +80,7 @@ export function readTemplateProps(
   doc: ParsedFilmDocument,
 ): Record<string, TemplateShot['props']> {
   const out: Record<string, TemplateShot['props']> = {};
-  for (const clip of doc.tracks.flatMap((track) => track.clips)) {
+  for (const clip of everyClip(doc)) {
     if (!isTemplateClip(clip)) continue;
     try {
       out[clip.id] = readTemplateShot(projectDir, clip).props;

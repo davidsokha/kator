@@ -56,6 +56,7 @@ const SETTING_LABEL_KEYS: Record<
   | 'review.setting.framing'
   | 'review.setting.masks'
   | 'review.setting.shape'
+  | 'review.setting.group'
   | 'review.setting.volume'
   | 'review.setting.ducking'
   | 'review.setting.speed'
@@ -67,6 +68,7 @@ const SETTING_LABEL_KEYS: Record<
   framing: 'review.setting.framing',
   masks: 'review.setting.masks',
   shape: 'review.setting.shape',
+  group: 'review.setting.group',
   volume: 'review.setting.volume',
   ducking: 'review.setting.ducking',
   speed: 'review.setting.speed',

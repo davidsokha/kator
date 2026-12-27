@@ -8,6 +8,7 @@ import {
   speedDuration,
   type ParsedFilmDocument,
 } from './film.js';
+import { contentsEnd, filmGroups, flattenGroups, type FilmGroup } from './groups.js';
 import { clipKeyframes, keyframesFromClipStart } from './keyframes.js';
 import { clipLinkId, clipPlaysEmbeddedAudio } from './links.js';
 import {
@@ -20,7 +21,12 @@ import {
   clipVolume,
 } from './reel.js';
 import { clipShape } from './shape.js';
-import { addRationalTime, createRationalTime, subtractRationalTime } from './timing.js';
+import {
+  addRationalTime,
+  compareRationalTime,
+  createRationalTime,
+  subtractRationalTime,
+} from './timing.js';
 
 interface ClipPlacement {
   readonly trackId: string;
@@ -40,6 +46,33 @@ function speedCommand(clipId: string, clip: ClipPlacement): EditCommand {
 }
 
 /**
+ * Whether reversing the commands one by one brings a film's groups back as they were. A group's
+ * length follows its contents only while it shows all of them, and a piece's time on the film
+ * follows its group, so edits of a shortened group, or of a group and its pieces at once, do not.
+ */
+function keepsGroups(
+  before: ParsedFilmDocument,
+  groups: ReadonlyMap<string, FilmGroup>,
+  commands: readonly EditCommand[],
+): boolean {
+  const named = new Set(
+    commands.flatMap((cmd) => [
+      ...('clipId' in cmd ? [cmd.clipId] : []),
+      ...('clipIds' in cmd ? cmd.clipIds : []),
+      ...('trackId' in cmd ? [cmd.trackId] : []),
+      ...(cmd.kind === 'addTrack' && cmd.groupId ? [cmd.groupId] : []),
+    ]),
+  );
+  return [...groups.values()].every(({ clip, tracks }) => {
+    const inside = tracks.some(
+      (track) => named.has(track.id) || track.clips.some((piece) => named.has(piece.id)),
+    );
+    const end = contentsEnd(tracks, before.timebase);
+    return !inside || (!named.has(clip.id) && compareRationalTime(clip.sourceOut, end) === 0);
+  });
+}
+
+/**
  * Computes the commands that reverse `commands` when they are applied to `before`. Each reverse
  * command names a clip by ID, so undoing an edit restores only the clips that edit touched and
  * keeps any other change made to the project since (for example by an agent).
@@ -53,8 +86,12 @@ export function invertEditCommands(
   before: ParsedFilmDocument,
   commands: readonly EditCommand[],
 ): EditCommand[] | null {
+  // Pieces of groups are named by their IDs and film times, like any clip.
+  const groups = filmGroups(before);
+  if (groups.size && !keepsGroups(before, groups, commands)) return null;
+  const { tracks } = flattenGroups(before);
   const state = new Map<string, ClipPlacement>();
-  for (const track of before.tracks) {
+  for (const track of tracks) {
     for (const clip of track.clips) {
       state.set(clip.id, {
         trackId: track.id,
@@ -73,7 +110,7 @@ export function invertEditCommands(
   let stage = { width: before.width, height: before.height };
   const markers = new Map((before.markers ?? []).map((marker) => [marker.markerId, marker]));
   const trackState = new Map(
-    before.tracks.map((track) => [
+    [...before.tracks, ...(before.groups ?? []).flatMap((group) => group.tracks)].map((track) => [
       track.id,
       {
         locked: track.locked,
@@ -82,7 +119,7 @@ export function invertEditCommands(
       },
     ]),
   );
-  const clipsById = new Map(before.tracks.flatMap((t) => t.clips.map((c) => [c.id, c] as const)));
+  const clipsById = new Map(tracks.flatMap((t) => t.clips.map((c) => [c.id, c] as const)));
   const framing = new Map([...clipsById].map(([id, clip]) => [id, clipFraming(clip)]));
   const keyframes = new Map([...clipsById].map(([id, clip]) => [id, clipKeyframes(clip)]));
   const masks = new Map([...clipsById].map(([id, clip]) => [id, clipMasks(clip)]));
