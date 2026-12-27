@@ -39,6 +39,8 @@ export interface MutableFilm {
   /** What each group holds, by its ID. */
   readonly groups: Map<string, MutableTrack[]>;
   readonly timebase: TimebaseSpec;
+  /** Tracks that later commands of the edit name: not taken away when empty, nor used for others. */
+  laterTracks: ReadonlySet<string>;
 }
 
 /** The tracks an edit works on: the film's own, or those of one group. */
@@ -196,7 +198,10 @@ export function dropEmptyGroups(film: MutableFilm, affected: Set<string>): void 
 
 /** A track ID of this kind that nothing in the film uses. */
 function freeTrackId(film: MutableFilm, kind: 'video' | 'audio' | 'overlay'): string {
-  const taken = new Set(scopesOf(film).flatMap((scope) => scope.tracks.map((track) => track.id)));
+  const taken = new Set([
+    ...film.laterTracks,
+    ...scopesOf(film).flatMap((scope) => scope.tracks.map((track) => track.id)),
+  ]);
   const letter = { video: 'v', audio: 'a', overlay: 't' }[kind];
   for (let n = 1; ; n += 1) if (!taken.has(letter + String(n))) return letter + String(n);
 }
@@ -319,6 +324,7 @@ export function makeGroup(
 
   // Tracks this emptied go away, but not the last one for pictures or for sound.
   for (const { track, kind } of sources) {
+    if (film.laterTracks.has(track.id)) continue;
     const rest = tracks.filter((item) => kindOf(item) === kind);
     if (!track.clips.length && (kind === 'overlay' || rest.length > 1)) {
       tracks.splice(tracks.indexOf(track), 1);
@@ -409,6 +415,8 @@ export function ungroup(
       used.add(inner);
     }
   }
-  if (!home.clips.length && kindOf(home) === 'overlay') tracks.splice(tracks.indexOf(home), 1);
+  if (!home.clips.length && kindOf(home) === 'overlay' && !film.laterTracks.has(home.id)) {
+    tracks.splice(tracks.indexOf(home), 1);
+  }
   affected.add(groupId);
 }

@@ -1424,7 +1424,11 @@ function applySingleCommand(
     if (findClipLocation(tracks, cmd.clipId))
       throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Insertion clip ID already exists');
     const track = tracks.find((t) => t.id === cmd.trackId);
-    if (!track) throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Unknown insertion track');
+    if (!track)
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Unknown insertion track "${cmd.trackId}"`,
+      );
     assertNotLocked(metadata, track, cmd.clipId, 'insertClip');
     // Never resurrect an identity whose locks would be silently reattached.
     if (metadata.locks.some((lock) => lock.clipId === cmd.clipId))
@@ -1938,6 +1942,7 @@ export function validateAndCompileEditBatch(input: {
     tracks: mutable(parsed.tracks),
     groups: new Map((parsed.groups ?? []).map(({ id, tracks }) => [id, mutable(tracks)])),
     timebase: parsed.timebase,
+    laterTracks: new Set(),
   };
 
   const shotFiles: Record<string, string> = {};
@@ -1986,7 +1991,14 @@ export function validateAndCompileEditBatch(input: {
         ? (tracks, cmd) => linkedCommands(tracks, cmd, explicit, reservedIds)
         : null,
   };
-  for (const cmd of request.commands) {
+  for (const [index, cmd] of request.commands.entries()) {
+    if (cmd.kind === 'makeGroup' || cmd.kind === 'ungroup') {
+      film.laterTracks = new Set(
+        request.commands
+          .slice(index + 1)
+          .flatMap((later) => ('trackId' in later && later.trackId ? [later.trackId] : [])),
+      );
+    }
     applyCommand(film, request.actor === 'agent' ? keepFraming(film, cmd) : cmd, state);
   }
   dropEmptyGroups(film, affected);

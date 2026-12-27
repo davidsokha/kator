@@ -120,6 +120,27 @@ describe('a group an agent makes', () => {
     ]);
   });
 
+  it('leaves the tracks that later commands of the same edit use', () => {
+    const { document } = edit([
+      box('card', {}),
+      group('one', ['card']),
+      // The group took the only clip of this track, and needs IDs for tracks of its own.
+      box('next', {}, 4),
+      { kind: 'addTrack', trackId: 't3', trackKind: 'overlay' },
+      put('more', 't3', 'free_text', { text: 'New' }, 4),
+    ]);
+    const on = (id: string) =>
+      document.tracks.find((track) => track.clips.some((clip) => clip.id === id))?.id;
+    expect([on('next'), on('more')]).toEqual(['t1', 't3']);
+    const both = edit([
+      box('card', {}),
+      group('one', ['card']),
+      { kind: 'ungroup', groupId: 'one' },
+      box('next', {}, 4),
+    ]);
+    expect(both.document.tracks.flatMap((track) => track.clips)).toHaveLength(2);
+  });
+
   it('is known to fill the frame by its box, so that a dissolve does not get darker', () => {
     const scene = (id: string, at: number, width: number): EditCommand[] => [
       box(id, { x: 50, y: 50, width, height: 1000 }, at),
