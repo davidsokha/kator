@@ -49,22 +49,39 @@ function createClip(
   execFileSync('ffmpeg', args);
 }
 
+interface PresentedFrame {
+  readonly mediaTime: number;
+  readonly timelineSec: number;
+  /** Source times of all frames that could be seen on the way there. */
+  readonly shown: readonly number[];
+}
+
 async function installPresentedObserver(page: import('@playwright/test').Page) {
   await page.evaluate(() => {
     (
       window as unknown as {
         __seekArm?: () => boolean;
-        __pendingSeekPromise?: Promise<{ mediaTime: number; timelineSec: number }>;
+        __pendingSeekPromise?: Promise<PresentedFrame>;
       }
     ).__seekArm = () => {
       (
         window as unknown as {
-          __pendingSeekPromise?: Promise<{ mediaTime: number; timelineSec: number }>;
+          __pendingSeekPromise?: Promise<PresentedFrame>;
         }
       ).__pendingSeekPromise = new Promise((resolve, reject) => {
         let settled = false;
         const lastMediaTimeByVideo = new Map<HTMLVideoElement, number>();
         const watchedVideos = new WeakSet<HTMLVideoElement>();
+        const latestFrame = new Map<HTMLVideoElement, number>();
+        const shown: number[] = [];
+        /** Calls back once a frame can be seen, unless the next one has taken its place by then. */
+        const whenVisible = (video: HTMLVideoElement, mediaTime: number, then: () => void) => {
+          requestAnimationFrame(() => {
+            if (latestFrame.get(video) !== mediaTime || !video.isConnected) return;
+            if (getComputedStyle(video).opacity === '0') whenVisible(video, mediaTime, then);
+            else then();
+          });
+        };
         let sawSeeked = false;
         let seekedTarget: HTMLVideoElement | null = null;
         let overlayMediaTime: number | null = null;
@@ -90,7 +107,7 @@ async function installPresentedObserver(page: import('@playwright/test').Page) {
           cleanupListenersIfDone();
           const slider = document.querySelector('.kator-scrub-slider') as HTMLInputElement | null;
           const timelineSec = slider ? Number(slider.value) : 0;
-          resolve({ mediaTime, timelineSec });
+          resolve({ mediaTime, timelineSec, shown });
         };
         const finishOverlay = (mediaTime: number) => {
           overlayMediaTime = mediaTime;
@@ -106,21 +123,23 @@ async function installPresentedObserver(page: import('@playwright/test').Page) {
           }
           watchedVideos.add(video);
           const watchRvfc = (_now: number, meta: { mediaTime: number }) => {
+            latestFrame.set(video, meta.mediaTime);
+            whenVisible(video, meta.mediaTime, () => onVisibleFrame(meta));
+            if (!settled || resolveOverlay !== null) video.requestVideoFrameCallback(watchRvfc);
+          };
+          const onVisibleFrame = (meta: { mediaTime: number }) => {
             if (video.dataset.previewLayer === 'overlay') {
               overlayMediaTime = meta.mediaTime;
               if (video.readyState >= 2 && !video.seeking) {
                 finishOverlay(meta.mediaTime);
-              } else {
-                video.requestVideoFrameCallback(watchRvfc);
               }
               return;
             }
             if (settled) return;
             lastMediaTimeByVideo.set(video, meta.mediaTime);
+            shown.push(meta.mediaTime);
             if (sawSeeked && (seekedTarget === null || seekedTarget === video)) {
               finish(meta.mediaTime);
-            } else {
-              video.requestVideoFrameCallback(watchRvfc);
             }
           };
           video.requestVideoFrameCallback(watchRvfc);
@@ -186,7 +205,7 @@ async function installPresentedObserver(page: import('@playwright/test').Page) {
 async function clickRulerAtSec(
   page: import('@playwright/test').Page,
   targetSec: number,
-): Promise<{ mediaTime: number; timelineSec: number }> {
+): Promise<PresentedFrame> {
   const coords = await page.evaluate((sec) => {
     const lane = document.querySelector('.kator-timeline-ruler__lane');
     if (!lane) throw new Error('RULER_LANE_MISSING');
@@ -216,7 +235,7 @@ async function clickRulerAtSec(
     () =>
       (
         window as unknown as {
-          __pendingSeekPromise: Promise<{ mediaTime: number; timelineSec: number }>;
+          __pendingSeekPromise: Promise<PresentedFrame>;
         }
       ).__pendingSeekPromise,
   );
@@ -226,9 +245,9 @@ async function stepFramesAndRead(
   page: import('@playwright/test').Page,
   direction: 'forward' | 'backward',
   steps: number,
-): Promise<{ mediaTime: number; timelineSec: number }> {
+): Promise<PresentedFrame> {
   const label = direction === 'forward' ? 'Step forward' : 'Step backward';
-  let last: { mediaTime: number; timelineSec: number } = { mediaTime: 0, timelineSec: 0 };
+  let last: PresentedFrame = { mediaTime: 0, timelineSec: 0, shown: [] };
   for (let i = 0; i < steps; i += 1) {
     await page.evaluate(() => (window as unknown as { __seekArm: () => boolean }).__seekArm());
     await page.getByRole('button', { name: label }).click();
@@ -236,7 +255,7 @@ async function stepFramesAndRead(
       () =>
         (
           window as unknown as {
-            __pendingSeekPromise: Promise<{ mediaTime: number; timelineSec: number }>;
+            __pendingSeekPromise: Promise<PresentedFrame>;
           }
         ).__pendingSeekPromise,
     );
@@ -334,7 +353,7 @@ test.describe('Video seek frame-boundary accuracy', () => {
         () =>
           (
             window as unknown as {
-              __pendingSeekPromise: Promise<{ mediaTime: number; timelineSec: number }>;
+              __pendingSeekPromise: Promise<PresentedFrame>;
             }
           ).__pendingSeekPromise,
       );
@@ -347,6 +366,13 @@ test.describe('Video seek frame-boundary accuracy', () => {
       const in30 = await clickRulerAtSec(page, 11.0);
       const expected30 = 5 / 30 + (in30.timelineSec - 10.0);
       expect(Math.abs(in30.mediaTime - expected30)).toBeLessThan(0.017);
+
+      // Each jump into the other clip loads its file, whose first frame must not flash up.
+      for (const sec of [8.32, 11.0, 8.32, 11.0, 8.32, 11.0]) {
+        const { shown, timelineSec } = await clickRulerAtSec(page, sec);
+        const expected = timelineSec < 10 ? timelineSec : 5 / 30 + (timelineSec - 10);
+        for (const frame of shown) expect(Math.abs(frame - expected)).toBeLessThan(0.017);
+      }
     } finally {
       await project.stop();
       fs.rmSync(mediaDir, { recursive: true, force: true });
@@ -439,7 +465,7 @@ test.describe('Video seek frame-boundary accuracy', () => {
         () =>
           (
             window as unknown as {
-              __pendingSeekPromise: Promise<{ mediaTime: number; timelineSec: number }>;
+              __pendingSeekPromise: Promise<PresentedFrame>;
             }
           ).__pendingSeekPromise,
       );

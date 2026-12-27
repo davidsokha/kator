@@ -1,5 +1,6 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { resumeSharedAudioContext, setMediaGain } from './AudioLevelMeter.js';
+import { hideUntilFrame } from './first-frame.js';
 import {
   PreviewSeekScheduler,
   teardownMediaElement,
@@ -203,6 +204,8 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   const lastResyncMsRef = useRef(-Infinity);
   const offsetRef = useRef(mediaOffset);
   offsetRef.current = mediaOffset;
+  const frameSecondsRef = useRef(frameIntervalSeconds);
+  frameSecondsRef.current = frameIntervalSeconds;
   const rate = speed * playbackRate;
   const rateRef = useRef(rate);
   rateRef.current = rate;
@@ -222,7 +225,16 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     }
     if (el) setPlaybackRate(el, rateRef.current);
     seekScheduler?.setSource(previewUrl);
+    const show =
+      el instanceof HTMLVideoElement
+        ? hideUntilFrame(
+            el,
+            () => offsetRef.current,
+            () => frameSecondsRef.current,
+          )
+        : undefined;
     return () => {
+      show?.();
       seekScheduler?.invalidate();
       if (el) setPlaybackRate(el, 1);
       teardownMediaElement(el);
