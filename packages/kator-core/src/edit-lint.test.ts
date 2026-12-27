@@ -160,3 +160,52 @@ describe('blended clips with nothing below them', () => {
     expect(messages(cut, before)).toEqual([]);
   });
 });
+
+describe('speech an agent cannot hear', () => {
+  const source = (letter: string) => `assets/originals/generated-${letter.repeat(64)}.wav`;
+  const spoken: ProjectMetadata = {
+    ...META,
+    assets: [
+      ...META.assets,
+      ...['a', 'b'].map((letter) => ({
+        ...asset(`speech-${letter}`, 0, 0),
+        aliasPath: source(letter),
+        duration: createRationalTime('60', 30, 1),
+      })),
+    ],
+  };
+  const say = (id: string, letter: string, at: number, from = 0, to = 2, extra = '') =>
+    `<audio id="${id}" src="${source(letter)}#t=${String(from)},${String(to)}" at="${String(at)}"${extra}></audio>`;
+  const voice = (first: string, second = '', attrs = '', track = 'voice') =>
+    film(
+      clip('v', 0, 9),
+      `<section id="${track}"${attrs}>${first}</section><section id="voice-2">${second}</section>`,
+    );
+  const problems = (after: ReturnType<typeof film>, before = film(clip('v', 0, 9))) =>
+    lintEdit(before, after, spoken).map(({ code, clipId, message }) => [code, clipId, message]);
+
+  it('is named when it is cut off, but not when its pieces play all of it', () => {
+    const cut = [
+      ['SPEECH_CUT_OFF', 's', 'The speech at 1.00s does not play whole: 0.50s of it is cut off'],
+    ];
+    expect(problems(voice(say('s', 'a', 1, 0, 1.5)))).toEqual(cut);
+    expect(problems(voice(say('s', 'a', 1, 0.5, 2)))).toEqual(cut);
+    // The silence at its end may go.
+    expect(problems(voice(say('s', 'a', 1, 0, 1.9)))).toEqual([]);
+    expect(problems(voice(say('s', 'a', 1, 0, 1) + say('s2', 'a', 3, 1, 2)))).toEqual([]);
+    const before = voice(say('s', 'a', 1, 0, 1.5));
+    expect(problems(voice(say('s', 'a', 2, 0, 1.5)), before)).toEqual([]);
+  });
+
+  it('is named when it is heard over other speech', () => {
+    expect(problems(voice(say('s', 'a', 1), say('t', 'b', 2)))).toEqual([
+      ['SPEECH_OVERLAPS', 't', 'The speech at 2.00s starts 1.00s before the speech before it ends'],
+    ]);
+    expect(problems(voice(say('s', 'a', 1), say('t', 'b', 3)))).toEqual([]);
+    expect(problems(voice(say('s', 'a', 1), say('t', 'b', 2), ' muted'))).toEqual([]);
+    const silent = ' data-kator-volume="0"';
+    expect(problems(voice(say('s', 'a', 1), say('t', 'b', 2, 0, 2, silent)))).toEqual([]);
+    // The dub of a clip is one recording with the pauses of the film.
+    expect(problems(voice(say('s', 'a', 1), say('t', 'b', 2), '', 'audio-dub-km'))).toEqual([]);
+  });
+});
