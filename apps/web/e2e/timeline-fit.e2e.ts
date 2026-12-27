@@ -115,9 +115,11 @@ test.describe('timeline fit across durations', () => {
     await openEditor(page);
     await expect(page.locator('.kator-timeline-toolbar__summary')).toContainText('03:00:00');
 
+    // This narrow toolbar keeps the zoom buttons and hides the slider, so the ruler shows the fit.
+    await expect(zoomSlider).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Zoom in timeline' })).toBeVisible();
     await fitButton.click();
-    await expect(zoomSlider).not.toHaveAttribute('aria-valuetext', epZoomLabel);
-    await expect(zoomSlider).toHaveAttribute('aria-valuetext', /^0\.\d+px\/s$/);
+    await expect(page.locator('.kator-timeline-tick__label').last()).toHaveText('03:00:00');
     const multiFit = await assertRulerFitsWithoutLabelOverlap(page);
     expect(multiFit.labelTexts).toContain('03:00:00');
     expect(multiFit.labelTexts.length).toBeGreaterThanOrEqual(4);

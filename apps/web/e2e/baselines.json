@@ -2,12 +2,8 @@
   "policy": "Screenshot baselines for apps/web/e2e. Every file is a candidate ('pending-owner-review') until the owner reviews it and sets status 'approved' with approvedBy and approvedAt. Tooling never writes 'approved'. See apps/web/e2e/README.md.",
   "baselines": {
     "__screenshots__/proposal-review.e2e.ts/proposal-review-standard-chromium-linux.png": {
-      "sha256": "84658e4210c065b5f3d3c4a040fc961a088ba6a1041cbeb10bee1e003af4e0cc",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "f7b0ffe818ae72783cf49054f9d97dea9dcc0da2fc8f247ab3ed9a5b06d913b9",
+      "status": "pending-owner-review"
     },
     "__screenshots__/template-visual.e2e.ts/callout-01-landscape-chromium-linux.png": {
       "sha256": "ad792110dd948f810d9a59973e5d481ed6d538bee0cf22c175f626b2006d77f7",
@@ -58,36 +54,20 @@
       "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-compact-chromium-linux.png": {
-      "sha256": "67b639f19ca8ef7d5e56b299aaf810f8c1b59eb14c9ca17ee51370a7fd3179de",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "1d2ba11c7266e77544299be5e3ce33ccf156e21f",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "f067df7c47f4bf02f272d73fb986036cd34d5d54d695b71770c1a5e6de9fd1e5",
+      "status": "pending-owner-review"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-conflict-chromium-linux.png": {
-      "sha256": "181894ff93ca30b62a933be6b16fda5d3c61fe4a1aed9b051f0d7a08b41a90af",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "1d2ba11c7266e77544299be5e3ce33ccf156e21f",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "0ac13eb12db29cbc78f55f807015b412bccd61f36f1323dadff8f1df4b74f09e",
+      "status": "pending-owner-review"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-empty-chromium-linux.png": {
-      "sha256": "6c8edea261db331031323ec3dba0f28e9407dcd4ddd51e5ee2ea490fda18611a",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "1d2ba11c7266e77544299be5e3ce33ccf156e21f",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "a757fea50d4eeefd430bf99a0097c7d680a8c334cc996e57fdb8ed423fa825a9",
+      "status": "pending-owner-review"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-overlap-chromium-linux.png": {
-      "sha256": "53b4a753950766b1b2f4077461079b53efece24187cc2bf12949408c5123c938",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "1d2ba11c7266e77544299be5e3ce33ccf156e21f",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "300563555a37c991ba1df6b24c111e1362e16cf0786bcd1ddccf758ab428e4c1",
+      "status": "pending-owner-review"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-picker-chromium-linux.png": {
       "sha256": "501b318ae41f820a51be3af492e7528bb4bceba090d15e786ccce1c559d1a1f1",
@@ -96,220 +76,116 @@
       "approvedAt": "2026-12-14"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-populated-chromium-linux.png": {
-      "sha256": "eb5a48e9d3b825c6abc01281456aa78f37428682a951f36faab1f4ca0ec093ab",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "1d2ba11c7266e77544299be5e3ce33ccf156e21f",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "81b782cbb28d85e61fb42dc052b696695c7064df7e500670260e77ad3448e76b",
+      "status": "pending-owner-review"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-stale-chromium-linux.png": {
-      "sha256": "f300ef726cf1c96740026c3816f3d6e260b22668c213de551b6e2626b9c542f1",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "1d2ba11c7266e77544299be5e3ce33ccf156e21f",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "4fb95e83f5f7bdc127ab7bfccacfe3e63ce8e0bb2276767dd5a1934b7a43a1ba",
+      "status": "pending-owner-review"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-tabs-narrow-chromium-linux.png": {
       "sha256": "3c68b5cc3bd2677c041c4d1abcc8550687544c1ad4a3e2ee31a99969435c8c32",
       "status": "pending-owner-review"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-tracks-chromium-linux.png": {
-      "sha256": "875f5b9c85ebe0db2fe11678d2a19a3749dec5048f228f01591f0284ee3dd19f",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "1d2ba11c7266e77544299be5e3ce33ccf156e21f",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "0028110eb375bd191411287c2640dd5b69d3d49d4811358985847f2dba88f6e2",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-error-compact-chromium-linux.png": {
-      "sha256": "8181e3dff4766c9c5d4e77504636d6a336c90e745fa3ad00e9288833169fff88",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "dde1afc7b545b3ed086fe5489e64336ebf83654a4a42a0bcdc0e3de7517a6b91",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-error-standard-chromium-linux.png": {
-      "sha256": "76a05a412d4854ceee97ed7e19fa623988c75d238d293b0f7ba03c460d06f7e6",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "fb64b3db27872d4afe0558232ef148b665a2e59f8d71d74d38c60ad514a69285",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-idle-compact-chromium-linux.png": {
-      "sha256": "99a20b2759c419009797dcceea0f7bc96cf12576664972a5f0aa1f2a32d2035c",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "1886b46085eea0c7011d7c510773483c61cae01cc755a2f41f93193094d1456f",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-idle-standard-chromium-linux.png": {
-      "sha256": "d49ff30840f61c683d64c2ad2ed20b712dcde6a7eafe58ff9736bbcbde727732",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "f7817b10c4ed4446ff34a95da1357cb57c2aee3d587766cd45518c842332ff80",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-running-compact-chromium-linux.png": {
-      "sha256": "0fff455a870dfadd03f4f7deb4a20dda37d93b6ac8ade075a90992bb3c942a1b",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "032d7996d149a24b5fd57e91c0b1e33e0187418a6ab2a3840827734e9532ed43",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-running-standard-chromium-linux.png": {
-      "sha256": "7177d6e4b399a1b453ac425549fc2c0003d1ac04ccef08d0fa588c0d0b92fda2",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "a875f73c2bcc99fe2ebad4e5d2151829d1f630481cf596109051f0e0c97a97fb",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/collapsed-compact-chromium-linux.png": {
-      "sha256": "46372250915e3273e29f58ddb932295b759f8b3637400f38113938cdff82bb17",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "119b12e620348121a0855f18cdd9d68fb6f24d972b1cd77ffcee6ec046fe1cf3",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/collapsed-standard-chromium-linux.png": {
-      "sha256": "53d05ecacaf66234420c66adcafe9afcebe0cf916fc80fffc7f9131f85f54737",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "044f7776c975a64dd686231262eeb885fe7a1803e3ed34ffbdaea3502ce35d90",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/collapsed-wide-chromium-linux.png": {
-      "sha256": "a3eb551c289c1e03802ba244c52390efe1365ec616691ecb7324fd27afab6dd5",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "ae164614f336b29ca05850b28371ed59ac9fce28a682ff59be96a114451192b8",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/empty-compact-chromium-linux.png": {
-      "sha256": "9ee5e05a369de8501926bc3956a8ac115e1ae5c1e8f3a1d88767d26e3b1e44c6",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "2c18a106b83a0a119d125f44cb6cae8894c983e1ef0a0103f32efe4ca324455e",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/empty-standard-chromium-linux.png": {
-      "sha256": "c264896a5aba8a11d281eaf5818c11c251bbaca403f856270aa5e3903ff3b8e8",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "b565d02a8f832c504e0f4058163c776be316a0749a0f14e0d5b858e8ced5f055",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/empty-wide-chromium-linux.png": {
-      "sha256": "cdfb5e1432c7ad897bf85ab77c1c3c0450cf9e1f36a78c6036934b19cdcc8d15",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "4bb5a459a63c002a5864e0390761c49d7fd875118680fa772e23edc1fd8eeec4",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/locked-track-compact-chromium-linux.png": {
-      "sha256": "29fc3a7fb3791d775985d2b415a6455476c63df2ab77c2fd2ed804bf05a51167",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "64fd93507da5de107410591bb6a74f5f488d8da2841ad1373a10e487db9610a1",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/locked-track-standard-chromium-linux.png": {
-      "sha256": "3e8904d4e638f9b188222c998d4b4b26bc3f72377a07df01f66e0a70fa764f8b",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "332266db6a5edf504a2317b14c8fb9bb4fe65e9ff22d2d99459e82065ec803a2",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/missing-media-compact-chromium-linux.png": {
-      "sha256": "60fdb6280e0d78514936feba5587a971d74487c5c90aa6b7a5a17fa8a9c960e1",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "dfad14158bda7916c0f86a90f30f049ee8980fe38918ea26637dbc95694b354d",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/missing-media-standard-chromium-linux.png": {
-      "sha256": "a8c02dfd7a09b93137df7ea400eb06bbcfda7e26fa5b4f142b1bcbbb816e3894",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "a593f5ef8a7c8cff2158fc6e30142cfbcd92af2674c5ed02abab651b1a857e4f",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/populated-compact-chromium-linux.png": {
-      "sha256": "62559e8b2c5273860f7adab8e8167c610ce5d0d1624c0cd6c8a71c721898aa26",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "3fe5468d3b29886b381425e942c565d635f9fd305347e630a4ea55a69f758e81",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/populated-standard-chromium-linux.png": {
-      "sha256": "c318432412b591aea96948f1bde10c978f39a6f309a6e984793ee974f1f29936",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "a978df73fdce07b7c109083e76b3794ef90ed79236fc5ffa7deeeb211325c0d2",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/populated-wide-chromium-linux.png": {
-      "sha256": "62081c46a502fd3d00b3840911ff88d0b666d47922ba9cebd08f2c8616c3bc0d",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "17e9552dbd7a913a4f27f29f1f81770067fbb12692a8aa068aea06e00d9985a1",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/resized-compact-chromium-linux.png": {
-      "sha256": "696b955568952c64f80130b7c798a4a074cd83218d91e1b28db9053bc89b9276",
+      "sha256": "1cf150642af3b6ccd0ff3ef81e9255b2f3bc07b8de216b3a286864174f7a828c",
       "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/resized-standard-chromium-linux.png": {
-      "sha256": "150880bed33e31d8f8f0d8ea44499601459ac3bb2f984eaae189de7eb6cbece9",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "b550e51a903bc99449e0170f01912a0a1ecc9d8944a1098fb30bf47abf861835",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/resized-wide-chromium-linux.png": {
-      "sha256": "8409a07b5497cb99c60e11ba0430024c21949e45654a2aa1197632ea96387e6c",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "732186d247398b342d29f704be7fcce175b3735732c01fe7aab9ec2632cf668c",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-compact-chromium-linux.png": {
-      "sha256": "5eab34bbb94696f1106736b554c68424fe423f65f42e4651dd404ce6f1b7e468",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "2688e183054581bb23c9aa38c1a1afda1000dc8fe7a4240e8497446e0ea61039",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-standard-chromium-linux.png": {
-      "sha256": "2510d13bc3c1679e07c113cb8a991b42785aebfab675718abfa30ea2c0afb96c",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-16",
-      "reviewedCommit": "9622f3386ef00f1967205d30af99f8f4084c5e75",
-      "recordedBy": "Claude, on the owner's written instruction after the owner was shown before and after captures of these files"
+      "sha256": "19489d2753566e9a2784a8d4c5f40a811367291232c97104357e0bc27ed1074b",
+      "status": "pending-owner-review"
     }
   }
 }

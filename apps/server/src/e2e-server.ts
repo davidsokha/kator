@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import type { EditCommand } from '@kator/contracts';
+import { createRationalTime } from '@kator/core';
 import { MockProviderAdapter } from './agent/mock-adapter.js';
 import { planMockUiCalls } from './dev-mock-plan.js';
 import { SessionManager } from './agent/session-manager.js';
@@ -9,6 +11,7 @@ import {
   createLoopbackCapabilityToken,
   startLocalServer,
 } from './index.js';
+import { LocalTaskSupervisor } from './local-tasks.js';
 import { ProjectLibrary } from './project-library.js';
 import type { ProjectManager } from './project/project-manager.js';
 import {
@@ -29,6 +32,14 @@ import {
  * The connection (server URL, project id, capability token) is written to `--connection-file`
  * with mode 0600 for the Vite dev server to read; nothing secret is printed.
  */
+/** Shortens the last clip of the shared media project to two seconds. */
+const TRIM_LAST: EditCommand = {
+  kind: 'trim',
+  clipId: 'clip-04',
+  sourceIn: createRationalTime('0', 30, 1),
+  sourceOut: createRationalTime('60', 30, 1),
+};
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
@@ -65,13 +76,16 @@ async function main(): Promise<void> {
       // "seek to 5s" / "select clip-03" prompts drive the editor view through the scoped UI
       // tools (ADR-G4-02). For the Agent panel screenshots, a prompt containing "hold" keeps the
       // turn running for two minutes and one containing "unsafe" asks for a forbidden tool so the
-      // turn fails. Any other prompt keeps the default staged-trim scenario.
+      // turn fails. "clip-04" shortens the last clip, which leaves no gap and so no warning. Any
+      // other prompt keeps the default staged trim of the first clip, which does.
       adapters: [
         new MockProviderAdapter((ctx) => {
           const uiCalls = planMockUiCalls(ctx.prompt);
           if (uiCalls.length > 0) return { mode: 'ui_navigate', uiCalls };
           if (/\bhold\b/i.test(ctx.prompt)) return { mode: 'slow_cancellable', delayMs: 120_000 };
           if (/\bunsafe\b/i.test(ctx.prompt)) return { mode: 'attempt_unsafe_write' };
+          if (/\bclip-04\b/i.test(ctx.prompt))
+            return { mode: 'propose_trim', commands: [TRIM_LAST] };
           return { mode: 'propose_trim' };
         }),
       ],
@@ -87,7 +101,17 @@ async function main(): Promise<void> {
   const handle = await startLocalServer(
     createDefaultServerConfig(port, token, [port, webPort]),
     { projectManager: manager, sessionManager: createSessionManager(manager) },
-    { library, createSessionManager },
+    {
+      library,
+      createSessionManager,
+      // `kator` always has this service, and the header says so when it is missing. The empty
+      // folder lists keep local AI builds of this computer out of the tests.
+      localTasks: new LocalTaskSupervisor({
+        taskDir: path.join(stateDir, 'local-tasks'),
+        whisperRuntimeRoots: [],
+        voxpocketRuntimeRoots: [],
+      }),
+    },
   );
 
   const temp = `${connectionFile}.${String(process.pid)}.tmp`;
