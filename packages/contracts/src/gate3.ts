@@ -123,7 +123,15 @@ export interface ClipShape {
   readonly weight?: 'regular' | 'bold' | 'heavy' | undefined;
 }
 
-export type CaptionPreset = 'outline' | 'box';
+export type CaptionPreset =
+  | 'outline'
+  | 'box'
+  | 'cinema'
+  | 'cream_pill'
+  | 'amber_pill'
+  | 'glow_hook'
+  | 'noir_strip'
+  | 'cobalt_pill';
 
 /** One style for a whole caption track. Sizes and positions are percentages of the stage. */
 export interface CaptionStyle {

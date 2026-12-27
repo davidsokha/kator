@@ -2,7 +2,34 @@
 
 @font-face {
   font-family: 'Kator Caption Khmer';
+  src: url('../../../server/assets/fonts/NotoSansKhmer-Regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+1780-17FF, U+19E0-19FF, U+200B-200D;
+}
+
+@font-face {
+  font-family: 'Kator Caption Khmer';
   src: url('../../../server/assets/fonts/NotoSansKhmer-Bold.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+1780-17FF, U+19E0-19FF, U+200B-200D;
+}
+
+@font-face {
+  font-family: 'Kator Caption Khmer Serif';
+  src: url('../../../server/assets/fonts/NotoSerifKhmer-Regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+1780-17FF, U+19E0-19FF, U+200B-200D;
+}
+
+@font-face {
+  font-family: 'Kator Caption Khmer Serif';
+  src: url('../../../server/assets/fonts/NotoSerifKhmer-Bold.ttf') format('truetype');
   font-style: normal;
   font-weight: 700;
   font-display: swap;
@@ -998,13 +1025,93 @@
   animation: kator-section-in var(--kator-duration-base) var(--kator-ease-standard);
 }
 
-.kator-captions__style .kator-segmented {
-  width: max-content;
-  max-width: 100%;
+.kator-captions__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kator-space-1);
 }
 
-.kator-captions__style .kator-segmented button {
-  flex-basis: auto;
+.kator-captions__preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kator-captions__preset-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  font-family: 'Kator Caption Khmer', var(--kator-font-sans);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  background: var(--kator-surface-control);
+  color: var(--kator-text-primary);
+}
+
+.kator-captions__preset-chip[data-preset='outline'] {
+  background: transparent;
+  color: var(--kator-caption-outline-ink);
+  text-shadow:
+    -1px -1px 0 var(--kator-stage-canvas),
+    1px -1px 0 var(--kator-stage-canvas),
+    -1px 1px 0 var(--kator-stage-canvas),
+    1px 1px 0 var(--kator-stage-canvas);
+}
+
+.kator-captions__preset-chip[data-preset='box'] {
+  background: var(--kator-caption-box-bg);
+  color: var(--kator-caption-white-ink);
+  border-radius: 2px;
+}
+
+.kator-captions__preset-chip[data-preset='cinema'] {
+  background: transparent;
+  color: var(--kator-caption-cinema-ink);
+  font-family: 'Kator Caption Khmer Serif', Georgia, serif;
+  font-weight: 400;
+  text-shadow: 0 1px 3px var(--kator-caption-shadow-85);
+}
+
+.kator-captions__preset-chip[data-preset='cream_pill'] {
+  background: var(--kator-caption-cream-bg);
+  color: var(--kator-carbon);
+  border-radius: 6px;
+}
+
+.kator-captions__preset-chip[data-preset='amber_pill'] {
+  background: var(--kator-caption-amber-bg);
+  color: var(--kator-caption-amber-ink);
+  font-weight: 800;
+  border-radius: 3px;
+}
+
+.kator-captions__preset-chip[data-preset='glow_hook'] {
+  background: transparent;
+  color: var(--kator-caption-glow-ink);
+  font-weight: 800;
+  text-shadow: 0 1px 4px var(--kator-caption-shadow-90);
+}
+
+.kator-captions__preset-chip[data-preset='noir_strip'] {
+  background: var(--kator-caption-noir-bg);
+  color: var(--kator-caption-noir-ink);
+  font-family: 'Kator Caption Khmer Serif', Georgia, serif;
+  font-weight: 700;
+  border-radius: 2px;
+}
+
+.kator-captions__preset-chip[data-preset='cobalt_pill'] {
+  background: var(--kator-caption-cobalt-bg);
+  color: var(--kator-caption-white-ink);
+  font-weight: 400;
+  border-radius: 999px;
 }
 
 .kator-captions__colors {
@@ -1429,6 +1536,64 @@
   padding: 0.18em 0.42em;
   border-radius: 0.16em;
   background-color: color-mix(in srgb, var(--kator-stage-canvas) 75%, transparent);
+  text-shadow: none;
+}
+
+.kator-preview-caption-draft[data-preset='cinema'] .kator-preview-caption-draft__text {
+  color: var(--kator-caption-cinema-ink);
+  font-family: 'Kator Caption Khmer Serif', Georgia, serif;
+  font-weight: 400;
+  text-shadow:
+    0 0.04em 0.1em color-mix(in srgb, var(--kator-stage-canvas) 81%, transparent),
+    0 0 0.32em color-mix(in srgb, var(--kator-stage-canvas) 72%, transparent);
+}
+
+.kator-preview-caption-draft[data-preset='cream_pill'] .kator-preview-caption-draft__text {
+  padding: 0.36em 0.62em;
+  color: var(--kator-carbon);
+  border-radius: 0.48em;
+  background-color: var(--kator-caption-cream-bg);
+  box-shadow: 0 0.09em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 49%, transparent);
+  text-shadow: none;
+}
+
+.kator-preview-caption-draft[data-preset='amber_pill'] .kator-preview-caption-draft__text {
+  padding: 0.38em 0.54em;
+  color: var(--kator-caption-amber-ink);
+  font-weight: 800;
+  text-align: left;
+  border-radius: 0.24em;
+  background-color: var(--kator-caption-amber-bg);
+  box-shadow: 0 0.09em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 49%, transparent);
+  text-shadow: none;
+}
+
+.kator-preview-caption-draft[data-preset='glow_hook'] .kator-preview-caption-draft__text {
+  color: var(--kator-caption-glow-ink);
+  font-weight: 800;
+  text-shadow:
+    0 0.05em 0.12em color-mix(in srgb, var(--kator-stage-canvas) 84%, transparent),
+    0 0 0.4em color-mix(in srgb, var(--kator-stage-canvas) 72%, transparent);
+}
+
+.kator-preview-caption-draft[data-preset='noir_strip'] .kator-preview-caption-draft__text {
+  padding: 0.46em 0.58em;
+  color: var(--kator-caption-noir-ink);
+  font-family: 'Kator Caption Khmer Serif', Georgia, serif;
+  font-weight: 700;
+  border-radius: 0.14em;
+  background-color: color-mix(in srgb, var(--kator-caption-noir-bg) 94%, transparent);
+  box-shadow: 0 0.08em 0.32em color-mix(in srgb, var(--kator-stage-canvas) 60%, transparent);
+  text-shadow: none;
+}
+
+.kator-preview-caption-draft[data-preset='cobalt_pill'] .kator-preview-caption-draft__text {
+  padding: 0.38em 0.68em;
+  color: var(--kator-caption-white-ink);
+  font-weight: 400;
+  border-radius: 999px;
+  background-color: var(--kator-caption-cobalt-bg);
+  box-shadow: 0 0.09em 0.36em color-mix(in srgb, var(--kator-stage-canvas) 53%, transparent);
   text-shadow: none;
 }
 

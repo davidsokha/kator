@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { EditCommand, KatorErrorCode, ProposalRecord, ProviderKind } from '@kator/contracts';
 import {
   ASSET_REGISTRY_CATEGORIES,
+  CAPTION_PRESETS,
   CoreValidationError,
   DRAWN_SHAPES,
   DRAWN_SHAPE_LIMITS,
@@ -54,7 +55,7 @@ const CAPTION_STYLE_JSON_SCHEMA = {
   additionalProperties: false,
   required: ['preset', 'size', 'bottom', 'color'],
   properties: {
-    preset: { type: 'string', enum: ['outline', 'box'] },
+    preset: { type: 'string', enum: [...CAPTION_PRESETS] },
     size: { type: 'number', minimum: 2, maximum: 15, description: '% of the stage short side' },
     bottom: { type: 'number', minimum: 2, maximum: 90, description: '% above the bottom edge' },
     color: { type: 'string', pattern: '^[0-9A-Fa-f]{6}$', description: 'Text colour, RRGGBB' },

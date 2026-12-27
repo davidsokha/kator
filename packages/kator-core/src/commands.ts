@@ -16,6 +16,8 @@ import {
   CAPTION_STYLE_ATTR,
   DEFAULT_CAPTION_STYLE,
   MAX_CAPTION_CUES,
+  MIN_CAPTION_CARD_CONTRAST,
+  captionCardContrast,
   captionCueToClip,
   clipToCaptionCue as captionOf,
   isCaptionClip,
@@ -1330,6 +1332,13 @@ function applySingleCommand(
     assertTrackUnlocked(track);
     if (!isCaptionTrack(track)) {
       throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Only a caption track has this style');
+    }
+    const contrast = captionCardContrast(cmd.style);
+    if (contrast && contrast.ratio < MIN_CAPTION_CARD_CONTRAST) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Caption colour #${contrast.inkRgb} has low contrast (${contrast.ratio.toFixed(1)}:1) on "${cmd.style.preset}"; choose a readable colour such as #${contrast.suggestedInk}`,
+      );
     }
     track.attrs[CAPTION_STYLE_ATTR] = canonicalJson(cmd.style);
     return;

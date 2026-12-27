@@ -33,6 +33,8 @@ import {
   everyClip,
   secondsToRationalTime,
   captionTextProblem,
+  MAX_SPEAKER_CHARS,
+  normalizeSpeaker,
   validateShape,
   normalizeCaptionText,
   parseTemplateShot,
@@ -1931,9 +1933,23 @@ async function handleProjectApiRequest(
       const message = err instanceof Error ? err.message : 'Invalid caption style';
       throw new ServerOperationError('UNSUPPORTED_MUTATION', message, 400);
     }
+    const rawSpeaker = body['speaker'];
+    let speaker: string | undefined;
+    if (rawSpeaker !== undefined) {
+      if (typeof rawSpeaker !== 'string') {
+        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Invalid speaker name', 400);
+      }
+      speaker = normalizeSpeaker(rawSpeaker);
+      if (speaker && [...speaker].length > MAX_SPEAKER_CHARS) {
+        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Speaker name is too long', 422);
+      }
+      if (speaker && captionTextProblem(speaker)) {
+        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Invalid speaker name', 422);
+      }
+    }
     const manager = proxyManagerFor(runtime, metadata.projectId);
     await serveDrawnPng(res, 'CAPTION_RENDER_FAILED', (signal) =>
-      manager.ensureCaptionRaster({ text, style, width, height, signal }),
+      manager.ensureCaptionRaster({ text, style, width, height, speaker, signal }),
     );
     return;
   }
