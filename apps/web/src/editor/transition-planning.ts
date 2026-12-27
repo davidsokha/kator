@@ -11,7 +11,8 @@ import {
   type TransitionFilm,
 } from '@kator/core';
 import { clipSettingPlan, type PlannedEdit, type RefusedEdit } from './edit-planning.js';
-import { shownSize } from './picture-layout.js';
+import { takenIds } from './group-view.js';
+import { isSheet, shownSize } from './picture-layout.js';
 import { stageOf, type TimelineClipView, type WorkspaceProjectView } from './workspace-store.js';
 
 function filmOf(project: WorkspaceProjectView): TransitionFilm {
@@ -23,7 +24,7 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
   const kindOf = (clip: TimelineClipView): TransitionClip['kind'] =>
     clip.caption
       ? 'caption'
-      : clip.template
+      : isSheet(clip)
         ? 'title'
         : kinds.get(clip.trackId) === 'audio'
           ? 'sound'
@@ -36,7 +37,8 @@ function filmOf(project: WorkspaceProjectView): TransitionFilm {
   return {
     stage: stageOf(project),
     timebase,
-    markers: project.markers ?? [],
+    markers: project.inside ? [] : (project.markers ?? []),
+    takenTrackIds: takenIds(project).tracks,
     tracks: project.tracks.map(({ id, kind, locked, hidden, muted }) => ({
       ...{ id, kind, locked },
       hidden: hidden === true,

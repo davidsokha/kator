@@ -23,7 +23,7 @@ import { FontFields } from './FontFields.js';
 import { InspectorSection } from './InspectorSection.js';
 import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
 import { planShape } from './keyframe-view.js';
-import { shownSize, tidyAngle, titleLayout } from './picture-layout.js';
+import { isSheet, shownSize, tidyAngle, titleLayout } from './picture-layout.js';
 import {
   stageOf,
   type MediaItemView,
@@ -100,8 +100,8 @@ export function ShapeSection({
   const { t } = useI18n();
   const stage = stageOf(project);
   const layout = titleLayout(clip, stage);
-  // A title's mask is measured on the stage it was designed on.
-  const picture = clip.template ? stage : shownSize(clip, media);
+  // The mask of a title or group is measured on the stage it was made on.
+  const picture = isSheet(clip) ? stage : shownSize(clip, media);
   if (!picture) return null;
   const shape = clip.shape ?? null;
   const commit = (next: ClipShape | null) => onSend(planShape(clip, next));
@@ -167,7 +167,7 @@ export function ShapeSection({
                   kind,
                   picture,
                   t('mask.defaultText'),
-                  layout ? titleBox(layout) : undefined,
+                  clip.group ? clip.group.box : layout ? titleBox(layout) : undefined,
                 ),
           )
         }

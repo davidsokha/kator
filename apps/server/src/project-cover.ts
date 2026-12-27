@@ -4,6 +4,7 @@ import type { ProjectMetadata } from '@kator/contracts';
 import {
   clipSpeed,
   computeCompositionDuration,
+  flattenGroups,
   parseFilmComposition,
   rationalTimeToSeconds,
 } from '@kator/core';
@@ -97,8 +98,8 @@ function coverCandidates(
 ): Candidate[] {
   const isPicture = (asset: AssetRecord) =>
     /^(video|image)\//.test(derivableMediaType(asset) ?? '');
-  const placed = film.tracks
-    .filter(({ attrs }) => attrs['hidden'] !== true && attrs['hidden'] !== 'true')
+  const placed = flattenGroups(film)
+    .tracks.filter(({ attrs }) => attrs['hidden'] !== true && attrs['hidden'] !== 'true')
     .flatMap(({ clips }) => clips)
     .filter(({ tag, disabled }) => !disabled && (tag === 'video' || tag === 'img'))
     .map((clip) => ({ clip, at: rationalTimeToSeconds(clip.at) }))

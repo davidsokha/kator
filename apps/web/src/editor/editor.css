@@ -1216,6 +1216,11 @@
   pointer-events: none;
 }
 
+/* A group that is placed as one picture: as large as the stage, with nothing outside it. */
+.kator-preview-group--boxed {
+  overflow: hidden;
+}
+
 .kator-preview-group > .kator-preview-video {
   position: absolute;
   inset: 0;
@@ -3619,6 +3624,30 @@
   border-bottom: 1px solid var(--kator-border-subtle);
   color: var(--kator-text-muted);
   font-size: var(--kator-size-base);
+}
+
+.kator-timeline-group {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-1) var(--kator-space-3);
+  border-bottom: 1px solid var(--kator-border-subtle);
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+}
+
+.kator-timeline-group > strong {
+  overflow: hidden;
+  color: var(--kator-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-group-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kator-space-2);
+  margin-top: var(--kator-space-2);
 }
 
 .kator-timeline-notice > svg {

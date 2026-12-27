@@ -4,7 +4,7 @@ import { shapeGeometry, shapeTextPreviewLayout, type PixelRect } from '@kator/co
 import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon } from '../ui/icons.js';
 import { StatusBadge } from '../ui/primitives.js';
-import { coveredRects, pictureRect, shapeMaskId } from './picture-layout.js';
+import { coveredRects, isSheet, pictureRect, shapeMaskId } from './picture-layout.js';
 import type { MediaItemView, StageSize, TimelineClipView } from './workspace-store.js';
 
 export interface ShapeTextInput {
@@ -216,8 +216,9 @@ export function ShapeMasks({
   let problem: string | null = null;
   const masks = [...shown.values()].flatMap(({ clip, media }) => {
     const shape = clip.shape!;
-    // A title's mask is part of its picture, which is as large as the stage and is moved afterwards.
-    const rect = clip.template ? { x: 0, y: 0, ...stage } : pictureRect(clip, media, stage);
+    // The mask of a title or group is part of its picture, which is as large as the stage and is
+    // moved afterwards.
+    const rect = isSheet(clip) ? { x: 0, y: 0, ...stage } : pictureRect(clip, media, stage);
     if (!rect) return [];
     const text = shape.kind === 'text' ? texts.get(textKey(shape)) : undefined;
     if (text && 'error' in text) problem = text.error;

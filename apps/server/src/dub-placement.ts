@@ -1,6 +1,7 @@
 import type { DubbingSession, DubbingCue, DubbingMode } from '@kator/contracts';
 import {
   captionTrackCues,
+  flattenGroups,
   isCaptionTrack,
   rationalTimeToSeconds,
   clipSpeed,
@@ -23,7 +24,9 @@ export function resolveDubPlacement(
 ) {
   const { document, metadata } = state;
   const asset = metadata.assets.find((a) => a.assetId === assetId);
-  const clip = document.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+  const clip = flattenGroups(document)
+    .tracks.flatMap((t) => t.clips)
+    .find((c) => c.id === clipId);
   if (
     !asset ||
     !clip ||

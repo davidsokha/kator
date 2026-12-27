@@ -1,5 +1,6 @@
 import type { DiagnosticEntry, ProjectMetadata } from '@kator/contracts';
 import { clipTimelineDuration, type ParsedClip, type ParsedFilmDocument } from './film.js';
+import { flattenGroups } from './groups.js';
 import { inferTrackKind } from './media-kind.js';
 import { clipKeyframes, hasMotion, hasShapeMotion } from './keyframes.js';
 import { clipFraming, clipLook, framingRect, turnedSize } from './reel.js';
@@ -25,8 +26,8 @@ interface Gap {
 
 /** Everything that puts a picture on the stage, titles included, in time order. */
 function shownClips(document: ParsedFilmDocument): Shown[] {
-  return document.tracks
-    .filter(
+  return flattenGroups(document)
+    .tracks.filter(
       (track) =>
         track.attrs['hidden'] !== true && inferTrackKind(track.id, track.clips[0]?.tag) !== 'audio',
     )

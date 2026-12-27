@@ -101,11 +101,28 @@ export interface ParsedTrack {
   readonly clips: readonly ParsedClip[];
 }
 
+/** Several pieces that play as one clip; see `groups.ts`. */
+export interface ParsedGroup {
+  /** The clip that plays them, on one of the film's own tracks. */
+  readonly id: string;
+  /** Their tracks, bottom first. Times count from the start of the group's contents. */
+  readonly tracks: readonly ParsedTrack[];
+}
+
+/** What a group's clip names as its source, and the section attributes that hold its contents. */
+export const GROUP_SOURCE = 'kator:group';
+const GROUP_ATTR = 'data-kator-group';
+/** Used in place of `id`, so that a Kator without groups refuses the film and does not misread it. */
+const GROUP_TRACK_ATTR = 'data-kator-track';
+
 export interface ParsedFilmDocument {
   readonly width: number;
   readonly height: number;
   readonly timebase: TimebaseSpec;
+  /** The film's own tracks. What is inside a group is not among them. */
   readonly tracks: readonly ParsedTrack[];
+  /** Absent when there are none. */
+  readonly groups?: readonly ParsedGroup[];
   /** Timeline markers in time order. Absent when there are none. */
   readonly markers?: readonly TimelineMarker[];
 }
@@ -209,6 +226,7 @@ export function parseFilmComposition(
   const tracks: ParsedTrack[] = [];
   const seenTrackIds = new Set<string>();
   const seenClipIds = new Set<string>();
+  const groups = new Map<string, ParsedTrack[]>();
 
   SECTION_OPEN_RE.lastIndex = 0;
   let secMatch: RegExpExecArray | null;
@@ -216,7 +234,10 @@ export function parseFilmComposition(
     const rawSecAttrs = secMatch[1] ?? '';
     const secBody = secMatch[2] ?? '';
     const secAttrs = parseAttributes(rawSecAttrs);
-    const trackId = typeof secAttrs['id'] === 'string' ? secAttrs['id'] : '';
+    const { [GROUP_ATTR]: groupId, [GROUP_TRACK_ATTR]: innerId, ...ownAttrs } = secAttrs;
+    const grouped = typeof groupId === 'string';
+    const named = grouped ? innerId : secAttrs['id'];
+    const trackId = typeof named === 'string' ? named : '';
     if (!trackId) {
       throw new CoreValidationError(
         'UNSUPPORTED_MUTATION',
@@ -300,17 +321,51 @@ export function parseFilmComposition(
       });
     }
 
-    tracks.push({
+    const track: ParsedTrack = {
       id: trackId,
       locked: secAttrs['locked'] === true,
-      attrs: secAttrs,
+      attrs: grouped ? { ...ownAttrs, id: trackId } : secAttrs,
       clips,
-    });
+    };
+    if (!grouped) tracks.push(track);
+    else if (groups.has(groupId)) groups.get(groupId)!.push(track);
+    else groups.set(groupId, [track]);
+  }
+
+  const groupClips = new Set(
+    tracks.flatMap((track) => track.clips.flatMap((c) => (isGroupClip(c) ? [c.id] : []))),
+  );
+  const nested = [...groups.values()].flat().some((track) => track.clips.some(isGroupClip));
+  if (
+    nested ||
+    groupClips.size !== groups.size ||
+    [...groups.keys()].some((id) => !groupClips.has(id))
+  ) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      nested
+        ? 'A group in film.html cannot hold another group'
+        : 'Every group in film.html must have its clip and its contents',
+    );
   }
 
   const bodyAttrs = parseAttributes(BODY_OPEN_RE.exec(html)?.[1] ?? '');
   const markers = parseMarkers(bodyAttrs[MARKERS_ATTR], timebase);
-  return { width, height, timebase, tracks, ...(markers.length ? { markers } : {}) };
+  return {
+    width,
+    height,
+    timebase,
+    tracks,
+    ...(groups.size
+      ? { groups: [...groups].map(([id, contents]) => ({ id, tracks: contents })) }
+      : {}),
+    ...(markers.length ? { markers } : {}),
+  };
+}
+
+/** Whether a clip plays a group of pieces. */
+export function isGroupClip(clip: Pick<ParsedClip, 'sourcePath'>): boolean {
+  return clip.sourcePath === GROUP_SOURCE;
 }
 
 function serializeAttributes(attrs: Readonly<Record<string, string | true>>): string {
@@ -364,21 +419,32 @@ function serializeClip(clip: ParsedClip): string {
 
 /** Serializes canonical film.html, preserving raw spans for untouched clips. */
 export function serializeFilmComposition(doc: ParsedFilmDocument): string {
-  const sections = doc.tracks.map((track) => {
-    const attrs: Record<string, string | true> = { ...track.attrs, id: track.id };
+  const serializeTrack = (track: ParsedTrack, groupId?: string) => {
+    const name: Record<string, string> =
+      groupId === undefined
+        ? { id: track.id }
+        : { [GROUP_ATTR]: groupId, [GROUP_TRACK_ATTR]: track.id };
+    const attrs: Record<string, string | true> = { ...track.attrs, ...name };
+    if (groupId !== undefined) delete attrs['id'];
     if (track.locked) {
       attrs['locked'] = true;
     } else {
       delete attrs['locked'];
     }
-    const ordered: Record<string, string | true> = { id: track.id };
+    const ordered: Record<string, string | true> = { ...name };
     if (track.locked) ordered['locked'] = true;
     for (const [k, v] of Object.entries(attrs)) {
       if (!(k in ordered)) ordered[k] = v;
     }
     const inner = track.clips.map((c) => `  ${serializeClip(c)}`).join('\n');
     return `<section ${serializeAttributes(ordered)}>\n${inner ? `${inner}\n` : ''}</section>`;
-  });
+  };
+  const sections = [
+    ...doc.tracks.map((track) => serializeTrack(track)),
+    ...(doc.groups ?? []).flatMap(({ id, tracks }) =>
+      tracks.map((track) => serializeTrack(track, id)),
+    ),
+  ];
 
   const body = doc.markers?.length
     ? `<body ${serializeAttributes({ [MARKERS_ATTR]: serializeMarkers(doc.markers) })}>`

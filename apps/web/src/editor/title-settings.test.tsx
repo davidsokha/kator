@@ -174,7 +174,7 @@ describe('a title in the preview', () => {
     const cut = viewOf(titled(mask(TOP), place({ mode: 'fit', zoom: 1, x: 0, y: 0.2 })));
     expect(at(cut, 0.5, 0.68)).toBe('cut');
     expect(at(cut, 0.5, 0.72)).toBe('p1');
-    expect(clipOutline(upright, clipOf(upright))?.angle).toBe(90);
+    expect(clipOutline(upright, clipOf(upright), t(48))?.angle).toBe(90);
   });
 
   it('has handles to move, resize and turn it, but no crop', () => {

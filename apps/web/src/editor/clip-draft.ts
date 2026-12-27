@@ -1,6 +1,6 @@
 import type { CaptionStyle, ClipFraming, ClipLook, ClipMask, ClipShape } from '@kator/contracts';
 import { keyframesUnder } from './keyframe-view.js';
-import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
+import { mapClips, type TimelineClipView, type WorkspaceProjectView } from './workspace-store.js';
 
 /**
  * A change being dragged or slid but not saved yet. It is drawn over the project in this window
@@ -34,10 +34,8 @@ export function applyDraft<T extends WorkspaceProjectView | null>(
     };
   }
   const { kind: _kind, clipId, ...patch } = draft;
-  return {
-    ...project,
-    clips: project.clips.map((clip) =>
-      clip.id === clipId ? { ...clip, ...patch, keyframes: keyframesUnder(clip, patch) } : clip,
-    ),
-  };
+  const drafted = mapClips(project, (clip) =>
+    clip.id === clipId ? { ...clip, ...patch, keyframes: keyframesUnder(clip, patch) } : clip,
+  );
+  return { ...project, ...drafted };
 }

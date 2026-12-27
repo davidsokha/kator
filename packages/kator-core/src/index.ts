@@ -29,6 +29,9 @@ export {
   parseFilmComposition,
   reconstructRationalSeconds,
   serializeFilmComposition,
+  GROUP_SOURCE,
+  isGroupClip,
+  type ParsedGroup,
   type ParsedClip,
   type ParsedFilmDocument,
   type ParsedTrack,
@@ -46,6 +49,25 @@ export {
   type CompiledEditResult,
 } from './commands.js';
 export { COMMAND_ACCESS, assertAgentCommand, type AgentCommandKind } from './agent-commands.js';
+
+export {
+  GROUP_MIDDLE_ATTR,
+  GROUP_NAME_ATTR,
+  GROUP_NAME_MAX,
+  contentsEnd,
+  cutClip,
+  everyClip,
+  filmGroups,
+  filmScopes,
+  flattenGroups,
+  groupDrawScale,
+  groupMiddle,
+  groupOrigin,
+  middleOfBoxes,
+  placedContents,
+  type FilmGroup,
+  type GroupMiddle,
+} from './groups.js';
 
 export {
   EMBEDDED_AUDIO_ATTR,

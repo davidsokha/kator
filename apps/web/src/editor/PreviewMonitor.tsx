@@ -65,8 +65,10 @@ import {
   TemplateOverlays,
   activeTemplates,
   compositionZOrder,
+  type GroupLayer,
   type TemplateImageLoader,
 } from './template-overlay.js';
+import { clipAtTime, flatProject, groupAround } from './group-view.js';
 import { CaptionOverlay, type CaptionImageLoader } from './caption-overlay.js';
 import { clipAtSource } from './keyframe-view.js';
 import { PictureMasks } from './PictureMasks.js';
@@ -86,9 +88,14 @@ import {
   framedPictureStyle,
   isPlaced,
   isOnPicture,
+  isPlacedTitle,
+  isSheet,
+  ontoSheet,
   pictureRect,
+  placedTitleStyle,
   rectStyle,
   shapeRect,
+  turnVector,
 } from './picture-layout.js';
 import {
   parseProxyUrl,
@@ -173,6 +180,10 @@ export interface PreviewMonitorProps {
   readonly onClearSelection?: (() => void) | undefined;
   /** Clicking a picture, title or subtitle in the preview selects its clip. */
   readonly onSelectClip?: ((clipId: string) => void) | undefined;
+  /** The group whose pieces are edited. The whole film is still shown. */
+  readonly openGroupId?: string | null | undefined;
+  /** Double-clicking a group opens it. */
+  readonly onOpenGroup?: ((groupId: string) => void) | undefined;
   readonly inspectorOpen?: boolean | undefined;
   readonly onToggleInspector?: (() => void) | undefined;
   /** Normalized OCR subtitle area shown when the Transcript tab is open. */
@@ -259,12 +270,12 @@ function findClipsOnTrackKind(
       trackById.set(track.id, track);
     }
   });
-  // Template clips are drawn by the template layer, never played as media.
+  // Template clips are drawn by the template layer, never played as media, and groups are neither.
   const matchingClips = project.clips
     .map((clip, clipIndex) => ({ clip, clipIndex, trackIdx: trackOrder.get(clip.trackId) }))
     .filter(
       (entry): entry is { clip: TimelineClipView; clipIndex: number; trackIdx: number } =>
-        entry.trackIdx !== undefined && !entry.clip.template,
+        entry.trackIdx !== undefined && !isSheet(entry.clip),
     )
     .sort((a, b) => a.trackIdx - b.trackIdx || a.clipIndex - b.clipIndex);
 
@@ -639,6 +650,8 @@ export function PreviewMonitor({
   ocrRegion,
   ocrRegionActive = false,
   onOcrRegionChange,
+  openGroupId = null,
+  onOpenGroup,
 }: PreviewMonitorProps) {
   // Running backwards is a series of seeks made by the editor, so the media itself is paused.
   const playbackRate = shuttleRate > 0 ? shuttleRate : 1;
@@ -647,7 +660,10 @@ export function PreviewMonitor({
     savedProject,
     editorClipEditing,
   );
-  const { project, sounds } = useMemo(() => playbackView(editedProject), [editedProject]);
+  const { project, sounds } = useMemo(
+    () => playbackView(editedProject && flatProject(editedProject)),
+    [editedProject],
+  );
   const { t } = useI18n();
   const zoomOptions: readonly SelectOption<PreviewZoomMode>[] = [
     { value: 'fit', label: t('preview.zoomFit') },
@@ -747,9 +763,11 @@ export function PreviewMonitor({
     sounds,
   );
   const zOrder = project ? compositionZOrder(project, playhead) : undefined;
-  const active = activeVisualClips[0] ?? null;
+  // A piece of a group that is placed as one picture is drawn into that, never as the main one.
+  const isBoxed = (item: ActivePreviewClip) => Boolean(item.clip.piece?.boxed);
+  const active = activeVisualClips.find((item) => !isBoxed(item)) ?? null;
   const primaryZIndex = active ? (zOrder?.get(active.clip.id) ?? 0) : 0;
-  const extraVisualClips = activeVisualClips.slice(1);
+  const extraVisualClips = activeVisualClips.filter((item) => item !== active);
   const activeAudioClips = findClipsOnTrackKind(
     project,
     playhead,
@@ -762,12 +780,11 @@ export function PreviewMonitor({
   const lookahead = FOLLOWER_LOOKAHEAD_SECONDS * playbackRate;
   const trackIndex = (item: ActivePreviewClip) =>
     project?.tracks.findIndex((track) => track.id === item.clip.trackId) ?? -1;
-  const upcomingVisualClips =
-    isPlaying && active
-      ? findClipsOnTrackKind(project, playhead, playheadSeconds, 'video', sounds, lookahead).filter(
-          (item) => trackIndex(item) > trackIndex(active),
-        )
-      : [];
+  const upcomingVisualClips = isPlaying
+    ? findClipsOnTrackKind(project, playhead, playheadSeconds, 'video', sounds, lookahead).filter(
+        (item) => isBoxed(item) || (active !== null && trackIndex(item) > trackIndex(active)),
+      )
+    : [];
   const upcomingAudioClips = isPlaying
     ? findClipsOnTrackKind(project, playhead, playheadSeconds, 'audio', sounds, lookahead)
     : [];
@@ -937,7 +954,7 @@ export function PreviewMonitor({
       .filter(
         (clip) =>
           clip.trackId === active.clip.trackId &&
-          !clip.template &&
+          !isSheet(clip) &&
           !clip.missing &&
           mediaById.get(clip.mediaId)?.kind === 'video',
       )
@@ -1060,6 +1077,12 @@ export function PreviewMonitor({
     };
   }, [activeAudioUrl, isAudioClip, onAudioElementChange]);
 
+  /** Its fades run over the whole clip, also when its group shows only a part of it. */
+  const fadeOf = (item: ActivePreviewClip, fades = item.clip.fades): number => {
+    const { startTime, durationTime } = item.clip.uncut ?? item.clip;
+    const elapsed = playheadSeconds - rationalTimeToSeconds(startTime);
+    return fadeGainAt(fades, elapsed, rationalTimeToSeconds(durationTime));
+  };
   // The same volume and ducking rule export uses, scaled by the local preview monitor volume.
   const clipGain = (item: ActivePreviewClip | null): number => {
     if (!item) return monitorVolume;
@@ -1067,18 +1090,13 @@ export function PreviewMonitor({
     const gain =
       ((item.clip.volume ?? 100) / 100) *
       duckGainAt(others, playheadSeconds) *
-      fadeGainAt(
-        sounds.has(item.clip.id) ? sounds.get(item.clip.id)?.fades : item.clip.fades,
-        playheadSeconds - item.startSeconds,
-        item.durationSeconds,
-      ) *
+      fadeOf(item, sounds.has(item.clip.id) ? sounds.get(item.clip.id)?.fades : item.clip.fades) *
       monitorVolume;
     return Math.max(0, gain);
   };
   /** How solid a picture is: its opacity and fades, by the rule export uses. */
   const pictureOpacity = (item: ActivePreviewClip): number =>
-    ((item.clip.look?.opacity ?? 100) / 100) *
-    fadeGainAt(item.clip.fades, playheadSeconds - item.startSeconds, item.durationSeconds);
+    ((item.clip.look?.opacity ?? 100) / 100) * fadeOf(item);
   const primaryGain = clipGain(active);
   const audioGain = clipGain(activeAudio);
   const primaryGainRef = useRef(primaryGain);
@@ -1107,11 +1125,17 @@ export function PreviewMonitor({
       <PictureMasks clip={active.clip} media={active.media} stage={stage} zIndex={primaryZIndex} />
     ) : null;
   const activeTitles = project ? activeTemplates(project, playhead) : [];
-  /** The clip's picture, or its title, when it can be dragged now. */
+  /** The groups on screen, as they are now. */
+  const activeGroups = (project?.clips ?? []).flatMap((clip) =>
+    project && clip.group && zOrder?.has(clip.id) ? [clipAtTime(project, clip, playhead)] : [],
+  );
+  /** The clip's picture, or its title or group, when it can be dragged now. */
   const reframable = (clipId: string | null | undefined): ShapedPicture | undefined => {
     if (!clipEditing || isPlaying || !clipId) return undefined;
     const title = activeTitles.find(({ clip }) => clip.id === clipId && !clip.locked);
     if (title) return { clip: title.clip, media: undefined };
+    const group = activeGroups.find(({ id, locked }) => id === clipId && !locked);
+    if (group) return { clip: group, media: undefined };
     return activeVisualClips.find(
       (item) =>
         item.clip.id === clipId &&
@@ -1124,6 +1148,8 @@ export function PreviewMonitor({
     );
   };
   const editable = reframable(selectedClipId);
+  const editableGroup =
+    project && editable ? groupAround(project, editable.clip, playhead) : undefined;
 
   useEffect(() => {
     onMutedChange?.(muted);
@@ -1177,7 +1203,7 @@ export function PreviewMonitor({
 
   function clipAt(clientX: number, clientY: number) {
     const point = stagePoint(clientX, clientY);
-    return project && point ? clipAtPreviewPoint(project, playhead, point) : null;
+    return project && point ? clipAtPreviewPoint(project, playhead, point, openGroupId) : null;
   }
 
   /** Selects what is drawn under a click on the stage, or clears the selection. */
@@ -1193,7 +1219,9 @@ export function PreviewMonitor({
     const point = stagePoint(clientX, clientY);
     const rect = pictureRect(editable.clip, editable.media, stage);
     const masked = shapeRect(editable.clip, editable.media, stage);
-    if (!point || !rect || !masked || isOnPicture(editable.clip, rect, point, masked)) return false;
+    if (!point || !rect || !masked) return false;
+    const at = editableGroup ? ontoSheet(editableGroup, stage, point) : point;
+    if (isOnPicture(editable.clip, rect, at, masked)) return false;
     return clipAt(clientX, clientY) !== null;
   }
 
@@ -1215,6 +1243,7 @@ export function PreviewMonitor({
     const box = stageRef.current?.getBoundingClientRect();
     const clip = reframable(clipAt(clientX, clientY)?.id)?.clip;
     if (!box || !box.width || !box.height) return;
+    const around = project && clip ? groupAround(project, clip, playhead)?.framing : undefined;
     cancelGrabRef.current?.();
     let last: ClipFraming | null = null;
     let dragged = false;
@@ -1227,7 +1256,13 @@ export function PreviewMonitor({
         if (clip) onSelectClip(clip.id);
       }
       if (!clip) return;
-      last = dragFraming(clip.framing ?? DEFAULT_FRAMING, px / box.width, py / box.height);
+      const by = turnVector({ x: px, y: py }, -(around?.angle ?? 0));
+      const zoom = around?.zoom ?? 1;
+      last = dragFraming(
+        clip.framing ?? DEFAULT_FRAMING,
+        by.x / zoom / box.width,
+        by.y / zoom / box.height,
+      );
       clipEditing.onDraftFraming(clip.id, last);
     };
     const stop = () => {
@@ -2039,6 +2074,93 @@ export function PreviewMonitor({
     projectDuration,
   ]);
 
+  const pictureLayers = inFixedOrder(extraVisualClips, upcomingVisualClips);
+  const drawPicture = (entry: ReturnType<typeof inFixedOrder>[number], index: number) => {
+    const { item: layer, upcoming } = entry;
+    const resolved = resolveClipPreviewUrl(
+      layer.media,
+      layer.clip.missing,
+      lowSpecProfile,
+      failedProxyUrls,
+      proxies,
+    );
+    if (!resolved.previewUrl) return null;
+    // The same elements stay mounted when the clip starts, already loaded.
+    return (
+      <div
+        key={layer.clip.id}
+        className="kator-preview-group"
+        aria-hidden={upcoming ? true : undefined}
+        style={{
+          zIndex: zOrder?.get(layer.clip.id) ?? index + 1,
+          opacity: upcoming ? 0 : pictureOpacity(layer),
+        }}
+      >
+        <OverlayVisualLayer
+          item={layer}
+          previewUrl={resolved.previewUrl}
+          isPlaying={followersPlaying && (!upcoming || startsNow(layer))}
+          upcoming={upcoming}
+          playbackRate={playbackRate}
+          muted={muted}
+          lowSpecProfile={lowSpecProfile}
+          seekVersion={seekVersion}
+          seekIntent={seekIntent}
+          zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
+          volume={clipGain(layer)}
+          pictureStyle={framedPictureStyle(layer.clip, layer.media, stage)}
+          readLiveTimelineSeconds={readLiveTimelineSeconds}
+          onMediaError={(failedUrl) => {
+            if (proxies.revalidate(failedUrl)) return;
+            if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
+              setFailedProxyUrls((prev) => {
+                if (prev.has(failedUrl)) return prev;
+                const next = new Set(prev);
+                if (next.size >= 64) {
+                  const oldest = next.values().next().value;
+                  if (oldest !== undefined) next.delete(oldest);
+                }
+                next.add(failedUrl);
+                return next;
+              });
+            }
+          }}
+        />
+        {layer.trackHidden || upcoming ? null : (
+          <PictureMasks
+            clip={layer.clip}
+            media={layer.media}
+            stage={stage}
+            zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
+          />
+        )}
+      </div>
+    );
+  };
+  const layersIn = (groupId: string) =>
+    pictureLayers.filter(
+      ({ item }) => item.clip.piece?.boxed && item.clip.piece.groupId === groupId,
+    );
+  const groupLayers = (project?.clips ?? []).flatMap((clip): GroupLayer[] => {
+    if (!project || !clip.group || !isPlacedTitle(clip)) return [];
+    const pictures = layersIn(clip.id);
+    if (!zOrder?.has(clip.id) && !pictures.length) return [];
+    const now = clipAtTime(project, clip, playhead);
+    const elapsed = playheadSeconds - rationalTimeToSeconds(clip.startTime);
+    const fade = fadeGainAt(clip.fades, elapsed, rationalTimeToSeconds(clip.durationTime));
+    return [
+      {
+        id: clip.id,
+        style: {
+          ...placedTitleStyle(now, stage, { x: 0, y: 0 }),
+          opacity: ((now.look?.opacity ?? 100) / 100) * fade,
+          zIndex: zOrder?.get(clip.id) ?? 0,
+        },
+        pictures: pictures.map(drawPicture),
+      },
+    ];
+  });
+
   return (
     <section
       className="kator-preview-region"
@@ -2055,6 +2177,13 @@ export function PreviewMonitor({
         ) {
           onClearSelection?.();
         }
+      }}
+      onDoubleClick={(event) => {
+        const { target, clientX, clientY } = event;
+        if (!onOpenGroup || !(target instanceof HTMLElement)) return;
+        if (!isStageSurface(target) && !target.closest('.kator-transform')) return;
+        const hit = clipAt(clientX, clientY);
+        if (hit?.group) onOpenGroup(hit.id);
       }}
     >
       {onToggleInspector ? (
@@ -2412,73 +2541,15 @@ export function PreviewMonitor({
                     </span>
                   </div>
                 ) : null}
-                {inFixedOrder(extraVisualClips, upcomingVisualClips).map((entry, index) => {
-                  const { item: layer, upcoming } = entry;
-                  const resolved = resolveClipPreviewUrl(
-                    layer.media,
-                    layer.clip.missing,
-                    lowSpecProfile,
-                    failedProxyUrls,
-                    proxies,
-                  );
-                  if (!resolved.previewUrl) return null;
-                  // The same elements stay mounted when the clip starts, already loaded.
-                  return (
-                    <div
-                      key={layer.clip.id}
-                      className="kator-preview-group"
-                      aria-hidden={upcoming ? true : undefined}
-                      style={{
-                        zIndex: zOrder?.get(layer.clip.id) ?? index + 1,
-                        opacity: upcoming ? 0 : pictureOpacity(layer),
-                      }}
-                    >
-                      <OverlayVisualLayer
-                        item={layer}
-                        previewUrl={resolved.previewUrl}
-                        isPlaying={followersPlaying && (!upcoming || startsNow(layer))}
-                        upcoming={upcoming}
-                        playbackRate={playbackRate}
-                        muted={muted}
-                        lowSpecProfile={lowSpecProfile}
-                        seekVersion={seekVersion}
-                        seekIntent={seekIntent}
-                        zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
-                        volume={clipGain(layer)}
-                        pictureStyle={framedPictureStyle(layer.clip, layer.media, stage)}
-                        readLiveTimelineSeconds={readLiveTimelineSeconds}
-                        onMediaError={(failedUrl) => {
-                          if (proxies.revalidate(failedUrl)) return;
-                          if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
-                            setFailedProxyUrls((prev) => {
-                              if (prev.has(failedUrl)) return prev;
-                              const next = new Set(prev);
-                              if (next.size >= 64) {
-                                const oldest = next.values().next().value;
-                                if (oldest !== undefined) next.delete(oldest);
-                              }
-                              next.add(failedUrl);
-                              return next;
-                            });
-                          }
-                        }}
-                      />
-                      {layer.trackHidden || upcoming ? null : (
-                        <PictureMasks
-                          clip={layer.clip}
-                          media={layer.media}
-                          stage={stage}
-                          zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
+                {pictureLayers.filter(({ item }) => !isBoxed(item)).map(drawPicture)}
                 <ShapeMasks
                   pictures={[
                     ...activeVisualClips,
                     ...upcomingVisualClips,
-                    ...activeTitles.map(({ clip }) => ({ clip, media: undefined })),
+                    ...[...activeTitles.map(({ clip }) => clip), ...activeGroups].map((clip) => ({
+                      clip,
+                      media: undefined,
+                    })),
                     ...(standbyInfo ? [standbyInfo.picture] : []),
                   ]}
                   clips={project?.clips ?? []}
@@ -2491,6 +2562,7 @@ export function PreviewMonitor({
                     playhead={playhead}
                     loadImage={loadTemplateImage}
                     zIndexByClipId={zOrder}
+                    groups={groupLayers}
                   />
                 ) : null}
                 {project?.tracks.some((track) => track.kind === 'captions') ? (
@@ -2600,6 +2672,7 @@ export function PreviewMonitor({
                   project={project}
                   playhead={playhead}
                   boxedClipId={editable?.clip.id}
+                  openGroupId={openGroupId}
                 />
               ) : null}
               {editable && clipEditing ? (
@@ -2610,6 +2683,7 @@ export function PreviewMonitor({
                   handlers={clipEditing}
                   onPickAt={selectAtPoint}
                   isOnOther={isOnOtherClip}
+                  group={editableGroup}
                 />
               ) : null}
             </div>

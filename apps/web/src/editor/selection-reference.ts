@@ -22,11 +22,12 @@ export function selectionReference(
 ): string | null {
   if (!project) return null;
   if (context === 'timeline') {
+    const inside = project.inside ? `, in group ${project.inside.groupId}` : '';
     const lines = project.clips
       .filter((clip) => timelineSelection.includes(clip.id))
       .map(
         (clip) =>
-          `- clip ${clip.id} "${clip.label}" on track ${clip.trackId}, starts ${formatTimecode(clip.startTime)}, duration ${formatTimecode(clip.durationTime)}, media ${clip.mediaId}`,
+          `- ${clip.group ? 'group' : 'clip'} ${clip.id} "${clip.label}" on track ${clip.trackId}, starts ${formatTimecode(clip.startTime)}, duration ${formatTimecode(clip.durationTime)}${clip.group ? '' : `, media ${clip.mediaId}`}${inside}`,
       );
     return lines.length > 0 ? `Selected on the timeline:\n${listed(lines)}` : null;
   }

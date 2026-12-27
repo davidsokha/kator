@@ -54,6 +54,7 @@ import { Circle } from '@phosphor-icons/react/dist/ssr/Circle';
 import { LineSegment } from '@phosphor-icons/react/dist/ssr/LineSegment';
 import { Rectangle } from '@phosphor-icons/react/dist/ssr/Rectangle';
 import { Shapes } from '@phosphor-icons/react/dist/ssr/Shapes';
+import { Stack } from '@phosphor-icons/react/dist/ssr/Stack';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
 import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
 import { ArrowUUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUUpRight';
@@ -1420,6 +1421,18 @@ export function TransitionsIcon({ size = 16, className, style }: IconProps) {
 export function ShapesIcon({ size = 16, className, style }: IconProps) {
   return (
     <Shapes
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function StackIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Stack
       size={size}
       weight={ICON_WEIGHT}
       className={className}

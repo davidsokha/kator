@@ -14,7 +14,7 @@ import { planFraming, type EditPlan } from './edit-planning.js';
 import { InspectorSection } from './InspectorSection.js';
 import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
 import { TurnButtons } from './LookSections.js';
-import { homeMiddle, pictureRect, shownSize, tidyAngle } from './picture-layout.js';
+import { homeMiddle, isSheet, pictureRect, shownSize, tidyAngle } from './picture-layout.js';
 import { PICTURE_ZOOM_MAX } from './PreviewTransform.js';
 import {
   stageOf,
@@ -138,7 +138,7 @@ export function PositionSection({
           onChange={(value) => draft({ ...framing, angle: tidyAngle(value) })}
           onCommit={(value) => commit({ ...framing, angle: tidyAngle(value) })}
         />
-        {clip.template ? null : <TurnButtons clip={clip} disabled={disabled} onSend={onSend} />}
+        {isSheet(clip) ? null : <TurnButtons clip={clip} disabled={disabled} onSend={onSend} />}
       </div>
       <RangeField
         label={t('inspector.zoom')}

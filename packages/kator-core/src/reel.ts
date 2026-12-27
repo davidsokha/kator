@@ -6,7 +6,13 @@ import type {
   ClipLook,
   ClipMask,
 } from '@kator/contracts';
-import { clipTimelineDuration, type ParsedClip, type ParsedFilmDocument } from './film.js';
+import {
+  clipTimelineDuration,
+  type ParsedClip,
+  type ParsedFilmDocument,
+  type ParsedTrack,
+} from './film.js';
+import { filmGroups, placedContents } from './groups.js';
 import { clipPlaysEmbeddedAudio } from './links.js';
 import { CoreValidationError, rationalTimeToSeconds } from './timing.js';
 
@@ -393,8 +399,13 @@ export interface DuckSpan {
 
 /** Every span that lowers other tracks, in time order, with near-touching spans joined. */
 export function duckSpans(doc: ParsedFilmDocument): DuckSpan[] {
+  const contents = new Map<string, ParsedTrack[]>();
+  for (const group of filmGroups(doc).values()) {
+    const { id } = group.track;
+    contents.set(id, [...(contents.get(id) ?? []), ...placedContents(group, doc.timebase)]);
+  }
   const spans: DuckSpan[] = [];
-  for (const track of doc.tracks) {
+  for (const track of doc.tracks.flatMap((own) => [own, ...(contents.get(own.id) ?? [])])) {
     if (track.attrs['muted'] === true || track.attrs['muted'] === 'true') continue;
     const own: DuckSpan[] = [];
     for (const clip of track.clips) {

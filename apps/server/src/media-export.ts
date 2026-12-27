@@ -42,16 +42,22 @@ import {
   clipVolume,
   duckSpans,
   duckSpansFor,
+  filmGroups,
+  flattenGroups,
   foldLinkedAudio,
+  groupDrawScale,
+  groupMiddle,
   framingRect,
   shownPicture,
   type ShownPicture,
   inferMediaKind,
   isCaptionClip,
   isCaptionTrack,
+  isGroupClip,
   maskBlurSigma,
   maskPixelRect,
   parseFilmComposition,
+  placedContents,
   planExportParts,
   rationalTimeToSeconds,
   type DuckSpan,
@@ -137,8 +143,9 @@ export interface ExportJobState {
 
 export interface PlannedExportClip {
   readonly clip: ParsedClip;
-  readonly kind: 'video' | 'image' | 'audio' | 'template';
-  /** For templates, the derived PNG; the font is verified when it is drawn. */
+  /** `group` is the clear picture that the pieces of a group are drawn on. */
+  readonly kind: 'video' | 'image' | 'audio' | 'template' | 'group';
+  /** For templates, the derived PNG; the font is verified when it is drawn. Empty for groups. */
   readonly sourcePath: string;
   /** Original-media SHA-256; empty for templates, which have no original. */
   readonly sha256: string;
@@ -168,6 +175,16 @@ export interface PlannedExportClip {
   /** Titles that come in piece by piece: no fade in, and `sourcePath` may be their entrance. */
   readonly fadesIn?: boolean;
   readonly entrance?: boolean;
+  /** For a piece of a group: when the group shows it, and the group's own clip. */
+  readonly within?: {
+    readonly clip: ParsedClip;
+    readonly startSec: number;
+    readonly endSec: number;
+  };
+  /** The ID of the group on whose picture this one is drawn; absent for one drawn on the film. */
+  readonly canvasId?: string;
+  /** The colour matrix of a piece whose file does not state one, when it is not FFmpeg's guess. */
+  readonly matrix?: ColorMatrix['name'];
   /** The entrance shows the whole stage, of which a placed title takes its part. */
   readonly entranceWhole?: boolean;
   readonly slide?: TemplateSlide | null;
@@ -196,7 +213,10 @@ export interface PlannedExportClip {
   readonly soundKeyframes?: readonly ClipKeyframe[];
 }
 
-/** The picture of a title that has settings of its own: a part of the stage, drawn larger. */
+/**
+ * The picture of a title that has settings of its own: a part of the stage, drawn larger. In a
+ * group, the stage is the group's picture, which can itself be larger than the film's.
+ */
 interface PlacedTitle {
   readonly window: PixelRect;
   readonly scale: number;
@@ -552,7 +572,7 @@ export async function tryBuildStreamCopyArgs(
     if (item.kind !== 'audio' && !item.hidden) activeVisual.push(item);
     if (!item.muted && item.hasAudio) activeAudio.push(item);
   }
-  if (activeVisual.length !== 1) return null;
+  if (activeVisual.length !== 1 || activeVisual[0]!.within) return null;
   const clip = activeVisual[0]!;
   if (clip.kind !== 'video' || clip.frame || clip.masks?.length || clip.speed) return null;
   if (clip.look || clip.fades) return null;
@@ -953,9 +973,10 @@ export async function buildCompositionRenderPlan(
   const clips: PlannedExportClip[] = [];
   let maxEndSec = 0;
   const ducking = duckSpans(doc);
+  const groups = filmGroups(doc);
   // A picture and its linked sound that still match are rendered as one input, as before the
   // sound was separated. Sound that was moved, trimmed or unlinked is mixed on its own.
-  const folded = foldLinkedAudio(doc);
+  const folded = foldLinkedAudio(flattenGroups(doc));
   const foldedAudioIds = new Set([...folded.values()].map((sound) => sound.clip.id));
   const isMuted = (track: ParsedTrack) =>
     track.attrs['muted'] === true || track.attrs['muted'] === 'true';
@@ -996,7 +1017,87 @@ export async function buildCompositionRenderPlan(
   const outsideRange = (atSec: number, durationSec: number) =>
     range !== null && (atSec >= range.endSec || atSec + durationSec <= range.startSec);
 
-  for (const track of doc.tracks) {
+  /** Where the pieces of a group are drawn and when they are seen. */
+  interface GroupPlan {
+    readonly within: NonNullable<PlannedExportClip['within']>;
+    /** Set when the group has a picture of its own, `scale` times as large as the stage. */
+    readonly canvas: { readonly id: string; readonly scale: number } | null;
+  }
+
+  /** Adds a group: a picture of its own when it has settings, and what is on it either way. */
+  const planGroup = async (clip: ParsedClip, muted: boolean, hidden: boolean) => {
+    const group = groups.get(clip.id)!;
+    const atSec = rationalTimeToSeconds(clip.at);
+    const durationSec =
+      rationalTimeToSeconds(clip.sourceOut) - rationalTimeToSeconds(clip.sourceIn);
+    maxEndSec = Math.max(maxEndSec, atSec + durationSec);
+    if (durationSec <= 0 || outsideRange(atSec, durationSec)) return;
+    const framing = clipFraming(clip);
+    const keyframes = clipKeyframes(clip);
+    const look = clipLook(clip);
+    const shape = clipShape(clip);
+    const fades = clipFades(clip);
+    const motion = framing || hasMotion(keyframes) ? titleMotion(framing, keyframes, doc) : null;
+    // Without settings the pieces are drawn straight on the film, as if they were not grouped.
+    const plain = !motion && !look && !shape && !fades && !keyframes.length;
+    const window = { x: 0, y: 0, width: doc.width, height: doc.height };
+    const { x, y } = groupMiddle(clip);
+    const middle = { x: x * doc.width, y: y * doc.height };
+    const scale = motion ? groupDrawScale(doc, motion.maxZoom) : 1;
+    if (!plain) {
+      clips.push({
+        clip,
+        kind: 'group',
+        sourcePath: '',
+        sha256: '',
+        atSec,
+        sourceInSec: rationalTimeToSeconds(clip.sourceIn),
+        sourceOutSec: rationalTimeToSeconds(clip.sourceOut),
+        durationSec,
+        muted,
+        hidden,
+        hasAudio: false,
+        title: {
+          window,
+          middle,
+          scale,
+          place: motion ? titleReach({ window, middle }, framing, keyframes, null, doc) : window,
+        },
+        keyframes,
+        ...(motion ? { motion } : {}),
+        ...(look ? { look } : {}),
+        ...(shape ? { shape } : {}),
+        ...(fades ? { fades } : {}),
+      });
+    }
+    const inside: GroupPlan = {
+      within: { clip, startSec: atSec, endSec: atSec + durationSec },
+      canvas: plain ? null : { id: clip.id, scale },
+    };
+    for (const track of placedContents(group)) await planTrack(track, inside);
+  };
+
+  const planTrack = async (track: ParsedTrack, inside: GroupPlan | null) => {
+    const scale = inside?.canvas?.scale ?? 1;
+    const stage = { width: doc.width * scale, height: doc.height * scale };
+    const placement = inside
+      ? {
+          within: inside.within,
+          ...(inside.canvas ? { canvasId: inside.canvas.id } : {}),
+        }
+      : {};
+    /** Whether none of a clip is in the export, or in what a group shows. */
+    const isUnseen = (atSec: number, durationSec: number) =>
+      outsideRange(atSec, durationSec) ||
+      (inside !== null &&
+        (atSec >= inside.within.endSec - 1e-6 ||
+          atSec + durationSec <= inside.within.startSec + 1e-6));
+    /** A group ends where its clip does, whatever is in it. */
+    const reaches = (endSec: number) => {
+      if (!inside) maxEndSec = Math.max(maxEndSec, endSec);
+    };
+    /** A piece can begin before a group that was made shorter at its start. */
+    const startOf = (atSec: number) => (inside ? atSec : Math.max(0, atSec));
     const muted = isMuted(track);
     const hidden = track.attrs['hidden'] === true || track.attrs['hidden'] === 'true';
     if (isCaptionTrack(track)) {
@@ -1029,14 +1130,18 @@ export async function buildCompositionRenderPlan(
     }
     for (const clip of track.clips) {
       if (clip.disabled || isCaptionClip(clip) || foldedAudioIds.has(clip.id)) continue;
+      if (isGroupClip(clip)) {
+        await planGroup(clip, muted, hidden);
+        continue;
+      }
       if (isTemplateClip(clip)) {
         const atSec = rationalTimeToSeconds(clip.at);
         const durationSec =
           rationalTimeToSeconds(clip.sourceOut) - rationalTimeToSeconds(clip.sourceIn);
         if (durationSec <= 0) continue;
-        maxEndSec = Math.max(maxEndSec, Math.max(0, atSec) + durationSec);
+        reaches(startOf(atSec) + durationSec);
         // A hidden track draws nothing, so its templates are neither drawn nor required.
-        if (hidden || outsideRange(atSec, durationSec)) continue;
+        if (hidden || isUnseen(atSec, durationSec)) continue;
         const shot = options.templates?.shots.get(clip.sourcePath);
         if (!shot) throw new Error('TEMPLATE_SHOT_MISSING');
         const timing = templateClipTiming(clip, shot);
@@ -1055,34 +1160,40 @@ export async function buildCompositionRenderPlan(
         const motion =
           framing || hasMotion(keyframes) ? titleMotion(framing, keyframes, doc) : null;
         let title: PlacedTitle | null = null;
-        if (motion || look || shape || keyframes.length) {
+        let detail: { readonly window: PixelRect; readonly scale: number } | null = null;
+        if (motion || look || shape || keyframes.length || scale > 1) {
           const layout = layoutTemplate(shot.templateId, shot.props, doc);
           const box = titleBox(layout);
           const window = titleWindow(layout);
           const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
           const slide = templateSlide(shot.props.motion, timing.templateDurationSec, doc);
+          const place = motion
+            ? titleReach({ window, middle }, framing, keyframes, slide, doc)
+            : window;
+          // The entrance of a title is a movie of the whole stage, which is not drawn larger.
+          const drawScale = isTitleTextMotion(shot.props.motion)
+            ? 1
+            : titleDrawScale(window, (motion?.maxZoom ?? 1) * scale);
+          detail = { window, scale: drawScale };
           title = {
-            window,
-            middle,
-            place: motion ? titleReach({ window, middle }, framing, keyframes, slide, doc) : window,
-            // The entrance of a title is a movie of the whole stage, which is not drawn larger.
-            scale: isTitleTextMotion(shot.props.motion)
-              ? 1
-              : titleDrawScale(window, motion?.maxZoom ?? 1),
+            window: enlarged(window, scale),
+            middle: { x: middle.x * scale, y: middle.y * scale },
+            place: enlarged(place, scale),
+            scale: drawScale / scale,
           };
         }
         const entrance = await options.templates!.ensureEntrance({
           ...drawing,
           durationSeconds: timing.templateDurationSec,
           fps: doc.timebase.rateNumerator / doc.timebase.rateDenominator,
-          ...(title ? { detail: title } : {}),
+          ...(detail ? { detail } : {}),
         });
         const sourcePath =
           entrance?.moviePath ??
           (
             await options.templates!.ensureRaster({
               ...drawing,
-              ...(title ? { detail: title } : {}),
+              ...(detail ? { detail } : {}),
             })
           ).imagePath;
         clips.push({
@@ -1090,7 +1201,7 @@ export async function buildCompositionRenderPlan(
           kind: 'template',
           sourcePath,
           sha256: '',
-          atSec: Math.max(0, timing.atSec),
+          atSec: startOf(timing.atSec),
           sourceInSec: Math.max(0, timing.sourceInSec),
           sourceOutSec: timing.sourceOutSec,
           durationSec,
@@ -1102,9 +1213,18 @@ export async function buildCompositionRenderPlan(
           fadesIn: !hasOwnEntrance(shot.props.motion),
           entrance: entrance !== null,
           entranceWhole: entrance?.detailed === false,
-          slide: templateSlide(shot.props.motion, timing.templateDurationSec, doc),
+          slide: templateSlide(shot.props.motion, timing.templateDurationSec, stage),
+          ...placement,
           ...(title ? { title, keyframes } : {}),
-          ...(motion ? { motion } : {}),
+          ...(motion
+            ? {
+                motion: {
+                  ...motion,
+                  width: motion.width * scale,
+                  height: motion.height * scale,
+                },
+              }
+            : {}),
           ...(look ? { look } : {}),
           ...(shape ? { shape } : {}),
         });
@@ -1117,7 +1237,7 @@ export async function buildCompositionRenderPlan(
       if (!asset) {
         throw new Error(`MISSING_ORIGINAL_ASSET:${clip.sourcePath}`);
       }
-      const atSec = Math.max(0, rationalTimeToSeconds(clip.at));
+      const atSec = startOf(rationalTimeToSeconds(clip.at));
       const sourceInSec = Math.max(0, rationalTimeToSeconds(clip.sourceIn));
       const sourceOutSec = Math.max(sourceInSec, rationalTimeToSeconds(clip.sourceOut));
       const speed = clipSpeed(clip);
@@ -1126,10 +1246,8 @@ export async function buildCompositionRenderPlan(
           ? sourceOutSec - sourceInSec
           : rationalTimeToSeconds(clipTimelineDuration(clip));
       if (durationSec <= 0) continue;
-      if (outsideRange(atSec, durationSec)) {
-        maxEndSec = Math.max(maxEndSec, atSec + durationSec);
-        continue;
-      }
+      reaches(atSec + durationSec);
+      if (isUnseen(atSec, durationSec)) continue;
 
       const linkedSound = folded.get(clip.id);
       const isVideoAsset = inferMediaKind(asset.codec, asset.aliasPath) === 'video';
@@ -1144,8 +1262,6 @@ export async function buildCompositionRenderPlan(
       }
 
       const endSec = atSec + durationSec;
-      if (endSec > maxEndSec) maxEndSec = endSec;
-
       const look = clip.tag === 'audio' ? null : clipLook(clip);
       const fades = clip.tag === 'audio' ? null : clipFades(clip);
       const soundFades = sound ? clipFades(linkedSound?.clip ?? clip) : null;
@@ -1160,19 +1276,27 @@ export async function buildCompositionRenderPlan(
       const pictureKeyframes = clip.tag === 'audio' ? [] : keyframes;
       const motion =
         hasMotion(pictureKeyframes) && source.width > 0 && source.height > 0
-          ? pictureMotion(framing, pictureKeyframes, source, doc)
+          ? pictureMotion(framing, pictureKeyframes, source, stage)
           : null;
       const shape = clip.tag === 'audio' ? null : clipShape(clip);
       const changes =
         pictureKeyframes.some((item) => item.opacity !== undefined) ||
         (shape !== null && hasShapeMotion(pictureKeyframes));
       const frame =
-        (framing || look || fades || motion || changes || shape) &&
+        (framing || look || fades || motion || changes || shape || inside?.canvas) &&
+        clip.tag !== 'audio' &&
         source.width > 0 &&
         source.height > 0
-          ? framingRect(framing, source, doc)
+          ? framingRect(framing, source, stage)
+          : null;
+      // On a group's picture a video is mixed as colours, so they are worked out here.
+      const matrix =
+        inside?.canvas && clip.tag === 'video' && !hidden
+          ? await videoColorMatrix(asset.locator, Math.min(asset.width, asset.height), options)
           : null;
       clips.push({
+        ...placement,
+        ...(matrix && !matrix.stated && matrix.name !== 'bt601' ? { matrix: matrix.name } : {}),
         // A picture that is see-through or coloured is placed exactly, without black bars that
         // would cover what is below or change colour with it. The preview does the same.
         ...(frame ? { frame } : {}),
@@ -1214,7 +1338,8 @@ export async function buildCompositionRenderPlan(
         ...sound,
       });
     }
-  }
+  };
+  for (const track of doc.tracks) await planTrack(track, null);
 
   if ((clips.length === 0 && !captionAss && !range) || maxEndSec <= 0) {
     throw new Error('NO_EXPORTABLE_CLIPS');
@@ -1230,7 +1355,8 @@ export async function buildCompositionRenderPlan(
   // has the same colours as the video around it.
   const footage = clips.find((item) => item.kind === 'video' && !item.hidden);
   const pictureMatrix =
-    footage && clips.some((item) => item.kind === 'image' && !item.hidden)
+    footage &&
+    clips.some((item) => (item.kind === 'image' || item.kind === 'group') && !item.hidden)
       ? await videoColorMatrix(
           footage.sourcePath,
           Math.min(footage.sourceWidth ?? 0, footage.sourceHeight ?? 0),
@@ -1420,6 +1546,13 @@ function pictureMotion(
   };
 }
 
+const enlarged = ({ x, y, width, height }: PixelRect, scale: number): PixelRect => ({
+  x: x * scale,
+  y: y * scale,
+  width: width * scale,
+  height: height * scale,
+});
+
 function titleMotion(
   framing: ClipFraming | null,
   keyframes: readonly ClipKeyframe[],
@@ -1570,8 +1703,14 @@ function titleMotionFilter(
   headTrimSec: number,
 ): string {
   const detail = scale / motion.minZoom > 2 ? 2 : 1;
-  const canvasWidth = Math.max(window.width * scale + 2 * MOTION_BORDER, place.width * detail);
-  const canvasHeight = Math.max(window.height * scale + 2 * MOTION_BORDER, place.height * detail);
+  const canvasWidth = Math.max(
+    Math.round(window.width * scale) + 2 * MOTION_BORDER,
+    place.width * detail,
+  );
+  const canvasHeight = Math.max(
+    Math.round(window.height * scale) + 2 * MOTION_BORDER,
+    place.height * detail,
+  );
   return [
     'format=gbrap,premultiply=inplace=1,format=yuva444p',
     `pad=${[canvasWidth, canvasHeight, MOTION_BORDER, MOTION_BORDER].map(String).join(':')}:color=black@0`,
@@ -1736,6 +1875,23 @@ function buildComposition(
   const totalFrames = Math.round(plan.totalDurationSec * fps);
   const rangeStartTicks = Math.round(rangeStart * fps);
 
+  /** The plan as a clip's picture sees it: on the stage, or on the picture of its group. */
+  const canvases = new Map(
+    plan.clips.flatMap((item) => {
+      const scale = item.kind === 'group' ? (item.title?.scale ?? 1) : null;
+      return scale === null
+        ? []
+        : [
+            [
+              item.clip.id,
+              { ...plan, width: plan.width * scale, height: plan.height * scale },
+            ] as const,
+          ];
+    }),
+  );
+  const canvasOf = (item: PlannedExportClip) =>
+    canvases.get(item.kind === 'group' ? item.clip.id : (item.canvasId ?? '')) ?? plan;
+
   const activeClips: ActiveExportClip[] = [];
   for (const item of plan.clips) {
     const needsVideo = includeVideo && item.kind !== 'audio' && !item.hidden;
@@ -1743,9 +1899,10 @@ function buildComposition(
     if (!needsVideo && !needsAudio) continue;
 
     const clipEnd = item.atSec + item.durationSec;
-    const headTrim = Math.max(0, rangeStart - item.atSec);
-    const tailTrim = Math.max(0, clipEnd - rangeEnd);
-    const effectiveAt = Math.max(0, item.atSec - rangeStart);
+    const shownFrom = Math.max(rangeStart, item.within?.startSec ?? rangeStart);
+    const headTrim = Math.max(0, shownFrom - item.atSec);
+    const tailTrim = Math.max(0, clipEnd - Math.min(rangeEnd, item.within?.endSec ?? rangeEnd));
+    const effectiveAt = Math.max(shownFrom, item.atSec) - rangeStart;
     const speed = item.speed ?? 1;
     const effectiveSourceIn = item.sourceInSec + headTrim * speed;
     const effectiveSourceOut = Math.max(effectiveSourceIn, item.sourceOutSec - tailTrim * speed);
@@ -1757,7 +1914,13 @@ function buildComposition(
     const inputIdx = activeClips.length;
     let seekSec = 0;
 
-    if (item.kind === 'image') {
+    if (item.kind === 'group') {
+      const { width, height } = canvasOf(item);
+      args.push('-f', 'lavfi', '-t', effectiveDuration.toFixed(6), '-i');
+      args.push(
+        `color=c=black@0:s=${String(width)}x${String(height)}:r=${fpsExpr},format=rgba,settb=${String(plan.fpsDenominator)}/${String(plan.fpsNumerator)}`,
+      );
+    } else if (item.kind === 'image') {
       args.push(
         '-loop',
         '1',
@@ -1826,7 +1989,6 @@ function buildComposition(
   }
 
   const filters: string[] = [];
-  const stageSize = `${String(plan.width)}:${String(plan.height)}`;
   // 1 us epsilon prevents 6-decimal rounding (e.g. 2/30 -> 0.066667) from excluding the
   // intended first frame or retaining an unintended final frame on half-open [at, end).
   const bound = (sec: number) => Math.max(0, sec - 1e-6).toFixed(6);
@@ -1935,7 +2097,7 @@ function buildComposition(
     const box = item.title
       ? item.title.place
       : item.motion
-        ? plan
+        ? canvasOf(item)
         : item.shown?.angle
           ? turnedBox(item.shown)
           : (item.shown?.crop ?? item.frame!);
@@ -1952,15 +2114,17 @@ function buildComposition(
   const fitFilterFor = (clip: ActiveExportClip): string => {
     const { item } = clip;
     const isImage = item.kind === 'image';
+    const { width: stageWidth, height: stageHeight } = canvasOf(item);
+    const stageSize = `${String(stageWidth)}:${String(stageHeight)}`;
     if (item.motion) {
       const shapeFor = (size: Parameters<typeof shapePart>[1]) => shapePart(clip, size);
-      return motionFilter(item, item.motion, plan, clip.headTrim, shapeFor).slice(1);
+      return motionFilter(item, item.motion, canvasOf(item), clip.headTrim, shapeFor).slice(1);
     }
     if (item.frame) {
       const { width, height } = item.frame;
       return `scale=${String(width)}:${String(height)}${shapePart(clip, item.frame)}${shownFilter(item)}`;
     }
-    if (!isImage && item.sourceWidth === plan.width && item.sourceHeight === plan.height) {
+    if (!isImage && item.sourceWidth === stageWidth && item.sourceHeight === stageHeight) {
       return '';
     }
     return `scale=${stageSize}:force_original_aspect_ratio=decrease,pad=${stageSize}:(ow-iw)/2:(oh-ih)/2${isImage ? ':color=black@0' : ''}`;
@@ -1983,7 +2147,7 @@ function buildComposition(
     const overlayClips: ActiveExportClip[] = [];
 
     for (const clip of activeClips) {
-      if (clip.item.kind === 'audio' || clip.item.hidden) continue;
+      if (clip.item.kind === 'audio' || clip.item.hidden || clip.item.canvasId) continue;
       const startFrame = Math.round(clip.effectiveAt * fps);
       const endFrame = Math.round(clip.effectiveEnd * fps);
       const frameAligned =
@@ -1994,6 +2158,7 @@ function buildComposition(
         Math.abs(clip.effectiveEnd * fps - endFrame) < 1e-3;
       const canJoinBase =
         clip.item.kind === 'video' &&
+        !clip.item.canvasId &&
         !clip.item.frame &&
         frameAligned &&
         !baseClips.some((b) => overlaps(b.clip, clip)) &&
@@ -2082,25 +2247,60 @@ function buildComposition(
 
     let overlayIdx = 0;
 
-    for (const clip of overlayClips) {
-      const { item } = clip;
-      const prepared = `vprep${String(clip.inputIdx)}`;
-      const nextComposite = `vcomp${String(overlayIdx++)}`;
-      const startStr = bound(clip.localIn);
-      const endStr = bound(clip.localOut);
-      const at = item.clip.at;
+    /** When a clip is first seen, in the stream's own ticks. */
+    const placeAt = (clip: ActiveExportClip): string => {
+      // A piece that its group shows only from the middle on starts with the group.
+      const cutByGroup =
+        clip.headTrim > 0 && clip.item.within && clip.item.within.startSec > rangeStart + 1e-6;
+      if (clip.headTrim > 0 && !cutByGroup) return '0';
+      const { at } = cutByGroup ? clip.item.within!.clip : clip.item.clip;
       // Express placement in exact rational seconds / TB and round to integer ticks so
       // decimal truncation (e.g. 1/30 -> 0.033333) never shifts placement back by one frame.
-      const atOffsetExpr =
-        clip.headTrim > 0
-          ? '0'
-          : rangeStart > 0
-            ? `round(((${at.ticks}*${String(at.rateDenominator)}/${String(at.rateNumerator)})-(${String(rangeStartTicks)}*${String(plan.fpsDenominator)}/${String(plan.fpsNumerator)}))/TB)`
-            : `round((${at.ticks}*${String(at.rateDenominator)}/${String(at.rateNumerator)})/TB)`;
+      return rangeStart > 0
+        ? `round(((${at.ticks}*${String(at.rateDenominator)}/${String(at.rateNumerator)})-(${String(rangeStartTicks)}*${String(plan.fpsDenominator)}/${String(plan.fpsNumerator)}))/TB)`
+        : `round((${at.ticks}*${String(at.rateDenominator)}/${String(at.rateNumerator)})/TB)`;
+    };
+
+    /** Draws the pieces of a group on its clear picture, and gives that its fades. */
+    const groupPicture = (clip: ActiveExportClip): string => {
+      const { item, inputIdx, headTrim } = clip;
+      const id = `vgroup${String(inputIdx)}`;
+      let label = `${id}x0`;
+      filters.push(`[${String(inputIdx)}:v]setpts=PTS-STARTPTS+${placeAt(clip)}[${label}]`);
+      for (const piece of activeClips) {
+        if (piece.item.canvasId !== item.clip.id || piece.item.kind === 'audio') continue;
+        if (!piece.item.hidden) label = drawOver(label, piece);
+      }
+      const fade = fadeSeconds(item.fades, item.durationSec);
+      const out = (item.durationSec - fade.out).toFixed(6);
+      const fades = [
+        ...(fade.in > 0 ? [`fade=t=in:st=0:d=${fade.in.toFixed(6)}:alpha=1,`] : []),
+        ...(fade.out > 0 ? [`fade=t=out:st=${out}:d=${fade.out.toFixed(6)}:alpha=1,`] : []),
+      ].join('');
+      const clock = fades ? `setpts=PTS-STARTPTS+${headTrim.toFixed(6)}/TB,${fades}` : '';
+      return `[${label}]format=rgba,${clock}setpts=PTS-STARTPTS`;
+    };
+
+    /** Puts a clip's picture over what is there and returns the label of the result. */
+    const drawOver = (currentVideoLabel: string, clip: ActiveExportClip): string => {
+      const { item } = clip;
+      const canvas = canvasOf(item);
+      // On a group's clear picture colours are mixed as they are shown, with their opacity.
+      const blend = item.canvasId ? ':format=rgb' : '';
+      const prepared = `vprep${String(clip.inputIdx)}`;
+      const nextComposite = `vcomp${String(overlayIdx++)}`;
+      // Tagged only when the footage is: FFmpeg converts one of the two when they disagree.
+      const matrixPart =
+        plan.pictureMatrix && !item.canvasId
+          ? `,scale=out_color_matrix=${plan.pictureMatrix.name}:out_range=tv,format=yuva420p${plan.pictureMatrix.stated ? '' : ',setparams=colorspace=unknown'}`
+          : '';
+      const startStr = bound(clip.localIn);
+      const endStr = bound(clip.localOut);
+      const atOffsetExpr = placeAt(clip);
       const atBoundStr = bound(clip.effectiveAt);
       const atEndStr = bound(clip.effectiveEnd);
 
-      if (item.kind === 'template') {
+      if (item.kind === 'template' || item.kind === 'group') {
         // Same opacity as `templateOpacity` in core: fade in from the template's start, out to
         // its end, then cut this clip's slice and place it. Shown on the half-open [at, end).
         const fade = (item.fadeSec ?? 0).toFixed(6);
@@ -2113,19 +2313,25 @@ function buildComposition(
         const fades = item.keyframes?.some(({ opacity }) => opacity !== undefined)
           ? ''
           : `${fadeIn}fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,`;
-        const slice = `[${String(clip.inputIdx)}:v]${held}format=rgba,${fades}trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS`;
+        const slice =
+          item.kind === 'group'
+            ? groupPicture(clip)
+            : `[${String(clip.inputIdx)}:v]${held}format=rgba,${fades}trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS`;
         const { slide, title, motion } = item;
         if (title) {
           const { window, scale } = title;
-          const cut = [window.width, window.height, window.x, window.y].map(String).join(':');
           const opacity = (item.look?.opacity ?? 100) / 100;
+          const pixels = (value: number) => Math.round(value * scale);
           const drawn = {
-            x: window.x * scale,
-            y: window.y * scale,
-            width: window.width * scale,
-            height: window.height * scale,
+            x: pixels(window.x),
+            y: pixels(window.y),
+            width: pixels(window.width),
+            height: pixels(window.height),
           };
-          const stage = { width: plan.width * scale, height: plan.height * scale };
+          const cut = [drawn.width, drawn.height, drawn.x, drawn.y].map(String).join(':');
+          // A group's own picture is measured on the film's stage.
+          const { width, height } = item.kind === 'group' ? plan : canvas;
+          const stage = { width: pixels(width), height: pixels(height) };
           const placed = `vplace${String(clip.inputIdx)}`;
           filters.push(
             [
@@ -2134,9 +2340,13 @@ function buildComposition(
               ...(opacity < 1 ? [`,colorchannelmixer=aa=${opacity.toFixed(2)}`] : []),
               shapePart(clip, stage, drawn),
               ...(motion
-                ? [`,${titleMotionFilter(item, title, motion, plan, clip.headTrim)}`]
-                : []),
-              `,format=rgba[${placed}]`,
+                ? [
+                    `,${titleMotionFilter(item, title, motion, item.kind === 'group' ? plan : canvas, clip.headTrim)}`,
+                  ]
+                : scale === 1
+                  ? []
+                  : [`,scale=${String(window.width)}:${String(window.height)}`]),
+              `,format=rgba${item.kind === 'group' ? matrixPart : ''}[${placed}]`,
             ].join(''),
           );
           filters.push(
@@ -2153,10 +2363,9 @@ function buildComposition(
             ? `'${from ? String(from) : ''}${start < 0 ? '-' : from ? '+' : ''}2*round(${String(Math.abs(start) / 2)}*pow(clip(1-(t-(${(clip.effectiveAt - clip.localIn).toFixed(9)}))/${slide.seconds.toFixed(9)},0,1),3))'`
             : String(from);
         filters.push(
-          `[${currentVideoLabel}][${prepared}]overlay=${along(slide?.x ?? 0, corner.x)}:${along(slide?.y ?? 0, corner.y)}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+          `[${currentVideoLabel}][${prepared}]overlay=${along(slide?.x ?? 0, corner.x)}:${along(slide?.y ?? 0, corner.y)}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass${blend}[${nextComposite}]`,
         );
-        currentVideoLabel = nextComposite;
-        continue;
+        return nextComposite;
       }
 
       const fit = fitFilterFor(clip);
@@ -2165,6 +2374,7 @@ function buildComposition(
       // What changes frame by frame is put on frames that start at zero, before they are placed.
       const framewise = Boolean(item.keyframes) || Boolean(item.shape);
       if (item.kind === 'video') {
+        const colours = item.matrix ? `,scale=in_color_matrix=${item.matrix},format=rgba` : '';
         // Trim FIRST so masks (gblur/drawbox) only run on kept frames, in source coordinates.
         let srcLabel = `${String(clip.inputIdx)}:v`;
         if (framewise) {
@@ -2178,7 +2388,9 @@ function buildComposition(
             `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha}${item.fades ? ',setpts=PTS-STARTPTS' : ''}${fitPart},format=yuva420p[${placed}]`,
           );
           srcLabel = appendOpacity(placed, clip);
-          filters.push(`[${srcLabel}]setpts=PTS-STARTPTS+${atOffsetExpr},setsar=1[${prepared}]`);
+          filters.push(
+            `[${srcLabel}]setpts=PTS-STARTPTS+${atOffsetExpr},setsar=1${colours}[${prepared}]`,
+          );
         } else if (item.masks?.length) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           filters.push(
@@ -2186,11 +2398,11 @@ function buildComposition(
           );
           srcLabel = appendMasks(trimmed, clip);
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1[${prepared}]`,
+            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1${colours}[${prepared}]`,
           );
         } else {
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1[${prepared}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1${colours}[${prepared}]`,
           );
         }
       } else {
@@ -2202,10 +2414,6 @@ function buildComposition(
           imageLabel = looked;
         }
         const maskedLabel = appendMasks(imageLabel, clip);
-        // Tagged only when the footage is: FFmpeg converts one of the two when they disagree.
-        const matrixPart = plan.pictureMatrix
-          ? `,scale=out_color_matrix=${plan.pictureMatrix.name}:out_range=tv,format=yuva420p${plan.pictureMatrix.stated ? '' : ',setparams=colorspace=unknown'}`
-          : '';
         if (framewise) {
           const placed = `vplace${String(clip.inputIdx)}`;
           filters.push(
@@ -2223,10 +2431,11 @@ function buildComposition(
 
       const origin = overlayOrigin(item);
       filters.push(
-        `[${currentVideoLabel}][${prepared}]overlay=${origin}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+        `[${currentVideoLabel}][${prepared}]overlay=${origin}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass${blend}[${nextComposite}]`,
       );
-      currentVideoLabel = nextComposite;
-    }
+      return nextComposite;
+    };
+    for (const clip of overlayClips) currentVideoLabel = drawOver(currentVideoLabel, clip);
 
     if (plan.captionAss) {
       filters.push(`[${currentVideoLabel}]${CAPTION_FILTER}[vcaptioned]`);
@@ -2376,7 +2585,8 @@ export function captureTemplateShots(
   read: (clip: ParsedClip) => TemplateShot,
 ): Map<string, TemplateShot> {
   const shots = new Map<string, TemplateShot>();
-  for (const track of parseFilmComposition(filmHtml, metadata.defaultTimebase).tracks) {
+  const { tracks } = flattenGroups(parseFilmComposition(filmHtml, metadata.defaultTimebase));
+  for (const track of tracks) {
     if (track.attrs['hidden'] === true || track.attrs['hidden'] === 'true') continue;
     for (const clip of track.clips) {
       if (clip.disabled || !isTemplateClip(clip) || shots.has(clip.sourcePath)) continue;
@@ -2787,7 +2997,8 @@ export class MediaExportManager {
         // parallel with hardware encoder resolution.
         const uniqueOriginals = new Map<string, string>();
         for (const item of fullPlan.clips) {
-          if (item.kind !== 'template') uniqueOriginals.set(item.sourcePath, item.sha256);
+          if (item.kind !== 'template' && item.kind !== 'group')
+            uniqueOriginals.set(item.sourcePath, item.sha256);
         }
         const [detectedEncoder] = await Promise.all([
           resolveExportVideoEncoder(this.#ffmpegBin),

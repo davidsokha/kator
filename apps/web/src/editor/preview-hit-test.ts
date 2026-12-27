@@ -7,14 +7,14 @@ import {
   shownPicture,
   type PixelRect,
 } from '@kator/core';
-import { clipAtSource, sourceMsAt } from './keyframe-view.js';
+import { clipAtTime, groupAround } from './group-view.js';
 import {
   isOnPicture,
   isPlacedTitle,
+  ontoSheet,
   pictureRect,
-  shapeRect,
+  throughGroup,
   titleLayout,
-  turnVector,
 } from './picture-layout.js';
 import { compositionZOrder } from './template-overlay.js';
 import {
@@ -53,15 +53,7 @@ function isOnTitle(
   point: { readonly x: number; readonly y: number },
   slop: number,
 ): boolean {
-  const rect = pictureRect(clip, undefined, stage);
-  const whole = shapeRect(clip, undefined, stage);
-  if (!rect || !whole) return false;
-  // Back to where the point is on the stage the title was designed on.
-  const [cx, cy] = [rect.x + rect.width / 2, rect.y + rect.height / 2];
-  const upright = turnVector({ x: point.x - cx, y: point.y - cy }, -(clip.framing?.angle ?? 0));
-  const zoom = whole.width / stage.width;
-  const x = (cx + upright.x - whole.x) / zoom;
-  const y = (cy + upright.y - whole.y) / zoom;
+  const { x, y, zoom } = ontoSheet(clip, stage, point);
   const drawn = titleLayout(clip, stage)?.shape;
   return (
     (drawn
@@ -99,17 +91,20 @@ function captionRect(
 
 /**
  * The topmost clip drawn at a point of the preview, in stage pixels, or null for an empty place.
- * Layers are tried in drawing order from the top: subtitles, then titles and pictures by track.
+ * Layers are tried in drawing order from the top: subtitles, then titles and pictures by track. A
+ * piece of a group stands for the group, unless that is the open one: then only its pieces count.
  */
 export function clipAtPreviewPoint(
+  /** The film with the pieces of its groups; see `flatProject`. */
   project: WorkspaceProjectView,
   playhead: RationalTime,
   point: { readonly x: number; readonly y: number },
+  openGroupId: string | null = null,
 ): TimelineClipView | null {
   const stage = stageOf(project);
   const slop = Math.min(stage.width, stage.height) * TEXT_SLOP;
   const tracks = new Map(project.tracks.map((track) => [track.id, track]));
-  for (const clip of project.clips) {
+  for (const clip of openGroupId === null ? project.clips : []) {
     if (!clip.caption || tracks.get(clip.trackId)?.hidden || !clipCoversTime(clip, playhead)) {
       continue;
     }
@@ -121,16 +116,32 @@ export function clipAtPreviewPoint(
     .filter((clip) => order.has(clip.id) && !clip.caption)
     .sort((a, b) => order.get(b.id)! - order.get(a.id)!);
   const media = new Map(project.media.map((item) => [item.id, item]));
-  const frameSeconds = project.fpsDenominator / project.fpsNumerator;
-  for (const visual of visuals) {
-    const clip = clipAtSource(visual, sourceMsAt(visual, playhead, frameSeconds));
-    if (clip.template) {
-      if (isOnTitle(clip, stage, point, slop)) return clip;
-      continue;
-    }
+  const isAt = (
+    clip: TimelineClipView,
+    { x, y, zoom }: { readonly x: number; readonly y: number; readonly zoom: number },
+  ) => {
+    if (clip.template) return isOnTitle(clip, stage, { x, y }, slop / zoom);
     const rect = pictureRect(clip, media.get(clip.mediaId), stage);
     // Without a known size the picture is taken to fill the stage.
-    if (!rect || isOnPicture(clip, rect, point)) return clip;
+    return !rect || isOnPicture(clip, rect, { x, y });
+  };
+  for (const visual of visuals) {
+    const { group, piece } = visual;
+    if (group || (openGroupId !== null && piece?.groupId !== openGroupId)) continue;
+    const clip = clipAtTime(project, visual, playhead);
+    const around = groupAround(project, visual, playhead);
+    const at = around ? ontoSheet(around, stage, point) : { ...point, zoom: 1 };
+    // A group's picture is as large as the stage, and seen through its mask.
+    if (
+      around &&
+      (!contains({ x: 0, y: 0, ...stage }, at.x, at.y) ||
+        (around.shape && !isInShape(around.shape, stage, at)))
+    ) {
+      continue;
+    }
+    if (!isAt(clip, at)) continue;
+    const whole = piece && project.clips.find(({ id }) => id === piece.groupId);
+    return openGroupId === null && whole ? clipAtTime(project, whole, playhead) : clip;
   }
   return null;
 }
@@ -143,12 +154,31 @@ export interface ClipOutline {
   readonly box: PixelRect;
 }
 
-/** Where a clip is drawn on the stage, or null when that is not known. */
+/** Where a clip is drawn on the stage at a moment, or null when that is not known. */
 export function clipOutline(
   project: WorkspaceProjectView,
-  clip: TimelineClipView,
+  shown: TimelineClipView,
+  playhead: RationalTime,
 ): ClipOutline | null {
   const stage = stageOf(project);
+  const clip = clipAtTime(project, shown, playhead);
+  const group = groupAround(project, clip, playhead);
+  const seen = (outline: ClipOutline | null): ClipOutline | null => {
+    if (!outline || !group) return outline;
+    const { around, box } = outline;
+    const { rect, angle, zoom } = throughGroup(group, stage, {
+      rect: around,
+      masked: around,
+      angle: outline.angle,
+    });
+    const larger = {
+      x: box.x * zoom,
+      y: box.y * zoom,
+      width: box.width * zoom,
+      height: box.height * zoom,
+    };
+    return { around: rect, angle, box: larger };
+  };
   const upright = (rects: readonly PixelRect[]): ClipOutline | null => {
     if (!rects.length) return null;
     const slop = Math.min(stage.width, stage.height) * TEXT_SLOP;
@@ -163,7 +193,7 @@ export function clipOutline(
     const rect = captionRect(clip, project, stage);
     return upright(rect ? [rect] : []);
   }
-  if (clip.template && !isPlacedTitle(clip)) return upright(templateRects(clip, stage));
+  if (clip.template && !isPlacedTitle(clip)) return seen(upright(templateRects(clip, stage)));
   const rect = pictureRect(
     clip,
     project.media.find((item) => item.id === clip.mediaId),
@@ -171,5 +201,5 @@ export function clipOutline(
   );
   if (!rect) return null;
   const { crop, angle } = shownPicture(clip.framing ?? null, rect);
-  return { around: rect, angle, box: crop ?? { ...rect, x: 0, y: 0 } };
+  return seen({ around: rect, angle, box: crop ?? { ...rect, x: 0, y: 0 } });
 }

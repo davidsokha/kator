@@ -30,6 +30,7 @@ import {
   duckSpans,
   isCaptionClip,
   isCaptionTrack,
+  isGroupClip,
   type DuckSpan,
   inferTrackKind,
   inferMediaKind,
@@ -42,10 +43,20 @@ import {
   toStageSide,
   isDrawnShapeKind,
   templateDurationSeconds,
+  contentsEnd,
+  cutClip,
+  filmGroups,
+  filmScopes,
+  groupMiddle,
+  groupOrigin,
+  placedContents,
   type DrawnShapeKind,
+  type PixelRect,
   type ParsedClip,
   type ParsedFilmDocument,
+  type ParsedTrack,
 } from '@kator/core';
+import { spaceAround } from './picture-layout.js';
 
 export const LAYOUT_LIMITS = {
   /** The left column, which shows the media or the agent. */
@@ -133,6 +144,21 @@ export interface TimelineClipView {
         readonly durationSeconds?: number | undefined;
       }
     | undefined;
+  /** Set for a group, whose pieces are in `WorkspaceProjectView.groups`. Stage pixels. */
+  readonly group?:
+    | {
+        /** What it grows and turns around. */
+        readonly middle: { readonly x: number; readonly y: number };
+        /** The space its pieces take up, around that middle. */
+        readonly box: PixelRect;
+      }
+    | undefined;
+  /** Pieces only, when their group is shorter than its contents: what it shows, or null. */
+  readonly shown?: ClipSpan | null | undefined;
+  /** In the preview only: the group a piece is in, and whether that is drawn as one picture. */
+  readonly piece?: { readonly groupId: string; readonly boxed: boolean } | undefined;
+  /** In the preview only: the times of a piece before its group cut it, for its fades. */
+  readonly uncut?: Pick<ClipSpan, 'startTime' | 'durationTime'> | undefined;
   /** Set for captions: the text, with times in whole milliseconds. */
   readonly caption?:
     | {
@@ -167,6 +193,20 @@ export interface TimelineClipView {
   readonly embeddedAudio?: false | undefined;
 }
 
+export interface ClipSpan {
+  readonly startTime: RationalTime;
+  readonly durationTime: RationalTime;
+  readonly sourceIn: RationalTime;
+  readonly sourceOut: RationalTime;
+}
+
+/** What a group holds, with the pieces at their times on the film's timeline. */
+export interface GroupView {
+  readonly id: string;
+  readonly tracks: readonly TimelineTrackView[];
+  readonly clips: readonly TimelineClipView[];
+}
+
 /** Read-only view projection derived from server/project state. Never a writable timeline. */
 export interface WorkspaceProjectView {
   readonly projectId: string;
@@ -185,6 +225,23 @@ export interface WorkspaceProjectView {
   readonly originalStage?: StageSize | null | undefined;
   /** Spans that lower the sound of other tracks, the same ones export uses. */
   readonly duckSpans?: readonly DuckSpan[] | undefined;
+  readonly groups?: readonly GroupView[] | undefined;
+  /** Set when these are the tracks and clips of one group that was opened. */
+  readonly inside?: { readonly groupId: string; readonly film: WorkspaceProjectView } | undefined;
+}
+
+/** Changes clips wherever they are, in the film or in a group. */
+export function mapClips(
+  view: WorkspaceProjectView,
+  change: (clip: TimelineClipView) => TimelineClipView,
+): WorkspaceProjectView {
+  return {
+    ...view,
+    clips: view.clips.map(change),
+    ...(view.groups
+      ? { groups: view.groups.map((group) => ({ ...group, clips: group.clips.map(change) })) }
+      : {}),
+  };
 }
 
 /** A frame of a video clip to hold on the timeline; see `planFreezeFrame`. */
@@ -269,11 +326,10 @@ export function applyServerMediaUrls(
       .filter((item) => urls.has(item.id) && item.thumbnailUrl)
       .map((item) => [item.id, item.thumbnailUrl]),
   );
-  const clips = view.clips.map((clip) => {
+  return mapClips({ ...view, media }, (clip) => {
     const thumbnailUrl = thumbnails.get(clip.mediaId);
     return thumbnailUrl ? { ...clip, thumbnailUrl } : clip;
   });
-  return { ...view, media, clips };
 }
 
 /**
@@ -295,11 +351,17 @@ export function markUnavailableMedia(
       filmstripUrl: undefined,
     };
   });
-  const clips = view.clips.map((clip) => {
-    if (!unavailableIds.has(clip.mediaId)) return clip;
-    return { ...clip, missing: true, thumbnailUrl: undefined };
-  });
-  return { ...view, media, clips };
+  const isGone = (clip: TimelineClipView) => unavailableIds.has(clip.mediaId);
+  const incomplete = new Set(
+    (view.groups ?? []).filter((group) => group.clips.some(isGone)).map((group) => group.id),
+  );
+  return mapClips({ ...view, media }, (clip) =>
+    isGone(clip)
+      ? { ...clip, missing: true, thumbnailUrl: undefined }
+      : clip.group && incomplete.has(clip.id)
+        ? { ...clip, missing: true }
+        : clip,
+  );
 }
 
 /** Projects canonical Gate 3 ProjectMetadata + ParsedFilmDocument into read-only EditorShell view state. */
@@ -336,107 +398,160 @@ export function projectSnapshotToWorkspaceView(input: {
     };
   });
 
-  const tracks: TimelineTrackView[] = [];
-  const clips: TimelineClipView[] = [];
+  let tracks: readonly TimelineTrackView[] = [];
+  let clips: readonly TimelineClipView[] = [];
+  let groups: readonly GroupView[] = [];
 
   if (document) {
     // The parts of a cut title share its file, and the newest part is not in the list yet.
     const propsBySource = new Map(
-      document.tracks
-        .flatMap((track) => track.clips)
+      filmScopes(document)
+        .flatMap((scope) => scope.tracks.flatMap((track) => track.clips))
         .flatMap((clip) => {
           const props = clip.tag === 'iframe' ? templateProps?.[clip.id] : undefined;
           return props ? [[clip.sourcePath, props] as const] : [];
         }),
     );
-    for (const track of document.tracks) {
-      const firstClip = track.clips[0];
+    const trackView = (track: ParsedTrack): TimelineTrackView => {
       const captions = isCaptionTrack(track);
-      tracks.push({
+      return {
         id: track.id,
         label: captions ? 'Subtitles' : track.id,
-        kind: captions ? 'captions' : inferTrackKind(track.id, firstClip?.tag),
+        kind: captions ? 'captions' : inferTrackKind(track.id, track.clips[0]?.tag),
         locked: track.locked,
         muted: track.attrs['muted'] === true,
         hidden: track.attrs['hidden'] === true,
         ...(captions ? { captionStyle: captionTrackStyle(track) } : {}),
-      });
-
-      for (const clip of track.clips) {
-        const matchedAsset = metadata.assets.find(
-          (asset) =>
-            asset.aliasPath === clip.sourcePath ||
-            asset.locator === clip.sourcePath ||
-            asset.assetId === clip.sourcePath,
+      };
+    };
+    const clipView = (track: ParsedTrack, clip: ParsedClip): TimelineClipView => {
+      const matchedAsset = metadata.assets.find(
+        (asset) =>
+          asset.aliasPath === clip.sourcePath ||
+          asset.locator === clip.sourcePath ||
+          asset.assetId === clip.sourcePath,
+      );
+      const rawLabel = clip.attrs['data-label'];
+      const caption = isCaptionClip(clip) ? clipToCaptionCue(clip) : null;
+      const template = templateView(
+        clip,
+        templateProps?.[clip.id] ?? propsBySource.get(clip.sourcePath),
+      );
+      const label =
+        typeof rawLabel === 'string' && rawLabel.trim()
+          ? rawLabel
+          : (caption?.text.replace(/\n/g, ' ') ??
+            (typeof template?.props?.['text'] === 'string' ? template.props['text'] : null) ??
+            shapeLabel(template) ??
+            (isGroupClip(clip) ? 'Group' : null) ??
+            generatedLabel(matchedAsset) ??
+            fileLabel(matchedAsset?.aliasPath) ??
+            clip.id);
+      const framing = clipFraming(clip);
+      const masks = clipMasks(clip);
+      const shape = clipShape(clip);
+      const look = clipLook(clip);
+      const fades = clipFades(clip);
+      const keyframes = clipKeyframes(clip);
+      const volume = clipVolume(clip);
+      const duckOthers = clipDuckOthers(clip);
+      const speed = clipSpeed(clip);
+      const linkId = clipLinkId(clip);
+      return {
+        id: clip.id,
+        mediaId: matchedAsset?.assetId ?? clip.sourcePath,
+        trackId: track.id,
+        label,
+        startTime: clip.at,
+        durationTime: clipTimelineDuration(clip),
+        sourceIn: clip.sourceIn,
+        sourceOut: clip.sourceOut,
+        sourceDuration: clip.tag === 'img' ? undefined : matchedAsset?.duration,
+        lockedProperties: lockedPropertiesFor(clip.id, track.locked),
+        locked: track.locked || lockedClipIds.has(clip.id),
+        missing:
+          clip.tag !== 'iframe' &&
+          matchedAsset === undefined &&
+          !clip.sourcePath.startsWith('template:'),
+        ...(template ? { template } : {}),
+        ...(caption
+          ? {
+              caption: {
+                text: caption.text,
+                ...(caption.originalText ? { originalText: caption.originalText } : {}),
+                ...(caption.translatedText ? { translatedText: caption.translatedText } : {}),
+                startMs: caption.startMs,
+                endMs: caption.endMs,
+                ...(caption.speaker ? { speaker: caption.speaker } : {}),
+              },
+            }
+          : {}),
+        ...(framing ? { framing } : {}),
+        ...(masks.length ? { masks } : {}),
+        ...(shape ? { shape } : {}),
+        ...(look ? { look } : {}),
+        ...(fades ? { fades } : {}),
+        ...(keyframes.length ? { keyframes } : {}),
+        ...(volume !== 100 ? { volume } : {}),
+        ...(duckOthers !== null ? { duckOthers } : {}),
+        ...(speed !== 1 ? { speed } : {}),
+        ...(linkId ? { linkId } : {}),
+        ...(clipPlaysEmbeddedAudio(clip) ? {} : { embeddedAudio: false as const }),
+      };
+    };
+    const { timebase, width, height } = document;
+    const stage = { width, height };
+    const viewOf = (contents: readonly ParsedTrack[]) => ({
+      tracks: contents.map(trackView),
+      clips: contents.flatMap((track) => track.clips.map((clip) => clipView(track, clip))),
+    });
+    ({ tracks, clips } = viewOf(document.tracks));
+    const byId = filmGroups(document);
+    groups = [...byId].map(([id, group]) => {
+      const contents = placedContents(group);
+      const origin = groupOrigin(group.clip);
+      const [from, to] = [group.clip.sourceIn, group.clip.sourceOut].map((time) =>
+        addRationalTime(origin, time),
+      ) as [RationalTime, RationalTime];
+      const cut = new Map<string, ClipSpan | null>();
+      for (const clip of contents.flatMap((track) => track.clips)) {
+        const shown = cutClip(clip, from, to, timebase);
+        if (shown === clip) continue;
+        cut.set(
+          clip.id,
+          shown && {
+            startTime: shown.at,
+            durationTime: clipTimelineDuration(shown),
+            sourceIn: shown.sourceIn,
+            sourceOut: shown.sourceOut,
+          },
         );
-        const rawLabel = clip.attrs['data-label'];
-        const caption = isCaptionClip(clip) ? clipToCaptionCue(clip) : null;
-        const template = templateView(
-          clip,
-          templateProps?.[clip.id] ?? propsBySource.get(clip.sourcePath),
-        );
-        const label =
-          typeof rawLabel === 'string' && rawLabel.trim()
-            ? rawLabel
-            : (caption?.text.replace(/\n/g, ' ') ??
-              (typeof template?.props?.['text'] === 'string' ? template.props['text'] : null) ??
-              shapeLabel(template) ??
-              generatedLabel(matchedAsset) ??
-              fileLabel(matchedAsset?.aliasPath) ??
-              clip.id);
-        const framing = clipFraming(clip);
-        const masks = clipMasks(clip);
-        const shape = clipShape(clip);
-        const look = clipLook(clip);
-        const fades = clipFades(clip);
-        const keyframes = clipKeyframes(clip);
-        const volume = clipVolume(clip);
-        const duckOthers = clipDuckOthers(clip);
-        const speed = clipSpeed(clip);
-        const linkId = clipLinkId(clip);
-        clips.push({
-          id: clip.id,
-          mediaId: matchedAsset?.assetId ?? clip.sourcePath,
-          trackId: track.id,
-          label,
-          startTime: clip.at,
-          durationTime: clipTimelineDuration(clip),
-          sourceIn: clip.sourceIn,
-          sourceOut: clip.sourceOut,
-          sourceDuration: clip.tag === 'img' ? undefined : matchedAsset?.duration,
-          lockedProperties: lockedPropertiesFor(clip.id, track.locked),
-          locked: track.locked || lockedClipIds.has(clip.id),
-          missing:
-            clip.tag !== 'iframe' &&
-            matchedAsset === undefined &&
-            !clip.sourcePath.startsWith('template:'),
-          ...(template ? { template } : {}),
-          ...(caption
-            ? {
-                caption: {
-                  text: caption.text,
-                  ...(caption.originalText ? { originalText: caption.originalText } : {}),
-                  ...(caption.translatedText ? { translatedText: caption.translatedText } : {}),
-                  startMs: caption.startMs,
-                  endMs: caption.endMs,
-                  ...(caption.speaker ? { speaker: caption.speaker } : {}),
-                },
-              }
-            : {}),
-          ...(framing ? { framing } : {}),
-          ...(masks.length ? { masks } : {}),
-          ...(shape ? { shape } : {}),
-          ...(look ? { look } : {}),
-          ...(fades ? { fades } : {}),
-          ...(keyframes.length ? { keyframes } : {}),
-          ...(volume !== 100 ? { volume } : {}),
-          ...(duckOthers !== null ? { duckOthers } : {}),
-          ...(speed !== 1 ? { speed } : {}),
-          ...(linkId ? { linkId } : {}),
-          ...(clipPlaysEmbeddedAudio(clip) ? {} : { embeddedAudio: false as const }),
-        });
       }
-    }
+      const view = viewOf(contents);
+      return {
+        id,
+        tracks: view.tracks,
+        clips: view.clips.map((clip) =>
+          cut.has(clip.id) ? { ...clip, shown: cut.get(clip.id) } : clip,
+        ),
+      };
+    });
+    clips = clips.map((clip) => {
+      const group = byId.get(clip.id);
+      const contents = groups.find((item) => item.id === clip.id);
+      if (!group || !contents) return clip;
+      const { x, y } = groupMiddle(group.clip);
+      const middle = { x: x * width, y: y * height };
+      const seen = new Set(
+        contents.tracks.filter((track) => track.kind !== 'audio').map((track) => track.id),
+      );
+      const pieces = contents.clips.filter((piece) => seen.has(piece.trackId));
+      return {
+        ...clip,
+        sourceDuration: contentsEnd(group.tracks, timebase),
+        group: { middle, box: spaceAround(middle, pieces, media, stage) },
+      };
+    });
   }
 
   const sourceForOriginal =
@@ -467,6 +582,7 @@ export function projectSnapshotToWorkspaceView(input: {
     stage: document ? { width: document.width, height: document.height } : DEFAULT_STAGE,
     originalStage,
     ...(document ? { duckSpans: duckSpans(document) } : {}),
+    ...(groups.length ? { groups } : {}),
   };
 }
 
@@ -954,8 +1070,12 @@ export function reconcileSelection(
   };
 }
 
-/** Computes total project timeline duration as rational time from clip end boundaries. */
+/**
+ * Computes total project timeline duration as rational time from clip end boundaries. With a group
+ * open it is still the film's.
+ */
 export function getProjectDuration(project: WorkspaceProjectView | null): RationalTime {
+  if (project?.inside) return getProjectDuration(project.inside.film);
   if (!project || project.clips.length === 0) {
     return createRationalTime('0', project?.fpsNumerator ?? 30000, project?.fpsDenominator ?? 1001);
   }

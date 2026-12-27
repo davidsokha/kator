@@ -16,6 +16,7 @@ import {
   captionTrackCues,
   captionTrackStyle,
   createRationalTime,
+  everyClip,
   filterAssets,
   findCaptionTrack,
   isAssetRegistryCategory,
@@ -303,7 +304,7 @@ export class ScopedProjectToolRouter {
       const command = parseUiToolCall(normalizedTool, args);
       if (command.tool === 'select_clip' && command.clipId !== null) {
         const clipId = command.clipId;
-        if (!document.tracks.some((t) => t.clips.some((c) => c.id === clipId))) {
+        if (!everyClip(document).some((c) => c.id === clipId)) {
           return { result: notFound(`Clip "${clipId}" is not in the project`) };
         }
       }
@@ -588,7 +589,7 @@ export class ScopedProjectToolRouter {
         const asset = this.requireAsset(metadata.assets, args['assetId'], 'find_beats');
         return { result: describeBeats(await host.findBeats(asset), metadata.defaultTimebase) };
       }
-      const clip = document.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+      const clip = everyClip(document).find((c) => c.id === clipId);
       const asset = clip && metadata.assets.find((a) => a.aliasPath === clip.sourcePath);
       if (!asset) {
         throw new ServerOperationError('MISSING_ASSET', 'Unknown clip, or one without media', 404);

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ProjectMetadata } from '@kator/contracts';
+import type { EditCommand, ProjectMetadata } from '@kator/contracts';
 import { createRationalTime, parseFilmComposition } from '@kator/core';
 import { ProjectManager, sha256Hex } from '../index.js';
 import {
@@ -15,6 +15,7 @@ import {
 import { MAX_SHEET_BYTES } from './media-context.js';
 import type { ProviderTurnContext } from './provider-adapter.js';
 import { buildProjectSummary } from './project-summary.js';
+import { findTemplateClip } from '../templates/template-clips.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
 import { closeTrackedProjects, trackProject } from '../test-support/tracked-projects.js';
 
@@ -367,6 +368,43 @@ describe('get_project_summary', () => {
       ['clip-01', undefined],
       ['clip-02', transition],
     ]);
+  });
+
+  it('lists the pieces of a group by their times on the timeline, and says which group', async () => {
+    const { pm } = fixture();
+    const title = (clipId: string, trackId: string, text: string) =>
+      ({
+        ...{ kind: 'applyTemplate', clipId, trackId, at: f(60), duration: f(60) },
+        ...{ templateId: 'free_text', version: 1, props: { text } },
+      }) as const satisfies EditCommand;
+    const { metadata } = pm.readState();
+    await pm.applyHumanEdit({
+      projectId: metadata.projectId,
+      baseRevision: metadata.activeRevision,
+      requestId: 'req-group',
+      actor: 'human',
+      commands: [
+        title('w1', 'v2', 'One'),
+        { kind: 'addTrack', trackId: 't2', trackKind: 'overlay' },
+        title('w2', 't2', 'Two'),
+        { kind: 'makeGroup', groupId: 'card', clipIds: ['w1', 'w2'], name: 'Card' },
+      ],
+    });
+    const state = pm.readState();
+    const summary = buildProjectSummary({ projectDir: pm.projectDir, ...state });
+    expect(
+      summary.clips
+        .filter(({ id }) => id !== 'clip-01')
+        .map(({ id, kind, groupId, name, startSeconds, props }) => ({
+          ...{ id, kind, groupId, name, startSeconds, text: props?.text },
+        })),
+    ).toEqual([
+      { id: 'card', kind: 'group', groupId: undefined, name: 'Card', startSeconds: 2 },
+      { id: 'w1', kind: 'title', groupId: 'card', startSeconds: 2, text: 'One' },
+      { id: 'w2', kind: 'title', groupId: 'card', startSeconds: 2, text: 'Two' },
+    ]);
+    expect(summary.tracks.filter(({ groupId }) => groupId === 'card')).toHaveLength(2);
+    expect(findTemplateClip(state.document, 'w2')?.id).toBe('w2');
   });
 
   it('accepts an agent output line that repeats the largest contact sheet', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { RationalTime } from '@kator/contracts';
 import {
   rationalTimeToSeconds,
@@ -16,7 +16,13 @@ import { StatusBadge } from '../ui/primitives.js';
 import { DrawnShape } from './DrawnShape.js';
 import { isDrawnShape, shapeDesign } from './drawn-shape-planning.js';
 import { clipAtSource } from './keyframe-view.js';
-import { isPlaced, isPlacedTitle, placedTitleStyle, titleLayout } from './picture-layout.js';
+import {
+  isPlaced,
+  isPlacedTitle,
+  isSheet,
+  placedTitleStyle,
+  titleLayout,
+} from './picture-layout.js';
 import {
   clipCoversTime,
   stageOf,
@@ -113,7 +119,7 @@ export function activeTemplates(
   let topOpaqueVideo = -1;
   ordered.forEach((clip, index) => {
     // A placed or see-through video may leave part of the stage open, so it hides nothing by rule.
-    if (!clip.template && !isPlaced(clip) && mediaById.get(clip.mediaId)?.kind === 'video') {
+    if (!isSheet(clip) && !isPlaced(clip) && mediaById.get(clip.mediaId)?.kind === 'video') {
       topOpaqueVideo = index;
     }
   });
@@ -233,6 +239,14 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** A group with settings of its own: what is in it is drawn first and then placed as one picture. */
+export interface GroupLayer {
+  readonly id: string;
+  readonly style: CSSProperties;
+  /** Its pictures and videos. */
+  readonly pictures: ReactNode;
+}
+
 /**
  * Template layer of the preview monitor: one `<img>` per template on screen, its opacity
  * and offset computed from the playhead on every render (never a CSS transition or timer), so scrubbing
@@ -246,11 +260,14 @@ export function TemplateOverlays({
   playhead,
   loadImage,
   zIndexByClipId,
+  groups = [],
 }: {
   readonly project: WorkspaceProjectView;
   readonly playhead: RationalTime;
   readonly loadImage?: TemplateImageLoader | undefined;
   readonly zIndexByClipId?: ReadonlyMap<string, number> | undefined;
+  /** Groups that are drawn as one picture; their titles are drawn into it. */
+  readonly groups?: readonly GroupLayer[] | undefined;
 }) {
   const { t } = useI18n();
   const [images, setImages] = useState<ReadonlyMap<string, ImageEntry>>(() => new Map());
@@ -406,10 +423,10 @@ export function TemplateOverlays({
     [],
   );
 
-  if (active.length === 0) return null;
+  if (active.length === 0 && groups.length === 0) return null;
   let pending = false;
   let failure: { label: string; message: string } | null = null;
-  const layers = drawn.map(({ clip, localSeconds }) => {
+  const drawLayer = ({ clip, localSeconds }: ActiveTemplate) => {
     const stage = stageOf(project);
     const zIndex = zIndexByClipId?.get(clip.id);
     if (isDrawnShape(clip)) {
@@ -503,7 +520,22 @@ export function TemplateOverlays({
         }}
       />
     );
-  });
+  };
+  const boxOf = ({ clip }: ActiveTemplate) => (clip.piece?.boxed ? clip.piece.groupId : null);
+  const layers = [
+    ...drawn.filter((entry) => boxOf(entry) === null).map(drawLayer),
+    ...groups.map(({ id, style, pictures }) => (
+      <div
+        key={id}
+        className="kator-preview-group kator-preview-group--boxed"
+        data-group={id}
+        style={style}
+      >
+        {pictures}
+        {drawn.filter((entry) => boxOf(entry) === id).map(drawLayer)}
+      </div>
+    )),
+  ];
   const status = failure as { label: string; message: string } | null;
   return (
     <>

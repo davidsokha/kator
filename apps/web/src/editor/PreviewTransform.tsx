@@ -20,7 +20,15 @@ import {
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { MoveIcon, RotateIcon } from '../ui/icons.js';
-import { pictureRect, rectStyle, shapeRect, tidyAngle, turnVector } from './picture-layout.js';
+import {
+  isSheet,
+  pictureRect,
+  rectStyle,
+  shapeRect,
+  throughGroup,
+  tidyAngle,
+  turnVector,
+} from './picture-layout.js';
 import type { MediaItemView, StageSize, TimelineClipView } from './workspace-store.js';
 
 export interface ClipEditHandlers {
@@ -179,6 +187,7 @@ export function PreviewTransform({
   handlers,
   onPickAt,
   isOnOther,
+  group,
 }: {
   readonly clip: TimelineClipView;
   readonly media: MediaItemView | undefined;
@@ -188,6 +197,8 @@ export function PreviewTransform({
   readonly onPickAt?: ((clientX: number, clientY: number) => void) | undefined;
   /** Whether a press is on another clip and not on this one; the stage then handles it. */
   readonly isOnOther?: ((clientX: number, clientY: number) => boolean) | undefined;
+  /** The group the clip is in, when that is moved, enlarged or turned, as it is now. */
+  readonly group?: TimelineClipView | undefined;
 }) {
   const { t } = useI18n();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -196,12 +207,18 @@ export function PreviewTransform({
   /** Ends a drag whose handles go away, so what it drew does not stay behind. */
   const cancelRef = useRef<(() => void) | null>(null);
   useEffect(() => () => cancelRef.current?.(), []);
-  const rect = pictureRect(clip, media, stage);
-  const masked = shapeRect(clip, media, stage);
-  if (!rect || !masked) return null;
+  const ownRect = pictureRect(clip, media, stage);
+  const ownMasked = shapeRect(clip, media, stage);
+  if (!ownRect || !ownMasked) return null;
   const framing = clip.framing ?? DEFAULT_FRAMING;
+  // All below is where it is seen, so handles keep their size and drags are divided by the group's.
+  const { rect, masked, zoom, turned, ...seen } = throughGroup(group, stage, {
+    rect: ownRect,
+    masked: ownMasked,
+    angle: framing.angle ?? 0,
+  });
   const masks = clip.masks ?? [];
-  const { crop, angle, bounds } = shownPicture(framing, rect);
+  const { crop, angle, bounds } = shownPicture({ ...framing, angle: seen.angle }, rect);
   const shownBox = crop ?? { x: 0, y: 0, width: rect.width, height: rect.height };
   const pictureStyle = {
     ...rectStyle(rect, stage),
@@ -218,7 +235,7 @@ export function PreviewTransform({
     draft: (value: T) => void,
     commit: (value: T) => void,
     /** For handles that turn with the picture: movement is measured along its own sides. */
-    turned = 0,
+    sides = 0,
   ) {
     if (event.button !== 0 || !(widthPx > 0) || !(heightPx > 0)) return;
     event.preventDefault();
@@ -233,7 +250,7 @@ export function PreviewTransform({
       const py = e.clientY - clientY;
       if (last === null && Math.hypot(px, py) < SLOP_PX) return;
       if (last === null) setActive(subject);
-      const along = turnVector({ x: px, y: py }, -turned);
+      const along = turnVector({ x: px, y: py }, -sides);
       last = next(along.x / widthPx, along.y / heightPx, e.shiftKey);
       draft(last);
     };
@@ -297,11 +314,12 @@ export function PreviewTransform({
         startDrag(
           event,
           'picture',
-          box?.width ?? 0,
-          box?.height ?? 0,
+          (box?.width ?? 0) * zoom,
+          (box?.height ?? 0) * zoom,
           (dx, dy) => dragFraming(framing, dx, dy),
           (value) => handlers.onDraftFraming(clip.id, value),
           (value) => handlers.onCommitFraming(clip.id, value),
+          turned,
         );
       }}
     >
@@ -410,7 +428,7 @@ export function PreviewTransform({
               }}
             />
           ))}
-          {(clip.template ? [] : SIDES).map((side, index) => (
+          {(isSheet(clip) ? [] : SIDES).map((side, index) => (
             <span
               key={side}
               className={`kator-transform__side kator-transform__side--${side}`}
@@ -468,8 +486,8 @@ export function PreviewTransform({
         }}
       >
         {active === 'angle'
-          ? `${String(angle)}°`
-          : `${String(shownBox.width)} × ${String(shownBox.height)}`}
+          ? `${String(framing.angle ?? 0)}°`
+          : `${String(Math.round(shownBox.width))} × ${String(Math.round(shownBox.height))}`}
       </span>
     </div>
   );

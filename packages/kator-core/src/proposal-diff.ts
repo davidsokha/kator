@@ -14,6 +14,7 @@ import {
   clipSpeed,
   clipTimelineDuration,
   computeCompositionDuration,
+  isGroupClip,
   parseFilmComposition,
   type ParsedClip,
   type ParsedFilmDocument,
@@ -25,6 +26,7 @@ import {
   isCaptionClip,
   isCaptionTrack,
 } from './captions.js';
+import { GROUP_NAME_ATTR, filmGroups, flattenGroups, groupMiddle } from './groups.js';
 import {
   KEYFRAMES_ATTR,
   KEYFRAME_PROPERTIES,
@@ -104,6 +106,7 @@ export interface ProposalOverrideChange {
 export interface ProposalSettingChange {
   readonly clipId: string;
   readonly setting:
+    | 'group'
     | 'transition'
     | 'framing'
     | 'masks'
@@ -185,14 +188,40 @@ export function hasVisibleChanges(comparison: ProposalComparison): boolean {
   );
 }
 
-function indexClips(doc: ParsedFilmDocument): Map<string, { trackId: string; clip: ParsedClip }> {
-  const map = new Map<string, { trackId: string; clip: ParsedClip }>();
-  for (const track of doc.tracks) {
-    for (const clip of track.clips) {
-      map.set(clip.id, { trackId: track.id, clip });
-    }
+interface IndexedClip {
+  readonly trackId: string;
+  /** With its time on the film's timeline. */
+  readonly clip: ParsedClip;
+  /** The group it is in, and when it starts there. */
+  readonly groupId: string | null;
+  readonly ownAt: RationalTime;
+}
+
+function indexClips(doc: ParsedFilmDocument): Map<string, IndexedClip> {
+  const inGroups = new Map(
+    [...filmGroups(doc)].flatMap(([groupId, group]) =>
+      group.tracks.flatMap((track) =>
+        track.clips.map((clip) => [clip.id, { groupId, ownAt: clip.at }] as const),
+      ),
+    ),
+  );
+  return new Map(
+    flattenGroups(doc).tracks.flatMap((track) =>
+      track.clips.map((clip) => {
+        const { groupId, ownAt } = inGroups.get(clip.id) ?? { groupId: null, ownAt: clip.at };
+        return [clip.id, { trackId: track.id, clip, groupId, ownAt }] as const;
+      }),
+    ),
+  );
+}
+
+/** The film and the contents of each group, as places where one clip can follow another. */
+function transitionFilms(doc: ParsedFilmDocument, metadata: ProjectMetadata) {
+  const films = new Map<string | null, TransitionFilm>([[null, transitionFilm(doc, metadata)]]);
+  for (const { id, tracks } of doc.groups ?? []) {
+    films.set(id, transitionFilm({ ...doc, tracks }, metadata));
   }
-  return map;
+  return films;
 }
 
 function toClipSummary(trackId: string, clip: ParsedClip): ProposalClipSummary {
@@ -270,8 +299,8 @@ function diffTrackList(
   before: ParsedFilmDocument,
   after: ParsedFilmDocument,
 ): ProposalTrackListChange[] {
-  const old = new Map(before.tracks.map((t) => [t.id, t]));
-  const next = new Map(after.tracks.map((t) => [t.id, t]));
+  const old = new Map(flattenGroups(before).tracks.map((t) => [t.id, t]));
+  const next = new Map(flattenGroups(after).tracks.map((t) => [t.id, t]));
   const changes: ProposalTrackListChange[] = [];
   for (const [trackId, track] of next) {
     const prev = old.get(trackId);
@@ -441,9 +470,20 @@ const TRANSITION_NAMES: Readonly<Record<TransitionType, string>> = {
   zoom: 'Zoom',
 };
 
+function describeGroup(doc: ParsedFilmDocument, clip: ParsedClip): string {
+  const pieces = (filmGroups(doc).get(clip.id)?.tracks ?? []).flatMap((track) => track.clips);
+  const { x, y } = groupMiddle(clip);
+  const name = clip.attrs[GROUP_NAME_ATTR];
+  return [
+    ...(typeof name === 'string' ? [`“${name}”`] : []),
+    `${String(pieces.length)} ${pieces.length === 1 ? 'piece' : 'pieces'}`,
+    ...(x === 0.5 && y === 0.5 ? [] : [`around ${percent(x)} × ${percent(y)}`]),
+  ].join(', ');
+}
+
 /** What is between a clip and the one before it, in words. */
-function describeTransition(film: TransitionFilm, clipId: string): string {
-  const transition = transitionAt(film, clipId)?.transition;
+function describeTransition(film: TransitionFilm | undefined, clipId: string): string {
+  const transition = film && transitionAt(film, clipId)?.transition;
   if (!transition) return 'None';
   const { type, from, durationMs } = transition;
   return `${TRANSITION_NAMES[type]}${from ? ` from the ${from}` : ''}, ${String(Number((durationMs / 1000).toFixed(2)))} s`;
@@ -464,12 +504,13 @@ function findLockConflicts(
     }
   };
   const clipTrack = new Map<string, { locked: boolean; id: string }>();
-  for (const track of doc.tracks) {
+  const { tracks } = flattenGroups(doc);
+  for (const track of tracks) {
     for (const clip of track.clips) {
       clipTrack.set(clip.id, { locked: track.locked, id: track.id });
     }
   }
-  const trackById = new Map(doc.tracks.map((t) => [t.id, t]));
+  const trackById = new Map(tracks.map((t) => [t.id, t]));
 
   for (const cmd of commands) {
     if (
@@ -497,7 +538,7 @@ function findLockConflicts(
         if (tr?.locked) {
           add({ clipId, trackId: tr.id, reason: `Track "${tr.id}" is locked` });
         }
-        const property = cmd.kind === 'shiftClips' ? 'move' : cmd.kind;
+        const property = cmd.kind === 'setLink' ? cmd.kind : 'move';
         for (const lock of metadata.locks) {
           if (lock.clipId !== clipId || (lock.property !== '*' && lock.property !== property)) {
             continue;
@@ -508,6 +549,13 @@ function findLockConflicts(
             reason: `Property "${lock.property}" on clip "${clipId}" is manually locked`,
           });
         }
+      }
+      continue;
+    }
+    if (cmd.kind === 'ungroup' || cmd.kind === 'nameGroup') {
+      const tr = clipTrack.get(cmd.groupId);
+      if (tr?.locked) {
+        add({ clipId: cmd.groupId, trackId: tr.id, reason: `Track "${tr.id}" is locked` });
       }
       continue;
     }
@@ -651,8 +699,12 @@ export function buildProposalComparison(input: {
       : null;
 
   const trackChanges: ProposalTrackChange[] = [];
-  const baseTracksById = new Map(baseDoc.tracks.map((t) => [t.id, t]));
-  for (const nextTrack of proposedDoc.tracks) {
+  const ownTracks = (doc: ParsedFilmDocument) => [
+    ...doc.tracks,
+    ...(doc.groups ?? []).flatMap((group) => group.tracks),
+  ];
+  const baseTracksById = new Map(ownTracks(baseDoc).map((t) => [t.id, t]));
+  for (const nextTrack of ownTracks(proposedDoc)) {
     const prevTrack = baseTracksById.get(nextTrack.id);
     if (!prevTrack) continue;
     if (prevTrack.locked !== nextTrack.locked) {
@@ -688,8 +740,8 @@ export function buildProposalComparison(input: {
   const baseMap = indexClips(baseDoc);
   const nextMap = indexClips(proposedDoc);
   const [baseFilm, nextFilm] = [
-    transitionFilm(baseDoc, metadata),
-    transitionFilm(proposedDoc, metadata),
+    transitionFilms(baseDoc, metadata),
+    transitionFilms(proposedDoc, metadata),
   ];
 
   const addedClips: ProposalClipSummary[] = [];
@@ -706,15 +758,21 @@ export function buildProposalComparison(input: {
     if (isCaptionClip(nextEntry.clip)) continue;
     const baseEntry = baseMap.get(clipId);
     // Named first; the settings it is made of follow.
-    const [before, after] = [baseFilm, nextFilm].map((film) => describeTransition(film, clipId));
+    const before = describeTransition(baseFilm.get(baseEntry?.groupId ?? null), clipId);
+    const after = describeTransition(nextFilm.get(nextEntry.groupId), clipId);
     if (before !== after) {
-      settingChanges.push({ clipId, setting: 'transition', before: before!, after: after! });
+      settingChanges.push({ clipId, setting: 'transition', before, after });
+    }
+    if (isGroupClip(nextEntry.clip)) {
+      const was = baseEntry ? describeGroup(baseDoc, baseEntry.clip) : 'None';
+      const is = describeGroup(proposedDoc, nextEntry.clip);
+      if (was !== is) settingChanges.push({ clipId, setting: 'group', before: was, after: is });
     }
     settingChanges.push(...diffSettings(baseEntry?.clip, nextEntry.clip));
     if (!baseEntry) {
       const summary = toClipSummary(nextEntry.trackId, nextEntry.clip);
       addedClips.push(summary);
-      if (nextEntry.clip.tag === 'iframe') {
+      if (nextEntry.clip.tag === 'iframe' && !isGroupClip(nextEntry.clip)) {
         const shotHtml = compiled.shotFiles[nextEntry.clip.sourcePath];
         const parsedShot = shotHtml ? parseTemplateShot(shotHtml) : null;
         templateChanges.push({
@@ -729,9 +787,13 @@ export function buildProposalComparison(input: {
       continue;
     }
 
+    // The pieces of a group that is moved stay where they are in it.
+    const sameGroup = baseEntry.groupId === nextEntry.groupId;
     if (
       baseEntry.trackId !== nextEntry.trackId ||
-      compareRationalTime(baseEntry.clip.at, nextEntry.clip.at) !== 0
+      (sameGroup
+        ? compareRationalTime(baseEntry.ownAt, nextEntry.ownAt) !== 0
+        : compareRationalTime(baseEntry.clip.at, nextEntry.clip.at) !== 0)
     ) {
       movedClips.push({
         clipId,
@@ -785,7 +847,7 @@ export function buildProposalComparison(input: {
     if (nextMap.has(clipId) || isCaptionClip(baseEntry.clip)) continue;
     const summary = toClipSummary(baseEntry.trackId, baseEntry.clip);
     removedClips.push(summary);
-    if (baseEntry.clip.tag === 'iframe') {
+    if (baseEntry.clip.tag === 'iframe' && !isGroupClip(baseEntry.clip)) {
       const beforeHtml = baseShotFiles[baseEntry.clip.sourcePath];
       const parsedBefore = beforeHtml ? parseTemplateShot(beforeHtml) : null;
       templateChanges.push({

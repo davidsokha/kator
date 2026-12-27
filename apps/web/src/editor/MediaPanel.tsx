@@ -65,6 +65,7 @@ import {
 import { SoundLibrary, type SoundLibraryApi } from './SoundLibrary.js';
 import { ShapeLibrary } from './ShapeLibrary.js';
 import { TransitionLibrary } from './TransitionLibrary.js';
+import { allClips } from './group-view.js';
 import { canInsertPart, type MediaParts, type PlannedEdit } from './edit-planning.js';
 import type {
   MediaItemView,
@@ -295,8 +296,8 @@ export const MediaPanel = memo(function MediaPanel({
 
   const allMedia = project?.media ?? [];
   const usedMediaIds = useMemo(
-    () => new Set((project?.clips ?? []).map((clip) => clip.mediaId)),
-    [project?.clips],
+    () => new Set(project ? allClips(project).map((clip) => clip.mediaId) : []),
+    [project],
   );
   const scopedMedia = useMemo(
     () => projectMediaInScope(allMedia, category, scope, favorites),
