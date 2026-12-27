@@ -47,7 +47,13 @@ import {
   type MutableFilm,
   type MutableTrack,
 } from './group-edits.js';
-import { GROUP_NAME_ATTR, contentsEnd, validateGroupMiddle, validateGroupName } from './groups.js';
+import {
+  GROUP_NAME_ATTR,
+  contentsEnd,
+  middleOfBoxes,
+  validateGroupMiddle,
+  validateGroupName,
+} from './groups.js';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
   DEFAULT_LOOK,
@@ -68,6 +74,7 @@ import {
   validatePercent,
 } from './reel.js';
 import { SHAPE_ATTR, validateShape } from './shape.js';
+import { propsFrom, restingBox, type PropsOf, type ReadShot } from './title-props.js';
 import { planTransition, transitionFilm, validateTransition } from './transitions.js';
 import {
   TEMPLATE_DURATION_ATTR,
@@ -1082,6 +1089,7 @@ function applySingleCommand(
   takenTrackIds?: ReadonlySet<string>,
   /** The contents of the film's groups. */
   groups: ParsedFilmDocument['groups'] = [],
+  propsOf?: PropsOf,
 ): void {
   if (cmd.kind === 'setMarkers') {
     for (const marker of cmd.markers) markers.set(marker.markerId, marker);
@@ -1266,7 +1274,7 @@ function applySingleCommand(
       markers: [...markers.values()],
     };
     const plan = planTransition(
-      { ...transitionFilm(film, metadata), takenTrackIds },
+      { ...transitionFilm(film, metadata, propsOf), takenTrackIds },
       cmd.clipId,
       cmd.transition,
     );
@@ -1425,7 +1433,11 @@ function applySingleCommand(
     if (findClipLocation(tracks, cmd.clipId))
       throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Insertion clip ID already exists');
     const track = tracks.find((t) => t.id === cmd.trackId);
-    if (!track) throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Unknown insertion track');
+    if (!track)
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Unknown insertion track "${cmd.trackId}"`,
+      );
     assertNotLocked(metadata, track, cmd.clipId, 'insertClip');
     // Never resurrect an identity whose locks would be silently reattached.
     if (metadata.locks.some((lock) => lock.clipId === cmd.clipId))
@@ -1775,6 +1787,8 @@ function applySingleCommand(
 }
 
 interface EditState {
+  /** The designs of titles and shapes, those this batch made included. */
+  readonly propsOf: PropsOf;
   readonly metadata: ProjectMetadata;
   readonly shotFiles: Record<string, string>;
   readonly affected: Set<string>;
@@ -1787,10 +1801,20 @@ interface EditState {
 
 /** Applies a command to the film, or to the groups whose pieces it names. */
 function applyCommand(film: MutableFilm, sent: EditCommand, state: EditState): void {
-  const { metadata, shotFiles, affected, stage, markers } = state;
+  const { metadata, shotFiles, affected, stage, markers, propsOf } = state;
   const unlocked = (track: MutableTrack, clipId: string, property: string) =>
     assertNotLocked(metadata, track, clipId, property);
-  if (sent.kind === 'makeGroup') return makeGroup(film, sent, affected, unlocked);
+  if (sent.kind === 'makeGroup') {
+    return makeGroup(film, sent, affected, unlocked, (pictures) =>
+      middleOfBoxes(
+        pictures.flatMap(
+          (clip) =>
+            restingBox(clip, stage, resolveAssetForClip(metadata, clip), propsOf(clip)) ?? [],
+        ),
+        stage,
+      ),
+    );
+  }
   if (sent.kind === 'ungroup') {
     return ungroup(film, sent.groupId, affected, unlocked, (clip, head, tail) => {
       const fades = clipFades(clip);
@@ -1839,7 +1863,18 @@ function applyCommand(film: MutableFilm, sent: EditCommand, state: EditState): v
     const own = groupId === null ? markers : new Map<string, TimelineMarker>();
     const groups = [...film.groups].map(([id, contents]) => ({ id, tracks: contents }));
     for (const part of [cmd, ...extras]) {
-      applySingleCommand(tracks, metadata, part, shotFiles, affected, stage, own, taken, groups);
+      applySingleCommand(
+        tracks,
+        metadata,
+        part,
+        shotFiles,
+        affected,
+        stage,
+        own,
+        taken,
+        groups,
+        propsOf,
+      );
     }
     if (held && cmd.kind === 'removeClip') {
       for (const track of held) {
@@ -1882,8 +1917,10 @@ export function validateAndCompileEditBatch(input: {
   readonly metadata: ProjectMetadata;
   readonly currentRevision: string;
   readonly request: EditRequest;
+  /** Reads the project's shot files, for edits that depend on what titles and shapes look like. */
+  readonly readShot?: ReadShot | undefined;
 }): CompiledEditResult {
-  const { html, metadata, currentRevision } = input;
+  const { html, metadata, currentRevision, readShot } = input;
   const request = validateEditRequest(input.request);
   if (request.projectId !== metadata.projectId) {
     throw new CoreValidationError(
@@ -1914,6 +1951,7 @@ export function validateAndCompileEditBatch(input: {
     tracks: mutable(parsed.tracks),
     groups: new Map((parsed.groups ?? []).map(({ id, tracks }) => [id, mutable(tracks)])),
     timebase: parsed.timebase,
+    laterTracks: new Set(),
   };
 
   const shotFiles: Record<string, string> = {};
@@ -1940,11 +1978,18 @@ export function validateAndCompileEditBatch(input: {
   );
   const reservedIds = new Set(
     request.commands.flatMap((cmd) =>
-      cmd.kind === 'split' ? [cmd.newClipId] : 'clipId' in cmd ? [cmd.clipId] : [],
+      cmd.kind === 'split'
+        ? [cmd.newClipId]
+        : cmd.kind === 'makeGroup'
+          ? [cmd.groupId]
+          : 'clipId' in cmd
+            ? [cmd.clipId]
+            : [],
     ),
   );
   for (const { clip } of clipsOf(film)) reservedIds.add(clip.id);
   const state: EditState = {
+    propsOf: propsFrom((sourcePath) => shotFiles[sourcePath] ?? readShot?.(sourcePath)),
     metadata,
     shotFiles,
     affected,
@@ -1955,7 +2000,14 @@ export function validateAndCompileEditBatch(input: {
         ? (tracks, cmd) => linkedCommands(tracks, cmd, explicit, reservedIds)
         : null,
   };
-  for (const cmd of request.commands) {
+  for (const [index, cmd] of request.commands.entries()) {
+    if (cmd.kind === 'makeGroup' || cmd.kind === 'ungroup') {
+      film.laterTracks = new Set(
+        request.commands
+          .slice(index + 1)
+          .flatMap((later) => ('trackId' in later && later.trackId ? [later.trackId] : [])),
+      );
+    }
     applyCommand(film, request.actor === 'agent' ? keepFraming(film, cmd) : cmd, state);
   }
   dropEmptyGroups(film, affected);

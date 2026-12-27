@@ -331,7 +331,7 @@ export type EditCommand =
       readonly groupId: string;
       readonly clipIds: readonly string[];
       readonly name?: string;
-      /** What it grows and turns around, as fractions of the stage; the stage's middle if absent. */
+      /** What it grows and turns around, as fractions of the stage; the middle of its pieces if absent. */
       readonly middle?: { readonly x: number; readonly y: number };
       /** A free title track for the new clip, in place of the topmost piece's. */
       readonly trackId?: string;

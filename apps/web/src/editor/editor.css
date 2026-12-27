@@ -4595,6 +4595,12 @@
   visibility: hidden;
 }
 
+/* Its file is loaded, but the browser does not show the wanted frame of it yet. */
+.kator-preview-video[data-first-frame],
+.kator-preview-layer[data-first-frame] {
+  opacity: 0 !important;
+}
+
 .kator-preview-layer {
   position: absolute;
   inset: 0;

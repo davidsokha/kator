@@ -111,6 +111,7 @@ import {
   resolveContactSheetTile,
   type ContactSheetDescriptor,
 } from './contact-sheet.js';
+import { hideUntilFrame } from './first-frame.js';
 import {
   PreviewSeekScheduler,
   teardownMediaElement,
@@ -202,6 +203,11 @@ const COORDINATED_START_TIMEOUT_MS = 500;
 const STANDBY_PREROLL_SECONDS = 0.6;
 /** Extra lead for play() start-up, so the prerolled element reaches its in point on time. */
 const STANDBY_STARTUP_SECONDS = 0.1;
+interface WantedFrame {
+  readonly offset: number;
+  readonly frameSeconds?: number | undefined;
+}
+
 /** At the cut, a prerolled standby further than this from its in point is seeked there first. */
 const HANDOFF_TOLERANCE_SECONDS = 0.06;
 
@@ -1605,6 +1611,14 @@ export function PreviewMonitor({
     };
   }, [mountedVideoUrl, seekScheduler]);
 
+  /** Where in its source the picture of each slot is wanted. */
+  const wantedFramesRef = useRef<[WantedFrame, WantedFrame]>([{ offset: 0 }, { offset: 0 }]);
+  wantedFramesRef.current[activeSlot] = {
+    offset: activeOffset,
+    frameSeconds: activeVideoFrameIntervalSeconds,
+  };
+  wantedFramesRef.current[standbySlot] = { offset: standbyInfo?.prerollStartSeconds ?? 0 };
+
   useEffect(() => {
     const element = videoSlotRefs.current[0];
     const url = slotUrls[0];
@@ -1614,7 +1628,13 @@ export function PreviewMonitor({
       return undefined;
     }
     if (element.getAttribute('src') !== url) element.src = url;
+    const show = hideUntilFrame(
+      element,
+      () => wantedFramesRef.current[0].offset,
+      () => wantedFramesRef.current[0].frameSeconds,
+    );
     return () => {
+      show();
       teardownMediaElement(element);
     };
   }, [slotUrls[0]]);
@@ -1628,7 +1648,13 @@ export function PreviewMonitor({
       return undefined;
     }
     if (element.getAttribute('src') !== url) element.src = url;
+    const show = hideUntilFrame(
+      element,
+      () => wantedFramesRef.current[1].offset,
+      () => wantedFramesRef.current[1].frameSeconds,
+    );
     return () => {
+      show();
       teardownMediaElement(element);
     };
   }, [slotUrls[1]]);

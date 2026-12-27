@@ -69,6 +69,7 @@ export {
   type GroupMiddle,
 } from './groups.js';
 export { groupFills } from './group-fill.js';
+export { propsFrom, restingBox, type PropsOf, type ReadShot } from './title-props.js';
 
 export {
   EMBEDDED_AUDIO_ATTR,
