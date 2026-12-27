@@ -53,9 +53,9 @@ const MODEL_COPY: Readonly<Record<LocalModelId, ModelCopy>> = {
     about: 'settings.localAi.kramaAbout',
     icon: <MicrophoneIcon size={18} />,
   },
-  'sensevoice-small': {
-    purpose: 'settings.localAi.senseVoice',
-    about: 'settings.localAi.senseVoiceAbout',
+  'cohere-transcribe-2-nano': {
+    purpose: 'settings.localAi.cohereNano',
+    about: 'settings.localAi.cohereNanoAbout',
     icon: <LightningIcon size={18} />,
   },
   'pp-ocrv6-small': {
@@ -102,7 +102,7 @@ const GROUPS: readonly { readonly title: MessageKey; readonly ids: readonly Loca
     ids: [
       'whisper-large-v3-turbo',
       'krama-km',
-      'sensevoice-small',
+      'cohere-transcribe-2-nano',
       'pp-ocrv6-small',
       'pyannote-campplus',
     ],

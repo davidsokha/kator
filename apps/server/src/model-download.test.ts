@@ -73,9 +73,9 @@ it('rejects unsafe redirects, oversized responses and corrupt bytes without inst
     'installed',
   );
 });
-it('resumes the second SenseVoice artifact without exposing a partial installation', async () => {
+it('resumes the second Pyannote/CAM++ artifact without exposing a partial installation', async () => {
   const modelsDir = tempRoot();
-  const model = LOCAL_MODEL_INVENTORY.find((m) => m.id === 'sensevoice-small')!;
+  const model = LOCAL_MODEL_INVENTORY.find((m) => m.id === 'pyannote-campplus')!;
   const manager = new LocalModelManager({
     modelsDir,
     inventory: [
@@ -108,8 +108,8 @@ it('resumes the second SenseVoice artifact without exposing a partial installati
   expect(request).toHaveBeenCalledTimes(3);
   expect(request.mock.calls.map(([url]) => String(url).split('/').pop())).toEqual([
     'model.int8.onnx',
-    'tokens.txt',
-    'tokens.txt',
+    '3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx',
+    '3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx',
   ]);
   expect(request.mock.calls[2]?.[1]?.headers).toMatchObject({ Range: 'bytes=1-' });
 });
@@ -126,7 +126,7 @@ it('never fetches private packages or unconfirmed downloads', async () => {
     const allowed = [
       'whisper-large-v3-turbo',
       'pp-ocrv6-small',
-      'sensevoice-small',
+      'cohere-transcribe-2-nano',
       'htdemucs',
       'voxpocket-v6.3',
       'voxcpm2',

@@ -2,6 +2,7 @@
 //!
 //! Subcommands:
 //! - `sensevoice`:   SenseVoiceSmall INT8 CPU ASR via native `sherpa-onnx-c-api` DLL.
+//! - `cohere`:       Cohere Transcribe 2 Nano Q8_0 ASR via native `crispasr` (CPU or Vulkan build).
 //! - `diarize`:      Pyannote 3 INT8 + CAM++ CPU speaker diarization via native `sherpa-onnx-c-api` DLL.
 //! - `whisper`:     Whisper Large v3 Turbo Q5_0 ASR via native `whisper-cli` (CPU or Vulkan build).
 //! - `gpu-devices`: Lists the Vulkan GPU devices, for automatic backend selection.
@@ -51,6 +52,8 @@ struct TranscriptSegment {
     language: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     emotion: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    marks: Option<Vec<[u64; 2]>>,
 }
 
 #[derive(Serialize)]
@@ -538,6 +541,7 @@ fn run_sensevoice(args: &[String]) {
                     text: raw_text,
                     language: lang,
                     emotion: emo,
+                    marks: None,
                 });
             }
 
@@ -1046,6 +1050,7 @@ fn run_whisper(args: &[String]) {
             text: txt,
             language: Some(language.clone()),
             emotion: None,
+            marks: None,
         });
     }
 
@@ -1074,10 +1079,308 @@ fn run_whisper(args: &[String]) {
     );
 }
 
+// =========================================================================
+// Subcommand 4: Cohere Transcribe 2 Nano Q8_0 via native crispasr (CPU or Vulkan build)
+// =========================================================================
+
+fn extract_word_marks(
+    text: &str,
+    item: &serde_json::Value,
+    audio_dur_ms: u64,
+) -> Option<Vec<[u64; 2]>> {
+    let words = item.get("words")?.as_array()?;
+    let mut marks: Vec<[u64; 2]> = Vec::new();
+    let mut byte_cursor: usize = 0;
+    let mut utf16_cursor: u64 = 0;
+    for word in words {
+        let piece = word.get("text").and_then(|t| t.as_str()).unwrap_or("").trim();
+        if piece.is_empty() {
+            continue;
+        }
+        let Some(from_ms) = word
+            .get("offsets")
+            .and_then(|o| o.get("from"))
+            .and_then(|n| n.as_u64())
+        else {
+            continue;
+        };
+        let clamped_ms = from_ms.min(audio_dur_ms);
+        if let Some(rel) = text[byte_cursor..].find(piece) {
+            let prefix = &text[byte_cursor..byte_cursor + rel];
+            utf16_cursor += prefix.encode_utf16().count() as u64;
+            marks.push([utf16_cursor, clamped_ms]);
+            byte_cursor += rel + piece.len();
+            utf16_cursor += piece.encode_utf16().count() as u64;
+        }
+    }
+    if marks.is_empty() {
+        None
+    } else {
+        Some(marks)
+    }
+}
+
+fn run_cohere(args: &[String]) {
+    let mut model: Option<PathBuf> = None;
+    let mut model_sha: Option<String> = None;
+    let mut crispasr_bin: Option<PathBuf> = None;
+    let mut input: Option<PathBuf> = None;
+    let mut output: Option<PathBuf> = None;
+    let mut language = "auto".to_string();
+    let mut threads: i32 = 4;
+    let mut cancel_file: Option<PathBuf> = None;
+    let mut backend: Option<String> = None;
+    let mut vulkan_device: Option<i32> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        let next = |idx: &mut usize, name: &str| -> String {
+            *idx += 1;
+            if *idx >= args.len() {
+                eprintln!("ERROR: missing value for {name}");
+                std::process::exit(2);
+            }
+            args[*idx].clone()
+        };
+        match args[i].as_str() {
+            "--model" => model = Some(PathBuf::from(next(&mut i, "--model"))),
+            "--model-sha256" => model_sha = Some(next(&mut i, "--model-sha256").to_lowercase()),
+            "--backend" => backend = Some(next(&mut i, "--backend")),
+            "--vulkan-device" => {
+                vulkan_device = Some(parse_strict_i32(
+                    &next(&mut i, "--vulkan-device"),
+                    "--vulkan-device",
+                    0,
+                    63,
+                ))
+            }
+            "--crispasr-bin" => crispasr_bin = Some(PathBuf::from(next(&mut i, "--crispasr-bin"))),
+            "--input" => input = Some(PathBuf::from(next(&mut i, "--input"))),
+            "--output" => output = Some(PathBuf::from(next(&mut i, "--output"))),
+            "--language" => language = next(&mut i, "--language"),
+            "--threads" => {
+                threads = parse_strict_i32(&next(&mut i, "--threads"), "--threads", 1, 64)
+            }
+            "--cancel-file" => cancel_file = Some(PathBuf::from(next(&mut i, "--cancel-file"))),
+            other => {
+                eprintln!("ERROR: unknown CLI argument: {other}");
+                std::process::exit(2);
+            }
+        }
+        i += 1;
+    }
+
+    let (Some(model), Some(model_sha), Some(crispasr_bin), Some(input), Some(output)) =
+        (model, model_sha, crispasr_bin, input, output)
+    else {
+        eprintln!("Usage: kator-speech-worker cohere --backend <cpu|vulkan> [--vulkan-device N] --model <gguf> --model-sha256 <hex> --crispasr-bin <exe> --input <wav> --output <json>");
+        std::process::exit(2);
+    };
+    let backend = match (backend.as_deref(), vulkan_device) {
+        (Some("cpu"), None) => "cpu",
+        (Some("vulkan"), Some(_)) => "vulkan",
+        _ => {
+            eprintln!("ERROR: --backend must be cpu, or vulkan together with --vulkan-device");
+            std::process::exit(2);
+        }
+    };
+
+    verify_sha256_cancellable("cohere", "model", &model, &model_sha, &cancel_file);
+    if output.exists() {
+        eprintln!(
+            "ERROR: output {:?} already exists; refusing to overwrite",
+            output
+        );
+        std::process::exit(6);
+    }
+
+    let (samples, sr) = read_mono_16k_wav(&input, &cancel_file, "cohere");
+    let audio_dur_ms = ((samples.len() as f64 / sr as f64) * 1000.0).round() as u64;
+    drop(samples);
+
+    let parent = output.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).expect("create out parent");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let stage_dir = parent.join(format!(
+        ".kator-speech-stage-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&stage_dir).expect("create stage dir");
+    let out_prefix = stage_dir.join("cohere_out");
+
+    let t0 = Instant::now();
+    let mut command = Command::new(&crispasr_bin);
+    if let Some(device) = vulkan_device {
+        command.env("GGML_VK_VISIBLE_DEVICES", device.to_string());
+    }
+    let child = command
+        .args([
+            "-m",
+            model.to_str().unwrap(),
+            "-f",
+            input.to_str().unwrap(),
+            "-l",
+            &language,
+            "-t",
+            &threads.to_string(),
+            "-ojf",
+            "-of",
+            out_prefix.to_str().unwrap(),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| {
+            let _ = fs::remove_dir_all(&stage_dir);
+            eprintln!("ERROR: failed to spawn crispasr: {e}");
+            std::process::exit(4);
+        });
+
+    let child_arc: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(Some(child)));
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let done_flag = Arc::new(AtomicBool::new(false));
+    let watcher = cancel_file.clone().map(|cf| {
+        let ch = Arc::clone(&child_arc);
+        let cflag = Arc::clone(&cancel_flag);
+        let dflag = Arc::clone(&done_flag);
+        thread::spawn(move || {
+            while !dflag.load(Ordering::Relaxed) {
+                if cf.exists() {
+                    cflag.store(true, Ordering::SeqCst);
+                    if let Ok(mut g) = ch.lock() {
+                        if let Some(ref mut proc) = *g {
+                            let _ = proc.kill();
+                        }
+                    }
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        })
+    });
+
+    let status = loop {
+        thread::sleep(Duration::from_millis(15));
+        let mut g = child_arc.lock().unwrap();
+        if let Some(ref mut proc) = *g {
+            if let Ok(Some(st)) = proc.try_wait() {
+                break st;
+            }
+        }
+    };
+    done_flag.store(true, Ordering::SeqCst);
+    if let Some(th) = watcher {
+        let _ = th.join();
+    }
+
+    if cancel_flag.load(Ordering::SeqCst) {
+        let _ = fs::remove_dir_all(&stage_dir);
+        exit_cancelled("cohere", "inference");
+    }
+    if !status.success() {
+        let _ = fs::remove_dir_all(&stage_dir);
+        eprintln!("ERROR: crispasr exited with status {:?}", status.code());
+        std::process::exit(5);
+    }
+
+    let elapsed_s = t0.elapsed().as_secs_f64();
+    let raw_json_path = stage_dir.join("cohere_out.json");
+    let raw_str = fs::read_to_string(&raw_json_path).unwrap_or_else(|e| {
+        let _ = fs::remove_dir_all(&stage_dir);
+        eprintln!("ERROR: missing crispasr JSON output: {e}");
+        std::process::exit(5);
+    });
+    let _ = fs::remove_dir_all(&stage_dir);
+
+    let v: serde_json::Value = serde_json::from_str(&raw_str).unwrap_or_else(|e| {
+        eprintln!("ERROR: malformed crispasr JSON output: {e}");
+        std::process::exit(5);
+    });
+    let arr = v
+        .get("transcription")
+        .and_then(|t| t.as_array())
+        .unwrap_or_else(|| {
+            eprintln!("ERROR: crispasr JSON missing required 'transcription' array");
+            std::process::exit(5);
+        });
+    let mut segments = Vec::new();
+    let mut prev_start_ms: u64 = 0;
+    for item in arr {
+        let txt = item
+            .get("text")
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if txt.is_empty() {
+            continue;
+        }
+        let Some(from_ms) = item
+            .get("offsets")
+            .and_then(|o| o.get("from"))
+            .and_then(|n| n.as_u64())
+        else {
+            eprintln!("ERROR: crispasr segment missing valid offsets.from");
+            std::process::exit(5);
+        };
+        let Some(to_ms_raw) = item
+            .get("offsets")
+            .and_then(|o| o.get("to"))
+            .and_then(|n| n.as_u64())
+        else {
+            eprintln!("ERROR: crispasr segment missing valid offsets.to");
+            std::process::exit(5);
+        };
+        let to_ms = to_ms_raw.min(audio_dur_ms);
+        let (s_ms, e_ms) = validate_segment_interval(from_ms, to_ms, audio_dur_ms, prev_start_ms)
+            .unwrap_or_else(|e| {
+                eprintln!("ERROR: invalid crispasr segment interval: {e}");
+                std::process::exit(5);
+            });
+        prev_start_ms = s_ms;
+        let marks = extract_word_marks(&txt, item, audio_dur_ms);
+        segments.push(TranscriptSegment {
+            start_ms: s_ms,
+            end_ms: e_ms,
+            text: txt,
+            language: Some(language.clone()),
+            emotion: None,
+            marks,
+        });
+    }
+
+    let dur_s = (audio_dur_ms as f64) / 1000.0;
+    let rep = TranscriptDraftContract {
+        schema_version: 1,
+        contract: "kator-transcript-draft".to_string(),
+        engine: format!("cohere-transcribe-2-nano-q8_0-{backend}"),
+        device: backend.to_string(),
+        audio_duration_ms: audio_dur_ms,
+        load_s: 0.0,
+        infer_s: (elapsed_s * 1000.0).round() / 1000.0,
+        rtf: ((elapsed_s / dur_s.max(1e-6)) * 10000.0).round() / 10000.0,
+        segments,
+    };
+    publish_json_exclusive(&output, &rep);
+    println!(
+        "{}",
+        serde_json::json!({
+            "status": "ok",
+            "engine": rep.engine,
+            "infer_s": rep.infer_s,
+            "rtf": rep.rtf,
+            "segments": rep.segments.len()
+        })
+    );
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: kator-speech-worker <sensevoice|diarize|whisper|gpu-devices|--check-runtime> [options]");
+        eprintln!("Usage: kator-speech-worker <sensevoice|cohere|diarize|whisper|gpu-devices|--check-runtime> [options]");
         std::process::exit(2);
     }
     match args[1].as_str() {
@@ -1089,6 +1392,7 @@ fn main() {
             println!("kator-speech-worker runtime ok");
         }
         "sensevoice" => run_sensevoice(&args[2..]),
+        "cohere" => run_cohere(&args[2..]),
         "diarize" => run_diarize(&args[2..]),
         "whisper" => run_whisper(&args[2..]),
         "gpu-devices" => {
@@ -1102,7 +1406,7 @@ fn main() {
             );
         }
         other => {
-            eprintln!("ERROR: unknown subcommand '{other}' (expected sensevoice|diarize|whisper|gpu-devices|--check-runtime)");
+            eprintln!("ERROR: unknown subcommand '{other}' (expected sensevoice|cohere|diarize|whisper|gpu-devices|--check-runtime)");
             std::process::exit(2);
         }
     }

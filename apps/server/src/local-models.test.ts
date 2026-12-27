@@ -88,7 +88,7 @@ describe('frozen local model inventory', () => {
   it('contains every package with verified artifact metadata and exact sums', () => {
     expect(LOCAL_MODEL_INVENTORY.map((model) => model.id)).toEqual([
       'pp-ocrv6-small',
-      'sensevoice-small',
+      'cohere-transcribe-2-nano',
       'whisper-large-v3-turbo',
       'pyannote-campplus',
       'htdemucs',
