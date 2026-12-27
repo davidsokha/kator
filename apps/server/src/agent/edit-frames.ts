@@ -168,7 +168,9 @@ async function drawEditFrames(
       });
       const visible = plan.clips.filter((item) => item.kind !== 'audio' && !item.hidden);
       assertOriginalsPresent(
-        visible.filter((item) => item.kind !== 'template').map((item) => item.sourcePath),
+        visible
+          .filter((item) => item.kind !== 'template' && item.kind !== 'group')
+          .map((item) => item.sourcePath),
       );
       await renderComposition(
         plan,
