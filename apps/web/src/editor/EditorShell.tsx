@@ -2821,6 +2821,7 @@ export function EditorShell({
           <ProjectStart
             library={projects.library}
             search={homeSearch}
+            editMode={agentSettings?.editMode}
             listFolder={projects.listFolder}
             loadCover={projects.loadCover}
             onCreate={async (input) => {
@@ -3358,6 +3359,18 @@ export function EditorShell({
             uploadProgress={importing.uploadProgress}
             onCancelUpload={importing.onCancelUpload}
             initialMedia={importInitial}
+            onImported={() => {
+              const target = importInitial?.targetPanel;
+              if (!target) return;
+              if (target === 'transcript' && transcripts) {
+                dispatch({ type: 'set_right_tab', tab: 'transcript' });
+              } else if (target === 'voice' && voiceAvailable) {
+                setVoiceToolMode('tts');
+                dispatch({ type: 'set_right_tab', tab: 'voice' });
+              } else if (target === 'agent') {
+                handleSidebarView('agent');
+              }
+            }}
           />
         ) : null
       ) : null}

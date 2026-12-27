@@ -88,6 +88,10 @@ describe('PR B tokens and CSS consistency', () => {
   const galleryCss = fs.readFileSync(path.resolve(__dirname, 'gallery/gallery.css'), 'utf8');
   const editorCss = fs.readFileSync(path.resolve(__dirname, '../editor/editor.css'), 'utf8');
   const reelCss = fs.readFileSync(path.resolve(__dirname, '../editor/reel.css'), 'utf8');
+  const startHeroVisualCss = fs.readFileSync(
+    path.resolve(__dirname, '../editor/start-hero-visual.css'),
+    'utf8',
+  );
   const localAiCss = fs.readFileSync(
     path.resolve(__dirname, '../editor/local-ai/local-ai.css'),
     'utf8',
@@ -140,6 +144,7 @@ describe('PR B tokens and CSS consistency', () => {
       ['gallery.css', galleryCss],
       ['editor.css', editorCss],
       ['reel.css', reelCss],
+      ['start-hero-visual.css', startHeroVisualCss],
       ['local-ai.css', localAiCss],
     ] as const) {
       const matches = cssWithoutComments(content).match(colorLiteral) ?? [];

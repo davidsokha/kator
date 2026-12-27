@@ -1,11 +1,23 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { ImportDialog, type ImportOutcome } from './ImportDialog.js';
 import type { LibraryProject } from '../agent-client.js';
 import { ProjectStart } from './ProjectStart.js';
 import { nearestShape } from './project-shapes.js';
+
+beforeAll(() => {
+  HTMLElement.prototype.showPopover ??= function () {};
+  HTMLElement.prototype.hidePopover ??= function () {};
+  Element.prototype.getAnimations ??= () => [];
+  Element.prototype.scrollIntoView ??= () => {};
+  document.head.append(
+    Object.assign(document.createElement('style'), {
+      textContent: '[popover] { display: block !important }',
+    }),
+  );
+});
 
 afterEach(() => {
   cleanup();
@@ -302,32 +314,34 @@ it('shortens a long file name to a project name without splitting a character', 
   );
 });
 
-it('lights a shape only while it is pointed at, and creates from the drawing too', async () => {
+it('opens the Start empty menu and creates an empty project in the chosen shape', async () => {
   startProps.onCreate.mockClear();
-  const { container } = render(<ProjectStart library={null} {...startProps} />);
-  const lit = () => container.querySelector('[data-lit]')?.textContent;
-  expect(lit()).toBeUndefined();
-  const wide = screen.getByRole('button', { name: /^Widescreen/ });
-  fireEvent.mouseEnter(wide);
-  expect(lit()).toBe('16:9');
-  fireEvent.mouseLeave(wide);
-  expect(lit()).toBeUndefined();
-  // It fades in where it is needed, and glides only between two lit shapes.
-  const square = screen.getByRole('button', { name: /^Square/ });
-  fireEvent.focus(wide);
-  expect(container.querySelector('[data-glide]')).toBeNull();
-  fireEvent.blur(wide, { relatedTarget: square });
-  fireEvent.focus(square);
-  expect(container.querySelector('[data-glide]')?.textContent).toBe('1:1');
-  fireEvent.blur(square);
-  expect(lit()).toBeUndefined();
-  // Drawn from the largest to the smallest, so every shape can be reached.
-  const frames = [...container.querySelectorAll('.kator-start__frame')];
-  fireEvent.mouseEnter(frames[3]!);
-  expect(lit()).toBe('1:1');
-  fireEvent.click(frames[3]!);
+  render(<ProjectStart library={null} {...startProps} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Choose a blank video shape' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: /Square/ }));
   await waitFor(() =>
     expect(startProps.onCreate).toHaveBeenCalledWith({ name: 'Square', width: 1080, height: 1080 }),
+  );
+  // Menu labels include platform hints while new projects keep the short shape name.
+  fireEvent.click(screen.getByRole('button', { name: 'Choose a blank video shape' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: /Vertical — TikTok, Reels/ }));
+  await waitFor(() =>
+    expect(startProps.onCreate).toHaveBeenCalledWith({ name: 'Reel', width: 1080, height: 1920 }),
+  );
+});
+
+it('starts a project with a target panel when chosen from a task shortcut', async () => {
+  startProps.onCreateWithMedia.mockClear();
+  const { container } = render(<ProjectStart library={null} {...startProps} />);
+  const input = container.querySelector('input[type=file]')!;
+  fireEvent.click(screen.getByRole('button', { name: /Add subtitles/ }));
+  const files = [new File(['x'], 'interview.mp4')];
+  fireEvent.change(input, { target: { files } });
+  await waitFor(() =>
+    expect(startProps.onCreateWithMedia).toHaveBeenCalledWith(
+      { name: 'interview', width: 1080, height: 1920 },
+      { kind: 'files', files, targetPanel: 'transcript' },
+    ),
   );
 });
 
@@ -354,12 +368,11 @@ it('shows files dragged over the desktop window until they leave', async () => {
   await waitFor(() => expect(listeners.size).toBe(0));
 });
 
-it('creates an empty project in the shape that is clicked', async () => {
-  render(<ProjectStart library={null} {...startProps} />);
-  fireEvent.click(screen.getByRole('button', { name: /^Square/ }));
-  await waitFor(() =>
-    expect(startProps.onCreate).toHaveBeenCalledWith({ name: 'Square', width: 1080, height: 1080 }),
-  );
+it('updates the AI task description when Auto edit is active', () => {
+  const view = render(<ProjectStart library={null} editMode="propose" {...startProps} />);
+  expect(screen.getByText('You review changes before they apply.')).toBeTruthy();
+  view.rerender(<ProjectStart library={null} editMode="auto" {...startProps} />);
+  expect(screen.getByText('Describe the video you want.')).toBeTruthy();
 });
 
 it('picks the nearest shape for footage', () => {

@@ -1,0 +1,741 @@
+/* The picture beside "Make a new video" on the home page (StartHeroVisual.tsx). Loose pictures drop
+   into a timeline, gain sound and subtitles, come alive as the playhead passes, and lift off again.
+   Tokens only; see tokens.css. Without motion it is the finished film, so every rule outside the
+   no-preference block below draws that. */
+
+.kator-start-hero {
+  /* The most one unit of the drawing may measure; a narrow column makes it smaller. */
+  --hero-unit: 1.2px;
+  container-type: inline-size;
+  justify-self: end;
+  width: 100%;
+  min-width: 0;
+  max-width: calc(336 * var(--hero-unit));
+  pointer-events: none;
+  user-select: none;
+}
+
+.kator-start-hero[data-compact] {
+  --hero-unit: 0.84px;
+}
+
+:where(.kator-start-hero) :is(span, svg) {
+  display: block;
+}
+
+:where(.kator-start-hero) svg {
+  overflow: visible;
+}
+
+.kator-start-hero__scene {
+  --u: min(var(--hero-unit), 100cqi / 336);
+  position: relative;
+  width: calc(336 * var(--u));
+  height: calc(142 * var(--u));
+  /* Clips that make room run off the ends, as in the timeline; lifted pictures rise freely. */
+  overflow-x: clip;
+}
+
+/* ---- The empty timeline: subtitles over pictures over sound ---- */
+.kator-start-hero__lane {
+  position: absolute;
+  inset-inline: 0;
+  border-radius: calc(4 * var(--u));
+  background-color: color-mix(in srgb, var(--kator-text-primary) 5%, transparent);
+  transition: background-color 160ms var(--kator-ease-standard);
+}
+
+.kator-start-hero__lane[data-lane='captions'] {
+  top: calc(12 * var(--u));
+  height: calc(16 * var(--u));
+}
+
+.kator-start-hero__lane[data-lane='video'] {
+  top: calc(34 * var(--u));
+  height: calc(72 * var(--u));
+}
+
+.kator-start-hero__lane[data-lane='audio'] {
+  top: calc(112 * var(--u));
+  height: calc(30 * var(--u));
+}
+
+/* ---- Subtitles and sound ---- */
+.kator-start-hero__extras,
+.kator-start-hero__playing {
+  position: absolute;
+  inset: 0;
+  transition: opacity 160ms var(--kator-ease-standard);
+}
+
+.kator-start-hero__lines {
+  position: absolute;
+  top: calc(12 * var(--u));
+  left: 0;
+  width: calc(328 * var(--u));
+  height: calc(16 * var(--u));
+}
+
+.kator-start-hero__lines rect {
+  fill: var(--kator-track-captions-bg);
+  stroke: color-mix(in srgb, var(--kator-track-captions) 42%, var(--kator-track-captions-bg));
+}
+
+.kator-start-hero__lines path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--kator-track-captions) 50%, var(--kator-track-captions-bg));
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+
+.kator-start-hero__sound {
+  position: absolute;
+  top: calc(112 * var(--u));
+  left: 0;
+  width: calc(328 * var(--u));
+  height: calc(30 * var(--u));
+  border-radius: calc(3 * var(--u));
+  background-color: var(--kator-waveform-bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kator-track-audio) 42%, transparent);
+}
+
+.kator-start-hero__wave {
+  width: calc(328 * var(--u));
+  height: calc(30 * var(--u));
+}
+
+.kator-start-hero__wave path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--kator-track-audio) 55%, var(--kator-track-audio-bg));
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+/* ---- Pictures ---- */
+.kator-start-hero__card {
+  /* Where the clip sits once joined, and how the loose picture lies before that. */
+  --x: 0;
+  --w: 128;
+  --loose: translate(calc(32 * var(--u)), calc(-13 * var(--u))) rotate(-7deg) scale(1.12);
+  --afloat: translate(calc(32 * var(--u)), calc(-17 * var(--u))) rotate(-6deg) scale(1.12);
+  --part: -44;
+  position: absolute;
+  top: calc(34 * var(--u));
+  left: calc(var(--x) * var(--u));
+  width: calc(var(--w) * var(--u));
+  height: calc(72 * var(--u));
+  transition: translate 240ms var(--kator-ease-standard);
+}
+
+.kator-start-hero__card[data-kind='people'] {
+  --x: 130;
+  --w: 84;
+  --loose: translate(calc(-4 * var(--u)), calc(-2 * var(--u))) rotate(2deg) scale(1.2);
+  --afloat: translate(calc(-4 * var(--u)), calc(-7 * var(--u))) rotate(1deg) scale(1.2);
+  --part: 46;
+}
+
+.kator-start-hero__card[data-kind='cat'] {
+  --x: 216;
+  --w: 112;
+  --loose: translate(calc(-30 * var(--u)), calc(-9 * var(--u))) rotate(7deg) scale(1.12);
+  --afloat: translate(calc(-30 * var(--u)), calc(-12 * var(--u))) rotate(8deg) scale(1.12);
+  --part: 46;
+}
+
+.kator-start-hero__picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: calc(3 * var(--u));
+  background-color: var(--kator-track-video-bg);
+  clip-path: inset(0 round calc(3 * var(--u)));
+}
+
+/* Only a loose picture has a shadow, and a mark when it is a video. */
+.kator-start-hero__lift {
+  position: absolute;
+  inset: 0;
+  border-radius: calc(3 * var(--u));
+  box-shadow: 0 calc(4 * var(--u)) calc(14 * var(--u))
+    color-mix(in srgb, var(--kator-stage-canvas) 30%, transparent);
+  opacity: 0;
+}
+
+.kator-start-hero__badge {
+  position: absolute;
+  bottom: calc(5 * var(--u));
+  left: calc(5 * var(--u));
+  display: grid;
+  place-items: center;
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  border-radius: 50%;
+  background-color: var(--kator-overlay-plate);
+  color: var(--kator-on-overlay);
+}
+
+/* Its left corner is under the picture in front. */
+.kator-start-hero__card[data-kind='cat'] .kator-start-hero__badge {
+  right: calc(5 * var(--u));
+  left: auto;
+}
+
+.kator-start-hero__badge > svg {
+  width: calc(9 * var(--u));
+  height: calc(9 * var(--u));
+}
+
+/* Morning over the fields. The sun is warm in both themes, so not in a track colour. */
+.kator-start-hero__sun {
+  fill: color-mix(in srgb, var(--kator-caption-glow-ink) 80%, var(--kator-track-captions-bg));
+}
+
+.kator-start-hero__hills {
+  fill: color-mix(in srgb, var(--kator-track-video) 45%, var(--kator-track-video-bg));
+}
+
+.kator-start-hero__field {
+  fill: color-mix(in srgb, var(--kator-track-audio) 62%, var(--kator-track-audio-bg));
+}
+
+.kator-start-hero__trunk,
+.kator-start-hero__fronds {
+  fill: none;
+  stroke: var(--kator-track-audio);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+/* Two people, one small. */
+.kator-start-hero__card[data-kind='people'] .kator-start-hero__picture {
+  background-color: var(--kator-track-overlay-bg);
+}
+
+.kator-start-hero__adult {
+  fill: color-mix(in srgb, var(--kator-track-overlay) 62%, var(--kator-track-overlay-bg));
+}
+
+.kator-start-hero__child {
+  fill: var(--kator-track-overlay);
+}
+
+/* A cat. */
+.kator-start-hero__card[data-kind='cat'] .kator-start-hero__picture {
+  background-color: var(--kator-track-captions-bg);
+}
+
+.kator-start-hero__floor {
+  fill: color-mix(in srgb, var(--kator-track-captions) 28%, var(--kator-track-captions-bg));
+}
+
+.kator-start-hero__cat {
+  fill: var(--kator-track-captions);
+}
+
+.kator-start-hero__tail {
+  fill: none;
+  stroke: var(--kator-track-captions);
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
+.kator-start-hero__eyes,
+.kator-start-hero__nose {
+  fill: var(--kator-track-captions-bg);
+}
+
+/* ---- Joining and playing ---- */
+.kator-start-hero__snap {
+  position: absolute;
+  top: calc(28 * var(--u));
+  left: calc(129 * var(--u));
+  width: 1px;
+  height: calc(84 * var(--u));
+  background-color: var(--kator-accent);
+  opacity: 0;
+}
+
+.kator-start-hero__snap[data-joint='2'] {
+  left: calc(215 * var(--u));
+}
+
+.kator-start-hero__playhead {
+  position: absolute;
+  inset-block: 0;
+  left: -0.75px;
+  width: 1.5px;
+  background-color: var(--kator-accent);
+  transform: translateX(calc(152 * var(--u)));
+}
+
+.kator-start-hero__playhead::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: calc(11 * var(--u));
+  height: calc(11 * var(--u));
+  margin-left: calc(-5.5 * var(--u));
+  border-radius: 2px 2px 0 0;
+  background-color: var(--kator-accent);
+  clip-path: polygon(0 0, 100% 0, 100% 58%, 50% 100%, 0 58%);
+}
+
+/* What the playhead has passed is brighter: a window slides open over a second, lit copy. */
+.kator-start-hero__played {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: calc(328 * var(--u));
+  overflow: hidden;
+  transform: translateX(calc(-176 * var(--u)));
+}
+
+.kator-start-hero__played-window {
+  position: absolute;
+  inset: 0;
+  transform: translateX(calc(176 * var(--u)));
+}
+
+.kator-start-hero__played .kator-start-hero__lines path {
+  stroke: var(--kator-track-captions);
+}
+
+.kator-start-hero__played .kator-start-hero__wave {
+  position: absolute;
+  top: calc(112 * var(--u));
+}
+
+.kator-start-hero__played .kator-start-hero__wave path {
+  stroke: var(--kator-waveform-fill);
+}
+
+/* ---- Files over the page: the timeline makes room ---- */
+.kator-start-hero__slot {
+  position: absolute;
+  top: calc(34 * var(--u));
+  left: calc(88 * var(--u));
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: calc(84 * var(--u));
+  height: calc(72 * var(--u));
+  border: 1.5px dashed var(--kator-accent);
+  border-radius: calc(3 * var(--u));
+  background-color: color-mix(in srgb, var(--kator-accent) 12%, transparent);
+  color: var(--kator-accent);
+  opacity: 0;
+  scale: 0.7 1;
+  transition:
+    opacity 100ms var(--kator-ease-standard),
+    scale 240ms var(--kator-ease-standard);
+}
+
+.kator-start-hero__slot > svg {
+  width: calc(24 * var(--u));
+  height: calc(24 * var(--u));
+}
+
+.kator-start-hero[data-drag] .kator-start-hero__card {
+  translate: calc(var(--part) * var(--u)) 0;
+}
+
+.kator-start-hero[data-drag] .kator-start-hero__extras {
+  opacity: 0.35;
+}
+
+.kator-start-hero[data-drag] .kator-start-hero__playing {
+  opacity: 0;
+}
+
+.kator-start-hero[data-drag] .kator-start-hero__lane[data-lane='video'] {
+  background-color: color-mix(in srgb, var(--kator-text-primary) 10%, transparent);
+}
+
+.kator-start-hero[data-drag] .kator-start-hero__slot {
+  opacity: 1;
+  scale: 1;
+  transition-delay: 80ms;
+}
+
+/* A returning user on a small window needs the room for their projects. */
+@media (max-width: 720px) {
+  .kator-start-hero {
+    justify-self: center;
+  }
+
+  .kator-start-hero[data-compact] {
+    display: none;
+  }
+}
+
+/* ---- The story ----
+   Every part runs the same 12 seconds, so the parts stay together and StartHeroVisual.tsx can wind
+   them as one. It keeps the length, the names and the span in which the pictures are joined. */
+@media (prefers-reduced-motion: no-preference) {
+  .kator-start-hero {
+    --story: 12s linear infinite both;
+  }
+
+  /* Seen every day, so after three tellings it rests. */
+  .kator-start-hero[data-compact] {
+    --story: 12s linear 3 both;
+  }
+
+  .kator-start-hero__card {
+    animation: kator-hero-story-card var(--story);
+  }
+
+  .kator-start-hero__lift {
+    animation: kator-hero-story-lift var(--story);
+  }
+
+  .kator-start-hero__snap {
+    animation: kator-hero-story-snap var(--story);
+  }
+
+  /* One after the other. */
+  .kator-start-hero__card[data-kind='people'],
+  .kator-start-hero__card[data-kind='people'] .kator-start-hero__lift,
+  .kator-start-hero__snap[data-joint='1'] {
+    animation-delay: 240ms;
+  }
+
+  .kator-start-hero__card[data-kind='cat'],
+  .kator-start-hero__card[data-kind='cat'] .kator-start-hero__lift,
+  .kator-start-hero__snap[data-joint='2'] {
+    animation-delay: 480ms;
+  }
+
+  .kator-start-hero__line {
+    animation: kator-hero-story-line var(--story);
+  }
+
+  .kator-start-hero__line:nth-child(2) {
+    animation-delay: 160ms;
+  }
+
+  .kator-start-hero__line:nth-child(3) {
+    animation-delay: 320ms;
+  }
+
+  .kator-start-hero__sound {
+    animation: kator-hero-story-sound var(--story);
+  }
+
+  .kator-start-hero__sound .kator-start-hero__wave {
+    animation: kator-hero-story-wave var(--story);
+  }
+
+  .kator-start-hero__playhead {
+    animation: kator-hero-story-playhead var(--story);
+  }
+
+  .kator-start-hero__played {
+    animation: kator-hero-story-played var(--story);
+  }
+
+  .kator-start-hero__played-window {
+    animation: kator-hero-story-played-window var(--story);
+  }
+
+  .kator-start-hero__sun {
+    animation: kator-hero-story-sun var(--story);
+  }
+
+  .kator-start-hero__fronds {
+    transform-origin: 74px 27px;
+    animation: kator-hero-story-fronds var(--story);
+  }
+
+  .kator-start-hero__adult {
+    transform-origin: 33px 72px;
+    animation: kator-hero-story-adult var(--story);
+  }
+
+  .kator-start-hero__child {
+    transform-origin: 59px 72px;
+    animation: kator-hero-story-child var(--story);
+  }
+
+  .kator-start-hero__tail {
+    transform-origin: 72px 67px;
+    animation: kator-hero-story-tail var(--story);
+  }
+
+  .kator-start-hero__eyes {
+    transform-origin: 54px 34.5px;
+    animation: kator-hero-story-eyes var(--story);
+  }
+
+  .kator-start-hero[data-drag] .kator-start-hero__slot > svg {
+    animation: kator-hero-invite 1.6s ease-in-out infinite;
+  }
+}
+
+/* Loose, afloat, into place, and off again. */
+@keyframes kator-hero-story-card {
+  0%,
+  100% {
+    transform: var(--loose);
+    animation-timing-function: ease-in-out;
+  }
+  8% {
+    transform: var(--afloat);
+    animation-timing-function: ease-in-out;
+  }
+  16% {
+    transform: var(--loose);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.1, 1);
+  }
+  25%,
+  82% {
+    transform: none;
+    animation-timing-function: cubic-bezier(0.5, 0, 0.1, 1);
+  }
+  93% {
+    transform: var(--loose);
+  }
+}
+
+@keyframes kator-hero-story-lift {
+  0%,
+  18%,
+  92%,
+  100% {
+    opacity: 1;
+  }
+  23%,
+  83% {
+    opacity: 0;
+  }
+}
+
+@keyframes kator-hero-story-snap {
+  0%,
+  22%,
+  29%,
+  100% {
+    opacity: 0;
+  }
+  24% {
+    opacity: 1;
+  }
+}
+
+@keyframes kator-hero-story-line {
+  0%,
+  29%,
+  85%,
+  100% {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  29% {
+    animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+  32%,
+  82% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes kator-hero-story-sound {
+  0%,
+  27%,
+  85%,
+  100% {
+    opacity: 0;
+  }
+  30%,
+  81% {
+    opacity: 1;
+  }
+}
+
+@keyframes kator-hero-story-wave {
+  0%,
+  28%,
+  85%,
+  100% {
+    transform: scaleY(0.05);
+  }
+  28% {
+    animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+  34%,
+  81% {
+    transform: none;
+  }
+}
+
+/* The playhead and the two halves of the window behind it share one steady sweep. */
+@keyframes kator-hero-story-playhead {
+  0%,
+  35% {
+    opacity: 0;
+    transform: none;
+  }
+  37% {
+    opacity: 1;
+  }
+  38% {
+    transform: none;
+  }
+  76% {
+    transform: translateX(calc(328 * var(--u)));
+  }
+  78% {
+    opacity: 1;
+  }
+  80%,
+  100% {
+    opacity: 0;
+    transform: translateX(calc(328 * var(--u)));
+  }
+}
+
+@keyframes kator-hero-story-played {
+  0%,
+  38% {
+    transform: translateX(calc(-328 * var(--u)));
+  }
+  76%,
+  100% {
+    transform: none;
+  }
+  0%,
+  78% {
+    opacity: 1;
+  }
+  81%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes kator-hero-story-played-window {
+  0%,
+  38% {
+    transform: translateX(calc(328 * var(--u)));
+  }
+  76%,
+  100% {
+    transform: none;
+  }
+}
+
+/* Each picture moves while the playhead is over it: 38-53%, 53-63% and 63-76%. */
+@keyframes kator-hero-story-sun {
+  0%,
+  38%,
+  94%,
+  100% {
+    transform: translate(-6px, 14px);
+  }
+  38%,
+  84% {
+    animation-timing-function: ease-in-out;
+  }
+  52%,
+  84% {
+    transform: none;
+  }
+}
+
+@keyframes kator-hero-story-fronds {
+  0%,
+  38%,
+  54%,
+  100% {
+    transform: none;
+  }
+  42%,
+  50% {
+    transform: rotate(-5deg);
+  }
+  46% {
+    transform: rotate(4deg);
+  }
+}
+
+@keyframes kator-hero-story-adult {
+  0%,
+  52%,
+  65%,
+  100% {
+    transform: none;
+  }
+  55%,
+  61% {
+    transform: rotate(5deg);
+  }
+  58% {
+    transform: rotate(-1deg);
+  }
+}
+
+@keyframes kator-hero-story-child {
+  0%,
+  53%,
+  56.5%,
+  60%,
+  63.5%,
+  100% {
+    transform: none;
+    animation-timing-function: ease-out;
+  }
+  54.75%,
+  58.25%,
+  61.75% {
+    transform: translateY(-5px) rotate(-3deg);
+    animation-timing-function: ease-in;
+  }
+}
+
+@keyframes kator-hero-story-tail {
+  0%,
+  62%,
+  76%,
+  100% {
+    transform: none;
+  }
+  65%,
+  72% {
+    transform: rotate(9deg);
+  }
+  68.5% {
+    transform: rotate(-7deg);
+  }
+}
+
+@keyframes kator-hero-story-eyes {
+  0%,
+  6%,
+  7.4%,
+  65%,
+  66.4%,
+  71%,
+  72.4%,
+  100% {
+    transform: none;
+  }
+  6.7%,
+  65.7%,
+  71.7% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes kator-hero-invite {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: scale(1.18);
+  }
+}
