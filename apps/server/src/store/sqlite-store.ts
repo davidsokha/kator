@@ -420,6 +420,16 @@ export class KatorSqliteStore {
     };
   }
 
+  hasApprovedPermission(sessionId: string, toolName: string): boolean {
+    return (
+      this.db
+        .prepare(
+          "SELECT 1 FROM permissions WHERE session_id = ? AND tool_name = ? AND status = 'approved'",
+        )
+        .get(sessionId, toolName) !== undefined
+    );
+  }
+
   listPendingPermissionsForSession(sessionId: string): PermissionRequestRecord[] {
     const rows = this.db
       .prepare("SELECT * FROM permissions WHERE session_id = ? AND status = 'pending'")

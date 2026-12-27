@@ -954,6 +954,8 @@ export async function buildCompositionRenderPlan(
     readonly range?: ExportRange;
     /** Leaves out all sound, so that a question about it cannot stop a single frame. */
     readonly pictureOnly?: boolean;
+    /** Leaves out everything to look at, so that no title has to be drawn to hear the film. */
+    readonly soundOnly?: boolean;
     /** Stream inventories for the audio choice; probes the file directly when omitted. */
     readonly inventories?: {
       get(asset: { sha256: string; locator: string }): Promise<StreamInventory>;
@@ -1108,7 +1110,10 @@ export async function buildCompositionRenderPlan(
     /** A piece can begin before a group that was made shorter at its start. */
     const startOf = (atSec: number) => (inside ? atSec : Math.max(0, atSec));
     const muted = isMuted(track);
-    const hidden = track.attrs['hidden'] === true || track.attrs['hidden'] === 'true';
+    const hidden =
+      options.soundOnly === true ||
+      track.attrs['hidden'] === true ||
+      track.attrs['hidden'] === 'true';
     if (isCaptionTrack(track)) {
       const cues = captionTrackCues(track);
       for (const cue of cues) maxEndSec = Math.max(maxEndSec, cue.endMs / 1000);
@@ -2827,7 +2832,7 @@ export function parseOverallPeakDb(log: string): number | undefined {
  * off, so a mix that is too loud is only found by decoding it. Never fails an export: a level that
  * could not be measured is unknown.
  */
-function measurePeakDb(
+export function measurePeakDb(
   file: string,
   ffmpegBin: string,
   signal: AbortSignal,

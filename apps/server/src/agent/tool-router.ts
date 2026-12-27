@@ -45,7 +45,8 @@ import {
   originalIsPresent,
   resolveShotCandidate,
 } from './media-context.js';
-import { getEditFrames } from './edit-frames.js';
+import { getEditFrames, type EditToShow } from './edit-frames.js';
+import { getEditSound } from './edit-sound.js';
 import { parseClipRequest, readClipPage } from '../clips/generated-clips.js';
 import { listSoundEffects } from '../sound-effects.js';
 import { parseSpeechLines } from './agent-speech.js';
@@ -86,6 +87,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'find_shots',
   'get_contact_sheet',
   'get_edit_frames',
+  'listen_to_edit',
   'propose_revision',
   'assemble_rough_cut',
   'ui_seek',
@@ -243,6 +245,26 @@ export class ScopedProjectToolRouter {
   /** Attaches the server's local AI/transcript host once the project runtime is bound. */
   setMediaToolsHost(host: AgentMediaToolsHost | undefined): void {
     this.mediaToolsHost = host;
+  }
+
+  /** The version an agent asks to see or hear: its own waiting edit when it has one. */
+  private async askedEdit(
+    sessionId: string,
+    asked: unknown,
+  ): Promise<{ readonly edit: EditToShow; readonly version: 'waiting edit' | 'project' }> {
+    if (asked !== undefined && asked !== 'waiting' && asked !== 'project') {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'edit must be "waiting" or "project"',
+        400,
+      );
+    }
+    const waiting = asked === 'project' ? null : await this.projectManager.waitingEdit(sessionId);
+    if (waiting) return { edit: waiting, version: 'waiting edit' };
+    if (asked === 'waiting') {
+      throw new ServerOperationError('MISSING_ASSET', 'No edit of yours is waiting', 404);
+    }
+    return { edit: this.projectManager.readState(), version: 'project' };
   }
 
   private requireMediaToolsHost(): AgentMediaToolsHost {
@@ -968,25 +990,34 @@ export class ScopedProjectToolRouter {
     }
 
     if (normalizedTool === 'get_edit_frames') {
-      const { edit } = args;
-      if (edit !== undefined && edit !== 'waiting' && edit !== 'project') {
-        throw new ServerOperationError(
-          'UNSUPPORTED_MUTATION',
-          'edit must be "waiting" or "project"',
-          400,
-        );
-      }
-      const waiting = edit === 'project' ? null : await this.projectManager.waitingEdit(sessionId);
-      if (edit === 'waiting' && !waiting) {
-        throw new ServerOperationError('MISSING_ASSET', 'No edit of yours is waiting', 404);
-      }
+      const { edit, version } = await this.askedEdit(sessionId, args['edit']);
       return {
         result: await getEditFrames({
-          edit: waiting ?? { metadata, filmHtml: this.projectManager.readState().filmHtml },
-          showing: waiting ? 'waiting edit' : 'project',
+          edit,
+          showing: version,
           atSeconds: args['atSeconds'],
           projectDir: this.projectManager.projectDir,
           media: projectMediaManager(this.projectManager, metadata.projectId),
+          signal,
+        }),
+      };
+    }
+
+    if (normalizedTool === 'listen_to_edit') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "listen_to_edit" requires explicit session permission grant',
+          403,
+        );
+      }
+      const { edit, version } = await this.askedEdit(sessionId, args['edit']);
+      return {
+        result: await getEditSound({
+          edit,
+          playing: version,
+          startSeconds: args['startSeconds'],
+          endSeconds: args['endSeconds'],
           signal,
         }),
       };

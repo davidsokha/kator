@@ -1211,6 +1211,16 @@ Owner-approved plan in four steps. It lifts the hold on dubbing for agents. The 
 - **Live run.** The built-in Claude agent made an eight-second film with three spoken sentences, a title for each and music that is quieter under them, in one edit and 31 seconds. Tones of about the length of the words stood in for the voice.
 - **Not checked.** Real voices: the voice engine is built for Windows only, and this was made on Linux. How Khmer speech sounds, how long lines take there, and whether the lengths suit an agent's plan are open until a run on Windows with a Khmer speaker.
 
+## Agents listen to their edit (2026-12-28)
+
+The second step of [speech for agents](#speech-for-agents-2026-12-28). The owner approved sending sound from the edit, footage included, to the AI provider.
+
+- **What it is.** `listen_to_edit` plays up to 60 seconds of the agent's waiting edit, or of the project. The sound is the exporter's own mix, so volume, fades, keyframes and ducking are as in the finished video. The legend says which clips sound when, and warns when the mix is above 0 dB.
+- **Who gets it.** Only a model that its provider lists as able to hear, in Kator's own chat. Today that is Codex with `gpt-6.3-astra`, by the `inputModalities` of `model/list`. Other models are not offered the tool and are told, as before, that they cannot hear.
+- **What was tried (2026-12-28).** Codex 0.180.0 passes an MP3 in a tool result on to the model; it did not pass on a WAV. Claude Code 2.1.358 and OpenCode 2.6.7 save sound from a tool to a file instead. Antigravity was not tried.
+- **Asked first.** The permission card says that sound is sent, to whom, and that it includes voices in the footage. It appears in every edit mode, also Full access, and covers one chat. Declining sends nothing.
+- **Agents that cannot hear.** `make_speech` returns `heard`, what Krama made of each line on this computer, when Khmer transcription is installed. Kator does not judge it, because recognition makes mistakes of its own; the agent compares it with its words. `take` asks for another reading of the same line.
+
 ## ADR-AL-02 — Original Khmer-first cue-level caption presets (2026-12-27)
 
 - **Status:** Implemented in PR 2, independent of Gate 6.

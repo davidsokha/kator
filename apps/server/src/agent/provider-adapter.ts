@@ -78,6 +78,8 @@ export interface ProviderTurnContext {
   readonly threadId: string;
   readonly baseRevision: string;
   readonly prompt: string;
+  /** The model can hear, so it is offered `listen_to_edit`. */
+  readonly hearsAudio?: boolean;
   readonly consentGranted: boolean;
   readonly policy: ProviderRuntimePolicy;
   readonly sandboxRuntimeDir: string;

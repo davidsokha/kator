@@ -656,6 +656,11 @@ export function AgentChatPanel({
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
   const awaitingPermission = sessionSnap?.session.status === 'awaiting_permission';
+  // Sound leaves the computer only after this question, in every edit mode.
+  const asksToListen = pendingPermission?.toolName === 'listen_to_edit';
+  const permissionTitle = t(
+    asksToListen ? 'agent.permission.listenTitle' : 'agent.permission.title',
+  );
 
   useEffect(
     () => () => {
@@ -928,16 +933,22 @@ export function AgentChatPanel({
                 role="group"
                 aria-label={t('agent.permission.aria')}
               >
-                <p className="kator-chat-permission__title">{t('agent.permission.title')}</p>
-                <p className="kator-chat-permission__summary">{pendingPermission.summary}</p>
+                <p className="kator-chat-permission__title">{permissionTitle}</p>
+                {asksToListen ? null : (
+                  <p className="kator-chat-permission__summary">{pendingPermission.summary}</p>
+                )}
                 <p className="kator-chat-permission__hint">
-                  {t(
-                    editMode === 'full'
-                      ? 'agent.fullHint'
-                      : editMode === 'auto'
-                        ? 'agent.autoHint'
-                        : 'agent.permission.hint',
-                  )}
+                  {asksToListen
+                    ? t('agent.permission.listenHint', {
+                        provider: providerLabel(sessionSnap?.session.provider),
+                      })
+                    : t(
+                        editMode === 'full'
+                          ? 'agent.fullHint'
+                          : editMode === 'auto'
+                            ? 'agent.autoHint'
+                            : 'agent.permission.hint',
+                      )}
                 </p>
                 <div className="kator-chat-permission__actions">
                   <Button
@@ -999,7 +1010,7 @@ export function AgentChatPanel({
         {scroll.away ? (
           <Button className="chat-latest" variant="secondary" size="sm" onClick={scroll.jump}>
             <ChevronDownIcon size={12} />
-            {pendingPermission ? t('agent.permission.title') : t('agent.latest')}
+            {pendingPermission ? permissionTitle : t('agent.latest')}
           </Button>
         ) : null}
       </div>

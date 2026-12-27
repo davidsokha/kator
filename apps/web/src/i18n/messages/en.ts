@@ -1086,6 +1086,7 @@ export const EN_MESSAGES = {
   'agent.toolNow.list_sound_effects': 'Looking through the sounds',
   'agent.toolNow.make_clip': 'Making a clip',
   'agent.toolNow.make_speech': 'Making speech',
+  'agent.toolNow.listen_to_edit': 'Listening to the edit',
   'agent.toolNow.get_clip_page': 'Reading how a clip was made',
   'agent.toolNow.sample_ocr': 'Testing text on the picture',
   'agent.toolNow.extract_subtitles': 'Extracting the subtitles',
@@ -1120,6 +1121,7 @@ export const EN_MESSAGES = {
   'agent.tool.list_sound_effects': 'Looked through the sounds',
   'agent.tool.make_clip': 'Made a clip',
   'agent.tool.make_speech': 'Made speech',
+  'agent.tool.listen_to_edit': 'Listened to the edit',
   'agent.tool.get_clip_page': 'Read how a clip was made',
   'agent.tool.sample_ocr': 'Tested text on the picture',
   'agent.tool.extract_subtitles': 'Extracted the subtitles',
@@ -2112,6 +2114,9 @@ export const EN_MESSAGES = {
   'agent.permission.aria': 'Agent permission request',
   'agent.permission.title': 'Allow the agent to stage this edit?',
   'agent.permission.hint': 'Staged edits still need your review before they change the project.',
+  'agent.permission.listenTitle': 'Let the agent hear this edit?',
+  'agent.permission.listenHint':
+    'Kator sends {provider} the sound of the parts the agent checks, including voices in your footage. Your original files are not sent. If you allow it, this covers the whole chat.',
   'agent.permission.decline': 'Decline',
   'agent.newSessionNote':
     'Your next message starts a new {provider} session. This thread’s tool history stays with {previous}.',
