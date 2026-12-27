@@ -1117,3 +1117,26 @@ The third step of the plan above.
 - **Corrected by Kator.** FFmpeg draws an SVG that has only a `viewBox` in a small square, and hands out see-through colours too dark. Kator writes the size into a temporary copy and puts the colours right itself, because FFmpeg versions differ in it. Tests check both.
 - **Tried with an agent.** In a live test, Claude put Kator's symbol small into the upper right corner, and let it move to the middle and grow at the end. It was sharp and see-through in the exported film at both sizes.
 - **Not included.** Animated SVGs (they show as a still picture), changing a logo's colours, and following changes to the SVG.
+
+## ADR-AL-01 — Kator-owned asset registry and agent discovery (2026-12-27)
+
+- **Status:** Accepted direction for PR 1. Independent of Gate 6; does not alter Gate 6 scope, candidate, or thresholds.
+- **Ownership.** Kator owns its creative asset library as a core product capability across manual editing and AI agents. External repositories such as AI Video Library are design references only; no upstream runtime, code, or asset packs are imported.
+- **Decision (PR 1 — unified discovery):**
+  - Derive a read-only typed registry (`ASSET_REGISTRY` in `@kator/core`, `packages/kator-core/src/asset-registry.ts`) directly from existing authoritative definitions: caption presets (`CAPTION_PRESETS`), title templates (`TITLE_TEMPLATE_IDS`), drawn shapes (`DRAWN_SHAPES`), transitions (`TRANSITION_TYPES`), sound effects (`SOUND_EFFECTS`), and built-in Khmer voice presets (`BUILTIN_KHMER_VOICE_PRESETS`).
+  - No duplicate parameter schemas, no new validation dependency, no separate manifest files, no new renderer abstraction, and no theme engine yet. Existing `film.html` structure, visual baselines, commands, validation, rendering, and specialized discovery tools (`list_sound_effects`, `list_voices`) remain unchanged.
+  - Namespaced registry IDs use `<category>:<nativeId>` so existing native IDs, `film.html` attributes, and media IDs stay compatible.
+  - Expose read-only `list_assets` to agents with optional `category`, `query` (keyword), and `khmerSupport` filters. Results remain compact and stay under the 32 KiB tool-result bound; sound `mediaId`/`sourceOutTicks` and local voice-pack availability remain owned by `list_sound_effects` and `list_voices`.
+- **Subsequent priorities:**
+
+| PR | Scope |
+| --- | --- |
+| 1 | Unified registry and agent discovery (this ADR) |
+| 2 | Original Khmer-first caption presets |
+| 3 | Real ASR word timing and synchronized highlighting |
+| 4 | Original title and motion graphic presets |
+| 5 | Procedural background and chart recipes |
+
+- **Timing constraint.** `splitWords` is suitable for decorative text entrances only. Speech-synchronized captions must use measured Krama alignment marks, with static cue-level fallback when unavailable.
+- **Themes.** Shared theme tokens wait until multiple original presets demonstrate the need.
+- **Not included in PR 1.** New assets, theme tokens, UI asset-browser redesign, renderer changes, manual procedural-clip creation UI, or any amendment to [ADR-GC-01](#adr-gc-01--generated-clips-drawn-by-a-sandboxed-browser-owner-approved-2026-12-26).

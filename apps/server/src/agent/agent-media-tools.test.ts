@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectMetadata, SourceTranscript } from '@kator/contracts';
 import { DIAGNOSTIC_ALLOWED_TOOL_NAMES } from '@kator/contracts';
-import { COMMAND_ACCESS, createRationalTime } from '@kator/core';
+import { ASSET_REGISTRY, COMMAND_ACCESS, createRationalTime } from '@kator/core';
 import { ProjectManager, sha256Hex } from '../index.js';
 import { SubtitleAcquisitionError } from '../subtitle-acquisition.js';
 import { keepSoundEffect } from '../sound-effects.js';
@@ -13,6 +13,7 @@ import {
   KATOR_CHAT_INSTRUCTIONS,
   KATOR_NATIVE_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
+  MAX_TEXT_RESULT_BYTES,
   PROPOSAL_JSON_SCHEMA,
   callNativeKatorTool,
   turnTimeoutMessage,
@@ -680,4 +681,110 @@ describe('beats and library sounds', () => {
     },
     30_000,
   );
+
+  it('discovers and filters built-in assets via list_assets without breaking list_sound_effects', async () => {
+    const { pm, router } = fixture();
+    const ctx = turnContext(router, pm.readState().metadata.activeRevision, () => false);
+    const state = { toolCalls: 0 };
+
+    const all = await callNativeKatorTool(ctx, state, 'list_assets', {});
+    expect(all.isError).toBe(false);
+    expect(Buffer.byteLength(all.text)).toBeLessThanOrEqual(MAX_TEXT_RESULT_BYTES);
+    expect(all.text).not.toContain('referenceText');
+    expect(all.text).not.toContain('pitchRatio');
+    expect(all.text).not.toContain(pm.projectDir);
+    const parsedAll = JSON.parse(all.text) as {
+      total: number;
+      matched: number;
+      assets: { id: string; khmerSupport: boolean; note?: string }[];
+    };
+    expect(parsedAll.total).toBe(ASSET_REGISTRY.length);
+    expect(parsedAll.matched).toBe(ASSET_REGISTRY.length);
+    expect(parsedAll.assets.find((asset) => asset.id === 'shapes:rectangle')?.note).toBe(
+      'motion "draw" requires outline > 0',
+    );
+
+    const maxLen = await callNativeKatorTool(ctx, state, 'list_assets', { query: 'x'.repeat(120) });
+    expect(maxLen.isError).toBe(false);
+    expect(JSON.parse(maxLen.text)).toMatchObject({ matched: 0 });
+
+    const khmerTitles = await callNativeKatorTool(ctx, state, 'list_assets', {
+      category: 'titles',
+      query: 'khmer',
+      khmerSupport: true,
+    });
+    expect(khmerTitles.isError).toBe(false);
+    expect(JSON.parse(khmerTitles.text)).toMatchObject({
+      total: ASSET_REGISTRY.length,
+      matched: 1,
+      assets: [{ id: 'titles:free_text', khmerSupport: true }],
+    });
+
+    const sounds = await callNativeKatorTool(ctx, state, 'list_sound_effects', {});
+    expect(sounds.isError).toBe(false);
+    expect((JSON.parse(sounds.text) as { sounds: unknown[] }).sounds).toHaveLength(20);
+
+    await expect(
+      router.execute({
+        sessionId: 's',
+        toolName: 'list_assets',
+        args: { extra: true },
+        permissionApproved: false,
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });
+
+    await expect(
+      router.execute({
+        sessionId: 's',
+        toolName: 'list_assets',
+        args: { category: 'invalid' },
+        permissionApproved: false,
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });
+
+    await expect(
+      router.execute({
+        sessionId: 's',
+        toolName: 'list_assets',
+        args: { khmerSupport: 'yes' },
+        permissionApproved: false,
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });
+
+    await expect(
+      router.execute({
+        sessionId: 's',
+        toolName: 'list_assets',
+        args: JSON.parse('{"__proto__":{}}') as Record<string, unknown>,
+        permissionApproved: false,
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });
+
+    await expect(
+      router.execute({
+        sessionId: 's',
+        toolName: 'list_assets',
+        args: Object.create({ category: 'sounds' }) as Record<string, unknown>,
+        permissionApproved: false,
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });
+
+    await expect(
+      router.execute({
+        sessionId: 's',
+        toolName: 'list_assets',
+        args: null as unknown as Record<string, unknown>,
+        permissionApproved: false,
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });
+
+    await expect(
+      router.execute({
+        sessionId: 's',
+        toolName: 'list_assets',
+        args: { query: 'x'.repeat(121) },
+        permissionApproved: false,
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION', statusCode: 400 });
+  });
 });

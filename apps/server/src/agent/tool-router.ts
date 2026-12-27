@@ -8,13 +8,17 @@ import type {
   UiCommandResult,
 } from '@kator/contracts';
 import {
+  ASSET_REGISTRY,
+  ASSET_REGISTRY_CATEGORIES,
   CoreValidationError,
   assertHalfOpenInterval,
   assertWithinSourceBounds,
   captionTrackCues,
   captionTrackStyle,
   createRationalTime,
+  filterAssets,
   findCaptionTrack,
+  isAssetRegistryCategory,
   validateEditRequest,
   type AssembleRoughCutPlan,
   type RoughCutMode,
@@ -67,6 +71,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'get_transcript',
   'detect_silences',
   'find_beats',
+  'list_assets',
   'list_sound_effects',
   'make_clip',
   'get_clip_page',
@@ -154,6 +159,7 @@ const ROUGH_CUT_SEGMENT_KEYS = new Set([
   'durationSeconds',
 ]);
 const ROUGH_CUT_OVERLAY_KEYS = new Set(['templateId', 'props', 'atSeconds', 'durationSeconds']);
+const LIST_ASSETS_KEYS = new Set(['category', 'query', 'khmerSupport']);
 
 function assertAllowedKeys(
   record: Record<string, unknown>,
@@ -470,6 +476,62 @@ export class ScopedProjectToolRouter {
           totalDetected: silences.length,
           truncated: silences.length > 200,
           silences: silences.slice(0, 200),
+        },
+      };
+    }
+
+    if (normalizedTool === 'list_assets') {
+      if (args === null || typeof args !== 'object') {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'list_assets expects a plain object',
+          400,
+        );
+      }
+      const proto = Object.getPrototypeOf(args) as object | null;
+      if (proto !== Object.prototype && proto !== null) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'list_assets expects a plain object',
+          400,
+        );
+      }
+      assertAllowedKeys(args, LIST_ASSETS_KEYS, 'list_assets');
+      const rawCategory = args['category'];
+      if (rawCategory !== undefined && !isAssetRegistryCategory(rawCategory)) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          `list_assets.category must be one of ${ASSET_REGISTRY_CATEGORIES.join(', ')}`,
+          400,
+        );
+      }
+      const rawQuery = args['query'];
+      if (rawQuery !== undefined && (typeof rawQuery !== 'string' || rawQuery.length > 120)) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'list_assets.query must be a string of at most 120 characters',
+          400,
+        );
+      }
+      const rawKhmer = args['khmerSupport'];
+      if (rawKhmer !== undefined && typeof rawKhmer !== 'boolean') {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'list_assets.khmerSupport must be a boolean',
+          400,
+        );
+      }
+      const assets = filterAssets({
+        category: rawCategory,
+        query: rawQuery,
+        khmerSupport: rawKhmer,
+      });
+      return {
+        result: {
+          total: ASSET_REGISTRY.length,
+          matched: assets.length,
+          assets,
+          note: 'Use list_sound_effects for sound mediaId and project-grid sourceOutTicks, list_voices for installed local voice packs, and propose_revision to apply editable assets.',
         },
       };
     }

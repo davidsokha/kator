@@ -1,4 +1,4 @@
-import type { CaptionCue, CaptionStyle } from '@kator/contracts';
+import type { CaptionCue, CaptionPreset, CaptionStyle } from '@kator/contracts';
 import type { ParsedClip, ParsedFilmDocument, ParsedTrack } from './film.js';
 import { templateFontCovers } from './templates.js';
 import { isCaptionJoiner, isKhmerCodePoint } from './text-runs.js';
@@ -22,6 +22,8 @@ export const MAX_CAPTION_LINES = 4;
 export const MIN_CAPTION_MS = 100;
 export const MAX_SPEAKER_CHARS = 40;
 export const MAX_TIMELINE_MS = 24 * 60 * 60 * 1000;
+
+export const CAPTION_PRESETS = ['outline', 'box'] as const satisfies readonly CaptionPreset[];
 
 /** Bottom position clears the Facebook Reels caption and button area. */
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
@@ -96,7 +98,7 @@ function exactKeys(
 export function validateCaptionStyle(raw: unknown): CaptionStyle {
   const value = exactKeys(raw, ['preset', 'size', 'bottom', 'color'], 'caption style');
   const { preset, size, bottom, color } = value;
-  if (preset !== 'outline' && preset !== 'box') {
+  if (!(CAPTION_PRESETS as readonly unknown[]).includes(preset)) {
     reject('Caption preset must be "outline" or "box"');
   }
   if (typeof size !== 'number' || !(size >= 2 && size <= 15)) {
@@ -109,7 +111,7 @@ export function validateCaptionStyle(raw: unknown): CaptionStyle {
     reject('Caption colour must be six hexadecimal digits');
   }
   return {
-    preset,
+    preset: preset as CaptionPreset,
     size: Math.round(size * 10) / 10,
     bottom: Math.round(bottom * 10) / 10,
     color: color.toUpperCase(),
