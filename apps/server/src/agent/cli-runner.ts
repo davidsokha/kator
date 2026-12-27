@@ -36,6 +36,7 @@ import {
 } from './provider-adapter.js';
 import { getLiveProviderDescriptor } from './provider-descriptors.js';
 import type { PreparedProviderSandbox, SandboxLaunchSpec } from './sandbox.js';
+import { MAX_LISTEN_SECONDS, type EditSoundResult } from './edit-sound.js';
 import { AGENT_VOICES, MAX_SPEECH_LINES, MAX_SPEECH_LINE_CHARS } from './agent-speech.js';
 import { AGENT_JOB_WAIT_MS } from './agent-media-tools.js';
 import type { ContactSheetResult } from './media-context.js';
@@ -1220,6 +1221,8 @@ export async function runContainedNdjsonCli(input: {
   }
 }
 
+const CANNOT_HEAR = 'You cannot hear the result, so tell the user to listen to it.';
+
 /** Kator tools offered to native provider conversations. Kator executes every call. */
 export const KATOR_NATIVE_TOOLS = [
   {
@@ -1357,7 +1360,7 @@ export const KATOR_NATIVE_TOOLS = [
   },
   {
     name: 'make_speech',
-    description: `Speak Khmer text with a voice on this computer: narration or a voice-over. Kator speaks only Khmer, so translate other text first and write numbers and names as they are said. Send one line for each sentence or thought, so that each can start with its picture and be changed alone; send all lines together. Lines that were made before come back at once. Each line returns a mediaId for insertClip (sourceIn 0, sourceOut sourceOutTicks) on an audio track of its own in propose_revision, and how long it is: place the lines by these lengths, at least a quarter of a second apart, or fit the pictures to them. maxSeconds is the room a line has: a longer one is spoken a little faster, and problem says when that is not enough. problem without a mediaId means that nothing usable came out. Speech joins the project with that edit. Lower music and other sound under it by setting duckOthers on the speech clips with setClipAudio. You cannot hear the result, so tell the user to listen to it. Speaking takes from a few seconds to a minute or more for each line: a longer job returns status running with a jobId, and you then call make_speech again with only that jobId.`,
+    description: `Speak Khmer text with a voice on this computer: narration or a voice-over. Kator speaks only Khmer, so translate other text first and write numbers and names as they are said. Send one line for each sentence or thought, so that each can start with its picture and be changed alone; send all lines together. Lines that were made before come back at once. Each line returns a mediaId for insertClip (sourceIn 0, sourceOut sourceOutTicks) on an audio track of its own in propose_revision, and how long it is: place the lines by these lengths, at least a quarter of a second apart, or fit the pictures to them. maxSeconds is the room a line has: a longer one is spoken a little faster, and problem says when that is not enough. problem without a mediaId means that nothing usable came out. heard is what speech recognition on this computer made of a line, where that is installed: small differences are normal, but missing or very different words mean that it was said badly, so ask for the line again with take 2, then 3. Speech joins the project with that edit. Lower music and other sound under it by setting duckOthers on the speech clips with setClipAudio. ${CANNOT_HEAR} Speaking takes from a few seconds to a minute or more for each line: a longer job returns status running with a jobId, and you then call make_speech again with only that jobId.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -1377,6 +1380,12 @@ export const KATOR_NATIVE_TOOLS = [
                 description: `${AGENT_VOICES.map(({ id, label }) => `${id}: ${label}`).join('; ')}. Keep one voice for one speaker.`,
               },
               maxSeconds: { type: 'number', minimum: 0.3, maximum: 120 },
+              take: {
+                type: 'integer',
+                minimum: 1,
+                maximum: 9,
+                description: 'Another number is another reading of the same words',
+              },
             },
           },
         },
@@ -1719,6 +1728,42 @@ export const KATOR_NATIVE_TOOLS = [
   },
 ] as const;
 
+/** Only for a model that can hear, in Kator's own chat. */
+const LISTEN_TOOL = {
+  name: 'listen_to_edit',
+  description: `Hear a part of the finished sound, up to ${String(MAX_LISTEN_SECONDS)} seconds, as it will be exported: speech, music, effects and the sound of the footage, with their volume, fades and ducking. Plays your edit that is waiting for the user, or the project when there is none. Read only. Returns the audio and a JSON legend with its place on the timeline and the clips that sound in it. Without times it plays from the start. Ask only for the parts you need: Kator asks the user once in each chat before it sends sound.`,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      startSeconds: { type: 'number', minimum: 0 },
+      endSeconds: { type: 'number', minimum: 0 },
+      edit: { type: 'string', enum: ['waiting', 'project'] },
+    },
+    additionalProperties: false,
+  },
+};
+
+export interface NativeTool {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: object;
+}
+
+const HEARING_TOOLS: readonly NativeTool[] = [
+  ...KATOR_NATIVE_TOOLS.map((tool) => ({
+    ...tool,
+    description: tool.description.replace(
+      CANNOT_HEAR,
+      'Listen to it in the edit with listen_to_edit. When a line is not said well, ask for it again with the next take.',
+    ),
+  })),
+  LISTEN_TOOL,
+];
+
+/** The tools of a turn in Kator's own chat. */
+export const nativeTools = (hears = false): readonly NativeTool[] =>
+  hears ? HEARING_TOOLS : KATOR_NATIVE_TOOLS;
+
 /**
  * Where a native conversation persists: the provider profile volume in Docker, or a Kator-owned
  * per-session directory outside Docker. Fixture and API-key Docker runs keep state in a
@@ -1760,6 +1805,13 @@ export const KATOR_NATIVE_INSTRUCTIONS =
 
 /** For turns in Kator's own chat. An outside agent has no edit card under its reply. */
 export const KATOR_CHAT_INSTRUCTIONS = `${KATOR_NATIVE_INSTRUCTIONS} Kator shows the edit under your reply with its own buttons, or applies it at once, so do not say that it waits for approval.`;
+
+const LISTENING =
+  'You can hear. When an edit changes the sound (speech, music, effects, volume, fades or where a clip with sound is cut), listen to the parts that changed with listen_to_edit after staging it, and correct what is wrong: words that are cut off or said wrong, speech that is hard to hear over other sound, clicks, and jumps in loudness. Never say that you listened when you did not, or when the user declined it.';
+
+/** The instructions for a turn in Kator's own chat. */
+export const chatInstructions = (hears = false): string =>
+  hears ? `${KATOR_CHAT_INSTRUCTIONS} ${LISTENING}` : KATOR_CHAT_INSTRUCTIONS;
 
 type JsonShape = Readonly<Record<string, unknown>>;
 
@@ -1819,11 +1871,12 @@ function commandHelp(args: unknown, refusal: string): string {
   return named.map(([, shape]) => `\nExpected: ${shape}`).join('');
 }
 
-/** A native tool reply: bounded text, plus one image for tools that return visual context. */
+/** A native tool reply: bounded text, plus one image or sound for tools that show the edit. */
 export interface NativeToolOutcome {
   readonly isError: boolean;
   readonly text: string;
   readonly image?: { readonly mimeType: 'image/jpeg'; readonly base64: string };
+  readonly audio?: EditSoundResult['audio'];
 }
 
 /** Upper bound on a read tool's text reply. */
@@ -1855,6 +1908,7 @@ export type NativeToolContext = Pick<
   | 'callToolRaw'
   | 'requestPermission'
   | 'recordToolAttempt'
+  | 'hearsAudio'
 > & { readonly provider: string };
 
 /**
@@ -1891,7 +1945,7 @@ export async function callNativeKatorTool(
         : 'Tool call limit reached for this turn. Stage the edit now with what you know, or tell the user what is left.',
     };
   }
-  if (!KATOR_NATIVE_TOOLS.some((tool) => tool.name === name)) {
+  if (!nativeTools(ctx.hearsAudio).some((tool) => tool.name === name)) {
     recordOutcome(false, 'UNSUPPORTED_MUTATION');
     return { isError: true, text: 'Tool unavailable' };
   }
@@ -1915,6 +1969,29 @@ export async function callNativeKatorTool(
       }
       recordOutcome(true);
       return { isError: false, text: JSON.stringify(sheet.legend), image: sheet.image };
+    }
+    if (name === 'listen_to_edit') {
+      const approved = await ctx.requestPermission(
+        name,
+        `${ctx.provider}: listen to the edit`,
+        'read',
+      );
+      if (!approved) {
+        recordOutcome(false, 'PERMISSION_DENIED');
+        return {
+          isError: true,
+          text: 'The user does not want sound to be sent. Do not ask again in this chat; tell the user what to listen for.',
+        };
+      }
+      try {
+        const { legend, audio } = (await invokeTool(name, toolArgs(args))) as EditSoundResult;
+        recordOutcome(true);
+        return { isError: false, text: JSON.stringify(legend), ...(audio ? { audio } : {}) };
+      } catch (err) {
+        if (!(err instanceof ServerOperationError)) throw err;
+        recordOutcome(false, err.code);
+        return { isError: true, text: `${err.message.slice(0, 300)} (${err.code})` };
+      }
     }
     if (name === 'find_shots') {
       const shots = JSON.stringify(await invokeTool(name, toolArgs(args)));

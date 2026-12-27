@@ -175,6 +175,9 @@ export function parseCodexModelList(result: unknown): readonly ProviderModelOpti
         ? { description: record['description'].trim() }
         : {}),
       ...(record['isDefault'] === true ? { isDefault: true } : {}),
+      ...(Array.isArray(record['inputModalities']) && record['inputModalities'].includes('audio')
+        ? { hearsAudio: true }
+        : {}),
       ...(defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}),
       reasoningEfforts,
     });

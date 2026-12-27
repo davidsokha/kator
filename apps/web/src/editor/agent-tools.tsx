@@ -40,6 +40,7 @@ const TOOL_ICONS: Record<DiagnosticAllowedToolName, typeof FilmIcon> = {
   find_shots: FilmIcon,
   get_contact_sheet: FilmIcon,
   get_edit_frames: FilmIcon,
+  listen_to_edit: AudioWaveformIcon,
   propose_revision: ScissorsIcon,
   assemble_rough_cut: ScissorsIcon,
   ui_seek: FilmIcon,
