@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   copyGitRuntime,
+  findPreparedCrispasr,
   findPreparedVoxpocket,
   withoutCudaVariant,
   findPreparedWhisper,
@@ -145,6 +146,7 @@ const bundledTools = {
   speechWorker: null,
   voxpocketRuntime: null,
   whisperRuntime: null,
+  crispasrRuntime: null,
 };
 const toolVerification = { node: null, git: null };
 
@@ -612,6 +614,41 @@ function stageWhisperRuntime() {
 }
 
 const whisperRuntime = stageWhisperRuntime();
+
+/**
+ * Bundles the verified CPU and Vulkan CrispASR builds from scripts/prepare-runtime-tools.mjs
+ * into workers/crispasr/. Used by Cohere Transcribe 2 Nano (Fast transcription).
+ */
+function stageCrispasrRuntime() {
+  const pin = pins?.crispasrRuntime;
+  if (!pin) return null;
+  const prepared = allowMissingTools ? null : findPreparedCrispasr(cacheRoot, { target, pin });
+  if (!prepared) {
+    console.warn(
+      `Warning: packaging without the CrispASR runtime (Fast transcription); run "node scripts/prepare-runtime-tools.mjs" first.`,
+    );
+    return null;
+  }
+  const rootRelative = 'workers/crispasr';
+  const files = stagePreparedNativeBuild(prepared, rootRelative, 'CrispASR');
+  bundledTools.crispasrRuntime = `${pin.version} (${prepared.metadata.variants.join('+')})`;
+  return {
+    schemaVersion: 1,
+    upstreamRepo: pin.upstreamRepo,
+    upstreamTag: pin.upstreamTag,
+    version: pin.version,
+    license: pin.license,
+    buildInputs: prepared.metadata.buildInputs,
+    build: prepared.metadata.build,
+    rootRelativePath: rootRelative,
+    binaryName: pin.binaryName,
+    variants: prepared.metadata.variants,
+    files,
+    licenseRelativePaths: Object.keys(files).filter((file) => /LICENSE|NOTICE/i.test(file)),
+  };
+}
+
+const crispasrRuntime = stageCrispasrRuntime();
 if (args.includes('--require-engines') && (!whisperRuntime || !voxpocketRuntime)) {
   throw new Error(
     'Installer requires Whisper and VoxPocket. Run pnpm runtime:whisper and pnpm runtime:voxpocket before staging.',
@@ -655,6 +692,7 @@ const manifest = {
   ...(speechWorker ? { speechWorker } : {}),
   ...(voxpocketRuntime ? { voxpocketRuntime } : {}),
   ...(whisperRuntime ? { whisperRuntime } : {}),
+  ...(crispasrRuntime ? { crispasrRuntime } : {}),
   ...(providerSandbox ? { windowsProviderSandbox: providerSandbox } : {}),
 };
 fs.writeFileSync(
@@ -664,5 +702,5 @@ fs.writeFileSync(
 
 console.log(`Packaged Kator runtime ${target} at ${outDir}`);
 console.log(
-  `Bundled tools: node=${String(bundledTools.node)}, git=${String(bundledTools.git)}, ffmpeg=${String(bundledTools.ffmpeg)}, onnxruntime=${String(bundledTools.onnxruntime)}, ocrWorker=${String(bundledTools.ocrWorker)}, speechWorker=${String(bundledTools.speechWorker)}, voxpocketRuntime=${String(bundledTools.voxpocketRuntime)}, whisperRuntime=${String(bundledTools.whisperRuntime)}, providerSandbox=${String(bundledTools.providerSandbox)}`,
+  `Bundled tools: node=${String(bundledTools.node)}, git=${String(bundledTools.git)}, ffmpeg=${String(bundledTools.ffmpeg)}, onnxruntime=${String(bundledTools.onnxruntime)}, ocrWorker=${String(bundledTools.ocrWorker)}, speechWorker=${String(bundledTools.speechWorker)}, voxpocketRuntime=${String(bundledTools.voxpocketRuntime)}, whisperRuntime=${String(bundledTools.whisperRuntime)}, crispasrRuntime=${String(bundledTools.crispasrRuntime)}, providerSandbox=${String(bundledTools.providerSandbox)}`,
 );

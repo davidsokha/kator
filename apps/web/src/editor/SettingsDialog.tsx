@@ -91,7 +91,7 @@ const SETTINGS_SECTIONS: readonly {
     labelKey: 'settings.section.localAi',
     group: 'Preferences',
     terms:
-      'whisper krama sensevoice voxcpm2 voxpocket pyannote htdemucs pp-ocrv6 nvidia cuda gpu acceleration speed up faster download downloads transcription transcribe transcript subtitles speaker identification separation dub dubbing voices hugging face offline model models install verify remove import folder ocr speech voice storage AI ក្នុងម៉ាស៊ីន ម៉ូដែល',
+      'whisper krama cohere nano crispasr voxcpm2 voxpocket pyannote htdemucs pp-ocrv6 nvidia cuda gpu acceleration speed up faster download downloads transcription transcribe transcript subtitles speaker identification separation dub dubbing voices hugging face offline model models install verify remove import folder ocr speech voice storage AI ក្នុងម៉ាស៊ីន ម៉ូដែល',
   },
   {
     id: 'hardware',

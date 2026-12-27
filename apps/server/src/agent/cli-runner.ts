@@ -1481,7 +1481,7 @@ export const KATOR_NATIVE_TOOLS = [
   {
     name: 'transcribe_asset',
     description:
-      'Transcribe speech locally from a registered asset using installed SenseVoiceSmall (fast) or Whisper Large v3 Turbo (accurate). Check get_capabilities first. Waits briefly and returns either the completed transcriptId or status "running" if it continues in the background.',
+      'Transcribe speech locally from a registered asset using installed Cohere Transcribe 2 Nano (fast) or Whisper Large v3 Turbo (accurate). Check get_capabilities first. Waits briefly and returns either the completed transcriptId or status "running" if it continues in the background.',
     inputSchema: {
       type: 'object',
       properties: {

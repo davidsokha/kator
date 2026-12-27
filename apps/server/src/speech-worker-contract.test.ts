@@ -77,6 +77,7 @@ describe('voxcpm_tts command line contract', () => {
 describe('speech worker command line contract', () => {
   it.each([
     ['sensevoice', 'run_sensevoice'],
+    ['cohere', 'run_cohere'],
     ['whisper', 'run_whisper'],
   ])('every flag the server sends to %s is one the worker accepts', (subcommand, fn) => {
     const sent = serverFlags(subcommand);
