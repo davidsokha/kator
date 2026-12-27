@@ -455,7 +455,8 @@ describe('title packs (PR B)', () => {
     // Plate is placed before rule and text so text renders on top.
     expect(creditLong.pieces[0]!.role).toBe('plate');
 
-    // 02 Sela Verse portrait block is centered inside the Reels safe rectangle (6%..86% => center 46%).
+    // 02 Sela Verse portrait block is centered inside the Reels safe rectangle (6%..86% => center 46%),
+    // balances cleanly as `ទឹកហូរ` / `មិនដែលត្រឡប់ក្រោយ។`, and fades its rule without `draw`.
     const versePortrait = planTitlePackLayout(
       {
         packId: 'sela_verse',
@@ -470,8 +471,76 @@ describe('title packs (PR B)', () => {
         expect(p.props['x']).toBe(46);
       } else {
         expect(Number(p.props['x']) + Number(p.props['toX'])).toBeCloseTo(92, 0);
+        expect(p.props['motion']).toBeUndefined();
       }
     }
+    expect(versePortrait.pieces.find((p) => p.role === 'primary')?.props['text']).toBe(
+      'ទឹកហូរ\nមិនដែលត្រឡប់ក្រោយ។',
+    );
+
+    // 03 Sela Artist Credit rule uses synchronized fade (never `draw`).
+    expect(creditLong.pieces.find((p) => p.role === 'rule')?.props['motion']).toBeUndefined();
+
+    // Long Khmer artist credit (Opus regression): balanced name, no trailing orphan `·`,
+    // and shaped coeng-aware plate width so side-extending clusters like `ស្ត្រាចារ្យ` keep margin.
+    const creditOpus = planTitlePackLayout(
+      {
+        packId: 'sela_artist_credit',
+        primaryText: 'សាស្ត្រាចារ្យ បណ្ឌិត សុខា មុនីរ័ត្ន',
+        secondaryText:
+          'នាយកកម្មវិធីអភិរក្សប្រព័ន្ធអេកូឡូស៊ីទន្លេសាប · Director, Tonle Sap Wetland Conservation Program',
+      },
+      STAGE_9X16,
+    );
+    const opusName = String(creditOpus.pieces.find((p) => p.role === 'primary')!.props['text']);
+    expect(opusName).toBe('សាស្ត្រាចារ្យ បណ្ឌិត\nសុខា មុនីរ័ត្ន');
+    const opusRole = String(creditOpus.pieces.find((p) => p.role === 'secondary')!.props['text']);
+    for (const line of opusRole.split('\n')) {
+      expect(line.trim().endsWith('·')).toBe(false);
+    }
+    // Every authored character preserved verbatim.
+    expect(opusRole.replaceAll('\n', ' ').replace(/\s+/g, ' ')).toBe(
+      'នាយកកម្មវិធីអភិរក្សប្រព័ន្ធអេកូឡូស៊ីទន្លេសាប · Director, Tonle Sap Wetland Conservation Program',
+    );
+    // Shaped coeng-aware plate for `សាស្ត្រាចារ្យ` alone is strictly wider than unshaped estimate (70.1%).
+    const creditOpusNameOnly = planTitlePackLayout(
+      {
+        packId: 'sela_artist_credit',
+        primaryText: 'សាស្ត្រាចារ្យ បណ្ឌិត សុខា',
+        secondaryText: '',
+      },
+      STAGE_9X16,
+    );
+    expect(
+      Number(creditOpusNameOnly.pieces.find((p) => p.role === 'plate')!.props['width']),
+    ).toBeGreaterThan(72);
+
+    // Control check: unaffected packs keep their single-line defaults intact (coeng estimate is scoped
+    // strictly to `sela_artist_credit`).
+    const openerCtrl = planTitlePackLayout(
+      {
+        packId: 'sela_opener',
+        primaryText: TITLE_PACK_DEFAULTS.sela_opener.primaryText,
+        secondaryText: TITLE_PACK_DEFAULTS.sela_opener.secondaryText,
+        eyebrow: TITLE_PACK_DEFAULTS.sela_opener.eyebrow,
+        footer: TITLE_PACK_DEFAULTS.sela_opener.footer,
+      },
+      STAGE_16X9,
+    );
+    expect(openerCtrl.pieces.find((p) => p.role === 'primary')?.props['text']).toBe(
+      TITLE_PACK_DEFAULTS.sela_opener.primaryText,
+    );
+    const locCtrl = planTitlePackLayout(
+      {
+        packId: 'still_water_location',
+        primaryText: 'ប្រាសាទបន្ទាយស្រី ខេត្តសៀមរាប',
+        secondaryText: 'Banteay Srei Temple, Siem Reap Province · ២០២៦',
+      },
+      STAGE_16X9,
+    );
+    expect(locCtrl.pieces.find((p) => p.role === 'primary')?.props['text']).toBe(
+      'ប្រាសាទបន្ទាយស្រី ខេត្តសៀមរាប',
+    );
   });
 
   it('keeps portrait secondary/attribution/role/metadata legible at 360px and supports both tones', () => {
