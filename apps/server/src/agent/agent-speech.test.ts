@@ -2,20 +2,22 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { ProjectMetadata } from '@kator/contracts';
+import { LOCAL_MODEL_INVENTORY, type ProjectMetadata } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ProjectManager } from '../index.js';
 import { LocalModelManager } from '../local-models.js';
-import type { LocalTaskSupervisor } from '../local-tasks.js';
+import type { KokoroTtsWorkerRequest, LocalTaskSupervisor } from '../local-tasks.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
-import { TtsGenerationError } from '../tts-generation.js';
+import { TtsGenerationError, validateWavBuffer } from '../tts-generation.js';
 import type { AgentMediaToolsHost } from './agent-media-tools.js';
 import {
   AGENT_VOICES,
   AgentSpeechMaker,
+  ENGLISH_VOICE,
   localSpeech,
   surroundWithQuiet,
+  trimQuiet,
   type HearLine,
   type SpeakLine,
 } from './agent-speech.js';
@@ -286,6 +288,103 @@ describe('make_speech', () => {
     await expect(run('make_speech', args)).rejects.toThrow(/Settings → Local AI/);
     await expect(withEngine(false).run('make_speech', args)).rejects.toThrow(/no voice engine/);
   });
+
+  it('speaks English with its own voice, and each language only with a voice for it', async () => {
+    const heard: string[] = [];
+    const { maker, spoken } = standIn(undefined, 0, async (_recording, voice) => {
+      heard.push(voice);
+      return undefined;
+    });
+    const { run } = project(maker);
+    const say = (...lines: object[]) => run('make_speech', { lines });
+    const english = { text: 'Hello', voiceId: ENGLISH_VOICE.id };
+    const made = await say(english, { text: HELLO, voiceId });
+    expect(linesOf(made).map(({ mediaId }) => Boolean(mediaId))).toEqual([true, true]);
+    expect(spoken).toEqual(['Hello', HELLO]);
+    expect(heard).toEqual([ENGLISH_VOICE.id, voiceId]);
+    await expect(say({ ...english, voiceId })).rejects.toThrow(/not Khmer.*en-kokoro-heart/);
+    await expect(say({ ...english, text: HELLO })).rejects.toThrow(/not English/);
+    // A dub is Khmer.
+    expect(AGENT_VOICES.map(({ id }) => id)).not.toContain(ENGLISH_VOICE.id);
+  }, 30_000);
+
+  it('needs only the engine and model of the language that is spoken', async () => {
+    const say = (engines: { khmer: boolean; english: boolean }, voice: string, text: string) =>
+      project(
+        localSpeech({
+          ...{ stateDir: temp(), models: new LocalModelManager({ modelsDir: temp() }) },
+          tasks: {
+            ttsWorkerAvailability: () => ({ available: engines.khmer, problem: null }),
+            kokoroWorkerAvailability: () => ({ available: engines.english, problem: null }),
+          } as unknown as LocalTaskSupervisor,
+        }),
+      ).run('make_speech', { lines: [{ text, voiceId: voice }] });
+    const english = [ENGLISH_VOICE.id, 'Hello'] as const;
+    await expect(say({ khmer: false, english: true }, ...english)).rejects.toThrow(/Kokoro-82M/);
+    await expect(say({ khmer: true, english: false }, ...english)).rejects.toThrow(
+      /no voice engine/,
+    );
+    await expect(say({ khmer: true, english: false }, voiceId, HELLO)).rejects.toThrow(/VoxCPM2/);
+  });
+
+  it('takes the quiet around English words away, but not the pauses between them', async () => {
+    const dir = temp();
+    const ffmpeg = resolveRuntimeTool('ffmpeg');
+    const [file, trimmed] = [path.join(dir, 'a.wav'), path.join(dir, 'b.wav')];
+    // Quiet, a word, a pause, a word, quiet.
+    const sound = 'between(t,0.4,0.9)+between(t,1.5,2)';
+    execFileSync(ffmpeg, [
+      ...['-v', 'error', '-f', 'lavfi', '-i', 'sine=f=300:r=24000:d=2.6'],
+      ...['-af', `volume='${sound}':eval=frame`, file],
+    ]);
+    await trimQuiet(file, trimmed);
+    const { durationMs } = validateWavBuffer(fs.readFileSync(trimmed));
+    expect(durationMs).toBeGreaterThan(1600);
+    expect(durationMs).toBeLessThan(1850);
+  });
+
+  it('asks the English engine for another pace with each take', async () => {
+    const models = {
+      list: async () => ({
+        models: [
+          {
+            ...{ state: 'installed', owned: true, directory: temp() },
+            package: LOCAL_MODEL_INVENTORY.find(({ id }) => id === 'kokoro-82m'),
+          },
+        ],
+      }),
+    } as unknown as LocalModelManager;
+    const speeds: (number | undefined)[] = [];
+    const tasks = {
+      kokoroWorkerAvailability: () => ({ available: true, problem: null }),
+      asrWorkerAvailability: () => ({ available: false, problem: null }),
+      submitKokoroTts: (request: KokoroTtsWorkerRequest) => {
+        speeds.push(request.speed);
+        const wavPath = path.join(temp(), 'out.wav');
+        const tone = `sine=f=${String(200 + 50 * speeds.length)}:r=24000:d=1`;
+        execFileSync(resolveRuntimeTool('ffmpeg'), [
+          ...['-v', 'error', '-f', 'lavfi', '-i', tone, wavPath],
+        ]);
+        return {
+          task: { taskId: 't' },
+          settled: Promise.resolve(request.confirmOutput?.(wavPath)).then(() => ({
+            ...{ ok: true, output: { wavPath } },
+          })),
+        };
+      },
+    } as unknown as LocalTaskSupervisor;
+    const { run } = project(localSpeech({ stateDir: temp(), models, tasks }));
+    const lines = [undefined, 2, 3].map((take) => ({
+      ...{ text: 'Hello there', voiceId: ENGLISH_VOICE.id },
+      ...(take ? { take } : {}),
+    }));
+    const made = linesOf(await run('make_speech', { lines }));
+    expect(new Set(speeds)).toHaveLength(3);
+    expect(speeds[0]).toBe(1);
+    expect(made.every(({ mediaId }) => mediaId)).toBe(true);
+    // Speech recognition is not installed.
+    expect(made[0]).not.toHaveProperty('heard');
+  }, 30_000);
 
   it('refuses a recording that was not made here, and one that changed', async () => {
     const { pm, run } = project(standIn().maker);

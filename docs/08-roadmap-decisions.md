@@ -1271,6 +1271,17 @@ The fourth and last step of [speech for agents](#speech-for-agents-2026-12-28).
 - **Limits.** The model takes singing out with the speech. A trace of the original voices stays.
 - **Not checked.** Real footage with music, how the result sounds to a person, and the steps in the desktop app.
 
+## Agents speak English too (2026-12-28)
+
+- **What it is.** `make_speech` can use the English voice of **Voice** (Kokoro-82M, [ADR-TTS-01](#adr-tts-01--english-narration-via-kokoro-82m-q8_0-on-crispasr-2026-12-28)) next to the six Khmer ones. It runs on this computer and needs only its own model, not a Khmer one.
+- **Each voice speaks one language.** Kator refuses Khmer text for the English voice and the other way round, and names the voice to use. It cannot tell English from other languages in Latin letters, so agents are told to translate first.
+- **Narration only.** There is one English voice, so two speakers would sound the same. `dub_clip` stays Khmer.
+- **Takes.** This engine reads the same words the same way each time. Another take has another pace, from 13% slower to 13% faster. For a name that is said wrong, agents are told to spell it as it sounds.
+- **Quiet is trimmed.** The engine puts about 0.3 s before the words and 0.5 s after them. That counted against the time of a line, so Kator leaves only a breath.
+- **Checked like Khmer.** `heard` comes from Whisper, or the fast transcription model where only that is installed.
+- **Tried** with the real engine on the RTX 3080 laptop (Vulkan), with Whisper: eight lines in under a minute, from one word to a 30-second paragraph. All were heard as written, apart from the spelling of one place name and an abbreviated unit. **Live run:** Claude (`claude-sonnet-5-5`) added three spoken sentences with a title for each to a silent clip, in one edit and 36 seconds.
+- **Not checked.** How it sounds to a person, the CPU for whole narrations, and the steps in the desktop app.
+
 ## ADR-AL-02 — Original Khmer-first cue-level caption presets (2026-12-27)
 
 - **Status:** Implemented in PR 2, independent of Gate 6.

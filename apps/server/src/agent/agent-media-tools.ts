@@ -40,7 +40,8 @@ export interface AgentCapabilitiesSnapshot {
     readonly accurate: AgentWorkerReadiness;
   };
   readonly ocr: AgentWorkerReadiness;
-  readonly tts: AgentWorkerReadiness;
+  /** The Khmer voices, and the English one. */
+  readonly tts: AgentWorkerReadiness & { readonly english?: AgentWorkerReadiness };
   readonly translationProviderAvailable: boolean;
   /** Whether `make_clip` can draw a page on this computer now. */
   readonly generatedClipsAvailable?: boolean;

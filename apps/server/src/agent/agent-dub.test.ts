@@ -108,7 +108,7 @@ describe('dub_clip', () => {
       },
       voice: {
         ready: async () => undefined,
-        hear: (recording) => hear(recording),
+        hear: (recording, voiceId) => hear(recording, voiceId),
         speak: async ({ text, voiceId, take, outputDir, signal }) => {
           spoken.push({ text, voiceId, take });
           await new Promise((resolve) => setTimeout(resolve, delayMs));

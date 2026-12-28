@@ -10,7 +10,7 @@ import {
   type ProjectMetadata,
 } from '@kator/contracts';
 import { rationalTimeToSeconds } from '@kator/core';
-import { acquireAsrTranscript } from '../asr-acquisition.js';
+import { acquireAsrTranscript, asrModelAvailable } from '../asr-acquisition.js';
 import { detectSourceLanguage } from '../dubbing-translation.js';
 import { MAX_GENTLE_TEMPO } from '../dubbing-tts.js';
 import { resolveKrama } from '../krama.js';
@@ -19,8 +19,11 @@ import type { LocalTaskSupervisor } from '../local-tasks.js';
 import { ServerOperationError } from '../project/project-manager.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import {
+  KOKORO_VOICE_PRESET_ID,
   TtsGenerationError,
+  generateEnglishSpeech,
   generateKhmerSpeech,
+  speechInventory,
   ttsModelAvailable,
   validateWavBuffer,
 } from '../tts-generation.js';
@@ -35,10 +38,27 @@ export const MAX_SPEECH_LINE_CHARS = 500;
 const REMEMBERED_LINES = 400;
 
 /**
- * The voices an agent may speak with: only the ones that come with Kator, which are recordings of
- * nobody. Voices on this computer that belong to a person are for the user to choose.
+ * The Khmer voices an agent may speak with: only the ones that come with Kator, which are
+ * recordings of nobody. Voices on this computer that belong to a person are for the user to choose.
  */
 export const AGENT_VOICES = BUILTIN_KHMER_VOICE_PRESETS.map(({ id, label }) => ({ id, label }));
+
+/** The one English voice. It is for narration only: a dub is Khmer. */
+export const ENGLISH_VOICE = {
+  id: KOKORO_VOICE_PRESET_ID,
+  label: 'Heart, a woman, American English',
+} as const;
+export const SPEECH_VOICES: readonly { readonly id: string; readonly label: string }[] = [
+  ...AGENT_VOICES,
+  ENGLISH_VOICE,
+];
+const isEnglish = (voiceId: string) => voiceId === ENGLISH_VOICE.id;
+
+/**
+ * How fast each take of an English line is said. The engine reads the same words the same way
+ * every time, so only another pace gives another reading.
+ */
+const ENGLISH_PACES = [1, 0.93, 1.07, 0.96, 1.04, 0.9, 1.1, 0.87, 1.13];
 
 export interface SpeechLine {
   readonly text: string;
@@ -74,16 +94,17 @@ export type SpeakLine = (input: {
   readonly signal: AbortSignal;
 }) => Promise<string>;
 
-/** Writes down the Khmer speech in a recording; undefined when that is not possible here. */
+/** Writes down the speech in a recording; undefined when that is not possible here. */
 export type HearLine = (
   recording: Pick<MediaAssetRecord, 'assetId' | 'sha256' | 'locator' | 'duration' | 'displayName'>,
+  voiceId: string,
 ) => Promise<string | undefined>;
 
 /** What makes and checks speech on this computer. */
 export interface Voice {
   readonly speak: SpeakLine;
-  /** Refuses when nothing can be spoken now. */
-  readonly ready: () => Promise<void>;
+  /** Refuses when one of these voices cannot speak now. */
+  readonly ready: (voiceIds: readonly string[]) => Promise<void>;
   readonly hear: HearLine;
 }
 
@@ -110,6 +131,23 @@ export async function surroundWithQuiet(
   );
 }
 
+/**
+ * Copies a recording without the quiet around its words, but for a breath. The English voice puts
+ * about 0.3 s before them and 0.5 s after, which would count against the time a line has.
+ */
+export async function trimQuiet(file: string, copy: string, signal?: AbortSignal): Promise<void> {
+  const start = 'silenceremove=start_periods=1:start_silence=0.06:start_threshold=-50dB';
+  await run(
+    resolveRuntimeTool('ffmpeg'),
+    [
+      ...['-v', 'error', '-nostdin', '-y', '-i', file],
+      ...['-af', `${start},areverse,${start},areverse`, '-map_metadata', '-1'],
+      ...['-fflags', '+bitexact', '-c:a', 'pcm_s16le', copy],
+    ],
+    { timeout: TEMPO_TIMEOUT_MS, signal },
+  );
+}
+
 const refuse = (message: string) => new ServerOperationError('UNSUPPORTED_MUTATION', message, 400);
 
 export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
@@ -124,12 +162,17 @@ export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
     if (!text || text.length > MAX_SPEECH_LINE_CHARS) {
       throw refuse(`${name} needs text of up to ${String(MAX_SPEECH_LINE_CHARS)} characters`);
     }
-    if (detectSourceLanguage([text]) !== 'km') {
-      throw refuse(`${name} is not Khmer. Kator speaks only Khmer, so translate it first`);
-    }
-    if (!AGENT_VOICES.some(({ id }) => id === voiceId)) {
+    if (!SPEECH_VOICES.some(({ id }) => id === voiceId)) {
       throw refuse(
         `${name} needs a voiceId from the list in make_speech. Other voices are for the user to choose under Voice`,
+      );
+    }
+    const english = isEnglish(voiceId as string);
+    if (detectSourceLanguage([text]) !== (english ? 'en' : 'km')) {
+      throw refuse(
+        english
+          ? `${name} is not English, and its voice speaks only English. Use a Khmer voice for Khmer, and translate other languages first`
+          : `${name} is not Khmer, and its voice speaks only Khmer. Use ${ENGLISH_VOICE.id} for English, and translate other languages first`,
       );
     }
     if (
@@ -145,6 +188,9 @@ export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
   });
 }
 
+const NO_ENGLISH_MODEL =
+  'English speech needs a voice model that is not installed. Tell the user to download Kokoro-82M in Settings → Local AI, then ask again.';
+
 export function speechFailure(error: unknown): unknown {
   if (!(error instanceof TtsGenerationError)) return error;
   const problem = (code: 'PROVIDER_UNAVAILABLE' | 'UNSUPPORTED_MUTATION', message: string) =>
@@ -153,12 +199,12 @@ export function speechFailure(error: unknown): unknown {
     case 'TTS_MODEL_NOT_INSTALLED':
       return problem(
         'PROVIDER_UNAVAILABLE',
-        'Speech needs a voice model that is not installed. Tell the user to download VoxPocket or VoxCPM2 in Settings → Local AI, then ask again.',
+        'Khmer speech needs a voice model that is not installed. Tell the user to download VoxPocket or VoxCPM2 in Settings → Local AI, then ask again.',
       );
     case 'TTS_WORKER_UNAVAILABLE':
       return problem(
         'PROVIDER_UNAVAILABLE',
-        'Speech cannot be made on this computer: this build of Kator has no voice engine. Tell the user.',
+        'This speech cannot be made on this computer: this build of Kator has no voice engine for it. Tell the user.',
       );
     case 'TTS_CANCELLED':
       return problem('PROVIDER_UNAVAILABLE', 'Making speech was stopped');
@@ -179,8 +225,8 @@ export class AgentSpeechMaker {
   constructor(
     private readonly outputDir: string,
     private readonly speak: SpeakLine,
-    /** Refuses when nothing can be spoken now, before a job starts. */
-    private readonly ready: () => Promise<void> = async () => undefined,
+    /** Refuses when a voice cannot speak now, before a job starts. */
+    private readonly ready: Voice['ready'] = async () => undefined,
     waitMs?: number,
     private readonly hear: HearLine = async () => undefined,
   ) {
@@ -198,7 +244,7 @@ export class AgentSpeechMaker {
     readonly signal?: AbortSignal | undefined;
   }) {
     try {
-      await this.ready();
+      await this.ready(input.lines.map(({ voiceId }) => voiceId));
     } catch (error) {
       throw speechFailure(error);
     }
@@ -229,7 +275,7 @@ export class AgentSpeechMaker {
         // loading the voice again for each line takes longer than speaking it.
         const checked: SpokenLine[] = [];
         for (const [index, { line, unchecked }] of spoken.entries()) {
-          const heard = unchecked && (await this.hear(unchecked));
+          const heard = unchecked && (await this.hear(unchecked, lines[index]!.voiceId));
           signal.throwIfAborted();
           const result = heard ? { ...line, heard: heard.slice(0, MAX_SPEECH_LINE_CHARS) } : line;
           if (unchecked) remember(keys[index]!, { line: result });
@@ -319,7 +365,7 @@ export class AgentSpeechMaker {
   }
 }
 
-/** The voice engine of this computer, and its Khmer speech recognition. */
+/** The voice engines of this computer, and its speech recognition. */
 export function localVoice(input: {
   readonly stateDir: string;
   readonly models: LocalModelManager;
@@ -329,6 +375,15 @@ export function localVoice(input: {
   return {
     speak: async ({ text, voiceId, take, outputDir, signal }) => {
       if (!tasks) throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
+      if (isEnglish(voiceId)) {
+        const speed = ENGLISH_PACES[(take ?? 1) - 1];
+        const { filePath } = await generateEnglishSpeech({
+          ...{ text, speed, signal, models, tasks, outputDir },
+        });
+        const trimmed = path.join(outputDir, 'trimmed.wav');
+        await trimQuiet(filePath, trimmed, signal);
+        return trimmed;
+      }
       const voice = await resolveBuiltinVoicePreset(voiceId, stateDir, { models, tasks, signal });
       if (!voice || !fs.existsSync(voice.audioPath)) {
         throw new TtsGenerationError('TTS_REFERENCE_INVALID');
@@ -341,7 +396,16 @@ export function localVoice(input: {
       });
       return filePath;
     },
-    ready: async () => {
+    ready: async (voiceIds) => {
+      if (voiceIds.some(isEnglish)) {
+        if (!tasks?.kokoroWorkerAvailability().available) {
+          throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
+        }
+        if (!(await speechInventory(models)).englishInstalled) {
+          throw new ServerOperationError('PROVIDER_UNAVAILABLE', NO_ENGLISH_MODEL, 503);
+        }
+      }
+      if (voiceIds.every(isEnglish)) return;
       if (!tasks?.ttsWorkerAvailability().available) {
         throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
       }
@@ -349,8 +413,18 @@ export function localVoice(input: {
         throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
       }
     },
-    hear: async (asset) => {
-      if (!tasks?.kramaAvailable() || !(await resolveKrama(models))) return undefined;
+    hear: async (asset, voiceId) => {
+      const language = isEnglish(voiceId) ? 'en' : 'km';
+      let mode: 'fast' | 'accurate' = 'accurate';
+      if (language === 'km') {
+        if (!tasks?.kramaAvailable() || !(await resolveKrama(models))) return undefined;
+      } else {
+        const can = async (kind: typeof mode) =>
+          Boolean(tasks?.asrWorkerAvailability(kind).available) &&
+          (await asrModelAvailable(models, kind));
+        if (!(await can('accurate'))) mode = 'fast';
+        if (!tasks || (mode === 'fast' && !(await can('fast')))) return undefined;
+      }
       const outputDir = path.join(stateDir, 'agent-speech');
       let work: string | undefined;
       try {
@@ -359,7 +433,7 @@ export function localVoice(input: {
         const locator = path.join(work, 'quiet.wav');
         await surroundWithQuiet(asset.locator, locator);
         const { transcript } = await acquireAsrTranscript({
-          ...{ asset: { ...asset, locator }, mode: 'accurate', language: 'km', models, tasks },
+          ...{ asset: { ...asset, locator }, mode, language, models, tasks },
           durationSeconds: rationalTimeToSeconds(asset.duration) + (2 * QUIET_MS) / 1000,
           commit: () => undefined,
         });

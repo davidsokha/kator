@@ -83,7 +83,7 @@ function parseDubLines(value: unknown, base: number, durationMs: number): readon
       throw refuse(`${name} needs text of up to ${String(MAX_SPEECH_LINE_CHARS)} characters`);
     }
     if (detectSourceLanguage([text]) !== 'km') {
-      throw refuse(`${name} is not Khmer. Kator speaks only Khmer, so translate it first`);
+      throw refuse(`${name} is not Khmer. Kator dubs only into Khmer, so translate it first`);
     }
     const { voiceId, take } = line;
     if (!AGENT_VOICES.some(({ id }) => id === voiceId)) {
@@ -203,7 +203,7 @@ export class AgentDubber {
     if (typeof keepMusic !== 'boolean') throw refuse('dub_clip.keepMusic must be true or false');
     if (keepMusic) await this.canKeepMusic(asset, originalSounds(document, placement.clip));
     try {
-      await voice.ready();
+      await voice.ready(lines.map(({ voiceId }) => voiceId));
     } catch (error) {
       throw speechFailure(error);
     }
@@ -523,12 +523,15 @@ export class AgentDubber {
         const duration = createRationalTime(String(durationMs), 1000, 1);
         this.heard.set(
           generationId,
-          await this.options.voice.hear({
-            ...{ assetId: generationId, locator: file, duration },
-            sha256: createHash('sha256')
-              .update(await fsp.readFile(file))
-              .digest('hex'),
-          }),
+          await this.options.voice.hear(
+            {
+              ...{ assetId: generationId, locator: file, duration },
+              sha256: createHash('sha256')
+                .update(await fsp.readFile(file))
+                .digest('hex'),
+            },
+            cue.speakerId,
+          ),
         );
         signal.throwIfAborted();
       }

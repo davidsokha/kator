@@ -4167,6 +4167,10 @@ function createAgentMediaToolsHost(
           modelInstalled: inventory.premiumInstalled || inventory.pocketInstalled,
           workerAvailable: ttsWorker.available,
           ...(ttsWorker.problem ? { workerProblem: ttsWorker.problem } : {}),
+          english: {
+            modelInstalled: inventory.englishInstalled,
+            workerAvailable: localTasks?.kokoroWorkerAvailability().available ?? false,
+          },
         },
         translationProviderAvailable: runtime.sessionManager.hasLiveTranslationProvider(),
         generatedClipsAvailable: (await generatedClips.browser()) !== null,
