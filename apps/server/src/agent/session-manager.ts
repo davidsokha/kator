@@ -970,11 +970,12 @@ export class SessionManager {
           if (scope === 'write_blocked') {
             return false;
           }
-          // Listening is allowed for the whole chat, so that checking a sound twice asks once.
+          // Sound is sent only when the user says so, in every mode, and once for the whole chat.
           const allowed =
-            toolName === 'listen_to_edit' &&
-            this.projectManager.store.hasApprovedPermission(session.sessionId, toolName);
-          if (this.autoApprovePermissions || allowed) {
+            toolName === 'listen_to_edit'
+              ? this.projectManager.store.hasApprovedPermission(session.sessionId, toolName)
+              : this.autoApprovePermissions;
+          if (allowed) {
             approvedPermissions.add(toolName);
             return true;
           }
