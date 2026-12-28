@@ -1236,12 +1236,26 @@ The second step of [speech for agents](#speech-for-agents-2026-12-28). The owner
 
 The Windows run that the first step of [speech for agents](#speech-for-agents-2026-12-28) left open, on a laptop with an RTX 3080 (8 GB, Vulkan), VoxCPM2 Q8 and Krama. It found three faults that stand-in tones had hidden.
 
-- **`take` changed nothing.** The voice engine starts from the same noise every time, so takes 1 to 3 of a line were the same file. Each take now asks for its own guidance value (`--cfg-value`), and readings differ. Speaking the same words again under **Voice** still gives the same recording there.
+- **`take` changed nothing.** The voice engine starts from the same noise every time, so takes 1 to 3 of a line were the same file. Each take now asks for its own guidance value (`--cfg-value`), and readings differ. Under **Voice**, speaking the same words again gave the same recording; since [dubbing for agents](#agents-dub-a-clip-2026-12-28) it gives the next take.
 - **Good lines looked wrong.** Recognition misheard first and last words that had no quiet beside them. Kator now checks a copy with 0.4 s of quiet on both sides; the recording itself stays as it is.
 - **The voice was loaded again for each line.** Recognition takes its place in memory. All lines are now spoken first and checked after that: six short lines took 50 s instead of 88 s. Single runs, for scale only.
 - **What Krama heard.** One short sentence in each of the six voices: four word for word, one with one letter too many, and one, in the deep male voice, with a wrong first word. Other takes of that line got its second word right and never its first. A line of one syllable is not recognized reliably.
 - **Speed.** About 4 s for a short line once the voice is loaded, and 7 to 11 s for the first. VoxPocket took about 3.5 s and 7 s.
 - **Not checked.** Whether the voices sound natural, which needs a Khmer speaker. The run called the speech code directly, not an agent in the app. The CUDA and CPU engines were not used.
+
+## Agents dub a clip (2026-12-28)
+
+The third step of [speech for agents](#speech-for-agents-2026-12-28).
+
+- **What it is.** The agent translates what is said in a clip and sends the lines with their times and a voice for each speaker. `dub_clip` speaks them on this computer, fits each to its time with the rules of **Dub**, and mixes one recording for the clip. It returns the finished edit commands, which lower the original sound to 20%. The agent puts them into its edit, and the user accepts or rejects that as usual.
+- **All or nothing.** When a line is too long even at the fastest natural speed, there is no recording. The agent learns how long the line takes and how much room it has, and shortens the words. Lines that stay the same are not spoken again.
+- **One dub, two ways in.** The dub is an ordinary one and opens in the **Dub** panel as "Agent's dub". The user can listen to it, change and lock lines, and place it again. An agent that changes it later first reads the lines as the user left them. It cannot change a locked line, or a dub for which the user chose a voice of their own.
+- **Kept by clip, not by revision.** Other dubs belong to one revision of the project. This one would be lost as soon as the edit is accepted, so it belongs to the clip and the part of the source that it plays. A clip that is trimmed later starts without a dub.
+- **Placing it again** replaces the earlier dub of the same time range and keeps its volume and ducking. Other dubbing that overlaps is never replaced.
+- **Another reading.** **Regenerate** in **Dub**, and speaking the same words again in **Voice**, now give the next take. Before, they gave the same recording, because the voice engine always starts from the same noise.
+- **Limits.** Khmer only, the six voices that come with Kator, clips at normal speed and 60 lines for each clip. The words do not follow the lips. The music of the original gets quieter together with its voices; keeping it is the next step.
+- **Live run.** A 26-second clip with two synthetic English speakers, on a laptop with an RTX 3080, VoxCPM2 and Krama. Codex with `gpt-6.3-astra` transcribed, translated and dubbed it in one request and 110 seconds, as eight lines in two voices that all fit. In a first run the lines began up to 1.5 s before the speakers, because the transcript was rounded to whole seconds. Agents are now told to look for the pauses, and lines then began about 0.1 s after the speakers did.
+- **Not checked.** How the translation and the voices sound to a Khmer speaker, real footage with noise or people who talk at once, a dub by Claude, and the steps in the desktop app.
 
 ## ADR-AL-02 — Original Khmer-first cue-level caption presets (2026-12-27)
 

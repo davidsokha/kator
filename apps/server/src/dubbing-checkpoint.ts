@@ -28,6 +28,11 @@ function checkpointPath(root: string, scope: string) {
   return path.join(root, 'dubbing', 'checkpoints', scope + '.json');
 }
 
+/** Whether a dub was saved for a scope. */
+export function dubSaved(root: string, scope: string): boolean {
+  return fs.existsSync(checkpointPath(root, scope));
+}
+
 // Only persist relative artifact names, never provider credentials, requests or error text.
 export function saveDub(root: string, rec: DubbingRecord) {
   if (!rec.scope) return;

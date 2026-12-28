@@ -55,7 +55,8 @@ import {
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
 import { GeneratedClipMaker } from './clips/generated-clips.js';
-import { localSpeech, type AgentSpeechMaker } from './agent/agent-speech.js';
+import { localSpeech, localVoice, type AgentSpeechMaker } from './agent/agent-speech.js';
+import { AgentDubber } from './agent/agent-dub.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
 import { OutsideAgents } from './agent/outside-agents.js';
 import { mcpCommandLine } from './mcp-launch.js';
@@ -145,7 +146,16 @@ import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-mod
 import { kramaConfigured, managedKrama, resolveKrama } from './krama.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
-import { linesInRange, resolveDubPlacement, type DubLine } from './dub-placement.js';
+import {
+  AGENT_DUB_SOURCE,
+  DUB_TRACK,
+  agentDubCommands,
+  agentDubSignature,
+  linesInRange,
+  resolveDubPlacement,
+  type DubLine,
+} from './dub-placement.js';
+import { dubSaved, dubbingScope } from './dubbing-checkpoint.js';
 import { DubbingRouteController } from './dubbing-routes.js';
 
 import { detectSilenceIntervals } from './dubbing-mixdown.js';
@@ -3258,6 +3268,16 @@ export function handleLocalRequest(
             candidates.set(value, lines);
             options.push({ value, label: label + ' · ' + lines.length + ' lines' });
           };
+          const asset = state.metadata.assets.find((item) => item.assetId === assetId)!;
+          const agentSignature = agentDubSignature(request.clipId, inMs, durationMs);
+          const agentScope = dubbingScope(
+            state.metadata.projectId,
+            assetId,
+            asset.sha256 + ':' + agentSignature,
+          );
+          // Its lines are in the saved dub, so there are none to start from.
+          if (dubSaved(resolveStateDir(), agentScope))
+            options.push({ value: AGENT_DUB_SOURCE, label: 'Agent’s dub' });
           add('captions', 'Timeline subtitles', linesInRange(hit.captions, atMs, durationMs));
           for (const saved of transcriptStoreFor(activeProject).list()) {
             const t = saved.transcript;
@@ -3297,7 +3317,10 @@ export function handleLocalRequest(
               inMs,
               durationMs,
               options,
-              signature: sha256Hex(JSON.stringify([target, lines])),
+              signature:
+                source === AGENT_DUB_SOURCE
+                  ? agentSignature
+                  : sha256Hex(JSON.stringify([target, lines])),
             },
           };
         },
@@ -3780,11 +3803,18 @@ export async function stageDubbingSessionProposal(
   if (mixAudioPath) {
     const dubAsset = await projectManager.prepareGeneratedAudio(mixAudioPath, 'Khmer dub');
     const refreshed = projectManager.readState();
-    const existingDubTrack = refreshed.document.tracks.find((t) => t.id === 'audio-dub-km');
+    const dubClipId = `dub-${session.sessionId.replace(/[^A-Za-z0-9_-]/g, '')}-${stageSuffix}`;
+    // Lines of an agent's dub that the user changed take the place of the dub on the timeline.
+    if (placement && target?.source === AGENT_DUB_SOURCE) {
+      const placed = agentDubCommands(refreshed.document, placement, dubAsset, dubClipId);
+      if (!placed) return { proposalId: 'conflict-' + session.sessionId, status: 'rejected' };
+      return stageDub(placed);
+    }
+    const existingDubTrack = refreshed.document.tracks.find((t) => t.id === DUB_TRACK);
     if (!existingDubTrack) {
       commands.push({
         kind: 'addTrack',
-        trackId: 'audio-dub-km',
+        trackId: DUB_TRACK,
         trackKind: 'audio',
       });
     } else {
@@ -3823,30 +3853,34 @@ export async function stageDubbingSessionProposal(
     const sourceOut = compareRationalTime(limit, dubAsset.duration) > 0 ? dubAsset.duration : limit;
     commands.push({
       kind: 'insertClip',
-      clipId: `dub-${session.sessionId.replace(/[^A-Za-z0-9_-]/g, '')}-${stageSuffix}`,
+      clipId: dubClipId,
       mediaId: dubAsset.assetId,
-      trackId: 'audio-dub-km',
+      trackId: DUB_TRACK,
       at: placement?.clip.at ?? zero,
       sourceIn,
       sourceOut,
     });
   }
-  const proposal = await projectManager.stageProposal({
-    sessionId: null,
-    summary: `Khmer dubbing (${session.resolvedMode}, ${session.cues.length} cues)`,
-    request: {
-      requestId: `dub-stage-${session.sessionId}-${stageSuffix}`,
-      projectId: metadata.projectId,
-      actor: 'agent',
-      baseRevision: requestedBase,
-      commands,
-    },
-  });
-  return {
-    proposalId: proposal.proposalId,
-    status: proposal.status,
-    diagnostics: proposal.diff.diagnostics,
-  };
+  return stageDub(commands);
+
+  async function stageDub(dubCommands: readonly EditCommand[]) {
+    const proposal = await projectManager.stageProposal({
+      sessionId: null,
+      summary: `Khmer dubbing (${session.resolvedMode}, ${session.cues.length} cues)`,
+      request: {
+        requestId: `dub-stage-${session.sessionId}-${stageSuffix}`,
+        projectId: metadata.projectId,
+        actor: 'agent',
+        baseRevision: requestedBase,
+        commands: dubCommands,
+      },
+    });
+    return {
+      proposalId: proposal.proposalId,
+      status: proposal.status,
+      diagnostics: proposal.diff.diagnostics,
+    };
+  }
 }
 
 const dubbingController = new DubbingRouteController();
@@ -4071,6 +4105,7 @@ function createAgentMediaToolsHost(
   localTasks: LocalTaskSupervisor | undefined,
   generatedClips: GeneratedClipMaker,
   speech: AgentSpeechMaker,
+  dubber: AgentDubber,
 ): AgentMediaToolsHost {
   const store = transcriptStoreFor(runtime);
   const currentAssets = () => runtime.projectManager.readState().metadata.assets;
@@ -4134,6 +4169,7 @@ function createAgentMediaToolsHost(
     },
     generatedClips,
     speech,
+    dubber,
     getLocalTasks: () =>
       (localTasks?.list().tasks ?? []).map((task) => ({
         taskId: task.taskId,
@@ -4368,15 +4404,18 @@ export async function startLocalServer(
     libraryOptions?.localModels ??
     new LocalModelManager({ modelsDir: path.join(resolveStateDir(), 'models') });
   const generatedClips = new GeneratedClipMaker(localModels);
-  const speech = localSpeech({
+  const voiceHere = { stateDir: resolveStateDir(), models: localModels, tasks: localTasks };
+  const speech = localSpeech(voiceHere);
+  const dubber = new AgentDubber({
     stateDir: resolveStateDir(),
-    models: localModels,
-    tasks: localTasks,
+    voice: localVoice(voiceHere),
+    dubs: dubbingController,
+    premium: async () => (await speechInventory(localModels)).premiumInstalled,
   });
 
   if (runtime) {
     runtime.sessionManager.setMediaToolsHost(
-      createAgentMediaToolsHost(runtime, localModels, localTasks, generatedClips, speech),
+      createAgentMediaToolsHost(runtime, localModels, localTasks, generatedClips, speech, dubber),
     );
   }
 
@@ -4391,7 +4430,14 @@ export async function startLocalServer(
             sessionManager: libraryOptions.createSessionManager(opened.manager),
           };
           next.sessionManager.setMediaToolsHost(
-            createAgentMediaToolsHost(next, localModels, localTasks, generatedClips, speech),
+            createAgentMediaToolsHost(
+              next,
+              localModels,
+              localTasks,
+              generatedClips,
+              speech,
+              dubber,
+            ),
           );
           runtime = next;
           runtime.sessionManager.diagnostics.startIdleRetention();
@@ -4399,6 +4445,7 @@ export async function startLocalServer(
           if (previous) {
             generatedClips.close();
             speech.close();
+            dubber.close();
             await stopRuntime(previous);
             // As on shutdown: a provider that will not stop cannot keep the old project open.
             await previous.sessionManager.cancelActiveSessions().catch(() => undefined);
@@ -4460,6 +4507,7 @@ export async function startLocalServer(
       if (runtime) await stopRuntime(runtime);
       generatedClips.close();
       speech.close();
+      dubber.close();
       await localTasks?.close();
       await new Promise<void>((resolve, reject) => {
         const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);

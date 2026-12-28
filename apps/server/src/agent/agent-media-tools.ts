@@ -1,4 +1,5 @@
 import type { GeneratedClipMaker } from '../clips/generated-clips.js';
+import type { AgentDubber } from './agent-dub.js';
 import type { AgentSpeechMaker } from './agent-speech.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
@@ -128,6 +129,7 @@ export interface AgentMediaToolsHost {
   findBeats?(asset: MediaAssetRecord): Promise<MediaBeats>;
   readonly generatedClips?: GeneratedClipMaker | undefined;
   readonly speech?: AgentSpeechMaker | undefined;
+  readonly dubber?: AgentDubber | undefined;
   sampleOcr?(input: {
     readonly asset: MediaAssetRecord;
     readonly atMs: number;

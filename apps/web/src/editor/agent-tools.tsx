@@ -31,6 +31,7 @@ const TOOL_ICONS: Record<DiagnosticAllowedToolName, typeof FilmIcon> = {
   list_sound_effects: AudioWaveformIcon,
   make_clip: FilmIcon,
   make_speech: MicrophoneIcon,
+  dub_clip: MicrophoneIcon,
   get_clip_page: FilmIcon,
   sample_ocr: CaptionsIcon,
   extract_subtitles: CaptionsIcon,

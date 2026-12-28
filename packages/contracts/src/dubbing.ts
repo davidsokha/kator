@@ -226,6 +226,8 @@ export interface DubbingCue {
   readonly appliedPitch: number | null;
   readonly warnings: readonly DubbingCueWarning[];
   readonly cacheKey: string | null;
+  /** Which reading of the words this is, from 1 to 9. Absent for the first. */
+  readonly take?: number | undefined;
 }
 
 export interface DubbingQualitySummary {

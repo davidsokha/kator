@@ -78,6 +78,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'list_sound_effects',
   'make_clip',
   'make_speech',
+  'dub_clip',
   'get_clip_page',
   'sample_ocr',
   'extract_subtitles',
@@ -625,6 +626,30 @@ export class ScopedProjectToolRouter {
           keep: (file, text) => this.projectManager.prepareGeneratedAudio(file, text),
           signal,
         }),
+      };
+    }
+
+    if (normalizedTool === 'dub_clip') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "dub_clip" requires explicit session permission grant',
+          403,
+        );
+      }
+      const { dubber } = this.requireMediaToolsHost();
+      if (!dubber) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Dubbing is unavailable in this runtime',
+          503,
+        );
+      }
+      return {
+        result:
+          args['jobId'] !== undefined
+            ? await dubber.resume(args['jobId'], signal)
+            : await dubber.dub({ args, project: this.projectManager, signal }),
       };
     }
 

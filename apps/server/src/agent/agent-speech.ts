@@ -75,7 +75,17 @@ export type SpeakLine = (input: {
 }) => Promise<string>;
 
 /** Writes down the Khmer speech in a recording; undefined when that is not possible here. */
-export type HearLine = (asset: MediaAssetRecord) => Promise<string | undefined>;
+export type HearLine = (
+  recording: Pick<MediaAssetRecord, 'assetId' | 'sha256' | 'locator' | 'duration' | 'displayName'>,
+) => Promise<string | undefined>;
+
+/** What makes and checks speech on this computer. */
+export interface Voice {
+  readonly speak: SpeakLine;
+  /** Refuses when nothing can be spoken now. */
+  readonly ready: () => Promise<void>;
+  readonly hear: HearLine;
+}
 
 /** Quiet put around a recording before it is checked, in milliseconds. */
 const QUIET_MS = 400;
@@ -135,7 +145,7 @@ export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
   });
 }
 
-function speechFailure(error: unknown): unknown {
+export function speechFailure(error: unknown): unknown {
   if (!(error instanceof TtsGenerationError)) return error;
   const problem = (code: 'PROVIDER_UNAVAILABLE' | 'UNSUPPORTED_MUTATION', message: string) =>
     new ServerOperationError(code, message, code === 'PROVIDER_UNAVAILABLE' ? 503 : 422);
@@ -309,30 +319,29 @@ export class AgentSpeechMaker {
   }
 }
 
-/** Speech from the voice engine of this computer. */
-export function localSpeech(input: {
+/** The voice engine of this computer, and its Khmer speech recognition. */
+export function localVoice(input: {
   readonly stateDir: string;
   readonly models: LocalModelManager;
   readonly tasks: LocalTaskSupervisor | undefined;
-}): AgentSpeechMaker {
+}): Voice {
   const { stateDir, models, tasks } = input;
-  return new AgentSpeechMaker(
-    path.join(stateDir, 'agent-speech'),
-    async ({ text, voiceId, take, outputDir, signal }) => {
+  return {
+    speak: async ({ text, voiceId, take, outputDir, signal }) => {
       if (!tasks) throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
       const voice = await resolveBuiltinVoicePreset(voiceId, stateDir, { models, tasks, signal });
       if (!voice || !fs.existsSync(voice.audioPath)) {
         throw new TtsGenerationError('TTS_REFERENCE_INVALID');
       }
       const { filePath } = await generateKhmerSpeech({
-        ...{ text, take, quality: 'standard', signal, models, tasks, outputDir },
+        ...{ text, take: take ?? 1, quality: 'standard', signal, models, tasks, outputDir },
         referenceAudioPath: voice.audioPath,
         referenceText: voice.referenceText,
         referenceAuthorized: true,
       });
       return filePath;
     },
-    async () => {
+    ready: async () => {
       if (!tasks?.ttsWorkerAvailability().available) {
         throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
       }
@@ -340,8 +349,7 @@ export function localSpeech(input: {
         throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
       }
     },
-    undefined,
-    async (asset) => {
+    hear: async (asset) => {
       if (!tasks?.kramaAvailable() || !(await resolveKrama(models))) return undefined;
       const outputDir = path.join(stateDir, 'agent-speech');
       let work: string | undefined;
@@ -370,5 +378,12 @@ export function localSpeech(input: {
             .catch(() => undefined);
       }
     },
-  );
+  };
+}
+
+/** Speech from the voice engine of this computer. */
+export function localSpeech(input: Parameters<typeof localVoice>[0]): AgentSpeechMaker {
+  const { speak, ready, hear } = localVoice(input);
+  const dir = path.join(input.stateDir, 'agent-speech');
+  return new AgentSpeechMaker(dir, speak, ready, undefined, hear);
 }

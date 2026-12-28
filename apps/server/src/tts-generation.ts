@@ -23,7 +23,7 @@ const KOKORO_VOICE_ARTIFACT = 'kokoro-voice-af_heart.gguf' as const;
 // regeneration of identical input. Dub owns its separate per-cue cache.
 const previousSpeech = new WeakMap<
   LocalTaskSupervisor,
-  { key: string; text: string; takes: Map<string, Take> }
+  { key: string; text: string; takes: Map<string, Take>; mode: string; take: number }
 >();
 /**
  * How closely each reading of the same words follows the voice. The engine starts from the same
@@ -222,7 +222,10 @@ export async function generateKhmerSpeech(input: {
   readonly onProgress?: (progress: import('@kator/contracts').TtsProgress) => void;
   readonly premium?: boolean;
   readonly quality?: import('@kator/contracts').SpeechQuality;
-  /** Another number, from 1 to 9, is another reading of the same words. */
+  /**
+   * Another number, from 1 to 9, is another reading of the same words. Without one, asking for the
+   * same words again gives the next reading.
+   */
   readonly take?: number | undefined;
   readonly onBackend?: TtsWorkerRequest['onBackend'];
   readonly text: unknown;
@@ -295,12 +298,17 @@ export async function generateKhmerSpeech(input: {
         modelPath,
         mode === 'studio',
         mode === 'balanced',
-        input.take ?? 1,
+        input.take,
       ]),
     )
     .digest('hex');
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
   const requestHash = digest(JSON.stringify(chunks));
+  const again =
+    previous?.key === key && previous.text === requestHash && previous.mode === mode
+      ? previous.take
+      : 0;
+  const reading = input.take ?? (again % 9) + 1;
   const reusable =
     previous?.key === key && previous.text !== requestHash ? previous.takes : undefined;
   let totalBytes = 0;
@@ -359,7 +367,7 @@ export async function generateKhmerSpeech(input: {
   if (input.quality) {
     previousSpeech.delete(input.tasks);
     if (totalBytes <= 16 * 1024 * 1024) {
-      const entry = { key, text: requestHash, takes: cache };
+      const entry = { key, text: requestHash, takes: cache, mode, take: reading };
       const supervisor = input.tasks;
       previousSpeech.set(supervisor, entry);
       const token = new WeakRef(entry);
@@ -406,9 +414,9 @@ export async function generateKhmerSpeech(input: {
           : (input.referenceText as string).replace(/\u200b/g, ' ').trim(),
         steps,
         cfg:
-          input.take && input.take > 1
+          reading > 1
             ? // Take 1 can use the first two values, so later takes start after them.
-              TAKE_GUIDANCE[(input.take + attempt - 1) % TAKE_GUIDANCE.length]!
+              TAKE_GUIDANCE[(reading + attempt - 1) % TAKE_GUIDANCE.length]!
             : attempt === 3
               ? 2.2
               : (attempt === 1) !== (mode === 'studio' && takes.length % 2 === 1)

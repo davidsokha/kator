@@ -1,5 +1,16 @@
-import type { DubbingSession, DubbingCue, DubbingMode } from '@kator/contracts';
+import { createHash } from 'node:crypto';
+import type {
+  DubbingSession,
+  DubbingCue,
+  DubbingMode,
+  EditCommand,
+  MediaAssetRecord,
+} from '@kator/contracts';
 import {
+  clipDuckOthers,
+  clipVolume,
+  compareRationalTime,
+  createRationalTime,
   captionTrackCues,
   flattenGroups,
   isCaptionTrack,
@@ -101,4 +112,70 @@ export function seedDub(
     sourceLanguage: detectSourceLanguage(lines.map((l) => l.text)),
     quality: { ...session.quality, totalCues: cues.length },
   };
+}
+
+export const DUB_TRACK = 'audio-dub-km';
+/** The source of a dub whose lines an agent wrote. */
+export const AGENT_DUB_SOURCE = 'agent';
+/** How loud other sound stays under an agent's dub, in percent. */
+const AGENT_DUB_DUCK = 20;
+/** Clips that begin and end together, apart from rounding to a frame. */
+const SAME_TIME_SECONDS = 0.05;
+
+/**
+ * Which part of a source an agent's dub is for. Unlike the other sources it does not name a
+ * revision: accepting the dub makes a new one, and the lines are still to be found then.
+ */
+export function agentDubSignature(clipId: string, inMs: number, durationMs: number): string {
+  return createHash('sha256')
+    .update(JSON.stringify([AGENT_DUB_SOURCE, clipId, inMs, durationMs]))
+    .digest('hex');
+}
+
+/**
+ * The commands that put an agent's dub over its clip, in place of an earlier dub of the same clip,
+ * whose volume it keeps. Null when other dubbing lies there.
+ */
+export function agentDubCommands(
+  document: ReturnType<ProjectManager['readState']>['document'],
+  placement: NonNullable<ReturnType<typeof resolveDubPlacement>>,
+  recording: Pick<MediaAssetRecord, 'assetId' | 'duration'>,
+  clipId: string,
+): EditCommand[] | null {
+  const { clip } = placement;
+  const length = clipTimelineDuration(clip);
+  const start = rationalTimeToSeconds(clip.at);
+  const end = start + rationalTimeToSeconds(length);
+  const track = document.tracks.find(({ id }) => id === DUB_TRACK);
+  const commands: EditCommand[] = track
+    ? []
+    : [{ kind: 'addTrack', trackId: DUB_TRACK, trackKind: 'audio' }];
+  let sound = { volume: 100, duckOthers: AGENT_DUB_DUCK as number | null };
+  for (const old of track?.clips ?? []) {
+    const from = rationalTimeToSeconds(old.at);
+    const to = from + rationalTimeToSeconds(clipTimelineDuration(old));
+    if (to <= start || from >= end) continue;
+    if (
+      Math.abs(from - start) > SAME_TIME_SECONDS ||
+      Math.abs(to - end) > SAME_TIME_SECONDS ||
+      old.id === clip.id
+    )
+      return null;
+    sound = { volume: clipVolume(old), duckOthers: clipDuckOthers(old) };
+    commands.push({ kind: 'removeClip', clipId: old.id });
+  }
+  const { duration } = recording;
+  return [
+    ...commands,
+    {
+      kind: 'insertClip',
+      clipId,
+      mediaId: recording.assetId,
+      trackId: DUB_TRACK,
+      at: clip.at,
+      sourceIn: createRationalTime('0', duration.rateNumerator, duration.rateDenominator),
+      sourceOut: compareRationalTime(length, duration) > 0 ? duration : length,
+    },
+    { kind: 'setClipAudio', clipId, ...sound },
+  ];
 }
