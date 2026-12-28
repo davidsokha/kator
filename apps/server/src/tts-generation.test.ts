@@ -208,9 +208,11 @@ it('repairs only the bad segment, reuses unchanged lines and never publishes rej
   const run = (
     text: string,
     quality: 'standard' | 'draft' | 'studio' | 'fast' | 'balanced' = 'standard',
+    take?: number,
   ) =>
     generateKhmerSpeech({
       quality,
+      take,
       text,
       models,
       tasks,
@@ -244,6 +246,16 @@ it('repairs only the bad segment, reuses unchanged lines and never publishes rej
   expect(requests.at(-1)).toMatchObject({ referenceOnly: false, steps: 5 });
   await run('Balanced!', 'balanced');
   expect(requests.at(-1)).toMatchObject({ referenceOnly: false, steps: 10 });
+
+  // The engine always starts from the same noise, so each take must ask for something else.
+  const from = requests.length;
+  await run('Again! Same!', 'standard');
+  for (let take = 2; take <= 9; take++) await run('Again! Same!', 'standard', take);
+  const guidance = requests.slice(from).map(({ cfg }) => cfg!.toFixed(1));
+  expect(guidance).toHaveLength(18);
+  expect(new Set(guidance).size).toBe(9);
+  // Take 1 falls back to 1.8, which no later take starts with.
+  expect(guidance.slice(2)).not.toContain('1.8');
 });
 it('compresses only extended near-silence and preserves voiced boundaries', () => {
   const samples = new Int16Array(24000);

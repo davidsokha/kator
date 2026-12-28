@@ -25,6 +25,11 @@ const previousSpeech = new WeakMap<
   LocalTaskSupervisor,
   { key: string; text: string; takes: Map<string, Take> }
 >();
+/**
+ * How closely each reading of the same words follows the voice. The engine starts from the same
+ * noise every time, so only another value here gives another reading.
+ */
+const TAKE_GUIDANCE = [2, 1.8, 2.2, 1.7, 2.3, 1.6, 2.4, 1.5, 2.5, 1.4] as const;
 const MAX_TEXT_LENGTH = 2_000;
 const MAX_REFERENCE_TEXT_LENGTH = 500;
 const MAX_OUTPUT_WAV_BYTES = 64 * 1024 * 1024;
@@ -217,6 +222,8 @@ export async function generateKhmerSpeech(input: {
   readonly onProgress?: (progress: import('@kator/contracts').TtsProgress) => void;
   readonly premium?: boolean;
   readonly quality?: import('@kator/contracts').SpeechQuality;
+  /** Another number, from 1 to 9, is another reading of the same words. */
+  readonly take?: number | undefined;
   readonly onBackend?: TtsWorkerRequest['onBackend'];
   readonly text: unknown;
   readonly referenceAudioPath: unknown;
@@ -288,6 +295,7 @@ export async function generateKhmerSpeech(input: {
         modelPath,
         mode === 'studio',
         mode === 'balanced',
+        input.take ?? 1,
       ]),
     )
     .digest('hex');
@@ -398,11 +406,14 @@ export async function generateKhmerSpeech(input: {
           : (input.referenceText as string).replace(/\u200b/g, ' ').trim(),
         steps,
         cfg:
-          attempt === 3
-            ? 2.2
-            : (attempt === 1) !== (mode === 'studio' && takes.length % 2 === 1)
-              ? 2
-              : 1.8,
+          input.take && input.take > 1
+            ? // Take 1 can use the first two values, so later takes start after them.
+              TAKE_GUIDANCE[(input.take + attempt - 1) % TAKE_GUIDANCE.length]!
+            : attempt === 3
+              ? 2.2
+              : (attempt === 1) !== (mode === 'studio' && takes.length % 2 === 1)
+                ? 2
+                : 1.8,
         confirmOutput: async (wavPath) => {
           let buf: Buffer;
           try {
