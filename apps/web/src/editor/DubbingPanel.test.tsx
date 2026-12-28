@@ -233,8 +233,7 @@ describe('DubbingPanel', () => {
     });
   });
 
-  it('renders My Voices section, keeps Save disabled until authorized, and marks Save/Delete with data-agent-confirm', () => {
-    const onDeleteUserVoice = vi.fn();
+  it('offers the voices the user saved for a speaker', () => {
     render(
       <DubbingPanel
         session={makeSession({
@@ -271,23 +270,10 @@ describe('DubbingPanel', () => {
         onRegenerateCue={vi.fn()}
         onAuditionCue={vi.fn()}
         onUpdateVoice={vi.fn()}
-        onCreateUserVoice={vi.fn()}
-        onDeleteUserVoice={onDeleteUserVoice}
-        onPreviewUserVoice={vi.fn()}
         onStageDub={vi.fn()}
       />,
     );
 
-    const saveBtn = screen.getByRole('button', { name: 'Save Voice' }) as HTMLButtonElement;
-    expect(saveBtn.disabled).toBe(true);
-    expect(saveBtn.getAttribute('data-agent-confirm')).toBeTruthy();
-
-    const deleteBtn = screen.getByRole('button', { name: 'Delete Dara Voice' });
-    expect(deleteBtn.getAttribute('data-agent-confirm')).toBeTruthy();
-    fireEvent.click(deleteBtn);
-    expect(onDeleteUserVoice).toHaveBeenCalledWith('uv-0123456789ab');
-
-    // User voice also appears in the speaker Select dropdown
     fireEvent.click(screen.getByRole('combobox', { name: 'Voice preset for Warm Narrator' }));
     expect(screen.getByRole('option', { name: 'My Voice: Dara Voice', hidden: true })).toBeTruthy();
   });
@@ -335,6 +321,8 @@ describe('DubbingPanel', () => {
 
   it('uses the advertised default on Generate and displays the active worker step', async () => {
     const client = {
+      listVoices: vi.fn().mockResolvedValue({ presets: [], userPresets: [] }),
+      onVoicesChanged: () => () => {},
       createSession: vi.fn().mockResolvedValue(
         makeSession({
           cues: [],
@@ -395,6 +383,8 @@ describe('DubbingPanel', () => {
       errorCode: 'DUBBING_FAILED',
     });
     const client = {
+      listVoices: vi.fn().mockResolvedValue({ presets: [], userPresets: [] }),
+      onVoicesChanged: () => () => {},
       createSession: vi.fn().mockResolvedValue(makeSession()),
       getSession: vi.fn().mockResolvedValue(failed),
       generate: vi
@@ -432,6 +422,8 @@ describe('DubbingPanel', () => {
     expect(formatDubbingErrorMessage('PROVIDER_AUTH_REQUIRED')).toMatch(/not signed in.*Settings/i);
 
     const fakeClient = {
+      listVoices: vi.fn().mockResolvedValue({ presets: [], userPresets: [] }),
+      onVoicesChanged: () => () => {},
       createSession: vi.fn().mockResolvedValue(makeSession()),
       generate: vi.fn().mockRejectedValue(new Error('PROVIDER_UNAVAILABLE')),
       cancel: vi.fn(),

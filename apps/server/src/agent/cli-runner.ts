@@ -40,7 +40,7 @@ import { MAX_LISTEN_SECONDS, type EditSoundResult } from './edit-sound.js';
 import { MAX_DUB_LINES } from './agent-dub.js';
 import {
   AGENT_VOICES,
-  ENGLISH_VOICE,
+  ENGLISH_VOICES_TEXT,
   MAX_SPEECH_LINES,
   MAX_SPEECH_LINE_CHARS,
   SPEECH_VOICES,
@@ -1384,7 +1384,7 @@ export const KATOR_NATIVE_TOOLS = [
               voiceId: {
                 type: 'string',
                 enum: SPEECH_VOICES.map(({ id }) => id),
-                description: `Khmer: ${AGENT_VOICES.map(({ id, label }) => `${id}: ${label}`).join('; ')}. English: ${ENGLISH_VOICE.id}: ${ENGLISH_VOICE.label}. Keep one voice for one speaker.`,
+                description: `Khmer: ${AGENT_VOICES.map(({ id, label }) => `${id}: ${label}`).join('; ')}. English: ${ENGLISH_VOICES_TEXT}. All but en-kokoro-heart need their own download. Keep one voice for one speaker.`,
               },
               maxSeconds: { type: 'number', minimum: 0.3, maximum: 120 },
               take: {

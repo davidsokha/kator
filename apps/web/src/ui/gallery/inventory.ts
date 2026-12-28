@@ -176,6 +176,11 @@ export const PRIMITIVE_INVENTORY: readonly PrimitiveInventoryEntry[] = [
     summary: 'Portaled anchored panel with scoped focus and Escape handling.',
   },
   {
+    name: 'Tooltip',
+    page: 'overlays',
+    summary: 'Hover and focus tooltip with top-layer placement and disabled-reason support.',
+  },
+  {
     name: 'DropdownMenu',
     page: 'navigation',
     summary: 'Button-triggered menu with icons, shortcuts, danger and disabled states.',
@@ -578,6 +583,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Turn buttons, opacity, colour and fades of the selected clip.',
   },
   {
+    name: 'TimelineKeyframes',
+    displayName: 'TimelineKeyframes',
+    source: 'apps/web/src/editor/TimelineKeyframes.tsx',
+    group: 'timeline',
+    summary: 'Keyframes of the selected clips on the timeline ruler.',
+  },
+  {
     name: 'TimelineMarkers',
     displayName: 'TimelineMarkers',
     source: 'apps/web/src/editor/TimelineMarkers.tsx',
@@ -710,6 +722,20 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     source: 'apps/web/src/editor/CaptionsPanel.tsx',
     group: 'captions',
     summary: 'Subtitle cue list, text editing, timing, styling, SRT import and find/replace.',
+  },
+  {
+    name: 'AddVoiceDialog',
+    displayName: 'AddVoiceDialog',
+    source: 'apps/web/src/editor/AddVoiceDialog.tsx',
+    group: 'captions',
+    summary: 'Saves a recording the user may use as a voice on this computer.',
+  },
+  {
+    name: 'MissingModel',
+    displayName: 'MissingModel',
+    source: 'apps/web/src/editor/MissingModel.tsx',
+    group: 'captions',
+    summary: 'Says a local model is missing where it is needed, and downloads it there.',
   },
   {
     name: 'VoicePanel',

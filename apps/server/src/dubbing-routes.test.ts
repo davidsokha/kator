@@ -221,6 +221,30 @@ describe('dubbing-routes', () => {
     expect(lastStatus).toBe(200);
     expect((lastBody['presets'] as unknown[]).length).toBeGreaterThanOrEqual(6);
 
+    // Every built-in voice has a recording to listen to; an unknown one has none.
+    const heard: { status?: number; bytes?: Buffer } = {};
+    const audioRes = {
+      writeHead: (status: number) => (heard.status = status),
+      end: (bytes: Buffer) => (heard.bytes = bytes),
+    } as unknown as ServerResponse;
+    for (const { id } of lastBody['presets'] as { id: string }[]) {
+      await controller.handleRequest(
+        mockReq('GET'),
+        audioRes,
+        new URL(`http://localhost/api/dubbing/voices/${id}/audio`),
+        deps,
+      );
+      expect(heard.status).toBe(200);
+      expect(heard.bytes?.toString('latin1', 0, 4)).toBe('RIFF');
+    }
+    await controller.handleRequest(
+      mockReq('GET'),
+      audioRes,
+      new URL('http://localhost/api/dubbing/voices/km-unknown/audio'),
+      deps,
+    );
+    expect(lastStatus).toBe(404);
+
     // 8. Update speaker voice preset via PATCH /api/dubbing/sessions/:id/voices/:speakerId
     await controller.handleRequest(
       mockReq('PATCH', { referenceId: 'km-male-deep' }),

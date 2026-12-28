@@ -458,12 +458,12 @@
   border-radius: 0;
 }
 
-.kator-align-controls__row > .kator-btn:first-child {
+.kator-align-controls__row > .kator-btn:first-of-type {
   border-start-start-radius: var(--kator-radius-md);
   border-end-start-radius: var(--kator-radius-md);
 }
 
-.kator-align-controls__row > .kator-btn:last-child {
+.kator-align-controls__row > .kator-btn:last-of-type {
   border-start-end-radius: var(--kator-radius-md);
   border-end-end-radius: var(--kator-radius-md);
 }
@@ -650,7 +650,8 @@
   flex-shrink: 0;
   align-items: center;
   gap: var(--kator-space-1);
-  padding: 6px var(--kator-space-3) 0;
+  padding: 6px var(--kator-space-3);
+  border-bottom: 1px solid var(--kator-border-subtle);
 }
 
 .kator-asset-categories {
@@ -837,6 +838,23 @@
   gap: 6px;
 }
 
+/* The line between groups goes on from the title instead of above it. */
+.kator-asset-browser__groups .kator-section--divided {
+  padding-top: 0;
+  border-top: none;
+}
+
+.kator-asset-browser__groups .kator-section + .kator-section {
+  margin-top: var(--kator-space-2);
+}
+
+.kator-asset-browser__groups .kator-section__header::after {
+  flex: 1;
+  height: 1px;
+  background-color: var(--kator-border-subtle);
+  content: '';
+}
+
 .kator-asset-empty-actions {
   display: flex;
   flex-wrap: wrap;
@@ -889,8 +907,6 @@
 
 .kator-asset-card[aria-selected='true'] {
   background-color: var(--kator-surface-selected);
-  outline: 1.5px solid var(--kator-accent);
-  outline-offset: -1.5px;
 }
 
 .kator-asset-card:focus-visible {
@@ -1369,7 +1385,7 @@
   gap: 6px;
   padding: var(--kator-space-2) var(--kator-space-3);
   border-top: 1px solid var(--kator-border-subtle);
-  background-color: var(--kator-surface-subtle);
+  background-color: var(--kator-surface-elevated);
   max-height: 50%;
   overflow: hidden;
 }
@@ -1406,7 +1422,29 @@
 }
 
 .kator-asset-preview__footer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--kator-space-2);
   flex-shrink: 0;
+}
+
+.kator-language-letter {
+  font-family: var(--kator-font-caption);
+  font-weight: var(--kator-weight-semibold);
+  line-height: 1;
+}
+
+.kator-missing-model {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--kator-space-2);
+  width: 100%;
+}
+
+.kator-missing-model > .kator-progress {
+  width: 100%;
 }
 
 .kator-asset-preview__head {
@@ -1481,6 +1519,7 @@
     width: 104px;
     align-items: stretch;
     padding: var(--kator-space-2);
+    border-inline-end: 1px solid var(--kator-border-subtle);
     overflow-y: auto;
   }
 
@@ -1753,8 +1792,6 @@
 
 .kator-media-card[aria-selected='true'] {
   background-color: var(--kator-surface-selected);
-  outline: 1.5px solid var(--kator-accent);
-  outline-offset: -1.5px;
 }
 
 .kator-media-card:focus-visible {
@@ -1845,8 +1882,8 @@
   z-index: var(--kator-z-toast);
   max-width: 200px;
   padding: 6px var(--kator-space-2);
-  border: 1px solid var(--kator-border-strong);
-  border-radius: var(--kator-radius-sm);
+  border: 1px solid var(--kator-border-popup);
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-menu);
   color: var(--kator-text-primary);
   box-shadow: var(--kator-shadow-popover);
@@ -2484,6 +2521,12 @@
   border-right: 1px solid var(--kator-border-subtle);
   border-bottom: 1px solid var(--kator-border-subtle);
   font-size: var(--kator-size-small);
+}
+
+/* There is no row below it to overlap, so it must not reach past the canvas and make it scroll. */
+.kator-timeline-track-filler > .kator-timeline-track-header {
+  margin-bottom: 0;
+  border-bottom: none;
 }
 
 .kator-track-badge {
@@ -3595,7 +3638,7 @@
 .kator-chat-model-picker__footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--kator-space-2);
   padding: 2px 4px 0;
 }
@@ -3734,6 +3777,7 @@
 .kator-chat-model-menu__footer {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   margin-top: calc(-1 * var(--kator-space-1));
 }
 
@@ -4832,14 +4876,6 @@
   min-width: 0;
 }
 
-/* Stage size (Inspector, nothing selected) */
-.kator-stage-settings__note {
-  margin: 0;
-  font-size: var(--kator-size-base);
-  line-height: 1.4;
-  color: var(--kator-text-muted);
-}
-
 /* Settings dialog: two-pane layout inside Modal */
 .kator-settings-dialog {
   --kator-settings-rail: var(--kator-surface-subtle);
@@ -5357,6 +5393,21 @@
   opacity: 0 !important;
 }
 
+/* The last picture, over the video while its next file loads. */
+.kator-preview-held-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.kator-preview-held-frame[data-hidden='true'],
+.kator-preview-held-frame:not([data-held]) {
+  display: none;
+}
+
 .kator-preview-layer {
   position: absolute;
   inset: 0;
@@ -5834,6 +5885,32 @@
   color: var(--kator-status-warning);
 }
 
+.kator-timeline-keyframe {
+  position: absolute;
+  bottom: 0;
+  z-index: 3;
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transform: translateX(-50%);
+}
+
+.kator-timeline-keyframe::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 1px solid var(--kator-surface-base);
+  background-color: var(--kator-text-primary);
+  transform: rotate(45deg);
+}
+
+.kator-timeline-keyframe:hover::before {
+  background-color: var(--kator-accent);
+}
+
 .kator-timeline-marker-tick {
   position: absolute;
   top: 20px;
@@ -6142,39 +6219,72 @@
   flex: none;
 }
 .kator-chat-mode-popover {
-  padding: var(--kator-space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-3);
 }
 
-.kator-chat-mode-popover__scope {
-  margin: var(--kator-space-1) var(--kator-space-2) var(--kator-space-2);
-  font-size: var(--kator-size-small);
+.kator-chat-mode-popover__title,
+.kator-chat-mode-popover__about p {
+  margin: 0;
+  font-size: var(--kator-size-base);
   color: var(--kator-text-muted);
 }
 
-.kator-chat-mode-popover .chat-edit-mode [role='group'] {
-  gap: 2px;
+.kator-chat-mode-popover__modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--kator-space-1);
+  padding: var(--kator-space-1);
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-subtle);
 }
 
-.kator-chat-mode-popover .chat-edit-mode .kator-btn {
-  gap: var(--kator-space-3);
-  padding: var(--kator-space-2);
-  border-color: transparent;
+.kator-chat-mode-popover__modes .kator-btn {
+  border-radius: var(--kator-radius-md);
 }
 
-.kator-chat-mode-popover .edit-mode-guard {
-  display: none;
+.kator-chat-mode-popover__modes .kator-btn[aria-pressed='true'] {
+  background-color: var(--kator-surface-selected);
+  color: var(--kator-text-primary);
 }
 
-/* With the mode named and both Send next and Stop shown, the model keeps only its icon. */
-.kator-chat-input__footer:has(.kator-chat-mode--elevated):has(.kator-chat-send + .kator-chat-send)
-  :is(.kator-chat-model__value, .kator-chat-model__reasoning) {
-  display: none;
+.kator-chat-mode-popover__about {
+  display: grid;
+}
+
+.kator-chat-mode-popover__about > div {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+
+.kator-chat-mode-popover__about > [data-shown] {
+  visibility: visible;
+}
+
+.kator-chat-mode-popover__about strong {
+  font-size: var(--kator-size-title);
+  font-weight: var(--kator-weight-medium);
+}
+
+.kator-chat-mode__chevron {
+  color: var(--kator-text-muted);
+}
+
+[aria-expanded='true'] > .kator-chat-mode__chevron {
+  transform: rotate(180deg);
+}
+
+.kator-chat-mode {
+  gap: var(--kator-space-1);
+  flex-shrink: 0;
+  color: var(--kator-text-muted);
+  white-space: nowrap;
 }
 
 .kator-chat-mode--elevated {
-  gap: var(--kator-space-1);
   color: var(--kator-text-primary);
-  white-space: nowrap;
 }
 
 .chat-edit-mode button[aria-pressed='true'] {

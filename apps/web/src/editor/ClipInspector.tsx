@@ -207,9 +207,7 @@ export function ClipInspector({
             </Button>
           }
         >
-          {masks.length === 0 ? (
-            <p className="kator-inspector-hint">{t('inspector.coverHintEmpty')}</p>
-          ) : (
+          {masks.length > 0 ? (
             <>
               <ul className="kator-mask-list">
                 {masks.map((mask, index) => (
@@ -262,7 +260,6 @@ export function ClipInspector({
                   </li>
                 ))}
               </ul>
-              <p className="kator-inspector-hint">{t('inspector.maskDragHint')}</p>
               {siblings.length > 0 ? (
                 <Button
                   size="sm"
@@ -278,7 +275,7 @@ export function ClipInspector({
                 </Button>
               ) : null}
             </>
-          )}
+          ) : null}
         </InspectorSection>
       ) : null}
 

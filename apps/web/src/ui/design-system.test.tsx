@@ -215,7 +215,9 @@ describe('PR B tokens and CSS consistency', () => {
   it('renders danger buttons with a solid bright red fill and white text', () => {
     const danger = /\.kator-btn--danger\s*\{([^}]*)\}/.exec(primitivesCss)?.[1] ?? '';
     const dangerHover =
-      /\.kator-btn--danger:hover:not\(:disabled\)\s*\{([^}]*)\}/.exec(primitivesCss)?.[1] ?? '';
+      /\.kator-btn--danger:hover:not\(:disabled\)(?::not\(\[data-disabled\]\))?\s*\{([^}]*)\}/.exec(
+        primitivesCss,
+      )?.[1] ?? '';
     expect(danger).toMatch(/background-color:\s*var\(--kator-status-danger-solid\)/);
     expect(danger).toMatch(/color:\s*var\(--kator-on-danger\)/);
     expect(dangerHover).toMatch(/background-color:\s*var\(--kator-status-danger-solid-hover\)/);

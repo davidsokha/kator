@@ -38,23 +38,27 @@
 
 /* ---- Choosing a project ---- */
 .kator-start-page {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  padding: 36px var(--kator-home-gutter) 48px;
-  overflow-y: auto;
+  padding: 36px var(--kator-home-gutter) 0;
+  overflow: hidden;
   background-color: var(--kator-surface-base);
 }
 
 .kator-start {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   gap: var(--kator-space-8);
-  min-height: 100%;
+  min-height: 0;
   animation: kator-section-in var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
 .kator-start__new {
   display: block;
+  flex: none;
 }
 
 .kator-start__drop {
@@ -137,13 +141,6 @@
   margin-top: var(--kator-space-2);
 }
 
-.kator-start__note {
-  margin: var(--kator-space-1) 0 0;
-  color: var(--kator-text-muted);
-  font-size: var(--kator-size-small);
-  line-height: var(--kator-line-height-ui);
-}
-
 .kator-start__shape-glyph {
   display: inline-flex;
   align-items: center;
@@ -173,6 +170,7 @@
 /* Task shortcuts row */
 .kator-start__tasks {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: var(--kator-space-3);
   min-width: 0;
@@ -286,16 +284,30 @@
 
 .kator-start__recent {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--kator-space-4);
   min-width: 0;
+  min-height: 0;
 }
 
 .kator-start__recent-head {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--kator-space-1);
+}
+
+.kator-start__recent-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  margin-inline: calc(-1 * var(--kator-space-2));
+  padding-block-end: var(--kator-space-8);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .kator-start__recent-head .kator-segmented {
@@ -307,8 +319,13 @@
   min-height: var(--kator-control-sm);
 }
 
+.kator-start > .kator-inline-error,
+.kator-start__recent > .kator-notice {
+  flex: none;
+}
+
 .kator-start__recent .kator-empty-state {
-  padding-inline: 0;
+  padding-inline: var(--kator-space-2);
 }
 
 .kator-start__heading {
@@ -324,7 +341,7 @@
   grid-template-columns: repeat(auto-fill, minmax(min(240px, 44%), 1fr));
   gap: 32px var(--kator-space-5);
   margin: 0;
-  padding: 0;
+  padding: var(--kator-space-1) var(--kator-space-2) 0;
   list-style: none;
 }
 
@@ -478,8 +495,7 @@
 
 /* The highlight of a row reaches past its content; the text stays on the page's edge. */
 .kator-start__table {
-  width: calc(100% + 2 * var(--kator-space-2));
-  margin-inline: calc(-1 * var(--kator-space-2));
+  width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: var(--kator-size-base);
@@ -487,8 +503,12 @@
 }
 
 .kator-start__table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   height: 32px;
   padding: 0;
+  background-color: var(--kator-surface-base);
   font-weight: inherit;
   text-align: start;
 }
@@ -632,6 +652,28 @@
   .kator-start__table :is(th, td):nth-child(2),
   .kator-start__table :is(th, td):nth-child(3) {
     display: none;
+  }
+}
+
+@media (max-width: 720px), (max-height: 540px) {
+  .kator-start-page {
+    padding-block-end: var(--kator-space-8);
+    overflow-y: auto;
+  }
+
+  .kator-start,
+  .kator-start__recent,
+  .kator-start__recent-body {
+    flex: none;
+    overflow: visible;
+  }
+
+  .kator-start__recent-body {
+    padding-block-end: 0;
+  }
+
+  .kator-start__table thead th {
+    position: static;
   }
 }
 
@@ -2483,7 +2525,6 @@
 
 .kator-dubbing-missing,
 .kator-dubbing-voices,
-.kator-dubbing-my-voices,
 .kator-dubbing-cues {
   display: flex;
   flex-direction: column;
@@ -2494,8 +2535,7 @@
 }
 
 .kator-dubbing-missing h4,
-.kator-dubbing-voices h4,
-.kator-dubbing-my-voices h4 {
+.kator-dubbing-voices h4 {
   margin: 0;
   font-size: var(--kator-size-small);
   font-weight: 600;
@@ -2506,7 +2546,6 @@
 
 .kator-dubbing-missing ul,
 .kator-dubbing-voices ul,
-.kator-dubbing-my-voices ul,
 .kator-dubbing-cues ul {
   display: flex;
   flex-direction: column;
@@ -2533,65 +2572,82 @@
   min-width: 0;
 }
 
-.kator-dubbing-my-voices li {
+.kator-voice-file {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--kator-space-2);
-  padding: var(--kator-space-2);
-  border-radius: var(--kator-radius-md);
+  border: 1px dashed var(--kator-drop-edge);
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-subtle);
 }
 
-.kator-dubbing-voice-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--kator-space-1);
-  flex-shrink: 0;
+.kator-voice-file[data-chosen] {
+  padding-inline-start: var(--kator-space-2);
+  border: 1px solid transparent;
 }
 
-.kator-dubbing-voice-delete:hover,
-.kator-dubbing-voice-delete:focus-visible {
-  color: var(--kator-status-danger);
-}
-
-.kator-dubbing-add-voice {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kator-space-2);
-  min-width: 0;
-  padding: var(--kator-space-2);
-  border: 1px solid var(--kator-border-subtle);
-  border-radius: var(--kator-radius-md);
-  background-color: var(--kator-surface-subtle);
-}
-
-.kator-dubbing-add-voice input[type='file'] {
-  width: 100%;
-  max-width: 100%;
-  font-size: var(--kator-size-small);
-  color: var(--kator-text-muted);
-}
-
-.kator-dubbing-add-voice input[type='file']::file-selector-button {
-  margin-inline-end: var(--kator-space-2);
-  padding: var(--kator-space-1) var(--kator-space-2);
-  border: 1px solid var(--kator-border-subtle);
-  border-radius: var(--kator-radius-md);
-  background-color: var(--kator-surface-active);
-  color: var(--kator-text-primary);
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.kator-dubbing-add-voice input[type='file']::file-selector-button:hover {
+.kator-voice-file:hover,
+.kator-voice-file[data-active] {
   background-color: var(--kator-surface-hover);
 }
 
-.kator-dubbing-add-voice > .kator-btn {
-  width: 100%;
-  justify-content: center;
+.kator-voice-file[data-active] {
+  border: 1px dashed var(--kator-text-primary);
+}
+
+.kator-voice-file:has(input:focus-visible) {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: 1px;
+}
+
+.kator-voice-file__pick {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--kator-space-3);
+  min-width: 0;
+  padding: var(--kator-space-3);
+  color: var(--kator-text-muted);
+  cursor: pointer;
+}
+
+.kator-voice-file[data-chosen] .kator-voice-file__pick {
+  padding-inline-start: 0;
+  padding-block: var(--kator-space-2);
+}
+
+.kator-voice-file__pick:has(input:disabled) {
+  cursor: not-allowed;
+}
+
+.kator-voice-file__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kator-voice-file__name {
+  overflow: hidden;
+  color: var(--kator-text-primary);
+  font-size: var(--kator-size-base);
+  font-weight: var(--kator-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-voice-file__meta {
+  font-size: var(--kator-size-small);
+}
+
+.kator-voice-file__replace {
+  flex: none;
+  font-size: var(--kator-size-base);
+}
+
+.kator-voice-file__pick:hover .kator-voice-file__replace {
+  color: var(--kator-text-primary);
 }
 
 .kator-dubbing-summary {
@@ -2642,59 +2698,6 @@
   color: var(--kator-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-}
-
-.kator-dubbing-builtin-voices {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kator-space-2);
-  min-width: 0;
-  padding-top: var(--kator-space-2);
-  border-top: 1px solid var(--kator-border-subtle);
-}
-
-.kator-dubbing-builtin-voices h4 {
-  margin: 0;
-  font-size: var(--kator-size-small);
-  font-weight: 600;
-  color: var(--kator-text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.kator-dubbing-builtin-voices ul {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kator-space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.kator-dubbing-builtin-voices li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kator-space-2);
-  padding: var(--kator-space-2);
-  border-radius: var(--kator-radius-md);
-  background-color: var(--kator-surface-subtle);
-}
-
-.kator-dubbing-voice-meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 1px;
-}
-
-.kator-dubbing-voice-name {
-  font-size: var(--kator-size-base);
-  font-weight: 500;
-  color: var(--kator-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .kator-dubbing-cue-fields {

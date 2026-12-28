@@ -6,6 +6,9 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import {
   BUILTIN_KHMER_VOICE_PRESETS,
+  KOKORO_DEFAULT_VOICE_ID,
+  KOKORO_VOICES,
+  isKokoroVoiceId as isEnglish,
   type MediaAssetRecord,
   type ProjectMetadata,
 } from '@kator/contracts';
@@ -19,7 +22,6 @@ import type { LocalTaskSupervisor } from '../local-tasks.js';
 import { ServerOperationError } from '../project/project-manager.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import {
-  KOKORO_VOICE_PRESET_ID,
   TtsGenerationError,
   generateEnglishSpeech,
   generateKhmerSpeech,
@@ -43,16 +45,17 @@ const REMEMBERED_LINES = 400;
  */
 export const AGENT_VOICES = BUILTIN_KHMER_VOICE_PRESETS.map(({ id, label }) => ({ id, label }));
 
-/** The one English voice. It is for narration only: a dub is Khmer. */
-export const ENGLISH_VOICE = {
-  id: KOKORO_VOICE_PRESET_ID,
-  label: 'Heart, a woman, American English',
-} as const;
+/** The English voices are for narration only: a dub is Khmer. */
+const englishVoiceIds = (gender: 'female' | 'male', accent: 'american' | 'british') =>
+  KOKORO_VOICES.filter((voice) => voice.gender === gender && voice.accent === accent)
+    .map(({ id }) => id)
+    .join(', ');
+/** Best first in each group, as their makers grade them. */
+export const ENGLISH_VOICES_TEXT = `American women: ${englishVoiceIds('female', 'american')}; American men: ${englishVoiceIds('male', 'american')}; British women: ${englishVoiceIds('female', 'british')}; British men: ${englishVoiceIds('male', 'british')}`;
 export const SPEECH_VOICES: readonly { readonly id: string; readonly label: string }[] = [
   ...AGENT_VOICES,
-  ENGLISH_VOICE,
+  ...KOKORO_VOICES.map(({ id, name }) => ({ id, label: name })),
 ];
-const isEnglish = (voiceId: string) => voiceId === ENGLISH_VOICE.id;
 
 /**
  * How fast each take of an English line is said. The engine reads the same words the same way
@@ -172,7 +175,7 @@ export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
       throw refuse(
         english
           ? `${name} is not English, and its voice speaks only English. Use a Khmer voice for Khmer, and translate other languages first`
-          : `${name} is not Khmer, and its voice speaks only Khmer. Use ${ENGLISH_VOICE.id} for English, and translate other languages first`,
+          : `${name} is not Khmer, and its voice speaks only Khmer. Use ${KOKORO_DEFAULT_VOICE_ID} for English, and translate other languages first`,
       );
     }
     if (
@@ -190,6 +193,8 @@ export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
 
 const NO_ENGLISH_MODEL =
   'English speech needs a voice model that is not installed. Tell the user to download Kokoro-82M in Settings → Local AI, then ask again.';
+
+const NO_ENGLISH_VOICES = `That English voice is not installed. Use ${KOKORO_DEFAULT_VOICE_ID}, or tell the user to download Kokoro English voices in Settings → Local AI, then ask again.`;
 
 export function speechFailure(error: unknown): unknown {
   if (!(error instanceof TtsGenerationError)) return error;
@@ -378,7 +383,7 @@ export function localVoice(input: {
       if (isEnglish(voiceId)) {
         const speed = ENGLISH_PACES[(take ?? 1) - 1];
         const { filePath } = await generateEnglishSpeech({
-          ...{ text, speed, signal, models, tasks, outputDir },
+          ...{ text, voiceId, speed, signal, models, tasks, outputDir },
         });
         const trimmed = path.join(outputDir, 'trimmed.wav');
         await trimQuiet(filePath, trimmed, signal);
@@ -401,8 +406,13 @@ export function localVoice(input: {
         if (!tasks?.kokoroWorkerAvailability().available) {
           throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
         }
-        if (!(await speechInventory(models)).englishInstalled) {
+        const { englishInstalled, englishVoicesInstalled } = await speechInventory(models);
+        if (!englishInstalled) {
           throw new ServerOperationError('PROVIDER_UNAVAILABLE', NO_ENGLISH_MODEL, 503);
+        }
+        const others = voiceIds.some((id) => isEnglish(id) && id !== KOKORO_DEFAULT_VOICE_ID);
+        if (others && !englishVoicesInstalled) {
+          throw new ServerOperationError('PROVIDER_UNAVAILABLE', NO_ENGLISH_VOICES, 503);
         }
       }
       if (voiceIds.every(isEnglish)) return;

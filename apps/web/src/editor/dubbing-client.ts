@@ -160,6 +160,14 @@ export class DubbingClient {
     return data.session;
   }
 
+  readonly #voiceListeners = new Set<() => void>();
+
+  /** Calls back after a saved voice is added or deleted, so no open list stays behind. */
+  onVoicesChanged(listener: () => void): () => void {
+    this.#voiceListeners.add(listener);
+    return () => this.#voiceListeners.delete(listener);
+  }
+
   async listVoices(): Promise<{
     readonly presets: readonly KhmerVoicePreset[];
     readonly userPresets: readonly UserVoicePreset[];
@@ -187,6 +195,7 @@ export class DubbingClient {
       method: 'POST',
       body: JSON.stringify(input),
     });
+    this.#voiceListeners.forEach((listener) => listener());
     return data.preset;
   }
 
@@ -195,15 +204,17 @@ export class DubbingClient {
       `/api/dubbing/voices/${encodeURIComponent(voiceId)}`,
       { method: 'DELETE' },
     );
+    this.#voiceListeners.forEach((listener) => listener());
     return data.deleted;
   }
 
-  getUserVoiceAudioUrl(voiceId: string): string {
+  getVoiceAudioUrl(voiceId: string): string {
     return `${this.#baseUrl}/api/dubbing/voices/${encodeURIComponent(voiceId)}/audio`;
   }
 
-  async loadUserVoiceAudio(voiceId: string, signal?: AbortSignal) {
-    const response = await dubFetch(this.getUserVoiceAudioUrl(voiceId), {
+  /** The recording of a saved, built-in or voice pack voice. */
+  async loadVoiceAudio(voiceId: string, signal?: AbortSignal) {
+    const response = await dubFetch(this.getVoiceAudioUrl(voiceId), {
       ...(signal ? { signal } : {}),
       headers: this.#token ? { Authorization: 'Bearer ' + this.#token } : {},
     });

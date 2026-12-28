@@ -72,6 +72,7 @@ export function useProxyPreparation(
   urls: readonly (string | undefined)[],
   api: ProxyPreparationApi | undefined,
   ahead: readonly (string | undefined)[] = NONE_AHEAD,
+  scrubbing = false,
 ): ProxyPreparationView {
   const [statuses, setStatuses] = useState<ReadonlyMap<string, ProxyPreparationStatus>>(
     () => new Map(),
@@ -177,17 +178,19 @@ export function useProxyPreparation(
     if (!api) return;
     for (const target of targets.values()) {
       const known = statuses.get(target.key);
-      if (known?.state === 'ready' && unconfirmed.current.delete(target.key)) {
-        follow(target, 'prepare');
+      if (known?.state === 'ready') {
+        if (!scrubbing && unconfirmed.current.delete(target.key)) {
+          follow(target, 'prepare');
+        }
         continue;
       }
-      if (known?.state === 'ready' || stoppedByPerson.current.has(target.key)) continue;
+      if (stoppedByPerson.current.has(target.key)) continue;
       if (known && TERMINAL.has(known.state)) continue;
       follow(target, 'prepare');
     }
     // `statuses` is read to avoid restarting a finished build; `targetKeys` drives the effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, targetKeys, statuses, follow]);
+  }, [api, targetKeys, statuses, follow, scrubbing]);
 
   // One preview at a time, and only once everything on screen is settled, so work for later never
   // holds up the clip being watched. Each is asked for once: a preview the server evicted to make

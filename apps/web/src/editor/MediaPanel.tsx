@@ -63,6 +63,10 @@ import {
   type AssetScopeId,
 } from './asset-library.js';
 import { AssetBrowser } from './AssetBrowser.js';
+import type { DubbingClient } from './dubbing-client.js';
+import { AddVoiceDialog } from './AddVoiceDialog.js';
+import type { LocalAiApi } from './local-models-store.js';
+import { useVoiceList } from './voice-catalog.js';
 import { SoundLibrary, type SoundLibraryApi } from './SoundLibrary.js';
 import { allClips } from './group-view.js';
 import { canInsertPart, type MediaParts, type PlannedEdit } from './edit-planning.js';
@@ -99,7 +103,17 @@ export interface MediaPanelProps {
   readonly onAddShape?: ((kind: DrawnShapeKind) => void) | undefined;
   readonly onAddTitle?: ((templateId: TitleTemplateId) => void) | undefined;
   readonly onApplyCaptionPreset?: ((preset: CaptionPreset) => Promise<void> | void) | undefined;
-  readonly onOpenVoice?: (() => void) | undefined;
+  readonly onOpenVoice?: ((voiceId: string) => void) | undefined;
+  /** Knows the voices on this computer. */
+  readonly dubbingClient?: DubbingClient | undefined;
+  /** Gets a sample of a voice to listen to. */
+  readonly localAiApi?: LocalAiApi | undefined;
+  readonly onOpenModels?: (() => void) | undefined;
+  readonly onOpenUpdates?: (() => void) | undefined;
+  readonly onLoadVoice?: ((voiceId: string, signal: AbortSignal) => Promise<Blob>) | undefined;
+  /** A category asked for elsewhere, to open once. */
+  readonly requestedCategory?: AssetCategoryId | undefined;
+  readonly onRequestedCategoryTaken?: (() => void) | undefined;
   readonly onOpenSubtitles?: (() => void) | undefined;
   /** Clips selected on the timeline, which transitions go to. */
   readonly timelineSelection?: readonly string[] | undefined;
@@ -259,6 +273,13 @@ export const MediaPanel = memo(function MediaPanel({
   onAddTitle,
   onApplyCaptionPreset,
   onOpenVoice,
+  dubbingClient,
+  onLoadVoice,
+  localAiApi,
+  onOpenModels,
+  onOpenUpdates,
+  requestedCategory,
+  onRequestedCategoryTaken,
   onOpenSubtitles,
   timelineSelection = NOTHING,
   onSubmitEdit,
@@ -338,6 +359,12 @@ export const MediaPanel = memo(function MediaPanel({
     categoryBtnRefs.current.get(next)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
+  useEffect(() => {
+    if (!requestedCategory) return;
+    selectCategory(requestedCategory);
+    onRequestedCategoryTaken?.();
+  }, [requestedCategory, onRequestedCategoryTaken]);
+
   function scrollCategories(direction: -1 | 1) {
     const strip = categoriesRef.current;
     if (!strip || typeof strip.scrollBy !== 'function') return;
@@ -359,6 +386,14 @@ export const MediaPanel = memo(function MediaPanel({
     saveFavoriteMediaIds(projectId, next);
   }
 
+  const voiceList = useVoiceList(
+    category === 'voices' || category === 'builtin' ? dubbingClient : undefined,
+  );
+
+  const [addingVoice, setAddingVoice] = useState(false);
+  const managesVoices = category === 'voices' && dubbingClient !== undefined;
+  const openAddVoice = managesVoices ? () => setAddingVoice(true) : undefined;
+
   const showsSounds = Boolean(
     project && soundLibrary && category === 'sounds' && scope !== 'import',
   );
@@ -373,7 +408,7 @@ export const MediaPanel = memo(function MediaPanel({
   }, [category]);
 
   const showsAssetBrowser =
-    scope !== 'import' &&
+    (scope !== 'import' || managesVoices) &&
     (category === 'builtin' ||
       category === 'text' ||
       category === 'shapes' ||
@@ -455,6 +490,9 @@ export const MediaPanel = memo(function MediaPanel({
       style={width !== undefined ? { width: `${width}px` } : undefined}
       aria-label={t('media.panelAria')}
     >
+      {addingVoice && dubbingClient ? (
+        <AddVoiceDialog client={dubbingClient} onClose={() => setAddingVoice(false)} />
+      ) : null}
       <div className="kator-asset-categories-row">
         {categoryOverflow.left ? (
           <IconButton
@@ -546,6 +584,18 @@ export const MediaPanel = memo(function MediaPanel({
                 onClick={onImport}
               >
                 <FolderOpenIcon size={16} />
+              </IconButton>
+            ) : null}
+            {openAddVoice ? (
+              <IconButton
+                size="sm"
+                variant="secondary"
+                aria-label={t('voices.add.title')}
+                title={t('voices.add.title')}
+                disabled={!project}
+                onClick={openAddVoice}
+              >
+                <PlusIcon size={16} />
               </IconButton>
             ) : null}
             {category === 'media' ? (
@@ -754,6 +804,16 @@ export const MediaPanel = memo(function MediaPanel({
                     onAddShape={onAddShape}
                     onAddSound={onAddSound}
                     onSubmitEdit={onSubmitEdit}
+                    voiceList={voiceList}
+                    ownVoicesOnly={managesVoices && scope === 'import'}
+                    onAddVoice={openAddVoice}
+                    onLoadVoice={onLoadVoice}
+                    localAiApi={localAiApi}
+                    onOpenModels={onOpenModels}
+                    onOpenUpdates={onOpenUpdates}
+                    onDeleteVoice={
+                      dubbingClient ? (id) => dubbingClient.deleteUserVoice(id) : undefined
+                    }
                     onOpenVoice={onOpenVoice}
                     onOpenSubtitles={onOpenSubtitles}
                     onClearSearch={() => onSearchChange('')}

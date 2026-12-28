@@ -1,4 +1,9 @@
-import { usePlaybackTime, type PlaybackClock } from './playback-clock.js';
+import {
+  SmoothMediaTime,
+  useDrawnTime,
+  usePlaybackTime,
+  type PlaybackClock,
+} from './playback-clock.js';
 import {
   memo,
   useCallback,
@@ -70,7 +75,7 @@ import {
 } from './template-overlay.js';
 import { clipAtTime, flatProject, groupAround } from './group-view.js';
 import { CaptionOverlay, type CaptionImageLoader } from './caption-overlay.js';
-import { clipAtSource } from './keyframe-view.js';
+import { clipAtSource, movingRanges } from './keyframe-view.js';
 import { PictureMasks } from './PictureMasks.js';
 import { ShapeMasks, type ShapedPicture, type ShapeTextLoader } from './ShapeMasks.js';
 import { playbackView, type ClipSound } from './playback-view.js';
@@ -111,7 +116,7 @@ import {
   resolveContactSheetTile,
   type ContactSheetDescriptor,
 } from './contact-sheet.js';
-import { hideUntilFrame } from './first-frame.js';
+import { hideUntilFrame, holdFrame } from './first-frame.js';
 import {
   PreviewSeekScheduler,
   teardownMediaElement,
@@ -147,6 +152,7 @@ export interface PreviewMonitorProps {
   readonly playhead: RationalTime;
   readonly projectDuration: RationalTime;
   readonly isPlaying: boolean;
+  readonly isScrubbing?: boolean | undefined;
   /** How fast the timeline plays (J/K/L). Negative while it runs backwards, without sound. */
   readonly playbackRate?: number | undefined;
   readonly zoom: PreviewZoomMode;
@@ -160,7 +166,9 @@ export interface PreviewMonitorProps {
   readonly onJumpStart: () => void;
   readonly onJumpEnd: () => void;
   readonly onZoomChange: (zoom: PreviewZoomMode) => void;
-  readonly onPlaybackTick?: ((time: RationalTime) => void) | undefined;
+  readonly onPlaybackTick?:
+    /** With a project frame, and the moment it was rounded from. */
+    ((time: RationalTime, seconds?: number) => void) | undefined;
   /** While playing, the playhead is read from this clock instead of `playhead`. */
   readonly playbackClock?: PlaybackClock | undefined;
   readonly onPlaybackStop?: (() => void) | undefined;
@@ -266,6 +274,8 @@ function findClipsOnTrackKind(
   trackKind: 'video' | 'audio',
   sounds: ReadonlyMap<string, ClipSound>,
   lookaheadSeconds?: number,
+  /** The moment keyframed settings are drawn at, which may lie between two frames. */
+  drawnSeconds = playheadSeconds,
 ): ActivePreviewClip[] {
   if (!project) return [];
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
@@ -307,7 +317,7 @@ function findClipsOnTrackKind(
     active.push({
       clip: clipAtSource(
         clip,
-        (sourceInSeconds + offsetSeconds * speed) * 1000,
+        (sourceInSeconds + Math.max(0, drawnSeconds - startSec) * speed) * 1000,
         sound ? sound.keyframes : clip.keyframes,
       ),
       media: mediaById.get(clip.mediaId),
@@ -627,6 +637,7 @@ export function PreviewMonitor({
   playbackClock,
   projectDuration,
   isPlaying,
+  isScrubbing = false,
   playbackRate: shuttleRate = 1,
   zoom,
   seekVersion = 0,
@@ -662,7 +673,7 @@ export function PreviewMonitor({
 }: PreviewMonitorProps) {
   // Running backwards is a series of seeks made by the editor, so the media itself is paused.
   const playbackRate = shuttleRate > 0 ? shuttleRate : 1;
-  const playhead = usePlaybackTime(playbackClock, committedPlayhead, isPlaying);
+  const playhead = usePlaybackTime(playbackClock, committedPlayhead, isPlaying || isScrubbing);
   const { project: editedProject, editing: clipEditing } = usePreviewDragDraft(
     savedProject,
     editorClipEditing,
@@ -671,6 +682,9 @@ export function PreviewMonitor({
     () => playbackView(editedProject && flatProject(editedProject)),
     [editedProject],
   );
+  // Which clips are shown goes by project frames; what keyframes move is drawn between them too.
+  const moving = useMemo(() => movingRanges(project), [project]);
+  const drawnTime = useDrawnTime(playbackClock, playhead, isPlaying, moving);
   const { t } = useI18n();
   const zoomOptions: readonly SelectOption<PreviewZoomMode>[] = [
     { value: 'fit', label: t('preview.zoomFit') },
@@ -768,6 +782,8 @@ export function PreviewMonitor({
     playheadSeconds,
     'video',
     sounds,
+    undefined,
+    rationalTimeToSeconds(drawnTime),
   );
   const zOrder = project ? compositionZOrder(project, playhead) : undefined;
   // A piece of a group that is placed as one picture is drawn into that, never as the main one.
@@ -848,7 +864,12 @@ export function PreviewMonitor({
     () => previewsToPrepareAhead(project, lowSpecProfile, failedProxyUrls),
     [project, lowSpecProfile, failedProxyUrls],
   );
-  const proxies = useProxyPreparation(proxyUrlsWanted, proxyPreparation, proxyUrlsAhead);
+  const proxies = useProxyPreparation(
+    proxyUrlsWanted,
+    proxyPreparation,
+    proxyUrlsAhead,
+    isScrubbing || seekIntent === 'scrub',
+  );
   // A non-Matroska proxy the server could not build (for example variable frame rate) falls back
   // to the original, as a failed proxy request always did. A person's own Stop does not.
   const failedProxyKey = wantedClips
@@ -1133,10 +1154,10 @@ export function PreviewMonitor({
     active && !pictureHidden ? (
       <PictureMasks clip={active.clip} media={active.media} stage={stage} zIndex={primaryZIndex} />
     ) : null;
-  const activeTitles = project ? activeTemplates(project, playhead) : [];
+  const activeTitles = project ? activeTemplates(project, playhead, drawnTime) : [];
   /** The groups on screen, as they are now. */
   const activeGroups = (project?.clips ?? []).flatMap((clip) =>
-    project && clip.group && zOrder?.has(clip.id) ? [clipAtTime(project, clip, playhead)] : [],
+    project && clip.group && zOrder?.has(clip.id) ? [clipAtTime(project, clip, drawnTime)] : [],
   );
   /** The clip's picture, or its title or group, when it can be dragged now. */
   const reframable = (clipId: string | null | undefined): ShapedPicture | undefined => {
@@ -1531,18 +1552,25 @@ export function PreviewMonitor({
     };
   }, [activeContactSheet?.imageUrl, loadedSheetUrls]);
 
-  const activeScrubTile =
-    lowSpecProfile &&
-    seekIntent === 'scrub' &&
-    !isPlaying &&
-    activeContactSheet &&
-    activeContactSheet.assetId === activeOriginalUrl &&
-    loadedSheetUrls.has(activeContactSheet.imageUrl)
-      ? resolveContactSheetTile(activeContactSheet, activeOffset)
+  // Read cached contact sheets synchronously so crossing clip boundaries during a scrub drag
+  // never flashes `activeScrubTile = null` and tears down the mounted <video> element.
+  const resolvedContactSheet =
+    lowSpecProfile && activeOriginalUrl
+      ? (contactSheetCache.get(activeOriginalUrl) ??
+        (activeContactSheet?.assetId === activeOriginalUrl ? activeContactSheet : null))
       : null;
 
-  if (activeScrubTile && activeContactSheet) {
-    lastScrubOverlayRef.current = { tile: activeScrubTile, sheet: activeContactSheet };
+  const activeScrubTile =
+    lowSpecProfile &&
+    (isScrubbing || seekIntent === 'scrub') &&
+    !isPlaying &&
+    resolvedContactSheet &&
+    loadedSheetUrls.has(resolvedContactSheet.imageUrl)
+      ? resolveContactSheetTile(resolvedContactSheet, activeOffset)
+      : null;
+
+  if (activeScrubTile && resolvedContactSheet) {
+    lastScrubOverlayRef.current = { tile: activeScrubTile, sheet: resolvedContactSheet };
   }
 
   // Keep the mounted video source URL stable while scrubbing with an active contact-sheet tile
@@ -1580,17 +1608,25 @@ export function PreviewMonitor({
       const video = videoRef.current;
       if (
         !video ||
-        (!video.seeking &&
+        (video.getAttribute('src') === mountedVideoUrl &&
+          video.dataset.firstFrame === undefined &&
+          !video.seeking &&
           Math.abs(video.currentTime - clampMediaOffset(video, offsetRef.current)) <=
             Math.max(0.05, frameStep))
       ) {
         setAwaitingCommittedFrame(false);
         return undefined;
       }
-      commitClearTimerRef.current = setTimeout(() => {
+      const clear = () => {
+        // A video that is still loading has nothing to show yet; its wait ends by itself.
+        if (videoRef.current?.dataset.firstFrame !== undefined) {
+          commitClearTimerRef.current = setTimeout(clear, 50);
+          return;
+        }
         commitClearTimerRef.current = null;
         setAwaitingCommittedFrame(false);
-      }, 350);
+      };
+      commitClearTimerRef.current = setTimeout(clear, 350);
       return () => {
         if (commitClearTimerRef.current !== null) {
           clearTimeout(commitClearTimerRef.current);
@@ -1602,8 +1638,8 @@ export function PreviewMonitor({
   }, [activeScrubTile, awaitingCommittedFrame, frameStep]);
 
   const displayedScrubOverlay =
-    activeScrubTile && activeContactSheet
-      ? { tile: activeScrubTile, sheet: activeContactSheet }
+    activeScrubTile && resolvedContactSheet
+      ? { tile: activeScrubTile, sheet: resolvedContactSheet }
       : awaitingCommittedFrame
         ? lastScrubOverlayRef.current
         : null;
@@ -1624,6 +1660,41 @@ export function PreviewMonitor({
     frameSeconds: activeVideoFrameIntervalSeconds,
   };
   wantedFramesRef.current[standbySlot] = { offset: standbyInfo?.prerollStartSeconds ?? 0 };
+  const scrubbingRef = useRef(false);
+  scrubbingRef.current = isScrubbing || seekIntent === 'scrub';
+
+  // Going to a clip of another file empties the video, which is black until the new file has a
+  // frame. The last picture stays up until then.
+  const heldFrameRef = useRef<HTMLCanvasElement | null>(null);
+  /** How the picture was last drawn; read while the next source is put in place. */
+  const drawnPictureRef = useRef<{ style: CSSProperties | null; canHold: boolean }>({
+    style: null,
+    canHold: false,
+  });
+  function releaseHeldFrame() {
+    if (heldFrameRef.current) delete heldFrameRef.current.dataset.held;
+  }
+  /** The file the frame in the canvas is of. */
+  const copiedSourceRef = useRef<string | null>(null);
+  function copyPicture(video: HTMLVideoElement): boolean {
+    const canvas = heldFrameRef.current;
+    if (!canvas || !holdFrame(video, canvas)) return false;
+    copiedSourceRef.current = video.getAttribute('src');
+    return true;
+  }
+  function holdPicture(video: HTMLVideoElement) {
+    const canvas = heldFrameRef.current;
+    const { style, canHold } = drawnPictureRef.current;
+    // A video that never got to its frame leaves the picture held before it in place.
+    if (!canvas || !canHold || video.dataset.firstFrame !== undefined) return;
+    // A video that is seeking, as it mostly is in a drag, gives no frame: use its last copy.
+    if (!copyPicture(video) && copiedSourceRef.current !== video.getAttribute('src')) return;
+    canvas.removeAttribute('style');
+    Object.assign(canvas.style, style);
+    canvas.style.zIndex = video.style.zIndex;
+    canvas.dataset.held = 'true';
+  }
+  useEffect(releaseHeldFrame, [activeSlot, currentProjectId]);
 
   useEffect(() => {
     const element = videoSlotRefs.current[0];
@@ -1634,12 +1705,21 @@ export function PreviewMonitor({
       return undefined;
     }
     if (element.getAttribute('src') !== url) element.src = url;
+    let replaced = false;
     const show = hideUntilFrame(
       element,
       () => wantedFramesRef.current[0].offset,
       () => wantedFramesRef.current[0].frameSeconds,
+      () => scrubbingRef.current,
+      () => {
+        if (replaced || activeSlotRef.current !== 0) return;
+        releaseHeldFrame();
+        copyPicture(element);
+      },
     );
     return () => {
+      replaced = true;
+      if (activeSlotRef.current === 0) holdPicture(element);
       show();
       teardownMediaElement(element);
     };
@@ -1654,16 +1734,34 @@ export function PreviewMonitor({
       return undefined;
     }
     if (element.getAttribute('src') !== url) element.src = url;
+    let replaced = false;
     const show = hideUntilFrame(
       element,
       () => wantedFramesRef.current[1].offset,
       () => wantedFramesRef.current[1].frameSeconds,
+      () => scrubbingRef.current,
+      () => {
+        if (replaced || activeSlotRef.current !== 1) return;
+        releaseHeldFrame();
+        copyPicture(element);
+      },
     );
     return () => {
+      replaced = true;
+      if (activeSlotRef.current === 1) holdPicture(element);
       show();
       teardownMediaElement(element);
     };
   }, [slotUrls[1]]);
+
+  // After the effects above, so that they still read how the picture before this one was drawn.
+  useEffect(() => {
+    drawnPictureRef.current = {
+      style: activeFrameStyle,
+      // Under a contact-sheet tile the video is still at an older place.
+      canHold: isVideoClip && !pictureHidden && !displayedScrubOverlay,
+    };
+  });
 
   const standbyClipId = standbyInfo?.clipId;
   const standbyOffset = standbyInfo?.prerollStartSeconds;
@@ -2051,8 +2149,11 @@ export function PreviewMonitor({
 
     let rafId = 0;
     const clipOutSec = activeSourceInSec + activeClipDurSec * activeSpeed;
+    // From here on the playhead rounds into the next clip.
+    const cutSec = clipOutSec - (frameStep / 2) * activeSpeed;
+    const smooth = new SmoothMediaTime();
 
-    function tick() {
+    function tick(now: number) {
       const video = videoRef.current;
       if (!video) return;
 
@@ -2065,10 +2166,7 @@ export function PreviewMonitor({
 
       // The cut is due once the playhead would round into the next clip. Waiting longer let the
       // reported time reach the next clip first, which switched clips without handing over.
-      if (
-        video.ended ||
-        (activeClipDurSec > 0 && video.currentTime >= clipOutSec - (frameStep / 2) * activeSpeed)
-      ) {
+      if (video.ended || (activeClipDurSec > 0 && video.currentTime >= cutSec)) {
         if (incoming && standby && incoming.readyState >= 2) {
           handOffToStandby(video, incoming, standby);
         }
@@ -2077,12 +2175,19 @@ export function PreviewMonitor({
       }
 
       if (!video.paused && !video.seeking && video.readyState >= 2) {
+        // The estimate may be a little ahead, but only the video itself reaches the cut.
+        const mediaSec = Math.min(
+          smooth.next(video.currentTime, now, video.playbackRate),
+          activeClipDurSec > 0 ? cutSec - 1e-4 : Infinity,
+        );
         const timelineSec = Math.min(
           durationSeconds,
-          Math.max(0, activeClipStartSec + (video.currentTime - activeSourceInSec) / activeSpeed),
+          Math.max(0, activeClipStartSec + (mediaSec - activeSourceInSec) / activeSpeed),
         );
         const nextTime = secondsToRationalTime(timelineSec, fpsNumerator, fpsDenominator, 'round');
-        onPlaybackTickRef.current?.(nextTime);
+        onPlaybackTickRef.current?.(nextTime, timelineSec);
+      } else {
+        smooth.reset();
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -2178,7 +2283,7 @@ export function PreviewMonitor({
     if (!project || !clip.group || !isPlacedTitle(clip)) return [];
     const pictures = layersIn(clip.id);
     if (!zOrder?.has(clip.id) && !pictures.length) return [];
-    const now = clipAtTime(project, clip, playhead);
+    const now = clipAtTime(project, clip, drawnTime);
     const elapsed = playheadSeconds - rationalTimeToSeconds(clip.startTime);
     const fade = fadeGainAt(clip.fades, elapsed, rationalTimeToSeconds(clip.durationTime));
     return [
@@ -2455,6 +2560,8 @@ export function PreviewMonitor({
                           onSeeked={(event) => {
                             const video = event.currentTarget;
                             if (video !== videoRef.current) return;
+                            // Before the next seek begins: from then on there is no frame to copy.
+                            if (!isPlaying) copyPicture(video);
                             const gen = seekScheduler.generation;
                             const expectedSeekVersion = latestSeekVersionRef.current;
                             seekScheduler.onSeeked(video, gen);
@@ -2469,7 +2576,8 @@ export function PreviewMonitor({
                               window.requestAnimationFrame(() => {
                                 if (
                                   seekScheduler.generation !== gen ||
-                                  latestSeekVersionRef.current !== expectedSeekVersion
+                                  latestSeekVersionRef.current !== expectedSeekVersion ||
+                                  video.dataset.firstFrame !== undefined
                                 ) {
                                   return;
                                 }
@@ -2486,6 +2594,12 @@ export function PreviewMonitor({
                         />
                       );
                     })}
+                    <canvas
+                      ref={heldFrameRef}
+                      className="kator-preview-held-frame"
+                      data-hidden={pictureHidden ? 'true' : undefined}
+                      aria-hidden="true"
+                    />
                     {primaryMasks}
                   </div>
                 ) : active?.clip.missing ? (
@@ -2594,6 +2708,7 @@ export function PreviewMonitor({
                   <TemplateOverlays
                     project={project}
                     playhead={playhead}
+                    drawnTime={drawnTime}
                     loadImage={loadTemplateImage}
                     zIndexByClipId={zOrder}
                     groups={groupLayers}
@@ -2605,6 +2720,7 @@ export function PreviewMonitor({
                     playhead={playhead}
                     loadImage={loadCaptionImage}
                     isDraftingStyle={isDraftingCaptionStyle}
+                    isScrubbing={isScrubbing || seekIntent === 'scrub'}
                   />
                 ) : null}
                 {/* One list, so the cue's element is kept when it becomes the main one. */}

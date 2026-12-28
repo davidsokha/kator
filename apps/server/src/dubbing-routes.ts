@@ -24,7 +24,11 @@ import {
   resolveUserVoicePreset,
   userVoicesUnreadable,
 } from './user-voices.js';
-import { findBuiltinVoicePreset, listBuiltinVoicePresets } from './voice-presets.js';
+import {
+  findBuiltinVoicePreset,
+  listBuiltinVoicePresets,
+  resolveBuiltinVoicePreset,
+} from './voice-presets.js';
 import { detectSilenceIntervals, mixDubbingAudio } from './dubbing-mixdown.js';
 import {
   computeDubbingQualitySummary,
@@ -238,6 +242,22 @@ export class DubbingRouteController {
       }
       res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' });
       fs.createReadStream(resolved.audioPath).pipe(res);
+      return true;
+    }
+
+    const builtinVoiceAudioMatch = /^\/api\/dubbing\/voices\/(km-[a-z-]{1,40})\/audio$/.exec(
+      url.pathname,
+    );
+    if (builtinVoiceAudioMatch?.[1] && req.method === 'GET') {
+      // Only a recording that is already here: listening never starts a speech model.
+      const resolved = await resolveBuiltinVoicePreset(builtinVoiceAudioMatch[1], deps.stateDir);
+      if (!resolved) {
+        deps.writeJson(res, 404, { error: 'VOICE_RECORDING_NOT_FOUND' });
+        return true;
+      }
+      const audio = await fs.promises.readFile(resolved.audioPath);
+      res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' });
+      res.end(audio);
       return true;
     }
 

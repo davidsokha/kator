@@ -211,7 +211,7 @@ describe('AssetBrowser UI, previews, keyboard navigation, and apply paths', () =
       BUILTIN_KHMER_VOICE_PRESETS.length,
     );
     expect(screen.getByText('Warm Narrator')).toBeTruthy();
-    expect(screen.getByText('Young Female')).toBeTruthy();
+    expect(screen.getByText('Young Female Lead')).toBeTruthy();
     expect(screen.queryByText(/Warm Narrator \(/)).toBeNull();
     expect(container.querySelectorAll('.kator-asset-thumb__sound-group')).toHaveLength(20);
   });
@@ -313,9 +313,9 @@ describe('AssetBrowser UI, previews, keyboard navigation, and apply paths', () =
     expect(onAddShape).toHaveBeenCalledWith('arrow');
 
     fireEvent.click(screen.getByRole('option', { name: /Warm Narrator/ }));
-    expect(screen.getByText(/Built-in voices are synthesized in the Voice panel/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Open Voice panel' }));
-    expect(onOpenVoice).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Opens Speak with this voice/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Use in Speak' }));
+    expect(onOpenVoice).toHaveBeenCalledExactlyOnceWith('km-narrator-warm');
 
     // Transition disabled without a selected cut, enabled when a valid cut is selected.
     fireEvent.click(screen.getByRole('option', { name: 'Dissolve' }));

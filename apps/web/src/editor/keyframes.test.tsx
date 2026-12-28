@@ -177,6 +177,13 @@ describe('keyframe buttons', () => {
     fireEvent.blur(width);
     await waitFor(() => expect(film.clip('p1').keyframes?.[1]).toEqual({ atMs: 2000, zoom: 0.5 }));
     expect(view.container.querySelectorAll('.kator-timeline-clip__keyframe')).toHaveLength(2);
+    // The selected clip's are on the ruler too, and choosing one goes to it.
+    const onRuler = screen.getAllByRole('button', { name: /^Keyframe at \d/ });
+    expect(onRuler).toHaveLength(2);
+    fireEvent.click(onRuler[0]!);
+    await waitFor(() => expect(here.getAttribute('aria-pressed')).toBe('true'));
+    fireEvent.click(onRuler[1]!);
+    await waitFor(() => expect(here.getAttribute('aria-pressed')).toBe('true'));
 
     fireEvent.click(within(buttons).getByRole('button', { name: /^Previous keyframe/ }));
     await waitFor(() => expect(here.getAttribute('aria-pressed')).toBe('true'));

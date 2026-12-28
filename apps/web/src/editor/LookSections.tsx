@@ -136,28 +136,23 @@ function BlendField({
   const { t } = useI18n();
   const blend = clip.blend ?? 'normal';
   return (
-    <>
-      <div className="kator-template-composer__field">
-        <span className="kator-template-composer__label">{t('inspector.blend')}</span>
-        <Select<ClipBlend | 'normal'>
-          ariaLabel={t('inspector.blendAria')}
-          size="sm"
-          value={blend}
-          options={(['normal', ...CLIP_BLENDS] as const).map((value) => ({
-            value,
-            label: t(`inspector.blend.${value}`),
-          }))}
-          disabled={disabled}
-          onChange={(value) => {
-            if (value === blend) return;
-            onSend(planBlend(project, clip.id, value === 'normal' ? null : value));
-          }}
-        />
-      </div>
-      {blend === 'normal' ? null : (
-        <p className="kator-inspector-hint">{t(`inspector.blendHint.${blend}`)}</p>
-      )}
-    </>
+    <div className="kator-template-composer__field">
+      <span className="kator-template-composer__label">{t('inspector.blend')}</span>
+      <Select<ClipBlend | 'normal'>
+        ariaLabel={t('inspector.blendAria')}
+        size="sm"
+        value={blend}
+        options={(['normal', ...CLIP_BLENDS] as const).map((value) => ({
+          value,
+          label: t(`inspector.blend.${value}`),
+        }))}
+        disabled={disabled}
+        onChange={(value) => {
+          if (value === blend) return;
+          onSend(planBlend(project, clip.id, value === 'normal' ? null : value));
+        }}
+      />
+    </div>
   );
 }
 

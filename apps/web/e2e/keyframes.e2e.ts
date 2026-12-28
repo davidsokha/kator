@@ -31,6 +31,24 @@ test('zooms a picture over time with keyframes', async ({ page, project }) => {
   await expect.poll(async () => (await width()) / full).toBeCloseTo(0.5, 2);
   await page.screenshot({ path: test.info().outputPath('second-keyframe.png') });
 
+  // On the ruler each diamond stands right above the one on the clip, and a click goes there.
+  const onRuler = page.locator('.kator-timeline-keyframe');
+  await expect(onRuler).toHaveCount(2);
+  for (const index of [0, 1]) {
+    const middles = await Promise.all(
+      [onRuler, clip.locator('.kator-timeline-clip__keyframe')].map(async (marks) => {
+        const box = (await marks.nth(index).boundingBox())!;
+        return box.x + box.width / 2;
+      }),
+    );
+    expect(Math.abs(middles[0]! - middles[1]!)).toBeLessThan(2.5);
+  }
+  await onRuler.first().click();
+  await expect.poll(async () => (await width()) / full).toBeCloseTo(1, 2);
+  await page.screenshot({ path: test.info().outputPath('on-ruler.png') });
+  await onRuler.last().click();
+  await expect.poll(async () => (await width()) / full).toBeCloseTo(0.5, 2);
+
   // Between them the picture is between the two sizes, and nothing is saved by looking.
   await page.locator('.kator-timeline-toolbar__summary').click();
   await page.keyboard.press('Shift+ArrowLeft');

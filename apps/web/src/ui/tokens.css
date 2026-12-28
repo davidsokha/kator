@@ -46,13 +46,10 @@
 
   /* Borders & focus */
   --kator-border-subtle: rgba(255, 255, 255, 0.06);
+  --kator-border-popup: rgba(255, 255, 255, 0.05);
   --kator-border-strong: rgba(255, 255, 255, 0.1);
-  /* Dialog form fields keep a 3:1 border-to-fill boundary without the brighter 65% mix. */
-  --kator-modal-control-border: color-mix(
-    in srgb,
-    var(--kator-text-muted) 50%,
-    var(--kator-surface-input)
-  );
+  /* The dark fill already sets a dialog's fields apart; light ones need a line on white. */
+  --kator-modal-control-border: transparent;
   /* The dashes of a drop area, at 3:1 or more against the page. */
   --kator-drop-edge: color-mix(in srgb, var(--kator-text-muted) 50%, var(--kator-surface-base));
   --kator-focus-ring: var(--kator-accent);
@@ -225,6 +222,7 @@
   --kator-surface-menu: #ffffff;
 
   --kator-border-subtle: rgba(0, 0, 0, 0.08);
+  --kator-border-popup: rgba(0, 0, 0, 0.07);
   --kator-border-strong: rgba(0, 0, 0, 0.16);
   --kator-modal-control-border: var(--kator-border-strong);
 

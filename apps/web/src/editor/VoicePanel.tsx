@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BUILTIN_KHMER_VOICE_PRESETS,
+  KOKORO_DEFAULT_VOICE_ID,
   type TtsProgress,
   type TtsGenerationResult,
   type TtsReadiness,
-  type UserVoicePreset,
 } from '@kator/contracts';
 import {
   MicrophoneIcon,
@@ -29,16 +29,29 @@ import {
   type ContextMenuEntry,
 } from '../ui/primitives.js';
 import { VOICES_UNREADABLE, type DubbingClient } from './dubbing-client.js';
+import {
+  englishVoiceInstalled,
+  englishVoiceModels,
+  isEnglishVoiceId,
+  useVoiceList,
+  voiceChoices,
+  type SpeechLanguage,
+} from './voice-catalog.js';
+import type { LocalAiApi } from './local-models-store.js';
+import { MissingModel } from './MissingModel.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 
 const CUSTOM_VOICE_ID = '__custom__';
-const ENGLISH_KOKORO_VOICE_ID = 'en-kokoro-heart';
 const DEFAULT_VOICE_ID = BUILTIN_KHMER_VOICE_PRESETS[0]?.id ?? CUSTOM_VOICE_ID;
 
 /** Module-level cache so Speak state survives switching between right-panel tabs. */
 interface PersistedSpeakState {
   text: string;
   selectedVoice: string;
+  /** The Khmer voice to return to from English. */
+  khmerVoice: string;
+  /** The English voice to return to from Khmer. */
+  englishVoice: string;
   referenceAudioPath: string;
   referenceText: string;
   referenceAuthorized: boolean;
@@ -51,6 +64,8 @@ interface PersistedSpeakState {
 const newSpeakState = (): PersistedSpeakState => ({
   text: '',
   selectedVoice: DEFAULT_VOICE_ID,
+  khmerVoice: DEFAULT_VOICE_ID,
+  englishVoice: KOKORO_DEFAULT_VOICE_ID,
   referenceAudioPath: '',
   referenceText: '',
   referenceAuthorized: false,
@@ -130,8 +145,12 @@ interface VoicePanelProps {
   readonly onOpenUpdates?: (() => void) | undefined;
   readonly onStageSpeech?:
     ((generationId: string, spokenText: string) => Promise<void>) | undefined;
-  readonly libraryOpen?: boolean;
+  /** A voice chosen elsewhere, such as in Assets, to select here once. */
+  readonly requestedVoice?: string | undefined;
+  readonly onRequestedVoiceTaken?: (() => void) | undefined;
   readonly modelRevision?: number | undefined;
+  /** Downloads a missing voice model. */
+  readonly localAiApi?: LocalAiApi | undefined;
 }
 
 /**
@@ -151,7 +170,9 @@ function ProjectVoicePanel({
   onOpenVoices,
   disabled = false,
   modelRevision = 0,
-  libraryOpen = false,
+  localAiApi,
+  requestedVoice,
+  onRequestedVoiceTaken,
   onStageSpeech,
   onRepairEngine,
   onOpenModels,
@@ -182,9 +203,7 @@ function ProjectVoicePanel({
     }
   }
   const [checkFailed, setCheckFailed] = useState(false);
-  const [builtinPresets, setBuiltinPresets] = useState(BUILTIN_KHMER_VOICE_PRESETS);
-  const [userPresets, setUserPresets] = useState<readonly UserVoicePreset[]>([]);
-  const [voicesUnreadable, setVoicesUnreadable] = useState(false);
+  const voiceList = useVoiceList(dubbingClient);
   const [quality, setQuality] = useState<import('@kator/contracts').SpeechQuality>('standard');
   const [selectedVoice, setSelectedVoice] = useState<string>(() => persistedSpeak.selectedVoice);
   const [text, setText] = useState(() => persistedSpeak.text);
@@ -210,6 +229,7 @@ function ProjectVoicePanel({
   useEffect(() => {
     persistedSpeak.text = text;
     persistedSpeak.selectedVoice = selectedVoice;
+    persistedSpeak[isEnglishVoiceId(selectedVoice) ? 'englishVoice' : 'khmerVoice'] = selectedVoice;
     persistedSpeak.referenceAudioPath = referenceAudioPath;
     persistedSpeak.referenceText = referenceText;
     persistedSpeak.referenceAuthorized = referenceAuthorized;
@@ -239,35 +259,25 @@ function ProjectVoicePanel({
     return () => window.clearInterval(timer);
   }, [busy]);
 
+  // A voice that is gone gives way to the first one that is installed.
   useEffect(() => {
-    if (!dubbingClient) return undefined;
-    let active = true;
-    void dubbingClient
-      .listVoices()
-      .then((res) => {
-        if (active) {
-          setUserPresets(res.userPresets);
-          setVoicesUnreadable(res.userPresetsUnreadable === true);
-          const first = res.presets?.[0];
-          if (first) {
-            setBuiltinPresets(res.presets);
-            setSelectedVoice((current) =>
-              current === DEFAULT_VOICE_ID ||
-              (current.startsWith('uv-') && !res.userPresets.some((p) => p.id === current)) ||
-              (current.startsWith('km-') && !res.presets.some((p) => p.id === current))
-                ? first.id
-                : current,
-            );
-          }
-        }
-      })
-      .catch(() => {
-        if (active) setError('Could not load saved voices. Reopen Voices to retry.');
-      });
-    return () => {
-      active = false;
-    };
-  }, [dubbingClient, libraryOpen]);
+    if (voiceList.status !== 'ready') return;
+    const { presets, userPresets } = voiceList;
+    const known = (id: string) =>
+      id === CUSTOM_VOICE_ID ||
+      isEnglishVoiceId(id) ||
+      userPresets.some((preset) => preset.id === id) ||
+      presets.some((preset) => preset.id === id);
+    const fallback = presets[0]?.id ?? CUSTOM_VOICE_ID;
+    if (!known(persistedSpeak.khmerVoice)) persistedSpeak.khmerVoice = fallback;
+    setSelectedVoice((current) => (known(current) ? current : fallback));
+  }, [persistedSpeak, voiceList]);
+
+  useEffect(() => {
+    if (!requestedVoice) return;
+    setSelectedVoice(requestedVoice);
+    onRequestedVoiceTaken?.();
+  }, [requestedVoice, onRequestedVoiceTaken]);
 
   useEffect(() => {
     let cancelled = false;
@@ -289,14 +299,18 @@ function ProjectVoicePanel({
   }, [api, modelRevision, recheck]);
 
   const isCustomVoice = selectedVoice === CUSTOM_VOICE_ID;
-  const isEnglishVoice = selectedVoice === ENGLISH_KOKORO_VOICE_ID;
+  const isEnglishVoice = isEnglishVoiceId(selectedVoice);
   const khmerReady = readiness !== null && readiness.modelInstalled && readiness.workerAvailable;
   const englishReady =
-    readiness !== null &&
-    readiness.englishInstalled === true &&
-    readiness.englishWorkerAvailable === true;
+    englishVoiceInstalled(readiness, selectedVoice) && readiness?.englishWorkerAvailable === true;
   const ready = isEnglishVoice ? englishReady : khmerReady;
-  const anyReady = khmerReady || englishReady;
+  /** What is missing for this voice is then the engine, not the model. */
+  const modelInstalled = isEnglishVoice
+    ? englishVoiceInstalled(readiness, selectedVoice)
+    : readiness?.modelInstalled === true;
+  const anyReady =
+    khmerReady ||
+    (readiness?.englishInstalled === true && readiness.englishWorkerAvailable === true);
   const canGenerate =
     ready &&
     !disabled &&
@@ -307,17 +321,12 @@ function ProjectVoicePanel({
         referenceText.trim().length > 0 &&
         referenceAuthorized));
 
+  const language: SpeechLanguage = isEnglishVoice ? 'en' : 'km';
   const voiceOptions = [
-    ...userPresets.map((preset) => ({
-      value: preset.id,
-      label: `My Voice: ${preset.label}`,
-    })),
-    ...builtinPresets.map((preset) => ({
-      value: preset.id,
-      label: preset.label,
-    })),
-    { value: ENGLISH_KOKORO_VOICE_ID, label: 'English (Heart · Kokoro)' },
-    { value: CUSTOM_VOICE_ID, label: 'Custom WAV reference…' },
+    ...voiceChoices(voiceList)
+      .filter((voice) => voice.language === language)
+      .map(({ id, label }) => ({ value: id, label })),
+    ...(language === 'km' ? [{ value: CUSTOM_VOICE_ID, label: 'Custom WAV reference…' }] : []),
   ];
 
   const activeVoiceLabel =
@@ -526,6 +535,41 @@ function ProjectVoicePanel({
         ) : (
           <>
             <div className="kator-dubbing-field">
+              <span className="kator-dubbing-field-label">Language</span>
+              <Segmented<SpeechLanguage>
+                ariaLabel="Speech language"
+                size="sm"
+                disabled={disabled || busy}
+                value={language}
+                options={[
+                  {
+                    value: 'km',
+                    label: 'Khmer',
+                    icon: (
+                      <span className="kator-language-letter" aria-hidden="true">
+                        ក
+                      </span>
+                    ),
+                  },
+                  {
+                    value: 'en',
+                    label: 'English',
+                    icon: (
+                      <span className="kator-language-letter" aria-hidden="true">
+                        A
+                      </span>
+                    ),
+                  },
+                ]}
+                onChange={(next) =>
+                  setSelectedVoice(
+                    next === 'en' ? persistedSpeak.englishVoice : persistedSpeak.khmerVoice,
+                  )
+                }
+              />
+            </div>
+
+            <div className="kator-dubbing-field">
               <div className="kator-dubbing-field-head">
                 <span className="kator-dubbing-field-label">
                   {isEnglishVoice ? 'English text' : 'Khmer text'}
@@ -583,7 +627,7 @@ function ProjectVoicePanel({
                 ) : null}
               </div>
               <Select
-                ariaLabel="Khmer voice"
+                ariaLabel={isEnglishVoice ? 'English voice' : 'Khmer voice'}
                 size="sm"
                 value={selectedVoice}
                 options={voiceOptions}
@@ -592,12 +636,31 @@ function ProjectVoicePanel({
               />
             </div>
 
-            {isEnglishVoice ? (
+            {!ready && modelInstalled ? (
+              <>
+                <InlineError>The voice engine is missing. Update Kator to get it.</InlineError>
+                {onOpenUpdates ? (
+                  <Button size="sm" onClick={onOpenUpdates}>
+                    Open updates
+                  </Button>
+                ) : null}
+              </>
+            ) : isEnglishVoice ? (
               !englishReady ? (
-                <InlineError>
-                  Install Kokoro-82M in Settings → Local AI to generate English narration.
-                </InlineError>
+                <MissingModel
+                  api={localAiApi}
+                  ids={englishVoiceModels(selectedVoice)}
+                  message="Download this voice to generate English narration."
+                  onOpenModels={onOpenModels}
+                />
               ) : null
+            ) : !khmerReady ? (
+              <MissingModel
+                api={localAiApi}
+                ids={['voxpocket-v6.3']}
+                message="Install VoxPocket to generate Khmer speech."
+                onOpenModels={onOpenModels}
+              />
             ) : (
               <SpeechQualitySelector
                 readiness={readiness}
@@ -695,7 +758,7 @@ function ProjectVoicePanel({
                       {
                         preparing: 'Preparing voice…',
                         queued: 'Waiting for worker…',
-                        synthesizing: 'Synthesizing Khmer speech…',
+                        synthesizing: `Synthesizing ${isEnglishVoice ? 'English' : 'Khmer'} speech…`,
                         validating: 'Checking audio…',
                         joining: 'Finishing audio…',
                         loading: 'Loading preview…',
@@ -748,7 +811,10 @@ function ProjectVoicePanel({
                 Add at playhead
               </Button>
             )}
-            {voicesUnreadable ? (
+            {voiceList.status === 'failed' ? (
+              <InlineError>Could not load saved voices. Reopen Speak to retry.</InlineError>
+            ) : null}
+            {voiceList.unreadable ? (
               <p className="kator-inspector-hint" role="status">
                 {VOICES_UNREADABLE}
               </p>

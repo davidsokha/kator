@@ -11,6 +11,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  type ReactElement,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -60,6 +61,11 @@ import {
   FieldLabel as UiFieldLabel,
 } from '@ui-sdk/react/field';
 import { Toggle as UiToggle } from '@ui-sdk/react/toggle';
+import {
+  Tooltip as UiTooltip,
+  TooltipContent as UiTooltipContent,
+  TooltipTrigger as UiTooltipTrigger,
+} from '@ui-sdk/react/tooltip';
 import { useI18n } from '../i18n/index.js';
 import { CheckIcon, ChevronDownIcon, CloseIcon, MinusIcon, PlusIcon, SearchIcon } from './icons.js';
 
@@ -70,6 +76,7 @@ export type ControlSize = 'sm' | 'md' | 'lg';
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly variant?: ButtonVariant;
   readonly size?: ButtonSize;
+  readonly focusableWhenDisabled?: boolean | undefined;
   readonly 'data-agent-confirm'?: string | undefined;
 }
 
@@ -90,6 +97,7 @@ export function Button({
   className,
   children,
   disabled,
+  focusableWhenDisabled,
   style,
   onClick,
   ...rest
@@ -100,6 +108,7 @@ export function Button({
       type={type}
       className={classes}
       {...(disabled !== undefined ? { disabled } : {})}
+      {...(focusableWhenDisabled !== undefined ? { focusableWhenDisabled } : {})}
       {...(style !== undefined ? { style } : {})}
       {...(onClick ? { onClick: (event) => onClick(event as MouseEvent<HTMLButtonElement>) } : {})}
       {...rest}
@@ -131,7 +140,7 @@ export function LinkButton({
 
 export interface IconButtonProps extends Omit<ButtonProps, 'aria-label' | 'title'> {
   readonly 'aria-label': string;
-  readonly title: string;
+  readonly title?: string | undefined;
 }
 
 export function IconButton({
@@ -162,6 +171,7 @@ export function ToggleButton({
   className,
   children,
   disabled,
+  focusableWhenDisabled,
   style,
   onClick,
   value: _value,
@@ -179,6 +189,7 @@ export function ToggleButton({
       pressed={pressed}
       className={classes}
       {...(disabled !== undefined ? { disabled } : {})}
+      {...(focusableWhenDisabled !== undefined ? { focusableWhenDisabled } : {})}
       {...(style !== undefined ? { style } : {})}
       {...(onClick ? { onClick } : {})}
       onPressedChange={(nextPressed, details) => {
@@ -435,6 +446,7 @@ export function ChipButton({
   className,
   children,
   disabled,
+  focusableWhenDisabled,
   style,
   onClick,
   value: _value,
@@ -458,6 +470,7 @@ export function ChipButton({
       pressed={pressed}
       className={classes}
       {...(disabled !== undefined ? { disabled } : {})}
+      {...(focusableWhenDisabled !== undefined ? { focusableWhenDisabled } : {})}
       {...(style !== undefined ? { style } : {})}
       {...(onClick ? { onClick } : {})}
       onPressedChange={(nextPressed, details) => {
@@ -529,6 +542,7 @@ export interface SelectProps<T extends string = string> {
   readonly value: T;
   readonly options: readonly SelectOption<T>[];
   readonly onChange: (value: T) => void;
+  readonly icon?: ReactNode | undefined;
   readonly size?: ControlSize | undefined;
   readonly placement?: 'bottom' | 'top' | undefined;
   readonly disabled?: boolean | undefined;
@@ -541,6 +555,7 @@ export function Select<T extends string>({
   value,
   options,
   onChange,
+  icon,
   size = 'md',
   placement = 'bottom',
   disabled = false,
@@ -565,6 +580,11 @@ export function Select<T extends string>({
           aria-label={ariaLabel}
           className={`kator-select-trigger kator-select-trigger--${size}`}
         >
+          {icon ? (
+            <span className="kator-select-trigger__icon" aria-hidden="true">
+              {icon}
+            </span>
+          ) : null}
           <UiSelectValue className="kator-select-trigger__label" />
           <ChevronDownIcon size={12} className="kator-select-trigger__chevron" />
         </UiSelectTrigger>
@@ -1674,12 +1694,19 @@ export function Popover({
 
   useEffect(() => {
     if (!open) return;
+    const nestedPopovers = () =>
+      [...(contentRef.current?.querySelectorAll('[aria-expanded="true"][aria-controls]') ?? [])]
+        .map((trigger) => document.getElementById(trigger.getAttribute('aria-controls')!))
+        .filter((nested) => nested !== null)
+        .filter((nested) => nested.classList.contains('kator-popover'));
     function handlePointerDown(event: globalThis.PointerEvent) {
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (contentRef.current?.contains(target)) return;
       if (anchorRef.current?.contains(target)) return;
       if (target instanceof Element && target.closest('.kator-select-menu')) return;
+      // A popover opened from this one is part of it, though it is elsewhere in the page.
+      if (nestedPopovers().some((nested) => nested.contains(target))) return;
       outsidePointerCloseRef.current = true;
       onOpenChange(false);
     }
@@ -1695,6 +1722,8 @@ export function Popover({
     }
     function handleKeyDown(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape') return;
+      // Escape closes one popover at a time, the innermost first.
+      if (nestedPopovers().length > 0) return;
       const selectHandled = selectOpenAtEscapeRef.current;
       selectOpenAtEscapeRef.current = false;
       if (
@@ -1915,5 +1944,45 @@ export function Progress({ ariaLabel, label, value, className }: ProgressProps) 
         />
       </div>
     </div>
+  );
+}
+
+export interface TooltipProps {
+  readonly content: ReactNode;
+  readonly side?: 'top' | 'bottom' | 'left' | 'right' | undefined;
+  readonly align?: 'start' | 'center' | 'end' | undefined;
+  readonly delay?: number | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly type?: 'label' | 'description' | undefined;
+  readonly children: ReactElement;
+}
+
+/** Hover and focus tooltip built on @ui-sdk/react/tooltip with top-layer placement. */
+export function Tooltip({
+  content,
+  side = 'top',
+  align = 'center',
+  delay = 250,
+  disabled,
+  type,
+  children,
+}: TooltipProps) {
+  return (
+    <UiTooltip
+      delay={delay}
+      {...(disabled !== undefined ? { disabled } : {})}
+      {...(type !== undefined ? { type } : {})}
+    >
+      <UiTooltipTrigger render={children} />
+      <UiTooltipContent
+        className="kator-tooltip"
+        side={side}
+        align={align}
+        sideOffset={6}
+        collisionPadding={8}
+      >
+        {content}
+      </UiTooltipContent>
+    </UiTooltip>
   );
 }

@@ -1133,13 +1133,6 @@ export function AgentChatPanel({
                   </div>
                 )}
               </Popover>
-              {onEditModeChange ? (
-                <EditModeMenu
-                  mode={editMode}
-                  onChange={onEditModeChange}
-                  disabled={working || decisionBusy}
-                />
-              ) : null}
               {provider ? (
                 <ModelPicker
                   provider={provider}
@@ -1151,7 +1144,15 @@ export function AgentChatPanel({
                   onProviderChange={onProviderChange}
                   onModelChange={onModelChange}
                   onReasoningChange={onReasoningChange}
-                  onOpenAgentSettings={onOpenAgentSettings}
+                  footer={
+                    onEditModeChange ? (
+                      <EditModeMenu
+                        mode={editMode}
+                        onChange={onEditModeChange}
+                        disabled={working || decisionBusy}
+                      />
+                    ) : null
+                  }
                 />
               ) : null}
               {!isRunning || prompt.trim() ? (
@@ -1209,7 +1210,7 @@ export function ModelPicker({
   onProviderChange,
   onModelChange,
   onReasoningChange,
-  onOpenAgentSettings,
+  footer,
 }: Pick<
   AgentChatPanelProps,
   | 'providerOptions'
@@ -1219,11 +1220,13 @@ export function ModelPicker({
   | 'onProviderChange'
   | 'onModelChange'
   | 'onReasoningChange'
-  | 'onOpenAgentSettings'
 > & {
   provider: ProviderKind;
   isRunning: boolean;
+  /** Where text goes when it is not the usual messages and project details. */
   hint?: string;
+  /** Another choice for the same agent, at the end of the menu. */
+  footer?: ReactNode;
   /** Shown as a settings row value, with the same arrow as the rows around it. */
   settingsRow?: boolean;
 }) {
@@ -1268,6 +1271,14 @@ export function ModelPicker({
     : model
       ? t('agent.model.trigger', { model })
       : t('agent.model.triggerDefault');
+
+  const chooseTitle = hasCatalog
+    ? t('agent.model.chooseAll', { provider: providerLabel(provider) })
+    : model
+      ? t('agent.model.changeProviderOrModel', { provider: providerLabel(provider) })
+      : t('agent.model.usingDefault', { provider: providerLabel(provider) });
+  // Sending needs no consent prompt, so choosing a provider has to say where things go.
+  const destination = t('agent.model.destination', { provider: providerLabel(provider) });
 
   // Follow the chosen model while the picker is closed; leave an open draft alone.
   useEffect(() => {
@@ -1319,15 +1330,7 @@ export function ModelPicker({
           </>
         }
         triggerAriaLabel={modelTriggerAriaLabel}
-        triggerTitle={
-          hasCatalog
-            ? t('agent.model.chooseAll', { provider: providerLabel(provider) })
-            : model
-              ? t('agent.model.changeProviderOrModel', {
-                  provider: providerLabel(provider),
-                })
-              : t('agent.model.usingDefault', { provider: providerLabel(provider) })
-        }
+        triggerTitle={hint ? chooseTitle : `${chooseTitle}\n${destination}`}
         triggerVariant="ghost"
         triggerSize="sm"
         triggerClassName={`kator-chat-model${model ? ' kator-chat-model--set' : ''}${settingsRow ? ' kator-chat-model--row' : ''}`}
@@ -1489,24 +1492,12 @@ export function ModelPicker({
                   )}
                 </div>
               </div>
-              <div className="kator-chat-model-picker__footer">
-                <p className="kator-chat-model-picker__hint">
-                  {hint ?? t('agent.model.destination', { provider: providerLabel(provider) })}
-                </p>
-                {onOpenAgentSettings ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setModelMenuOpen(false);
-                      onOpenAgentSettings();
-                    }}
-                  >
-                    {t('agent.model.moreInSettings')}
-                  </Button>
-                ) : null}
-              </div>
+              {hint || footer ? (
+                <div className="kator-chat-model-picker__footer">
+                  {hint ? <p className="kator-chat-model-picker__hint">{hint}</p> : null}
+                  {footer}
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="kator-chat-model-menu">
@@ -1582,27 +1573,8 @@ export function ModelPicker({
                   </Button>
                 </div>
               </form>
-              <p className="kator-chat-model__hint">
-                {hint ??
-                  t('agent.model.destinationKeepsSession', {
-                    provider: providerLabel(provider),
-                  })}
-              </p>
-              {onOpenAgentSettings ? (
-                <div className="kator-chat-model-menu__footer">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setModelMenuOpen(false);
-                      onOpenAgentSettings();
-                    }}
-                  >
-                    {t('agent.model.moreInSettings')}
-                  </Button>
-                </div>
-              ) : null}
+              {hint ? <p className="kator-chat-model__hint">{hint}</p> : null}
+              {footer ? <div className="kator-chat-model-menu__footer">{footer}</div> : null}
             </div>
           )}
         </div>

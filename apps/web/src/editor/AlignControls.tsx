@@ -7,7 +7,7 @@ import {
   AlignRightIcon,
   AlignTopIcon,
 } from '../ui/icons.js';
-import { IconButton } from '../ui/primitives.js';
+import { IconButton, Tooltip } from '../ui/primitives.js';
 import { planAlign, type Alignment } from './align-planning.js';
 import type { PlannedEdit } from './edit-planning.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
@@ -40,32 +40,44 @@ export function AlignControls({ project, clipIds, disabled, onAlign }: AlignCont
     fits: !row.some(([alignment]) => canMove(alignment)),
   }));
   return (
-    <>
-      <div className="kator-align-controls" role="group" aria-label={t('inspector.align')}>
-        {rows.map(({ row, fits }) => (
-          <div key={row[0][0]} className="kator-align-controls__row">
-            {row.map(([alignment, label, Icon]) => (
-              <IconButton
+    <div className="kator-align-controls" role="group" aria-label={t('inspector.align')}>
+      {rows.map(({ row, fits }) => (
+        <div key={row[0][0]} className="kator-align-controls__row">
+          {row.map(([alignment, label, Icon]) => {
+            const explainWhy = !disabled && fits;
+            return (
+              <Tooltip
                 key={alignment}
-                size="sm"
-                variant="secondary"
-                disabled={disabled || fits}
-                aria-label={t(label)}
-                title={t(label)}
-                onClick={() => {
-                  const plan = planAlign(project, clipIds, alignment);
-                  if (plan.ok) onAlign(plan);
-                }}
+                disabled={disabled}
+                content={
+                  explainWhy ? (
+                    <>
+                      <span className="kator-tooltip__title">{t(label)}</span>
+                      <span className="kator-tooltip__detail">{t('inspector.alignHint')}</span>
+                    </>
+                  ) : (
+                    t(label)
+                  )
+                }
               >
-                <Icon size={16} />
-              </IconButton>
-            ))}
-          </div>
-        ))}
-      </div>
-      {!disabled && rows.some(({ fits }) => fits) ? (
-        <p className="kator-inspector-hint">{t('inspector.alignHint')}</p>
-      ) : null}
-    </>
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  disabled={disabled || fits}
+                  focusableWhenDisabled={explainWhy}
+                  aria-label={t(label)}
+                  onClick={() => {
+                    const plan = planAlign(project, clipIds, alignment);
+                    if (plan.ok) onAlign(plan);
+                  }}
+                >
+                  <Icon size={16} />
+                </IconButton>
+              </Tooltip>
+            );
+          })}
+        </div>
+      ))}
+    </div>
   );
 }

@@ -237,11 +237,8 @@ export function ShapeSection({
               if (plan.ok) onSend(plan);
             }}
           />
-          <p className="kator-inspector-hint">{t('mask.dragHint')}</p>
         </>
-      ) : (
-        <p className="kator-inspector-hint">{t('mask.hint')}</p>
-      )}
+      ) : null}
     </InspectorSection>
   );
 }

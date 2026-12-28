@@ -451,6 +451,26 @@ export function SettingsDialog({
                   <h4 className="kator-settings__group-title">{t('settings.appearance')}</h4>
                   <div className="kator-settings__row">
                     <div className="kator-settings__row-copy">
+                      <span className="kator-settings__row-label">{t('settings.language')}</span>
+                      <span className="kator-muted">
+                        {localePreference === 'system'
+                          ? t('settings.language.followingSystem', {
+                              language: resolvedLanguageWord,
+                            })
+                          : t('settings.language.appliesAcross')}
+                      </span>
+                    </div>
+                    <Select
+                      ariaLabel={t('settings.language')}
+                      icon={<TranslateIcon size={16} />}
+                      size="md"
+                      value={localePreference}
+                      options={languageOptions}
+                      onChange={onLocalePreferenceChange}
+                    />
+                  </div>
+                  <div className="kator-settings__row">
+                    <div className="kator-settings__row-copy">
                       <span className="kator-settings__row-label">{t('settings.theme')}</span>
                       <span className="kator-muted">
                         {themePreference === 'system'
@@ -467,25 +487,6 @@ export function SettingsDialog({
                       value={themePreference}
                       options={themeOptions}
                       onChange={onThemePreferenceChange}
-                    />
-                  </div>
-                  <div className="kator-settings__row">
-                    <div className="kator-settings__row-copy">
-                      <span className="kator-settings__row-label">{t('settings.language')}</span>
-                      <span className="kator-muted">
-                        {localePreference === 'system'
-                          ? t('settings.language.followingSystem', {
-                              language: resolvedLanguageWord,
-                            })
-                          : t('settings.language.appliesAcross')}
-                      </span>
-                    </div>
-                    <Select
-                      ariaLabel={t('settings.language')}
-                      size="md"
-                      value={localePreference}
-                      options={languageOptions}
-                      onChange={onLocalePreferenceChange}
                     />
                   </div>
                 </div>

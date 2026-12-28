@@ -11,6 +11,7 @@ import {
   type UserVoicePreset,
   type KhmerVoicePreset,
 } from '@kator/contracts';
+import { khmerVoiceChoices, voiceLabel } from './voice-catalog.js';
 import { Button, Input, Segmented, Select, StatusBadge } from '../ui/primitives.js';
 import {
   AudioWaveformIcon,
@@ -18,13 +19,9 @@ import {
   LockIcon,
   PauseIcon,
   PlayIcon,
-  PlusIcon,
   RefreshIcon,
-  TrashIcon,
   UnlockIcon,
 } from '../ui/icons.js';
-
-export type DubbingPanelView = 'all' | 'dub' | 'voices';
 
 const dubSteps = [
   ['separating', 'Separating dialogue from music and effects…'],
@@ -174,16 +171,12 @@ function DubProgress({
 
 export interface DubbingPanelProps {
   readonly snapshot?: DubbingSession | null;
-  readonly onOpenAgentSettings?: (() => void) | undefined;
   readonly translationPicker?: import('./use-translation-model.js').TranslationModel;
   readonly pendingStep?: DubbingSession['stage'] | 'starting' | null;
   readonly session: DubbingSession;
-  readonly view?: DubbingPanelView | undefined;
   readonly onOpenVoices?: (() => void) | undefined;
   readonly builtinPresets?: readonly KhmerVoicePreset[] | undefined;
   readonly userPresets?: readonly UserVoicePreset[] | undefined;
-  /** `userPresets` is not complete, which the workspace says above. */
-  readonly userPresetsUnreadable?: boolean | undefined;
   readonly onModeChange: (mode: DubbingMode) => void;
   readonly speechQuality?: import('@kator/contracts').DubQuality;
   readonly onSpeechQualityChange?: (quality: import('@kator/contracts').DubQuality) => void;
@@ -209,17 +202,6 @@ export interface DubbingPanelProps {
     speakerId: string,
     patch: Partial<Pick<DubbingVoiceAssignment, 'referenceId' | 'pitchRatio'>>,
   ) => void;
-  readonly onCreateUserVoice?:
-    | ((input: {
-        readonly label: string;
-        readonly referenceText: string;
-        readonly authorized: boolean;
-        readonly audioBase64: string;
-      }) => void)
-    | undefined;
-  readonly onDeleteUserVoice?: ((voiceId: string) => void) | undefined;
-  readonly onPreviewUserVoice?: ((voiceId: string) => void) | undefined;
-  readonly previewingVoiceId?: string | null | undefined;
   readonly onStageDub: () => void;
 }
 
@@ -288,12 +270,10 @@ function formatCueWarning(warning: DubbingCueWarning, cue: DubbingCue): string {
 
 export function DubbingPanel({
   session,
-  view = 'all',
   onOpenVoices,
   builtinPresets = BUILTIN_KHMER_VOICE_PRESETS,
   userPresets = [],
   onModeChange,
-  onOpenAgentSettings,
   translationPicker,
   snapshot,
   pendingStep,
@@ -308,10 +288,6 @@ export function DubbingPanel({
   onAuditionCue,
   playingAudition = null,
   onUpdateVoice,
-  onCreateUserVoice,
-  onDeleteUserVoice,
-  onPreviewUserVoice,
-  previewingVoiceId = null,
   onStageDub,
 }: DubbingPanelProps) {
   const selected = translationPicker?.model ? translationPicker : null;
@@ -338,12 +314,10 @@ export function DubbingPanel({
     (session.stage !== 'idle' || session.cues.some((c) => c.locked || c.status !== 'pending')),
   );
   const requiredMissing = session.missingModels.filter((m) => m.required);
-  const showDub = view === 'all' || view === 'dub';
-  const showVoices = view === 'all' || view === 'voices';
 
   return (
     <section className="kator-dubbing-panel" aria-label="Khmer Dubbing">
-      {showDub && (
+      {
         <>
           {session.target && session.placement && onSourceChange && (
             <div className="kator-dubbing-field">
@@ -428,19 +402,17 @@ export function DubbingPanel({
               </div>
               <ul>
                 {session.voices.map((voice) => {
-                  const builtinOptions = builtinPresets.map((preset) => ({
-                    value: preset.id,
-                    label: preset.label,
-                  }));
-                  const userOptions = userPresets.map((preset) => ({
-                    value: preset.id,
-                    label: `My Voice: ${preset.label}`,
-                  }));
-                  const allOptions = [...userOptions, ...builtinOptions];
+                  const allOptions = khmerVoiceChoices({
+                    presets: builtinPresets,
+                    userPresets,
+                  }).map(({ id, label }) => ({ value: id, label }));
                   const hasPreset = allOptions.some((p) => p.value === voice.referenceId);
                   const options = hasPreset
                     ? allOptions
-                    : [{ value: voice.referenceId, label: voice.referenceId }, ...allOptions];
+                    : [
+                        { value: voice.referenceId, label: voiceLabel(voice.referenceId) },
+                        ...allOptions,
+                      ];
                   return (
                     <li key={voice.speakerId}>
                       {session.voices.length > 1 ? (
@@ -489,12 +461,7 @@ export function DubbingPanel({
               <div className="kator-dubbing-field">
                 <span className="kator-dubbing-field-label">Translation model</span>
                 {translationPicker ? (
-                  <ModelPicker
-                    {...translationPicker}
-                    onOpenAgentSettings={onOpenAgentSettings}
-                    isRunning={isBusy}
-                    hint={hint}
-                  />
+                  <ModelPicker {...translationPicker} isRunning={isBusy} hint={hint} />
                 ) : null}
                 <span className="kator-muted">
                   {translationPicker
@@ -590,22 +557,9 @@ export function DubbingPanel({
             </div>
           </div>
         </>
-      )}
+      }
 
-      {showVoices && (
-        <VoiceLibrary
-          {...{
-            view,
-            userPresets,
-            builtinPresets,
-            onCreateUserVoice,
-            onDeleteUserVoice,
-            onPreviewUserVoice,
-            previewingVoiceId,
-          }}
-        />
-      )}
-      {showDub && !isBusy && session.stage !== 'failed' && session.cues.length > 0 && (
+      {!isBusy && session.stage !== 'failed' && session.cues.length > 0 && (
         <div className="kator-dubbing-summary" aria-label="Quality summary">
           <span>
             Cues: {session.quality.readyCues}/{session.quality.totalCues} ready
@@ -631,7 +585,7 @@ export function DubbingPanel({
         </div>
       )}
 
-      {showDub && !isBusy && session.stage !== 'failed' && session.cues.length > 0 && (
+      {!isBusy && session.stage !== 'failed' && session.cues.length > 0 && (
         <div className="kator-dubbing-cues" role="region" aria-label="Synchronized Khmer cues">
           {session.cues.map((cue) => {
             const badge = formatCueStatus(cue.status);
@@ -731,199 +685,5 @@ export function DubbingPanel({
         </div>
       )}
     </section>
-  );
-}
-
-export function VoiceLibrary({
-  view = 'voices',
-  userPresets = [],
-  userPresetsUnreadable = false,
-  builtinPresets = BUILTIN_KHMER_VOICE_PRESETS,
-  onCreateUserVoice,
-  onDeleteUserVoice,
-  onPreviewUserVoice,
-  previewingVoiceId,
-}: Pick<
-  DubbingPanelProps,
-  | 'view'
-  | 'userPresets'
-  | 'userPresetsUnreadable'
-  | 'builtinPresets'
-  | 'onCreateUserVoice'
-  | 'onDeleteUserVoice'
-  | 'onPreviewUserVoice'
-  | 'previewingVoiceId'
->) {
-  const [addVoiceOpen, setAddVoiceOpen] = useState(view === 'all');
-  const [voiceName, setVoiceName] = useState('');
-  const [voiceTranscript, setVoiceTranscript] = useState('');
-  const [voiceAudioBase64, setVoiceAudioBase64] = useState('');
-  const [voiceAuthorized, setVoiceAuthorized] = useState(false);
-  return (
-    <>
-      {' '}
-      {(onCreateUserVoice || userPresets.length > 0 || view === 'voices') && (
-        <div className="kator-dubbing-my-voices" role="region" aria-label="My Voices">
-          <div className="kator-dubbing-field-head">
-            <h4>My Voices</h4>
-            {onCreateUserVoice && view === 'voices' ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setAddVoiceOpen((prev) => !prev)}
-              >
-                {addVoiceOpen ? (
-                  'Cancel'
-                ) : (
-                  <>
-                    <PlusIcon size={13} />
-                    <span>Add voice</span>
-                  </>
-                )}
-              </Button>
-            ) : null}
-          </div>
-          {userPresets.length > 0 ? (
-            <ul>
-              {userPresets.map((preset) => {
-                const isPreviewing = previewingVoiceId === preset.id;
-                return (
-                  <li key={preset.id}>
-                    <div className="kator-dubbing-voice-meta">
-                      <span className="kator-dubbing-voice-name">{preset.label}</span>
-                      <span className="kator-muted">
-                        {Math.round(preset.durationMs / 100) / 10}s
-                        {preset.assessment
-                          ? ' · ' + preset.assessment
-                          : preset.style
-                            ? ` · ${preset.style}`
-                            : ''}
-                      </span>
-                    </div>
-                    <div className="kator-dubbing-voice-actions">
-                      {onPreviewUserVoice && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`Preview ${preset.label}`}
-                          aria-pressed={isPreviewing}
-                          title={isPreviewing ? 'Pause preview' : 'Preview voice'}
-                          onClick={() => onPreviewUserVoice(preset.id)}
-                        >
-                          {isPreviewing ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
-                        </Button>
-                      )}
-                      {onDeleteUserVoice && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="kator-dubbing-voice-delete"
-                          aria-label={`Delete ${preset.label}`}
-                          title="Delete voice"
-                          data-agent-confirm={`Delete saved voice ${preset.label}`}
-                          onClick={() => onDeleteUserVoice(preset.id)}
-                        >
-                          <TrashIcon size={14} />
-                        </Button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : view === 'voices' && !addVoiceOpen && !userPresetsUnreadable ? (
-            <p className="kator-muted">No custom voices yet. Add an authorized 5–10s Khmer clip.</p>
-          ) : null}
-          {onCreateUserVoice && addVoiceOpen && (
-            <div className="kator-dubbing-add-voice">
-              <Input
-                aria-label="My voice name"
-                placeholder="Voice name (e.g. My Narrator)"
-                value={voiceName}
-                onValueChange={setVoiceName}
-              />
-              <Input
-                aria-label="Khmer reference transcript"
-                placeholder="Exact Khmer words spoken in the clip"
-                value={voiceTranscript}
-                onValueChange={setVoiceTranscript}
-              />
-              <input
-                type="file"
-                aria-label="Voice sample audio file"
-                accept="audio/*"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = () => {
-                    if (typeof reader.result === 'string') {
-                      setVoiceAudioBase64(reader.result);
-                    }
-                  };
-                  reader.readAsDataURL(file);
-                }}
-              />
-              <label className="kator-dubbing-consent">
-                <input
-                  type="checkbox"
-                  checked={voiceAuthorized}
-                  onChange={(e) => setVoiceAuthorized(e.target.checked)}
-                />
-                <span>I own this voice or have explicit permission to use it</span>
-              </label>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={
-                  !voiceAuthorized ||
-                  !voiceName.trim() ||
-                  !voiceTranscript.trim() ||
-                  !voiceAudioBase64
-                }
-                data-agent-confirm="Save authorized voice preset locally"
-                onClick={() => {
-                  onCreateUserVoice({
-                    label: voiceName.trim(),
-                    referenceText: voiceTranscript.trim(),
-                    authorized: voiceAuthorized,
-                    audioBase64: voiceAudioBase64,
-                  });
-                  setVoiceName('');
-                  setVoiceTranscript('');
-                  setVoiceAudioBase64('');
-                  setVoiceAuthorized(false);
-                }}
-              >
-                Save Voice
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-      {view === 'voices' && (
-        <div
-          className="kator-dubbing-builtin-voices"
-          role="region"
-          aria-label="Built-in Khmer Voices"
-        >
-          <h4>Built-in Khmer Voices</h4>
-          <ul>
-            {builtinPresets.map((preset) => (
-              <li key={preset.id}>
-                <div className="kator-dubbing-voice-meta">
-                  <span className="kator-dubbing-voice-name">{preset.label}</span>
-                  <span className="kator-muted">
-                    {preset.gender === 'female' ? 'Female' : 'Male'} · {preset.ageGroup} ·{' '}
-                    {preset.style}
-                  </span>
-                </div>
-                <StatusBadge tone="neutral" label="Built-in" />
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </>
   );
 }

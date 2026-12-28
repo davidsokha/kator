@@ -11,7 +11,7 @@ import {
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { AudioWaveformIcon } from '../ui/icons.js';
-import { conciseVoiceTag, getVoicePresetMeta } from './asset-browser.js';
+import { conciseVoiceTag, voiceOfEntry } from './asset-browser.js';
 
 const STAGE = { width: 320, height: 180 } as const;
 
@@ -441,14 +441,14 @@ function VoiceThumb({
   readonly entry: AssetRegistryEntry;
   readonly variant: 'card' | 'preview';
 }) {
-  const meta = getVoicePresetMeta(entry.nativeId);
+  const meta = voiceOfEntry(entry);
   return (
     <div
       className={`kator-asset-thumb__voice kator-asset-thumb__voice--${variant}`}
       data-voice-gender={meta?.gender}
       aria-hidden="true"
     >
-      <span className="kator-asset-thumb__voice-glyph">ក</span>
+      <span className="kator-asset-thumb__voice-glyph">{meta?.language === 'en' ? 'A' : 'ក'}</span>
       {meta ? (
         <span className="kator-asset-thumb__voice-meta">
           {variant === 'preview' ? meta.style : conciseVoiceTag(meta)}

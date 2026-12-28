@@ -135,6 +135,8 @@ describe('crop', () => {
     });
     const film = new Film();
     const { enter } = open(film);
+    // A 16:9 source already matches Original, so 16:9 is not repeated.
+    expect(screen.queryByRole('button', { name: '16:9' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '9:16' }));
     const { crop } = film.clip('p1').framing!;
     expect((1920 * (1 - crop!.left - crop!.right)) / 1080).toBeCloseTo(9 / 16, 2);

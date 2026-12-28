@@ -28,14 +28,45 @@ async function assertRulerFitsWithoutLabelOverlap(page: import('@playwright/test
     return {
       scrollWidth: body.scrollWidth,
       clientWidth: body.clientWidth,
+      gap:
+        body.getBoundingClientRect().left +
+        body.clientWidth -
+        Math.max(
+          ...Array.from(
+            body.querySelectorAll('.kator-timeline-clip'),
+            (clip) => clip.getBoundingClientRect().right,
+          ),
+        ),
       labelTexts: labels.map((l) => l.text),
     };
   });
   expect(result.scrollWidth).toBeLessThanOrEqual(result.clientWidth);
+  // The last clip ends just before the right edge.
+  expect(result.gap).toBeGreaterThan(0);
+  expect(result.gap).toBeLessThan(48);
   return result;
 }
 
 test.describe('timeline fit across durations', () => {
+  test('does not scroll vertically while every track fits', async ({ page, project }) => {
+    void project;
+    await openEditor(page);
+    await page.getByRole('button', { name: 'Fit timeline to view' }).click();
+    for (const height of [1000, 1001, 1103]) {
+      await page.setViewportSize({ width: 1280, height });
+      const size = await page.locator('.kator-timeline-body').evaluate((body) => {
+        const filler = body.querySelector('.kator-timeline-track-filler')!;
+        return {
+          // Room left under the last track: without it, scrolling would be right.
+          spare: filler.getBoundingClientRect().height,
+          overflow: body.scrollHeight - body.clientHeight,
+        };
+      });
+      expect(size.spare).toBeGreaterThan(0);
+      expect(size.overflow).toBe(0);
+    }
+  });
+
   test('fits short clip, 65-minute episode, and 3-hour composition via toolbar and context menu', async ({
     page,
     project,

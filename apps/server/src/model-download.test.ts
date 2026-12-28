@@ -4,9 +4,15 @@ import { deflateRawSync } from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LOCAL_MODEL_INVENTORY } from '@kator/contracts';
+import {
+  KOKORO_DEFAULT_VOICE_ID,
+  KOKORO_VOICES,
+  LOCAL_MODEL_INVENTORY,
+  kokoroVoiceFile,
+} from '@kator/contracts';
 import { kramaPackage, managedKrama, resolveKrama } from './krama.js';
 import { LocalModelManager } from './local-models.js';
+import { kokoroVoiceHeader } from './model-download.js';
 const roots: string[] = [];
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -132,6 +138,7 @@ it('never fetches private packages or unconfirmed downloads', async () => {
       'voxcpm2',
       'voxpocket-cuda',
       'kokoro-82m',
+      'kokoro-voices-en',
       'pyannote-campplus',
     ].includes(pkg.id);
     await expect(manager.installDownload(pkg.id, !allowed)).rejects.toMatchObject({
@@ -545,4 +552,51 @@ describe('download queue', () => {
     manager.cancelDownload('voxcpm2');
     await vi.waitFor(() => expect(manager.isBusy()).toBe(false));
   });
+});
+
+it('builds a Kokoro voice from only the published floats, and refuses other ones', async () => {
+  const pkg = LOCAL_MODEL_INVENTORY.find((m) => m.id === 'kokoro-voices-en')!;
+  expect(pkg.artifacts.map((a) => a.relativePath).sort()).toEqual(
+    KOKORO_VOICES.filter(({ id }) => id !== KOKORO_DEFAULT_VOICE_ID)
+      .map(kokoroVoiceFile)
+      .sort(),
+  );
+  const floats = Buffer.alloc(510 * 256 * 4, 7);
+  const header = kokoroVoiceHeader('bf_emma');
+  expect(header.length % 32).toBe(0);
+  const file = Buffer.concat([header, floats]);
+  const artifact = {
+    relativePath: 'kokoro-voice-bf_emma.gguf',
+    bytes: file.length,
+    sha256: createHash('sha256').update(file).digest('hex'),
+  };
+  // The size the real package is pinned to.
+  expect(artifact.bytes).toBe(pkg.artifacts[0]!.bytes);
+  const archiveBytes = 523_420;
+  const archive = 'https://huggingface.co/hexgrad/Kokoro-82M/resolve/pin/voices/bf_emma.pt';
+  let body = Buffer.alloc(floats.length, 8);
+  const ranges: (string | undefined)[] = [];
+  vi.stubGlobal('fetch', async (_url: unknown, init?: RequestInit) => {
+    ranges.push((init?.headers as Record<string, string>)['Range']);
+    return new Response(body, {
+      status: 206,
+      headers: { 'Content-Range': `bytes 448-${String(447 + floats.length)}/${archiveBytes}` },
+    });
+  });
+  const manager = new LocalModelManager({
+    modelsDir: tempRoot(),
+    inventory: [{ ...pkg, artifacts: [artifact], totalBytes: artifact.bytes }],
+    downloadSources: {
+      [pkg.id]: { [artifact.relativePath]: { voice: 'bf_emma', archive, archiveBytes } },
+    },
+  });
+  await expect(manager.installDownload(pkg.id, true)).rejects.toMatchObject({
+    code: 'MODEL_UNAVAILABLE',
+  });
+  body = floats;
+  const installed = await manager.installDownload(pkg.id, true);
+  expect(installed.models[0]?.state).toBe('installed');
+  expect(ranges).toEqual(['bytes=448-522687', 'bytes=448-522687']);
+  const saved = await manager.installedFile(pkg.id, artifact.relativePath);
+  expect(fs.readFileSync(saved!).equals(file)).toBe(true);
 });

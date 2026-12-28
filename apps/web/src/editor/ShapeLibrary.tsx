@@ -33,7 +33,6 @@ export function ShapeLibrary({
   }
   return (
     <div className="kator-transitions">
-      <p className="kator-inspector-hint">{t('shape.libraryHint')}</p>
       <ul className="kator-sounds__list" aria-label={t('assets.category.shapes')}>
         {shown.map(({ kind, name, about }) => {
           const Icon = SHAPE_ICONS[kind];

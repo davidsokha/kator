@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { BUILTIN_KHMER_VOICE_PRESETS } from '@kator/contracts';
 import { DubbingClient, VOICES_UNREADABLE } from './dubbing-client.js';
-import { DubbingWorkspace } from './DubbingWorkspace.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -135,11 +134,9 @@ describe('VoicePanel', () => {
 
     render(<VoicePanel api={api} />);
 
-    const voiceSelect = await screen.findByRole('combobox', { name: 'Khmer voice' });
-    fireEvent.click(voiceSelect);
-    fireEvent.click(
-      await screen.findByRole('option', { name: 'English (Heart · Kokoro)', hidden: true }),
-    );
+    expect(await screen.findByText(/Install VoxPocket to generate/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'English' }));
+    expect(screen.getByRole('combobox', { name: 'English voice' }).textContent).toContain('Heart');
 
     const input = await screen.findByLabelText('English text to synthesize');
     fireEvent.change(input, { target: { value: 'Hello from Kokoro.' } });
@@ -263,6 +260,44 @@ it('shows the local pack in the named Khmer voice selector', async () => {
   expect(screen.queryByRole('option', { name: /Warm Narrator/, hidden: true })).toBeNull();
 });
 
+it('switches the speech language and comes back to the Khmer voice chosen before', async () => {
+  render(<VoicePanel api={createApi()} />);
+  const khmer = await screen.findByRole('combobox', { name: 'Khmer voice' });
+  fireEvent.click(khmer);
+  expect(screen.queryByRole('option', { name: /English/, hidden: true })).toBeNull();
+  fireEvent.click(screen.getByRole('option', { name: /Deep Male/, hidden: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'English' }));
+  expect(screen.getByLabelText('English text to synthesize')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Khmer' }));
+  expect(screen.getByRole('combobox', { name: 'Khmer voice' }).textContent).toContain('Deep Male');
+});
+
+it('does not ask to install a model that is there when only its engine is missing', async () => {
+  const updates = vi.fn();
+  const api = createApi({
+    readiness: async () => ({
+      ...{ modelInstalled: true, workerAvailable: true, workerProblem: null },
+      ...{ englishInstalled: true, englishWorkerAvailable: false, experimental: true as const },
+    }),
+  });
+  render(<VoicePanel api={api} onOpenUpdates={updates} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'English' }));
+  expect(screen.getByText(/voice engine is missing/)).toBeTruthy();
+  expect(screen.queryByText(/Install Kokoro/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Open updates' }));
+  expect(updates).toHaveBeenCalledOnce();
+});
+
+it('selects a voice chosen in Assets once', async () => {
+  const taken = vi.fn();
+  render(
+    <VoicePanel api={createApi()} requestedVoice="km-male-mature" onRequestedVoiceTaken={taken} />,
+  );
+  const selector = await screen.findByRole('combobox', { name: 'Khmer voice' });
+  expect(selector.textContent).toContain('Mature Elder');
+  expect(taken).toHaveBeenCalledOnce();
+});
+
 it('says when saved voices could not be read, and not when they could', async () => {
   const client = new DubbingClient({ baseUrl: '' });
   const list = vi.spyOn(client, 'listVoices');
@@ -271,14 +306,25 @@ it('says when saved voices could not be read, and not when they could', async ()
   const speak = render(<VoicePanel api={createApi()} dubbingClient={client} />);
   expect(await screen.findByText(VOICES_UNREADABLE)).toBeTruthy();
   speak.unmount();
-  const library = () =>
-    render(<DubbingWorkspace projectId="p" assetId="a" client={client} view="voices" />);
-  const damaged = library();
-  expect(await screen.findByText(VOICES_UNREADABLE)).toBeTruthy();
-  expect(screen.queryByText(/No custom voices yet/)).toBeNull();
-  damaged.unmount();
   list.mockResolvedValue(answer);
-  library();
-  expect(await screen.findByText(/No custom voices yet/)).toBeTruthy();
-  expect(screen.queryByText(VOICES_UNREADABLE)).toBeNull();
+  render(<VoicePanel api={createApi()} dubbingClient={client} />);
+  await screen.findByRole('combobox', { name: 'Khmer voice' });
+  await waitFor(() => expect(screen.queryByText(VOICES_UNREADABLE)).toBeNull());
+});
+
+it('asks for the other English voices only when one is chosen, and returns to it', async () => {
+  const api = createApi({
+    readiness: async () => ({
+      ...{ modelInstalled: true, workerAvailable: true, workerProblem: null },
+      ...{ englishInstalled: true, englishWorkerAvailable: true, experimental: true as const },
+    }),
+  });
+  const { rerender } = render(<VoicePanel api={api} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'English' }));
+  expect(screen.queryByText(/Download this voice/)).toBeNull();
+  rerender(<VoicePanel api={api} requestedVoice="en-kokoro-emma" />);
+  expect(await screen.findByText(/Download this voice/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Khmer' }));
+  fireEvent.click(screen.getByRole('button', { name: 'English' }));
+  expect(screen.getByRole('combobox', { name: 'English voice' }).textContent).toContain('Emma');
 });

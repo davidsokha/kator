@@ -613,7 +613,6 @@ export function ProjectStart({
                 }))}
               />
             </div>
-            <p className="kator-start__note">{t('start.originalsSafe')}</p>
           </div>
           <StartHeroVisual compact={compact} dragActive={dropActive} />
         </div>
@@ -713,107 +712,113 @@ export function ProjectStart({
         </p>
         {library?.recentDamaged ? <Notice tone="warning">{t('start.recentDamaged')}</Notice> : null}
 
-        {recent.length === 0 ? (
-          <EmptyState title={t('start.recentEmpty')} />
-        ) : shown.length === 0 ? (
-          <EmptyState title={t('start.noMatchingProjects')} />
-        ) : preferences.view === 'grid' ? (
-          <ul className="kator-start__list">
-            {shown.map((item) => (
-              <li key={item.path}>
-                <button
-                  type="button"
-                  className="kator-start__project"
-                  disabled={busy || !item.available}
-                  title={item.path}
-                  onClick={() => open(item)}
-                >
-                  <RecentCover project={item} covers={covers} loadCover={loadCover} />
-                  <span className="kator-start__title-row">
-                    <span className="kator-start__name">{item.name}</span>
-                    {openChip(item)}
-                  </span>
-                  {sharesName(item) ? (
-                    <span className="kator-start__detail">{folderName(item.path)}</span>
-                  ) : null}
-                  <span className="kator-start__detail kator-num">
-                    {[lengthOf(item), openedOf(item)].filter(Boolean).join(' · ')}
-                  </span>
-                </button>
-                {menuFor(item)}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <table className="kator-start__table">
-            <thead>
-              <tr>
-                {COLUMNS.map((column) => {
-                  const current = column.id === preferences.sort;
-                  return (
-                    <th
-                      key={column.id}
-                      scope="col"
-                      aria-sort={
-                        current ? (preferences.descending ? 'descending' : 'ascending') : undefined
-                      }
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updatePreferences({
-                            sort: column.id,
-                            descending: current
-                              ? !preferences.descending
-                              : startsDescending(column.id),
-                          })
+        <div className="kator-start__recent-body">
+          {recent.length === 0 ? (
+            <EmptyState title={t('start.recentEmpty')} />
+          ) : shown.length === 0 ? (
+            <EmptyState title={t('start.noMatchingProjects')} />
+          ) : preferences.view === 'grid' ? (
+            <ul className="kator-start__list">
+              {shown.map((item) => (
+                <li key={item.path}>
+                  <button
+                    type="button"
+                    className="kator-start__project"
+                    disabled={busy || !item.available}
+                    title={item.path}
+                    onClick={() => open(item)}
+                  >
+                    <RecentCover project={item} covers={covers} loadCover={loadCover} />
+                    <span className="kator-start__title-row">
+                      <span className="kator-start__name">{item.name}</span>
+                      {openChip(item)}
+                    </span>
+                    {sharesName(item) ? (
+                      <span className="kator-start__detail">{folderName(item.path)}</span>
+                    ) : null}
+                    <span className="kator-start__detail kator-num">
+                      {[lengthOf(item), openedOf(item)].filter(Boolean).join(' · ')}
+                    </span>
+                  </button>
+                  {menuFor(item)}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <table className="kator-start__table">
+              <thead>
+                <tr>
+                  {COLUMNS.map((column) => {
+                    const current = column.id === preferences.sort;
+                    return (
+                      <th
+                        key={column.id}
+                        scope="col"
+                        aria-sort={
+                          current
+                            ? preferences.descending
+                              ? 'descending'
+                              : 'ascending'
+                            : undefined
                         }
                       >
-                        {t(column.labelKey)}
-                        {current ? (
-                          preferences.descending ? (
-                            <ChevronDownIcon size={12} />
-                          ) : (
-                            <CaretUpIcon size={12} />
-                          )
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePreferences({
+                              sort: column.id,
+                              descending: current
+                                ? !preferences.descending
+                                : startsDescending(column.id),
+                            })
+                          }
+                        >
+                          {t(column.labelKey)}
+                          {current ? (
+                            preferences.descending ? (
+                              <ChevronDownIcon size={12} />
+                            ) : (
+                              <CaretUpIcon size={12} />
+                            )
+                          ) : null}
+                        </button>
+                      </th>
+                    );
+                  })}
+                  <th scope="col">
+                    <span className="kator-sr-only">{t('start.menuColumn')}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((item) => (
+                  <tr key={item.path}>
+                    <th scope="row">
+                      <button
+                        type="button"
+                        className="kator-start__row"
+                        disabled={busy || !item.available}
+                        title={item.path}
+                        onClick={() => open(item)}
+                      >
+                        <RecentCover project={item} covers={covers} loadCover={loadCover} />
+                        <span className="kator-start__name">{item.name}</span>
+                        {openChip(item)}
+                        {sharesName(item) ? (
+                          <span className="kator-start__detail">{folderName(item.path)}</span>
                         ) : null}
                       </button>
                     </th>
-                  );
-                })}
-                <th scope="col">
-                  <span className="kator-sr-only">{t('start.menuColumn')}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((item) => (
-                <tr key={item.path}>
-                  <th scope="row">
-                    <button
-                      type="button"
-                      className="kator-start__row"
-                      disabled={busy || !item.available}
-                      title={item.path}
-                      onClick={() => open(item)}
-                    >
-                      <RecentCover project={item} covers={covers} loadCover={loadCover} />
-                      <span className="kator-start__name">{item.name}</span>
-                      {openChip(item)}
-                      {sharesName(item) ? (
-                        <span className="kator-start__detail">{folderName(item.path)}</span>
-                      ) : null}
-                    </button>
-                  </th>
-                  <td>{shapeOf(item)}</td>
-                  <td className="kator-num">{lengthOf(item)}</td>
-                  <td>{openedOf(item)}</td>
-                  <td>{menuFor(item)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+                    <td>{shapeOf(item)}</td>
+                    <td className="kator-num">{lengthOf(item)}</td>
+                    <td>{openedOf(item)}</td>
+                    <td>{menuFor(item)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
       </section>
 
       {asking ? (

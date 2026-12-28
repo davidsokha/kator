@@ -52,11 +52,10 @@ const inspect = (film: Film, clipId: string) => {
 };
 
 describe('blending', () => {
-  it('is chosen by name in the Inspector, with what each choice is for', () => {
+  it('is chosen by name in the Inspector', () => {
     const sent = inspect(lit(), 'light');
     const choice = screen.getByRole('combobox', { name: 'Blend with what is below' });
     expect(choice.textContent).toContain('Screen');
-    expect(screen.getByText(/^Black disappears/)).toBeDefined();
     fireEvent.click(choice);
     const options = screen.getAllByRole('option', { hidden: true });
     expect(options.map((option) => option.textContent)).toEqual([

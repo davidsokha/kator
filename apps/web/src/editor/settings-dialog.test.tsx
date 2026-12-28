@@ -429,6 +429,9 @@ describe('SettingsDialog in EditorShell', () => {
       hidden: true,
       name: 'Language',
     });
+    const themeGroup = within(dialog).getByRole('group', { hidden: true, name: 'Theme' });
+    expect(languageBtn.compareDocumentPosition(themeGroup)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(languageBtn.querySelector('.kator-select-trigger__icon svg')).toBeTruthy();
     fireEvent.click(languageBtn);
     fireEvent.click(screen.getByRole('option', { hidden: true, name: 'ខ្មែរ (Khmer)' }));
 
