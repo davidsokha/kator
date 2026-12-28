@@ -43,6 +43,7 @@ import {
   formatDubbingSrt,
   resolveDubbingAudioOutputDir,
   synthesizeDubbingBatch,
+  takeForAttempt,
   type CueSynthesizer,
 } from './dubbing-tts.js';
 import type { LocalModelManager } from './local-models.js';
@@ -143,6 +144,20 @@ export class DubbingRouteController {
 
   isRunning(): boolean {
     return Array.from(this.#sessions.values()).some((record) => record.abortController !== null);
+  }
+
+  /** The dub kept for a scope, open now or saved earlier. */
+  findDub(stateDir: string, scope: string, assetId: string): SessionRecord | null {
+    return (
+      Array.from(this.#sessions.values())
+        .reverse()
+        .find((record) => record.scope === scope) ?? restoreDub(stateDir, scope, assetId)
+    );
+  }
+
+  /** Makes a dub from elsewhere one of the open ones, so that the panel shows and continues it. */
+  openDub(record: SessionRecord): void {
+    this.#sessions.set(record.session.sessionId, record);
   }
 
   listSessions(): readonly DubbingSession[] {
@@ -316,7 +331,7 @@ export class DubbingRouteController {
             missingModels: (
               await inspectMissingDubbingModels(deps.models, restored.session.mode)
             ).filter((m) => !source?.lines.length || m.id.startsWith('vox')),
-            ...(source ? { placement: source.placement } : {}),
+            ...(source ? { target: source.target, placement: source.placement } : {}),
           };
           this.#sessions.set(restored.session.sessionId, restored);
           deps.writeJson(res, 200, { session: restored.session });
@@ -676,7 +691,9 @@ export class DubbingRouteController {
         if (reuseExistingCues) {
           if (regenerateCueId) {
             cues = cues.map((c) =>
-              c.id === regenerateCueId && !c.locked ? { ...c, cacheKey: null } : c,
+              c.id === regenerateCueId && !c.locked
+                ? { ...c, cacheKey: null, take: takeForAttempt(c, 2) }
+                : c,
             );
           }
         } else {
@@ -809,7 +826,7 @@ export class DubbingRouteController {
             (!inventory.pocketInstalled ||
               (speechQuality !== 'fast' && speechQuality !== 'balanced'));
           rec.session = { ...rec.session, speechQuality, speechInventory: inventory };
-          const runSynthesizer: CueSynthesizer = async ({ cue, voice }) => {
+          const runSynthesizer: CueSynthesizer = async ({ cue, voice, attempt }) => {
             const grant = voiceReferences.get(voice.referenceId);
             const resolved = await deps.resolveVoiceReference!(voice.referenceId, grant);
             if (!resolved || !resolved.authorized || !resolved.referenceText.trim()) {
@@ -827,6 +844,7 @@ export class DubbingRouteController {
             const { result, filePath } = await generateKhmerSpeech({
               ...(speechQuality === 'standard' ? {} : { quality: speechQuality }),
               premium,
+              take: takeForAttempt(cue, attempt),
               signal: controller.signal,
               onBackend: (voiceBackend) => {
                 rec.session = { ...rec.session, voiceBackend };

@@ -256,6 +256,14 @@ it('repairs only the bad segment, reuses unchanged lines and never publishes rej
   expect(new Set(guidance).size).toBe(9);
   // Take 1 falls back to 1.8, which no later take starts with.
   expect(guidance.slice(2)).not.toContain('1.8');
+
+  // Without a number, the same words again are the next reading, and other words the first.
+  const next = async (text: string, quality?: 'draft') => {
+    await run(text, quality);
+    return requests.at(-1)!.cfg;
+  };
+  expect([await next('Me!'), await next('Me!'), await next('Me!')]).toEqual([2, 2.2, 1.7]);
+  expect([await next('You!', 'draft'), await next('You!')]).toEqual([2, 2]);
 });
 it('compresses only extended near-silence and preserves voiced boundaries', () => {
   const samples = new Int16Array(24000);

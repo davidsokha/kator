@@ -41,6 +41,8 @@ Ask an agent for footage you do not have, such as an animated background or char
 
 Ask an agent for Khmer narration, and it writes the lines, speaks them with one of Kator's own voices on your computer and fits them to the pictures in the same edit. This needs a voice model from **Settings → Local AI** (Windows). Listen before you accept it. In a Codex chat with a model that can hear, such as GPT-6.3-Astra, the agent can listen to its edit too and correct what sounds wrong. Kator asks you once in each chat before it sends sound. Voices you saved are only for you to choose.
 
+Ask an agent to dub a clip into Khmer. It translates what is said, gives each speaker one of Kator's own voices, and Kator speaks the lines at their times with the original sound quiet underneath. To listen to the dub or change a line, select the clip and open **Dub** under **Voice**. Only the lines you change are spoken again. Lines you lock there stay as they are when the agent changes the dub. The voices do not follow the lips.
+
 Switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Speech you add goes straight onto the timeline, and **Ctrl+Z** takes it off again. Approve a dub in **Version history** (the clock button in the title bar).
 
 **Export** saves an MP4 in `Kator Projects/Exports` in your home folder unless you choose another folder. Kator remembers your choice and tells you when the finished sound is too loud.

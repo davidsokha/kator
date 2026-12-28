@@ -53,6 +53,11 @@ export interface CueSynthesizerOutput {
   readonly durationMs: number;
 }
 
+/** The reading to ask for: each attempt must differ, because the same one comes out the same. */
+export function takeForAttempt(cue: Pick<DubbingCue, 'take'>, attempt: number): number {
+  return (((cue.take ?? 1) + attempt - 2) % 9) + 1;
+}
+
 export type CueSynthesizer = (input: CueSynthesizerInput) => Promise<CueSynthesizerOutput>;
 
 /**
@@ -60,7 +65,7 @@ export type CueSynthesizer = (input: CueSynthesizerInput) => Promise<CueSynthesi
  * without re-running VoxPocket when another line is edited.
  */
 export function computeCueCacheKey(
-  cue: Pick<DubbingCue, 'spokenText' | 'speakerId' | 'startMs' | 'endMs'>,
+  cue: Pick<DubbingCue, 'spokenText' | 'speakerId' | 'startMs' | 'endMs' | 'take'>,
   voice: Pick<DubbingVoiceAssignment, 'referenceId' | 'pitchRatio'>,
   premium = false,
   speechQuality: import('@kator/contracts').DubQuality = 'standard',
@@ -74,6 +79,7 @@ export function computeCueCacheKey(
         pitchRatio: Number(voice.pitchRatio.toFixed(3)),
         ...(premium ? { model: 'voxcpm2-10' } : {}),
         ...(speechQuality === 'standard' ? {} : { speechQuality }),
+        ...((cue.take ?? 1) > 1 ? { take: cue.take } : {}),
         budgetWindow: cue.endMs - cue.startMs,
       }),
     )
