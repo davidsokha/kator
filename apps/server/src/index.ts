@@ -55,6 +55,7 @@ import {
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
 import { GeneratedClipMaker } from './clips/generated-clips.js';
+import { getSeparationReadiness, separateBackgroundAudio } from './audio-separation.js';
 import { localSpeech, localVoice, type AgentSpeechMaker } from './agent/agent-speech.js';
 import { AgentDubber } from './agent/agent-dub.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
@@ -3806,7 +3807,11 @@ export async function stageDubbingSessionProposal(
     const dubClipId = `dub-${session.sessionId.replace(/[^A-Za-z0-9_-]/g, '')}-${stageSuffix}`;
     // Lines of an agent's dub that the user changed take the place of the dub on the timeline.
     if (placement && target?.source === AGENT_DUB_SOURCE) {
-      const placed = agentDubCommands(refreshed.document, placement, dubAsset, dubClipId);
+      const placed = agentDubCommands(
+        ...([refreshed.document, placement, dubAsset] as const),
+        dubClipId.slice('dub-'.length),
+        Boolean(session.separation),
+      );
       if (!placed) return { proposalId: 'conflict-' + session.sessionId, status: 'rejected' };
       return stageDub(placed);
     }
@@ -4411,6 +4416,10 @@ export async function startLocalServer(
     voice: localVoice(voiceHere),
     dubs: dubbingController,
     premium: async () => (await speechInventory(localModels)).premiumInstalled,
+    music: {
+      ready: () => getSeparationReadiness(localModels),
+      separate: (part) => separateBackgroundAudio({ ...part, models: localModels }),
+    },
   });
 
   if (runtime) {

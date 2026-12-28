@@ -10,9 +10,16 @@ import {
 } from '@kator/contracts';
 import { createRationalTime, everyClip } from '@kator/core';
 import {
+  AudioSeparationError,
+  type SeparationArtifactPaths,
+  type getSeparationReadiness,
+  type separateBackgroundAudio,
+} from '../audio-separation.js';
+import {
   AGENT_DUB_SOURCE,
   agentDubCommands,
   agentDubSignature,
+  originalSounds,
   resolveDubPlacement,
 } from '../dub-placement.js';
 import { dubbingScope, saveDub, type DubbingRecord } from '../dubbing-checkpoint.js';
@@ -44,11 +51,19 @@ const EDGE_MS = 100;
 const MAX_HEARD_BYTES = 16 * 1024;
 
 type Times = 'source' | 'timeline';
+type Placement = NonNullable<ReturnType<typeof resolveDubPlacement>>;
 interface DubLine extends SpeechLine {
   readonly startMs: number;
   readonly endMs: number;
 }
 type Dubs = Pick<DubbingRouteController, 'findDub' | 'openDub'>;
+/** Takes the voices out of a recording and leaves its music and effects. */
+interface MusicKeeper {
+  readonly ready: () => ReturnType<typeof getSeparationReadiness>;
+  readonly separate: (
+    part: Omit<Parameters<typeof separateBackgroundAudio>[0], 'models'>,
+  ) => Promise<SeparationArtifactPaths>;
+}
 
 const refuse = (message: string) => new ServerOperationError('UNSUPPORTED_MUTATION', message, 400);
 
@@ -121,6 +136,7 @@ export class AgentDubber {
       readonly stateDir: string;
       readonly voice: Voice;
       readonly dubs: Dubs;
+      readonly music: MusicKeeper;
       /** Whether the better voice model speaks, which is part of what a line is known by. */
       readonly premium: () => Promise<boolean>;
       readonly waitMs?: number | undefined;
@@ -183,6 +199,9 @@ export class AgentDubber {
     if (args['lines'] === undefined) return this.read(find(), times, base);
     const lines = parseDubLines(args['lines'], base, placement.durationMs);
     keepsWhatTheUserChose(find(), lines, base);
+    const keepMusic = args['keepMusic'] ?? Boolean(find()?.session.separation);
+    if (typeof keepMusic !== 'boolean') throw refuse('dub_clip.keepMusic must be true or false');
+    if (keepMusic) await this.canKeepMusic(asset, originalSounds(document, placement.clip));
     try {
       await voice.ready();
     } catch (error) {
@@ -190,7 +209,10 @@ export class AgentDubber {
     }
     const jobId = createHash('sha256')
       .update(
-        JSON.stringify([scope, metadata.activeRevision, lines, find()?.session.updatedAt ?? null]),
+        JSON.stringify([
+          ...[scope, metadata.activeRevision, lines, keepMusic],
+          find()?.session.updatedAt ?? null,
+        ]),
       )
       .digest('hex')
       .slice(0, 16);
@@ -206,23 +228,41 @@ export class AgentDubber {
         const record = this.record(prior, {
           ...{ scope, lines, clipId: clip.id, assetId: asset.assetId },
           ...{ revision: metadata.activeRevision, premium: await this.options.premium() },
-          placement,
+          ...{ placement, keepMusic },
         });
         dubs.openDub(record);
-        const recording = await this.speak(record, placement.durationMs, signal, progress, (mix) =>
-          project.prepareGeneratedAudio(mix, 'Khmer dub'),
-        );
+        const recording = await this.speak(record, {
+          ...{ asset, placement, keepMusic, progress },
+          outer: signal,
+          keep: (mix) => project.prepareGeneratedAudio(mix, 'Khmer dub'),
+        });
         const reply = await this.describe(record, signal);
         if (!recording) return { lines: reply, note: NOT_READY };
-        // Unique for each recording, so that a new dub can take the place of an earlier one.
-        const id = `dub-${recording.assetId.slice(-12)}-${jobId.slice(0, 6)}`;
-        const commands = agentDubCommands(document, placement, recording, id);
+        const name = `${recording.assetId.slice(-12)}-${jobId.slice(0, 6)}`;
+        const commands = agentDubCommands(document, placement, recording, name, keepMusic);
         return commands
-          ? { lines: reply, commands, note: READY }
+          ? { lines: reply, commands, note: keepMusic ? `${READY} ${WITH_MUSIC}` : READY }
           : { lines: reply, note: OTHER_DUB_THERE };
       },
       input.signal,
     );
+  }
+
+  private async canKeepMusic(
+    asset: MediaAssetRecord,
+    sounds: ReturnType<typeof originalSounds>,
+  ): Promise<void> {
+    if (!sounds) {
+      throw refuse(
+        'keepMusic switches the original sound of the clip off, but its track is locked or its volume changes over time. Leave keepMusic out, or ask the user',
+      );
+    }
+    if (!asset.hasAudio || !sounds.length) {
+      throw refuse('This clip plays no sound of its own, so there is no music to keep');
+    }
+    const { modelInstalled, workerAvailable } = await this.options.music.ready();
+    if (!workerAvailable) throw refuse('Kator cannot separate voices from music on this computer');
+    if (!modelInstalled) throw refuse(NO_MUSIC_MODEL);
   }
 
   /** The lines as they are now, also after the user changed them in the panel. */
@@ -230,6 +270,7 @@ export class AgentDubber {
     return {
       status: 'completed' as const,
       times,
+      ...(record?.session.separation ? { keepMusic: true } : {}),
       lines: (record?.session.cues ?? []).map((cue) => ({
         startMs: cue.startMs + base,
         endMs: cue.endMs + base,
@@ -251,10 +292,12 @@ export class AgentDubber {
       readonly assetId: string;
       readonly revision: string;
       readonly premium: boolean;
-      readonly placement: NonNullable<ReturnType<typeof resolveDubPlacement>>;
+      readonly placement: Placement;
+      readonly keepMusic: boolean;
     },
   ): DubbingRecord {
     const { scope, lines, clipId, assetId, revision, premium } = input;
+    const kept = input.keepMusic ? prior : null;
     const { atMs, inMs, durationMs } = input.placement;
     const voices = [...new Set(lines.map(({ voiceId }) => voiceId))].map(
       (id): DubbingVoiceAssignment => {
@@ -308,8 +351,8 @@ export class AgentDubber {
     });
     const session = prior?.session ?? createDubbingSession({ assetId });
     return {
-      ...{ scope, abortController: null, dialoguePath: null, meBedPath: null, mixAudioPath: null },
-      cueAudioPaths,
+      ...{ scope, abortController: null, cueAudioPaths, mixAudioPath: null },
+      ...{ dialoguePath: kept?.dialoguePath ?? null, meBedPath: kept?.meBedPath ?? null },
       session: {
         ...session,
         target: { clipId, revision, source: AGENT_DUB_SOURCE },
@@ -323,6 +366,7 @@ export class AgentDubber {
         ...{ voices, cues, stage: 'synthesizing', failedStep: null, errorCode: null },
         ...{ speechQuality: 'standard', speechModel },
         ...{ mixAvailable: false, stagedProposalId: null, progress: 0 },
+        separation: kept?.meBedPath ? kept.session.separation : null,
         updatedAt: new Date().toISOString(),
       },
     };
@@ -331,11 +375,17 @@ export class AgentDubber {
   /** Speaks the lines that are new, and mixes all of them once each fits its time. */
   private async speak(
     record: DubbingRecord,
-    durationMs: number,
-    outer: AbortSignal,
-    progress: (fraction: number) => void,
-    keep: (mix: string) => Promise<MediaAssetRecord>,
+    input: {
+      readonly asset: MediaAssetRecord;
+      readonly placement: Placement;
+      readonly keepMusic: boolean;
+      readonly outer: AbortSignal;
+      readonly progress: (fraction: number) => void;
+      readonly keep: (mix: string) => Promise<MediaAssetRecord>;
+    },
   ): Promise<MediaAssetRecord | null> {
+    const { asset, keepMusic, outer, progress, keep } = input;
+    const { inMs, durationMs } = input.placement;
     const { stateDir, voice } = this.options;
     const outDir = resolveDubbingAudioOutputDir(stateDir, record.session.sessionId);
     const cuesDir = path.join(outDir, 'cues');
@@ -361,7 +411,7 @@ export class AgentDubber {
         totalDurationMs: durationMs,
         signal,
         onProgress: (done, total) => {
-          progress(done / total);
+          progress((done / total) * (keepMusic && !record.meBedPath ? 0.5 : 1));
           update({ progress: done / total });
         },
         onCueReady: (cue, file) => {
@@ -401,11 +451,30 @@ export class AgentDubber {
       );
       let recording: MediaAssetRecord | null = null;
       if (ready) {
-        update({ cues: fitted, stage: 'mixing' });
+        update({ cues: fitted });
+        if (keepMusic && !record.meBedPath) {
+          update({ stage: 'separating', progress: null });
+          saveDub(stateDir, record);
+          const { dialoguePath, meBedPath, result } = await this.options.music.separate({
+            ...{ assetId: asset.assetId, sourceMediaPath: asset.locator, signal },
+            outputRootDir: path.join(outDir, 'separation'),
+            range: {
+              ...{ startMs: inMs, durationMs },
+              streamIndex: asset.selectedAudioStream?.streamIndex,
+            },
+            onProgress: (fraction) => {
+              progress(0.5 + fraction / 2);
+              update({ workFraction: fraction });
+            },
+          });
+          Object.assign(record, { dialoguePath, meBedPath });
+          update({ separation: result, workFraction: null });
+        }
+        update({ stage: 'mixing' });
         const outputPath = path.join(outDir, 'dub-mix.wav');
         await mixDubbingAudio({
           cues: fitted.map((cue) => ({ cue, wavPath: record.cueAudioPaths.get(cue.id)! })),
-          ...{ totalDurationMs: durationMs, outputPath, signal },
+          ...{ totalDurationMs: durationMs, outputPath, signal, meBedPath: record.meBedPath },
         });
         recording = await keep(outputPath);
         record.mixAudioPath = outputPath;
@@ -422,17 +491,19 @@ export class AgentDubber {
       saveDub(stateDir, record);
       return recording;
     } catch (error) {
+      const unseparated = error instanceof AudioSeparationError && !signal.aborted;
       update({
         stage: signal.aborted ? 'cancelled' : 'failed',
         failedStep: record.session.stage,
-        errorCode: signal.aborted ? null : 'DUBBING_SPEECH_FAILED',
-        progress: null,
+        errorCode: signal.aborted ? null : unseparated ? error.code : 'DUBBING_SPEECH_FAILED',
+        ...{ progress: null, workFraction: null },
       });
       try {
         saveDub(stateDir, record);
       } catch {
         // The first error says more.
       }
+      if (unseparated) throw refuse(MUSIC_FAILED);
       throw speechFailure(signal.aborted ? new TtsGenerationError('TTS_CANCELLED') : error);
     } finally {
       record.abortController = null;
@@ -478,10 +549,16 @@ export class AgentDubber {
 
 const READY =
   'Every line fits. Put these commands into your edit as they are. lines names only those worth a look: compare heard with what you wrote.';
+const WITH_MUSIC =
+  'They switch the original sound of the clip off, because its music and effects are in the dub now.';
+const NO_MUSIC_MODEL =
+  'keepMusic needs the model that separates voices from music. Ask the user to download it in Settings -> Local AI, or leave keepMusic out.';
+const MUSIC_FAILED =
+  'Kator could not separate the voices from the music of this clip. The spoken lines are kept: send them again to try once more, or with keepMusic false.';
 const NOT_READY =
   'There is no recording yet, because some lines have a problem. Correct those and send all lines again; the others are not spoken again.';
 const OTHER_DUB_THERE =
-  'The dub is made and opens under Voice, Dub. Other dubbing lies over a part of this clip on the timeline, so it cannot be placed. Ask the user what to do with that.';
+  'The dub is made and opens under Voice, Dub. It cannot be placed, because other dubbing lies over a part of this clip on the timeline, or the original sound cannot be switched off. Ask the user what to do with that.';
 
 /** Lines the user locked, and voices only the user may choose, are not for an agent to replace. */
 function keepsWhatTheUserChose(

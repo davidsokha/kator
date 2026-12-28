@@ -7,10 +7,12 @@ import type { DubbingSession, EditCommand } from '@kator/contracts';
 import {
   clipDuckOthers,
   clipTimelineDuration,
+  clipVolume,
   rationalTimeToSeconds,
   type ParsedClip,
 } from '@kator/core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AudioSeparationError } from '../audio-separation.js';
 import { agentDubSignature, resolveDubPlacement } from '../dub-placement.js';
 import { dubSaved, dubbingScope } from '../dubbing-checkpoint.js';
 import { DubbingRouteController, type DubbingRouteDeps } from '../dubbing-routes.js';
@@ -67,6 +69,10 @@ describe('dub_clip', () => {
   let seconds: (text: string) => number;
   let delayMs: number;
   let recordings = 0;
+  /** Parts of the source that the stand-in separator worked on, and what it answers. */
+  let separated: object[];
+  let modelInstalled: boolean;
+  let separationFails: boolean;
   let waitMs: number | undefined;
 
   const newDubber = () =>
@@ -76,6 +82,30 @@ describe('dub_clip', () => {
       // As for the panel, which finds no models here.
       premium: async () => false,
       waitMs,
+      music: {
+        ready: async () => ({ modelInstalled, workerAvailable: true, workerProblem: null }),
+        separate: async ({ assetId, outputRootDir, range }) => {
+          if (separationFails) throw new AudioSeparationError('SEPARATION_FAILED');
+          separated.push(range!);
+          const separationId = `sep-${String(separated.length).padStart(16, '0')}`;
+          const folder = path.join(outputRootDir, separationId);
+          fs.mkdirSync(folder, { recursive: true });
+          const [dialoguePath, meBedPath] = ['dialogue', 'me_bed'].map((name) => {
+            const file = path.join(folder, `${name}.wav`);
+            const tone = `sine=f=300:r=44100:d=${String(range!.durationMs / 1000)}`;
+            execFileSync(ffmpeg, [...['-v', 'error', '-f', 'lavfi', '-i', tone, '-ac', '2', file]]);
+            return file;
+          }) as [string, string];
+          return {
+            ...{ separationId, dialoguePath, meBedPath },
+            result: {
+              ...{ separationId, assetId, durationMs: range!.durationMs, sampleRate: 44_100 },
+              ...{ channels: 2, activeDevice: 'cpu', fallbackTriggered: false },
+              ...{ dialogueSha256: 'a', meBedSha256: 'b' },
+            },
+          };
+        },
+      },
       voice: {
         ready: async () => undefined,
         hear: (recording) => hear(recording),
@@ -105,6 +135,9 @@ describe('dub_clip', () => {
     hear = async () => undefined;
     seconds = () => 0.8;
     delayMs = 0;
+    separated = [];
+    modelInstalled = true;
+    separationFails = false;
     waitMs = undefined;
     dubber = newDubber();
   }, 30_000);
@@ -492,6 +525,124 @@ describe('dub_clip', () => {
     await dub([line(1950, 3000, HELLO)]);
     expect(saved().session.cues[0]!.startMs).toBe(0);
     await expect(dub([line(1000, 3000, HELLO)])).rejects.toThrow(/2000 to 6000 ms/);
+  }, 30_000);
+
+  it('keeps the music of the clip, and plays it instead of the original sound', async () => {
+    const lines = [line(1000, 2500, HELLO), line(4000, 5500, BYE, he)];
+    const music = (value: unknown, sent: unknown = lines) =>
+      call({ clipId: clip().id, times: 'source', lines: sent, keepMusic: value });
+    /** What is heard of the clip itself, apart from the dub. */
+    const original = () =>
+      state()
+        .document.tracks.filter(({ id }) => id !== 'audio-dub-km')
+        .flatMap(({ clips }) => clips)
+        .filter((item) => item.tag === 'audio' || item.attrs['data-kator-audio'] !== 'off')
+        .map(clipVolume);
+    expect(original()).toEqual([100]);
+    // A line that does not fit costs no separation.
+    seconds = () => 9;
+    expect((await music(true)).commands).toBeUndefined();
+    expect(separated).toEqual([]);
+    seconds = () => 0.8;
+    const other = [line(1000, 2500, THANKS), lines[1]];
+    await music(true, [other[0], line(4000, 5500, HELLO, he)]);
+    const made = await music(true, other.slice(0, 1));
+    expect(made.note).toContain('music and effects are in the dub');
+    expect(separated).toEqual([{ startMs: 0, durationMs: 8000, streamIndex: undefined }]);
+    await accept(made.commands!);
+    expect(original()).toEqual([0]);
+    expect(clipDuckOthers(dubClips()[0]!)).toBeNull();
+    // The music plays on where nobody speaks.
+    expect(level(5, 7.9)).toBeGreaterThan(-40);
+
+    // Left out, it stays, and the panel keeps it as well.
+    const read = await call({ clipId: clip().id, times: 'source' });
+    expect(read).toMatchObject({ keepMusic: true });
+    await music(undefined, [line(1000, 2500, HELLO, he)]);
+    controller = new DubbingRouteController();
+    dubber = newDubber();
+    const session = await openPanel();
+    const { body } = await panel('POST', `/${session.sessionId}/generate`, {
+      regenerateCueId: session.cues[0]!.id,
+    });
+    expect(body.session).toMatchObject({ mixAvailable: true });
+    expect(separated).toHaveLength(1);
+    expect(level(5, 7.9)).toBeGreaterThan(-40);
+    const staged = await stageDubbingSessionProposal(project.manager, {
+      ...{ session: body.session!, mixAudioPath: saved().mixAudioPath },
+    });
+    await project.manager.approveProposal(staged.proposalId, state().metadata.activeRevision);
+    expect(original()).toEqual([0]);
+
+    // Without it, the original sound is back under the dub.
+    await accept((await music(false, [line(1000, 2500, THANKS)])).commands!);
+    expect(original()).toEqual([100]);
+    expect(dubClips().map(clipDuckOthers)).toEqual([20]);
+    expect(level(5, 7.9)).toBeLessThan(-80);
+  }, 60_000);
+
+  it('switches off the linked sound of a picture, and leaves other sound alone', async () => {
+    const video = clip();
+    const asset = state().metadata.assets.find(({ aliasPath }) => aliasPath === video.sourcePath)!;
+    const sound = (clipId: string, trackId: string, linkId?: string) => ({
+      ...{ kind: 'insertClip', clipId, trackId, mediaId: asset.assetId, at: video.at },
+      ...{ sourceIn: video.sourceIn, sourceOut: video.sourceOut },
+      ...(linkId ? { linkId } : {}),
+    });
+    // As the editor places a video, and the same recording once more as a sound of its own.
+    await project.manager.applyHumanEdit({
+      ...{ requestId: 'separate', projectId: state().metadata.projectId, actor: 'human' },
+      baseRevision: state().metadata.activeRevision,
+      commands: [
+        { kind: 'addTrack', trackId: 'a2', trackKind: 'audio' },
+        { kind: 'addTrack', trackId: 'a3', trackKind: 'audio' },
+        sound('linked', 'a2', 'pair'),
+        sound('alone', 'a3'),
+        { kind: 'setLink', clipIds: [video.id, 'linked'], linkId: 'pair' },
+        { kind: 'setEmbeddedAudio', clipId: video.id, enabled: false },
+        { kind: 'setClipAudio', clipId: 'linked', volume: 70, duckOthers: 40 },
+      ],
+    } as never);
+    const made = await call({
+      ...{ clipId: video.id, times: 'source', keepMusic: true },
+      lines: [line(1000, 2500, HELLO)],
+    });
+    expect(made.commands!.filter(({ kind }) => kind === 'setClipAudio')).toEqual([
+      { kind: 'setClipAudio', clipId: 'linked', volume: 0, duckOthers: null },
+      expect.objectContaining({ volume: 100, duckOthers: null }),
+    ]);
+    await accept(made.commands!);
+  }, 30_000);
+
+  it('says why it cannot keep the music, before it speaks', async () => {
+    const music = () =>
+      call({
+        ...{ clipId: clip().id, times: 'source', keepMusic: true },
+        lines: [line(1000, 2500, HELLO)],
+      });
+    modelInstalled = false;
+    await expect(music()).rejects.toThrow(/Settings -> Local AI/);
+    modelInstalled = true;
+    const track = (locked: boolean) =>
+      project.manager.applyHumanEdit({
+        requestId: `lock-${String(locked)}`,
+        projectId: state().metadata.projectId,
+        ...{ actor: 'human', baseRevision: state().metadata.activeRevision },
+        commands: state().document.tracks.map(({ id }) => ({
+          ...{ kind: 'setTrack', trackId: id, locked },
+        })),
+      } as never);
+    await track(true);
+    await expect(music()).rejects.toThrow(/locked/);
+    await track(false);
+    expect(spoken).toEqual([]);
+    // The spoken lines are not lost when the separation fails.
+    separationFails = true;
+    await expect(music()).rejects.toThrow(/could not separate/);
+    expect(saved().session).toMatchObject({ stage: 'failed', errorCode: 'SEPARATION_FAILED' });
+    separationFails = false;
+    expect((await music()).commands).toBeDefined();
+    expect(spoken).toHaveLength(1);
   }, 30_000);
 
   it('refuses what it cannot dub', async () => {

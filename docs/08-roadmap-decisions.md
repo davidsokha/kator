@@ -1253,9 +1253,23 @@ The third step of [speech for agents](#speech-for-agents-2026-12-28).
 - **Kept by clip, not by revision.** Other dubs belong to one revision of the project. This one would be lost as soon as the edit is accepted, so it belongs to the clip and the part of the source that it plays. A clip that is trimmed later starts without a dub.
 - **Placing it again** replaces the earlier dub of the same time range and keeps its volume and ducking. Other dubbing that overlaps is never replaced.
 - **Another reading.** **Regenerate** in **Dub**, and speaking the same words again in **Voice**, now give the next take. Before, they gave the same recording, because the voice engine always starts from the same noise.
-- **Limits.** Khmer only, the six voices that come with Kator, clips at normal speed and 60 lines for each clip. The words do not follow the lips. The music of the original gets quieter together with its voices; keeping it is the next step.
+- **Limits.** Khmer only, the six voices that come with Kator, clips at normal speed and 60 lines for each clip. The words do not follow the lips. The music of the original gets quieter together with its voices, unless it is [kept](#agents-keep-the-music-of-a-dubbed-clip-2026-12-28).
 - **Live run.** A 26-second clip with two synthetic English speakers, on a laptop with an RTX 3080, VoxCPM2 and Krama. Codex with `gpt-6.3-astra` transcribed, translated and dubbed it in one request and 110 seconds, as eight lines in two voices that all fit. In a first run the lines began up to 1.5 s before the speakers, because the transcript was rounded to whole seconds. Agents are now told to look for the pauses, and lines then began about 0.1 s after the speakers did.
 - **Not checked.** How the translation and the voices sound to a Khmer speaker, real footage with noise or people who talk at once, a dub by Claude, and the steps in the desktop app.
+
+## Agents keep the music of a dubbed clip (2026-12-28)
+
+The fourth and last step of [speech for agents](#speech-for-agents-2026-12-28).
+
+- **What it is.** With `keepMusic`, `dub_clip` takes the original voices out of the clip and keeps its music and effects, as the **Dub** panel does, with the same model (HTDemucs) on this computer. The music gets softer while someone speaks and comes back in the pauses.
+- **In the dub, not beside it.** `duckOthers` lowers other sound for the whole length of a dub, also in its pauses. Mixed into the dub, the music follows each line. The panel keeps it when the user changes a line.
+- **The original is switched off.** The edit sets the volume of the clip's own sound to 0, on its linked audio clip where it has one. Other sound in the film plays on. A later dub without the music sets it back to 100%, not to an earlier volume. Removing the dub by hand leaves it at 0, unless that is done with undo.
+- **Refused before any work** when the separation model is missing, the clip has no sound, or its sound is on a locked track or changes its volume over time.
+- **Only what is needed.** Kator separates the part of the source that the clip plays, once, and only after all lines fit.
+- **Measured** on one synthetic mix of speech with a chord and a beat: the voices were about 15 dB quieter than before, and the music kept its level within 0.2 dB. Separating 26 s took 27 s on the CPU of a Ryzen 9 5900HS laptop.
+- **Live run.** Codex with `gpt-6.3-astra` dubbed that clip with its music kept, in one request and 114 seconds. It asked before it listened.
+- **Limits.** The model takes singing out with the speech. A trace of the original voices stays.
+- **Not checked.** Real footage with music, how the result sounds to a person, and the steps in the desktop app.
 
 ## ADR-AL-02 — Original Khmer-first cue-level caption presets (2026-12-27)
 
