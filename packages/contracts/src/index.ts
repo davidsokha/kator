@@ -7,8 +7,9 @@ export const PHASE_0_PROJECT_SCHEMA_VERSION = 1 as const;
  *
  * 2: cropped and turned pictures, which 0.1.0-alpha.6 cannot open, and clip speed and linked sound,
  * which it would ignore.
+ * 3: groups of clips, which 0.1.0-alpha.8 cannot open.
  */
-export const DATA_FORMAT_VERSION = 2 as const;
+export const DATA_FORMAT_VERSION = 3 as const;
 
 export const KATOR_ERROR_CODES = [
   'SOURCE_RANGE_OUT_OF_BOUNDS',
