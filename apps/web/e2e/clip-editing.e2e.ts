@@ -150,7 +150,8 @@ test.describe('clip editing', () => {
     await page.keyboard.press('Control+v');
     await expect(clips).toHaveCount(before + 6);
     await expect(selected).toHaveCount(2);
-    expect(await revision()).toBe(copiedAt + 2);
+    // The pasted clips are drawn before the server has saved them.
+    await expect.poll(revision).toBe(copiedAt + 2);
     await expect(page.locator('.kator-timeline-track-row--video')).toHaveCount(1);
     await page.screenshot({ path: test.info().outputPath('pasted.png') });
 

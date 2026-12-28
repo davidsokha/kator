@@ -230,9 +230,11 @@ test('makes a group, opens it, moves a piece and ungroups', async ({ page, proje
   for (let step = 0; step < 12; step += 1) await page.keyboard.press('ArrowRight');
   await page.getByRole('button', { name: 'Shapes', exact: true }).click();
   const start = await revision();
-  await page.getByRole('button', { name: 'Insert Box at playhead' }).click();
+  await page.getByRole('option', { name: 'Box', exact: true }).click();
+  await page.getByRole('button', { name: 'Add shape' }).click();
   await expect.poll(revision).toBe(start + 1);
-  await page.getByRole('button', { name: 'Insert Arrow at playhead' }).click();
+  await page.getByRole('option', { name: 'Arrow', exact: true }).click();
+  await page.getByRole('button', { name: 'Add shape' }).click();
   await expect.poll(revision).toBe(start + 2);
   const clips = page.locator('[data-clip-id]');
   const [box, arrow] = [clips.filter({ hasText: 'Box' }), clips.filter({ hasText: 'Arrow' })];

@@ -243,7 +243,9 @@ test('blends a clip from the Inspector', async ({ page, project }) => {
   await page.getByRole('combobox', { name: 'Blend with what is below' }).click();
   await page.getByRole('option', { name: 'Screen' }).click();
   await expect.poll(revision).toBe(start + 1);
-  await expect(page.getByText('Black disappears.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Blend with what is below' })).toContainText(
+    'Screen',
+  );
   await expect.poll(async () => difference(await seen(page), plain)).toBeGreaterThan(10);
   await page.screenshot({ path: test.info().outputPath('inspector.png') });
   await page.locator('.kator-timeline-toolbar__summary').click();

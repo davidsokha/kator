@@ -95,7 +95,7 @@ test('accepts the Tauri-injected connection with HTTP bootstrap disabled', async
     }, connection);
     await page.goto(editorUrl);
     await expect(page.getByRole('button', { name: 'Add videos or photos' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Start empty' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Choose a blank video shape' })).toBeVisible();
   } finally {
     if (child) await stopChild(child);
     fs.rmSync(root, { recursive: true, force: true });
