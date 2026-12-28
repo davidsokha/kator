@@ -1231,6 +1231,17 @@ The second step of [speech for agents](#speech-for-agents-2026-12-28). The owner
 - **Asked first.** The permission card says that sound is sent, to whom, and that it includes voices in the footage. It appears in every edit mode, also Full access, and covers one chat. Declining sends nothing.
 - **Agents that cannot hear.** `make_speech` returns `heard`, what Krama made of each line on this computer, when Khmer transcription is installed. Kator does not judge it, because recognition makes mistakes of its own; the agent compares it with its words. `take` asks for another reading of the same line.
 
+## Speech for agents with real voices (2026-12-28)
+
+The Windows run that the first step of [speech for agents](#speech-for-agents-2026-12-28) left open, on a laptop with an RTX 3080 (8 GB, Vulkan), VoxCPM2 Q8 and Krama. It found three faults that stand-in tones had hidden.
+
+- **`take` changed nothing.** The voice engine starts from the same noise every time, so takes 1 to 3 of a line were the same file. Each take now asks for its own guidance value (`--cfg-value`), and readings differ. Speaking the same words again under **Voice** still gives the same recording there.
+- **Good lines looked wrong.** Recognition misheard first and last words that had no quiet beside them. Kator now checks a copy with 0.4 s of quiet on both sides; the recording itself stays as it is.
+- **The voice was loaded again for each line.** Recognition takes its place in memory. All lines are now spoken first and checked after that: six short lines took 50 s instead of 88 s. Single runs, for scale only.
+- **What Krama heard.** One short sentence in each of the six voices: four word for word, one with one letter too many, and one, in the deep male voice, with a wrong first word. Other takes of that line got its second word right and never its first. A line of one syllable is not recognized reliably.
+- **Speed.** About 4 s for a short line once the voice is loaded, and 7 to 11 s for the first. VoxPocket took about 3.5 s and 7 s.
+- **Not checked.** Whether the voices sound natural, which needs a Khmer speaker. The run called the speech code directly, not an agent in the app. The CUDA and CPU engines were not used.
+
 ## ADR-AL-02 — Original Khmer-first cue-level caption presets (2026-12-27)
 
 - **Status:** Implemented in PR 2, independent of Gate 6.

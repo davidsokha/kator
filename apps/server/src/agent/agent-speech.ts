@@ -59,16 +59,46 @@ interface SpokenLine {
   readonly problem?: string;
 }
 
+interface MadeLine {
+  readonly line: SpokenLine;
+  /** The recording, until it is checked. */
+  readonly unchecked?: MediaAssetRecord;
+}
+
 /** Speaks one text into a WAV file in `outputDir`, and returns its path. */
 export type SpeakLine = (input: {
   readonly text: string;
   readonly voiceId: string;
+  readonly take?: number | undefined;
   readonly outputDir: string;
   readonly signal: AbortSignal;
 }) => Promise<string>;
 
 /** Writes down the Khmer speech in a recording; undefined when that is not possible here. */
 export type HearLine = (asset: MediaAssetRecord) => Promise<string | undefined>;
+
+/** Quiet put around a recording before it is checked, in milliseconds. */
+const QUIET_MS = 400;
+
+/**
+ * Copies a recording with quiet around it. Speech ends where its last sound ends, and recognition
+ * mishears a first or last word that has no quiet beside it.
+ */
+export async function surroundWithQuiet(
+  file: string,
+  copy: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const quiet = `adelay=${String(QUIET_MS)}:all=1,apad=pad_dur=${String(QUIET_MS)}ms`;
+  await run(
+    resolveRuntimeTool('ffmpeg'),
+    [
+      ...['-v', 'error', '-nostdin', '-y', '-i', file],
+      ...['-af', quiet, '-map_metadata', '-1', '-c:a', 'pcm_s16le', copy],
+    ],
+    { timeout: TEMPO_TIMEOUT_MS, signal },
+  );
+}
 
 const refuse = (message: string) => new ServerOperationError('UNSUPPORTED_MUTATION', message, 400);
 
@@ -134,7 +164,7 @@ function speechFailure(error: unknown): unknown {
 /** Makes the speech agents ask for, on this computer and line by line. */
 export class AgentSpeechMaker {
   private readonly jobs: WaitingJobs<{ readonly lines: readonly SpokenLine[] }>;
-  private readonly made = new Map<string, SpokenLine>();
+  private readonly made = new Map<string, MadeLine>();
 
   constructor(
     private readonly outputDir: string,
@@ -169,20 +199,34 @@ export class AgentSpeechMaker {
     return this.jobs.run(
       hash([projectId, timebase, lines]),
       async (signal, progress) => {
-        const spoken: SpokenLine[] = [];
-        for (const line of lines) {
-          const key = hash([projectId, timebase, line]);
-          const known = this.made.get(key);
-          const result = known ?? (await this.line(line, timebase, input.keep, signal));
-          // A line that failed is tried again when it is asked for again.
-          if (result.mediaId) this.made.set(key, result);
+        const keys = lines.map((line) => hash([projectId, timebase, line]));
+        const remember = (key: string, made: MadeLine) => {
+          this.made.set(key, made);
           if (this.made.size > REMEMBERED_LINES) {
             this.made.delete(this.made.keys().next().value!);
           }
-          spoken.push(result);
-          progress(spoken.length / lines.length);
+        };
+        const spoken: MadeLine[] = [];
+        for (const [index, line] of lines.entries()) {
+          const key = keys[index]!;
+          const made = this.made.get(key) ?? (await this.line(line, timebase, input.keep, signal));
+          // A line that failed is tried again when it is asked for again.
+          if (made.line.mediaId) remember(key, made);
+          spoken.push(made);
+          progress(spoken.length / (2 * lines.length));
         }
-        return { timebase, lines: spoken };
+        // Checked together at the end: recognition takes the place of the voice in memory, and
+        // loading the voice again for each line takes longer than speaking it.
+        const checked: SpokenLine[] = [];
+        for (const [index, { line, unchecked }] of spoken.entries()) {
+          const heard = unchecked && (await this.hear(unchecked));
+          signal.throwIfAborted();
+          const result = heard ? { ...line, heard: heard.slice(0, MAX_SPEECH_LINE_CHARS) } : line;
+          if (unchecked) remember(keys[index]!, { line: result });
+          checked.push(result);
+          progress((lines.length + checked.length) / (2 * lines.length));
+        }
+        return { timebase, lines: checked };
       },
       input.signal,
     );
@@ -200,22 +244,24 @@ export class AgentSpeechMaker {
   }
 
   private async line(
-    { text, voiceId, maxSeconds }: SpeechLine,
+    { text, voiceId, maxSeconds, take }: SpeechLine,
     timebase: ProjectMetadata['defaultTimebase'],
     keep: (file: string, text: string) => Promise<MediaAssetRecord>,
     signal: AbortSignal,
-  ): Promise<SpokenLine> {
+  ): Promise<MadeLine> {
     await fsp.mkdir(this.outputDir, { recursive: true, mode: 0o700 });
     const work = await fsp.mkdtemp(path.join(this.outputDir, 'line-'));
     try {
       let file: string;
       try {
-        file = await this.speak({ text, voiceId, outputDir: work, signal });
+        file = await this.speak({ text, voiceId, take, outputDir: work, signal });
       } catch (error) {
         // Every attempt was silent, distorted or repeated itself. The other lines are still good.
         if (error instanceof TtsGenerationError && error.code === 'TTS_INVALID_OUTPUT') {
           return {
-            problem: 'Kator could not speak this line cleanly. Word it differently or split it.',
+            line: {
+              problem: 'Kator could not speak this line cleanly. Word it differently or split it.',
+            },
           };
         }
         throw error;
@@ -237,17 +283,15 @@ export class AgentSpeechMaker {
         file = faster;
       }
       const asset = await keep(file, text);
-      const heard = await this.hear(asset);
       signal.throwIfAborted();
       const seconds = rationalTimeToSeconds(asset.duration);
       const fps = timebase.rateNumerator / timebase.rateDenominator;
       // Changing the pace is exact to a few milliseconds only.
       const over = maxSeconds !== undefined && seconds > maxSeconds + 0.05;
-      return {
+      const line: SpokenLine = {
         mediaId: asset.assetId,
         seconds: Number(seconds.toFixed(2)),
         sourceOutTicks: String(Math.max(1, Math.floor(seconds * fps + 1e-6))),
-        ...(heard ? { heard: heard.slice(0, MAX_SPEECH_LINE_CHARS) } : {}),
         ...(tempo > 1 ? { tempo: Number(tempo.toFixed(2)) } : {}),
         ...(over
           ? {
@@ -255,6 +299,7 @@ export class AgentSpeechMaker {
             }
           : {}),
       };
+      return { line, unchecked: asset };
     } catch (error) {
       if (signal.aborted) throw speechFailure(new TtsGenerationError('TTS_CANCELLED'));
       throw speechFailure(error);
@@ -273,14 +318,14 @@ export function localSpeech(input: {
   const { stateDir, models, tasks } = input;
   return new AgentSpeechMaker(
     path.join(stateDir, 'agent-speech'),
-    async ({ text, voiceId, outputDir, signal }) => {
+    async ({ text, voiceId, take, outputDir, signal }) => {
       if (!tasks) throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
       const voice = await resolveBuiltinVoicePreset(voiceId, stateDir, { models, tasks, signal });
       if (!voice || !fs.existsSync(voice.audioPath)) {
         throw new TtsGenerationError('TTS_REFERENCE_INVALID');
       }
       const { filePath } = await generateKhmerSpeech({
-        ...{ text, quality: 'standard', signal, models, tasks, outputDir },
+        ...{ text, take, quality: 'standard', signal, models, tasks, outputDir },
         referenceAudioPath: voice.audioPath,
         referenceText: voice.referenceText,
         referenceAuthorized: true,
@@ -298,16 +343,31 @@ export function localSpeech(input: {
     undefined,
     async (asset) => {
       if (!tasks?.kramaAvailable() || !(await resolveKrama(models))) return undefined;
+      const outputDir = path.join(stateDir, 'agent-speech');
+      let work: string | undefined;
       try {
+        await fsp.mkdir(outputDir, { recursive: true, mode: 0o700 });
+        work = await fsp.mkdtemp(path.join(outputDir, 'check-'));
+        const locator = path.join(work, 'quiet.wav');
+        await surroundWithQuiet(asset.locator, locator);
         const { transcript } = await acquireAsrTranscript({
-          ...{ asset, mode: 'accurate', language: 'km', models, tasks },
-          durationSeconds: rationalTimeToSeconds(asset.duration),
+          ...{ asset: { ...asset, locator }, mode: 'accurate', language: 'km', models, tasks },
+          durationSeconds: rationalTimeToSeconds(asset.duration) + (2 * QUIET_MS) / 1000,
           commit: () => undefined,
         });
-        return transcript.cues.map((cue) => cue.text).join(' ');
+        // Long lines come back as several rows of a caption.
+        return transcript.cues
+          .map((cue) => cue.text)
+          .join(' ')
+          .replace(/\s+/gu, ' ');
       } catch {
         // The recording is still good; it is only not checked.
         return undefined;
+      } finally {
+        if (work)
+          await fsp
+            .rm(work, { recursive: true, force: true, maxRetries: 5 })
+            .catch(() => undefined);
       }
     },
   );

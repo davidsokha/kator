@@ -15,6 +15,7 @@ import {
   AGENT_VOICES,
   AgentSpeechMaker,
   localSpeech,
+  surroundWithQuiet,
   type HearLine,
   type SpeakLine,
 } from './agent-speech.js';
@@ -132,6 +133,26 @@ describe('make_speech', () => {
     ]);
   }, 30_000);
 
+  it('is checked with quiet around it, and stays as it was itself', async () => {
+    const dir = temp();
+    const [file, copy] = [path.join(dir, 'line.wav'), path.join(dir, 'quiet.wav')];
+    const ffmpeg = resolveRuntimeTool('ffmpeg');
+    execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'sine=r=48000:d=1', file]);
+    const before = fs.readFileSync(file);
+    await surroundWithQuiet(file, copy);
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+    const raw = execFileSync(ffmpeg, ['-v', 'error', '-i', copy, '-f', 's16le', '-']);
+    const samples = new Int16Array(raw.buffer, raw.byteOffset, raw.length / 2);
+    const loudest = (from: number, to: number) =>
+      samples
+        .subarray(from * 48_000, to * 48_000)
+        .reduce((most, sample) => Math.max(most, Math.abs(sample)), 0);
+    expect(samples.length / 48_000).toBeCloseTo(1.8, 2);
+    expect(loudest(0, 0.39)).toBe(0);
+    expect(loudest(0.4, 1.4)).toBeGreaterThan(1000);
+    expect(loudest(1.41, 1.8)).toBe(0);
+  });
+
   it('reads a line again for another take, and says what was heard in it', async () => {
     const { maker, spoken } = standIn(undefined, 0, async ({ displayName }) =>
       displayName === HELLO ? BYE : undefined,
@@ -146,6 +167,25 @@ describe('make_speech', () => {
     expect(spoken).toHaveLength(2);
     expect(await say({ text: BYE })).not.toHaveProperty('heard');
     await expect(say({ take: 0 })).rejects.toThrow(/take/);
+  }, 30_000);
+
+  it('speaks all lines before it checks them, and checks each once', async () => {
+    const order: string[] = [];
+    const { maker, spoken } = standIn(undefined, 0, async ({ displayName }) => {
+      order.push(`${String(spoken.length)} spoken, checks ${displayName ?? ''}`);
+      return displayName;
+    });
+    const { run } = project(maker);
+    const lines = [
+      { text: HELLO, voiceId },
+      { text: BYE, voiceId },
+    ];
+    const made = await run('make_speech', { lines });
+    expect(linesOf(made)).toMatchObject([{ heard: HELLO }, { heard: BYE }]);
+    expect(order).toEqual([`2 spoken, checks ${HELLO}`, `2 spoken, checks ${BYE}`]);
+    const again = await run('make_speech', { lines: [...lines].reverse() });
+    expect(linesOf(again)).toMatchObject([{ heard: BYE }, { heard: HELLO }]);
+    expect(order).toHaveLength(2);
   }, 30_000);
 
   it('makes only the lines that changed, and tries one that failed again', async () => {
