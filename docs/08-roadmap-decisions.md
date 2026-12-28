@@ -1229,6 +1229,7 @@ The second step of [speech for agents](#speech-for-agents-2026-12-28). The owner
 - **Who gets it.** Only a model that its provider lists as able to hear, in Kator's own chat. Today that is Codex with `gpt-6.3-astra`, by the `inputModalities` of `model/list`. Other models are not offered the tool and are told, as before, that they cannot hear.
 - **What was tried (2026-12-28).** Codex 0.180.0 passes an MP3 in a tool result on to the model; it did not pass on a WAV. Claude Code 2.1.358 and OpenCode 2.6.7 save sound from a tool to a file instead. Antigravity was not tried.
 - **Asked first.** The permission card says that sound is sent, to whom, and that it includes voices in the footage. It appears in every edit mode, also Full access, and covers one chat. Declining sends nothing.
+- **A fault, corrected the same day.** The app approves agents' tools without a question, because the edit card is where the user decides. That also skipped the question about sound, so a chat with a model that can hear sent sound without asking. No release had this. Listening now always asks, and its test runs with the setting of the app.
 - **Agents that cannot hear.** `make_speech` returns `heard`, what Krama made of each line on this computer, when Khmer transcription is installed. Kator does not judge it, because recognition makes mistakes of its own; the agent compares it with its words. `take` asks for another reading of the same line.
 
 ## Speech for agents with real voices (2026-12-28)

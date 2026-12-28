@@ -204,6 +204,8 @@ describe('listen_to_edit', () => {
     const model = (id: string) => ({ id, label: id, reasoningEfforts: [] });
     const sm = new SessionManager(project.manager, {
       adapters: [adapter],
+      // As in the app, where the edit card is the approval of everything else.
+      autoApprovePermissions: true,
       providerCatalog: [
         { provider: 'mock', models: [{ ...model('ears'), hearsAudio: true }, model('deaf')] },
       ],
