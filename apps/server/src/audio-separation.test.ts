@@ -1,9 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LOCAL_MODEL_INVENTORY } from '@kator/contracts';
 import type { LocalModelManager } from './local-models.js';
+import { resolveRuntimeTool } from './runtime-tools.js';
 import {
   AudioSeparationError,
   getSeparationReadiness,
@@ -110,6 +112,43 @@ describe('audio-separation', () => {
     expect(result.result.activeDevice).toBe('cuda');
     expect(result.result.dialogueSha256).toHaveLength(64);
     expect(result.result.meBedSha256).toHaveLength(64);
+  });
+
+  it('separates only the asked part, from the stream that plays and at its full length', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kator-sep-'));
+    tempDirs.push(dir);
+    const source = path.join(dir, 'two.mkv');
+    const tone = (hz: number) => ['-f', 'lavfi', '-i', `sine=f=${String(hz)}:d=3`];
+    const ffmpeg = resolveRuntimeTool('ffmpeg');
+    // The second stream is quiet for two seconds, so its part tells which one was read, and where.
+    execFileSync(ffmpeg, [
+      ...['-v', 'error', ...tone(300), ...tone(300)],
+      ...['-filter_complex', '[1:a]volume=0:enable=lt(t\\,2)[b]', '-map', '0:a', '-map', '[b]'],
+      ...['-c:a', 'pcm_s16le', source],
+    ]);
+    let pcm: Int16Array | undefined;
+    await separateBackgroundAudio({
+      ...{ assetId: 'asset-1', sourceMediaPath: source, models: fakeModelManager(true, dir) },
+      ...{ outputRootDir: dir, workerPathOverride: '/fake/worker' },
+      range: { startMs: 1000, durationMs: 2500, streamIndex: 1 },
+      workerRunner: async ({ inputWavPath, outDir }) => {
+        const raw = execFileSync(
+          ffmpeg,
+          ['-v', 'error', '-i', inputWavPath, '-ac', '1', '-f', 's16le', '-'],
+          { maxBuffer: 1e7 },
+        );
+        pcm = new Int16Array(new Uint8Array(raw).buffer);
+        await fsp.writeFile(path.join(outDir, 'dialogue.wav'), makePcmWav(2500));
+        await fsp.writeFile(path.join(outDir, 'me_bed.wav'), makePcmWav(2500));
+        return { status: 'ok', active_device: 'cpu', pair_complete: true };
+      },
+    });
+    const peak = (from: number, to: number) =>
+      pcm!.slice(from * 44_100, to * 44_100).reduce((top, x) => Math.max(top, Math.abs(x)), 0);
+    expect(pcm!.length / 44_100).toBeCloseTo(2.5, 2);
+    expect(peak(0.1, 0.9)).toBe(0);
+    expect(peak(1.1, 1.9)).toBeGreaterThan(1000);
+    expect(peak(2.1, 2.4)).toBe(0);
   });
 
   it('rejects and cleans up when pair_complete is false or WAV is invalid', async () => {

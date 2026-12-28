@@ -8,6 +8,9 @@ import type {
 } from '@kator/contracts';
 import {
   clipDuckOthers,
+  clipKeyframes,
+  clipLinkId,
+  clipPlaysEmbeddedAudio,
   clipVolume,
   compareRationalTime,
   createRationalTime,
@@ -119,6 +122,8 @@ export const DUB_TRACK = 'audio-dub-km';
 export const AGENT_DUB_SOURCE = 'agent';
 /** How loud other sound stays under an agent's dub, in percent. */
 const AGENT_DUB_DUCK = 20;
+/** How the ID of a dub begins that has the music of its clip in it. */
+const WITH_MUSIC = 'dub-music-';
 /** Clips that begin and end together, apart from rounding to a frame. */
 const SAME_TIME_SECONDS = 0.05;
 
@@ -133,15 +138,47 @@ export function agentDubSignature(clipId: string, inMs: number, durationMs: numb
 }
 
 /**
+ * The clips that play the sound of a clip: itself, or the audio clip linked to a picture. Null when
+ * one cannot be switched off, because its volume moves or its track is locked.
+ */
+export function originalSounds(
+  document: ReturnType<ProjectManager['readState']>['document'],
+  clip: NonNullable<ReturnType<typeof resolveDubPlacement>>['clip'],
+) {
+  const linkId = clipLinkId(clip);
+  const sounds = flattenGroups(document).tracks.flatMap((track) =>
+    track.clips
+      .filter((other) =>
+        other.id === clip.id
+          ? other.tag === 'audio' || clipPlaysEmbeddedAudio(other)
+          : linkId !== null &&
+            clipLinkId(other) === linkId &&
+            other.tag === 'audio' &&
+            other.sourcePath === clip.sourcePath,
+      )
+      .map((sound) => ({ track, sound })),
+  );
+  const fixed = sounds.some(
+    ({ track, sound }) =>
+      track.locked || clipKeyframes(sound).some(({ volume }) => volume !== undefined),
+  );
+  return fixed ? null : sounds.map(({ sound }) => sound);
+}
+
+/**
  * The commands that put an agent's dub over its clip, in place of an earlier dub of the same clip,
- * whose volume it keeps. Null when other dubbing lies there.
+ * whose volume it keeps. A dub that has the music in it plays instead of the original sound. Null
+ * when other dubbing lies there, or the original sound cannot be switched off.
  */
 export function agentDubCommands(
   document: ReturnType<ProjectManager['readState']>['document'],
   placement: NonNullable<ReturnType<typeof resolveDubPlacement>>,
   recording: Pick<MediaAssetRecord, 'assetId' | 'duration'>,
-  clipId: string,
+  /** Unique for each recording, so that a new dub can take the place of an earlier one. */
+  name: string,
+  keepsMusic: boolean,
 ): EditCommand[] | null {
+  const clipId = (keepsMusic ? WITH_MUSIC : 'dub-') + name;
   const { clip } = placement;
   const length = clipTimelineDuration(clip);
   const start = rationalTimeToSeconds(clip.at);
@@ -150,7 +187,8 @@ export function agentDubCommands(
   const commands: EditCommand[] = track
     ? []
     : [{ kind: 'addTrack', trackId: DUB_TRACK, trackKind: 'audio' }];
-  let sound = { volume: 100, duckOthers: AGENT_DUB_DUCK as number | null };
+  let sound = { volume: 100, duckOthers: keepsMusic ? null : (AGENT_DUB_DUCK as number | null) };
+  let hadMusic = false;
   for (const old of track?.clips ?? []) {
     const from = rationalTimeToSeconds(old.at);
     const to = from + rationalTimeToSeconds(clipTimelineDuration(old));
@@ -161,8 +199,24 @@ export function agentDubCommands(
       old.id === clip.id
     )
       return null;
-    sound = { volume: clipVolume(old), duckOthers: clipDuckOthers(old) };
+    hadMusic = old.id.startsWith(WITH_MUSIC);
+    if (hadMusic === keepsMusic) {
+      sound = { volume: clipVolume(old), duckOthers: clipDuckOthers(old) };
+    }
     commands.push({ kind: 'removeClip', clipId: old.id });
+  }
+  if (keepsMusic || hadMusic) {
+    const originals = originalSounds(document, clip);
+    if (!originals) return null;
+    for (const original of originals) {
+      const silent = clipVolume(original) === 0;
+      // Even a silent clip would go on lowering the dub.
+      if (keepsMusic ? silent && clipDuckOthers(original) === null : !silent) continue;
+      commands.push({
+        ...{ kind: 'setClipAudio', clipId: original.id },
+        ...{ volume: keepsMusic ? 0 : 100, duckOthers: null },
+      });
+    }
   }
   const { duration } = recording;
   return [

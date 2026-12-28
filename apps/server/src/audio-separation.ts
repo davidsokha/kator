@@ -233,6 +233,14 @@ export async function separateBackgroundAudio(input: {
   readonly workerPathOverride?: string | null | undefined;
   readonly workerRunner?: SeparationWorkerRunner | undefined;
   readonly skipFfmpegConvert?: boolean | undefined;
+  /** Only this part of the source, padded to its full length, and the audio stream that plays. */
+  readonly range?:
+    | {
+        readonly startMs: number;
+        readonly durationMs: number;
+        readonly streamIndex?: number | undefined;
+      }
+    | undefined;
 }): Promise<SeparationArtifactPaths> {
   if (input.signal?.aborted) {
     throw new AudioSeparationError('SEPARATION_CANCELLED');
@@ -261,14 +269,23 @@ export async function separateBackgroundAudio(input: {
         throw new AudioSeparationError('SEPARATION_WORKER_UNAVAILABLE');
       }
       inputWavPath = path.join(tempDir, 'input-44k-stereo.wav');
+      const { range } = input;
+      const seconds = range && (range.durationMs / 1000).toFixed(3);
       await runProcess(
         ffmpeg,
         [
           '-v',
           'error',
           '-y',
+          ...(range ? ['-ss', (range.startMs / 1000).toFixed(3)] : []),
           '-i',
           input.sourceMediaPath,
+          ...(range && seconds
+            ? [
+                ...['-map', `0:${String(range.streamIndex ?? 'a:0')}`],
+                ...['-af', `apad=whole_dur=${seconds}`, '-t', seconds],
+              ]
+            : []),
           '-vn',
           '-ac',
           '2',
