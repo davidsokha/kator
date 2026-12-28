@@ -62,7 +62,7 @@ An agent can write a page that Kator draws into a video clip on your computer. T
 
 ## Speech made by agents
 
-An agent can have Kator speak Khmer text it wrote. The speech is made on your computer. If Khmer transcription is installed, Kator also turns the speech back into text there, and the agent gets that text to compare. The sound goes to the AI provider only if you let the agent [listen](#agents-that-listen). An agent can use only the synthetic voices that come with Kator, not voices you saved.
+An agent can have Kator speak Khmer or English text it wrote. The speech is made on your computer. If transcription for that language is installed, Kator also turns the speech back into text there, and the agent gets that text to compare. The sound goes to the AI provider only if you let the agent [listen](#agents-that-listen). An agent can use only the synthetic voices that come with Kator, not voices you saved.
 
 ## Agents that listen
 
