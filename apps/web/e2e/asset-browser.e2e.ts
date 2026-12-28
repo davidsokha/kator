@@ -172,7 +172,7 @@ test('captures matched EN/KM matrix, focus, list, empty, voices, sounds, and rea
 
     // Unselected EN 1280x800
     await categories.getByRole('button', { name: 'Built-in', exact: true }).click();
-    await expect(page.getByRole('option')).toHaveCount(49);
+    await expect(page.getByRole('option')).toHaveCount(77);
     metrics.push(await measureLayout(page, '1280x800-en-unselected'));
     await page.screenshot({ path: shotPath('01-1280-en-unselected.png') });
 
@@ -268,7 +268,7 @@ test('captures matched EN/KM matrix, focus, list, empty, voices, sounds, and rea
       .getByRole('group', { name: 'Asset categories' })
       .getByRole('button', { name: 'Built-in', exact: true })
       .click();
-    await expect(page.getByRole('option')).toHaveCount(49);
+    await expect(page.getByRole('option')).toHaveCount(77);
     const m900EnUnsel = await measureLayout(page, '900x670-en-unselected');
     metrics.push(m900EnUnsel);
     expect(m900EnUnsel.favoriteOverlapsThumb).toBe(0);
@@ -348,7 +348,7 @@ test('captures matched EN/KM matrix, focus, list, empty, voices, sounds, and rea
       .getByRole('group', { name: 'ប្រភេទធនធាន' })
       .getByRole('button', { name: 'ស្រាប់', exact: true })
       .click();
-    await expect(page.getByRole('option')).toHaveCount(49);
+    await expect(page.getByRole('option')).toHaveCount(77);
     metrics.push(await measureLayout(page, '1280x800-km-unselected'));
     await page.screenshot({ path: shotPath('11-1280-km-unselected.png') });
 
@@ -367,7 +367,7 @@ test('captures matched EN/KM matrix, focus, list, empty, voices, sounds, and rea
       .getByRole('group', { name: 'ប្រភេទធនធាន' })
       .getByRole('button', { name: 'ស្រាប់', exact: true })
       .click();
-    await expect(page.getByRole('option')).toHaveCount(49);
+    await expect(page.getByRole('option')).toHaveCount(77);
     metrics.push(await measureLayout(page, '900x670-km-unselected'));
     await page.screenshot({ path: shotPath('13-900-km-unselected.png') });
 
@@ -381,7 +381,7 @@ test('captures matched EN/KM matrix, focus, list, empty, voices, sounds, and rea
     expect(m900KmSel.selectedCardInView).toBe(true);
     await page.screenshot({ path: shotPath('14-900-km-selected.png') });
 
-    // Separate Khmer filter check verifying consistent dropdown counts (15 total, not 49)
+    // Separate Khmer filter check verifying consistent dropdown counts (15 total, not 77)
     const khmerFilterBtn = page.getByRole('button', { name: 'ខ្មែរ', exact: true });
     await khmerFilterBtn.click();
     await expect(page.getByRole('combobox', { name: 'តម្រងធនធានស្រាប់' })).toContainText('ទាំងអស់ (15)');
@@ -389,7 +389,7 @@ test('captures matched EN/KM matrix, focus, list, empty, voices, sounds, and rea
 
     // Turn off Khmer filter and test taller transition/voice trays + narrow clip inspector (KM)
     await khmerFilterBtn.click();
-    await expect(page.getByRole('combobox', { name: 'តម្រងធនធានស្រាប់' })).toContainText('ទាំងអស់ (49)');
+    await expect(page.getByRole('combobox', { name: 'តម្រងធនធានស្រាប់' })).toContainText('ទាំងអស់ (77)');
     await page
       .getByRole('button', { name: /scene b/i })
       .first()

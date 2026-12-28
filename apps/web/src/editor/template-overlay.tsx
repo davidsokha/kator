@@ -113,6 +113,8 @@ export function compositionZOrder(
 export function activeTemplates(
   project: WorkspaceProjectView,
   playhead: RationalTime,
+  /** The moment keyframed settings are drawn at, which may lie between two frames. */
+  drawn = playhead,
 ): ActiveTemplate[] {
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
   const ordered = visualClipsInOrder(project, playhead);
@@ -129,7 +131,9 @@ export function activeTemplates(
     const sourceIn = clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0;
     const localSeconds =
       sourceIn + rationalTimeToSeconds(subtractRationalTime(playhead, clip.startTime));
-    out.push({ clip: clipAtSource(clip, localSeconds * 1000), localSeconds });
+    const drawnSeconds =
+      sourceIn + Math.max(0, rationalTimeToSeconds(drawn) - rationalTimeToSeconds(clip.startTime));
+    out.push({ clip: clipAtSource(clip, drawnSeconds * 1000), localSeconds });
   });
   return out;
 }
@@ -258,12 +262,15 @@ export interface GroupLayer {
 export function TemplateOverlays({
   project,
   playhead,
+  drawnTime = playhead,
   loadImage,
   zIndexByClipId,
   groups = [],
 }: {
   readonly project: WorkspaceProjectView;
   readonly playhead: RationalTime;
+  /** The moment keyframed settings are drawn at, which may lie between two frames. */
+  readonly drawnTime?: RationalTime | undefined;
   readonly loadImage?: TemplateImageLoader | undefined;
   readonly zIndexByClipId?: ReadonlyMap<string, number> | undefined;
   /** Groups that are drawn as one picture; their titles are drawn into it. */
@@ -276,7 +283,7 @@ export function TemplateOverlays({
   const projectRef = useRef(project);
   projectRef.current = project;
   const revision = project.revision;
-  const active = activeTemplates(project, playhead);
+  const active = activeTemplates(project, playhead, drawnTime);
   // Shapes are drawn here, so only the others need a picture. The topmost are drawn when more
   // overlap than can be held.
   const loaded = active.filter(({ clip }) => !isDrawnShape(clip));

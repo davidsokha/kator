@@ -96,6 +96,7 @@ describe('frozen local model inventory', () => {
       'voxcpm2',
       'voxpocket-cuda',
       'kokoro-82m',
+      'kokoro-voices-en',
     ]);
     for (const model of LOCAL_MODEL_INVENTORY) {
       expect(model.artifacts.length).toBeGreaterThan(0);

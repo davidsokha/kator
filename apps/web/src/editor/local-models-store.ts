@@ -47,6 +47,7 @@ const NAMES: Partial<Record<LocalModelId, string>> = {
   'voxpocket-v6.3': 'VoxPocket v6.3',
   'voxpocket-cuda': 'NVIDIA acceleration',
   'kokoro-82m': 'Kokoro-82M',
+  'kokoro-voices-en': 'Kokoro English voices',
   'clip-browser': 'Chrome Headless Shell',
 };
 

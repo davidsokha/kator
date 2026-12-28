@@ -29,7 +29,7 @@ it('sets one volume for every clip in one edit and keeps their ducking', () => {
       onSend={onSend}
     />,
   );
-  expect(screen.getByText(/different volumes/)).toBeTruthy();
+  expect(screen.getByText(/different volumes/i)).toBeTruthy();
   const slider = screen.getByRole('slider', { name: 'Volume' });
   fireEvent.change(slider, { target: { value: '120' } });
   expect(onSend).not.toHaveBeenCalled();

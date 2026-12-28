@@ -98,6 +98,7 @@ import { planFades } from './look-planning.js';
 import { planTransitionType } from './transition-planning.js';
 import { shouldSuppressShortcut, type EditIntent } from './shortcuts.js';
 import { keyframeParts } from './keyframe-view.js';
+import { TimelineKeyframes } from './TimelineKeyframes.js';
 import { Filmstrip, filmstripFrameCount, filmstripSpriteUrl } from './filmstrip.js';
 import {
   buildWaveformSvgPath,
@@ -246,7 +247,10 @@ const SNAP_PX = 8;
 
 const TRACK_HEADER_WIDTH = 136;
 const LANE_LEAD_PX = 12;
-const FIT_TRAIL_MARGIN_PX = 4;
+/** Room kept after the last clip, also when the timeline is fitted. */
+const TRAIL_PX = 24;
+/** More room after the last clip, to drop there, once the timeline scrolls anyway. */
+const SCROLLED_TRAIL_SECONDS = 4;
 const PLAYHEAD_FOLLOW_MARGIN_PX = 24;
 const MIN_MAJOR_TICK_PX = 80;
 const MIN_MINOR_TICK_PX = 16;
@@ -271,23 +275,37 @@ const RULER_INTERVAL_STEPS: readonly {
   { major: 43200, minors: [7200, 14400, 43200] },
 ];
 
-/** Total ruler span in seconds, shared by both lane sizing and fit-to-view calculations. */
-export function computeRulerSeconds(durationSeconds: number): number {
-  return Math.max(18, Math.ceil(durationSeconds) + 4);
+/**
+ * The ruler's span in seconds: it fills the visible time area, and reaches past the last clip.
+ * A sequence that fits never makes the ruler wider than the area, so it never scrolls.
+ */
+export function computeRulerSeconds(
+  durationSeconds: number,
+  zoomPxPerSecond: number,
+  viewportBodyWidth: number,
+): number {
+  if (!(viewportBodyWidth > 0)) return Math.max(18, Math.ceil(durationSeconds) + 4);
+  // A pixel less than there is, as the measured width is rounded.
+  const visiblePx = viewportBodyWidth - TRACK_HEADER_WIDTH - LANE_LEAD_PX * 2 - 1;
+  const contentPx = durationSeconds * zoomPxPerSecond + TRAIL_PX;
+  const extraPx = Math.min(
+    SCROLLED_TRAIL_SECONDS * zoomPxPerSecond,
+    Math.max(0, contentPx - visiblePx),
+  );
+  return Math.max(visiblePx, contentPx + extraPx) / zoomPxPerSecond;
 }
 
 /**
- * Computes the timeline zoom (in px/s, fractional when needed) that fits the timeline ruler
+ * Computes the timeline zoom (in px/s, fractional when needed) that fits the whole sequence
  * inside `viewportBodyWidth`, or null when the viewport or duration is not measurable yet.
  */
 export function computeFitTimelineZoom(
   durationSeconds: number,
   viewportBodyWidth: number,
 ): number | null {
-  const availableWidth =
-    viewportBodyWidth - TRACK_HEADER_WIDTH - LANE_LEAD_PX * 2 - FIT_TRAIL_MARGIN_PX;
+  const availableWidth = viewportBodyWidth - TRACK_HEADER_WIDTH - LANE_LEAD_PX * 2 - TRAIL_PX - 1;
   if (!(durationSeconds > 0) || !(availableWidth > 0)) return null;
-  const raw = availableWidth / computeRulerSeconds(durationSeconds);
+  const raw = availableWidth / durationSeconds;
   return Math.min(LAYOUT_LIMITS.timelineZoom.max, Math.max(LAYOUT_LIMITS.timelineZoom.min, raw));
 }
 
@@ -2117,7 +2135,8 @@ export const TimelinePanel = memo(function TimelinePanel({
   const [snapping, setSnapping] = useState(true);
   const [rippleTrim, setRippleTrim] = useState(readRippleTrim);
   useEffect(() => writeRippleTrim(rippleTrim), [rippleTrim]);
-  const following = Boolean(playbackClock && isPlaying);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const following = Boolean(playbackClock && (isPlaying || isScrubbing));
   const playheadRef = useRef(playhead);
   playheadRef.current = following && playbackClock ? playbackClock.get() : playhead;
   const playheadFrameRef = useRef(0);
@@ -2166,13 +2185,28 @@ export const TimelinePanel = memo(function TimelinePanel({
     [project],
   );
   const playheadSeconds = rationalTimeToSeconds(playhead);
-  const rulerSeconds = computeRulerSeconds(durationSeconds);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [bodyWidth, setBodyWidth] = useState(0);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return undefined;
+    const measure = () => setBodyWidth(body.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, []);
+  const rulerSeconds = computeRulerSeconds(durationSeconds, zoomPxPerSecond, bodyWidth);
+  // Rows stretch to the ruler. Their own size does not depend on the panel's, so that resizing
+  // it does not draw every clip again.
+  const tracksSeconds = durationSeconds > 0 ? durationSeconds : 1;
+  const tracksMinWidth = tracksSeconds * zoomPxPerSecond + LANE_LEAD_PX * 2;
   const { majorStep, tickStep } = computeRulerIntervals(zoomPxPerSecond);
   const laneMinWidth = rulerSeconds * zoomPxPerSecond + LANE_LEAD_PX * 2;
   const playheadPx = Math.max(0, playheadSeconds * zoomPxPerSecond) + LANE_LEAD_PX;
   const fpsNumerator = project?.fpsNumerator ?? 30000;
   const fpsDenominator = project?.fpsDenominator ?? 1001;
-  const bodyRef = useRef<HTMLDivElement | null>(null);
   // Rubber-band selection: dragging across empty lane space selects every clip the box touches.
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const marqueeRef = useRef<{
@@ -2281,7 +2315,6 @@ export const TimelinePanel = memo(function TimelinePanel({
     }
   }, []);
   const hoverGuideRef = useRef<HTMLDivElement | null>(null);
-  const [isScrubbing, setIsScrubbing] = useState(false);
   const scrubRef = useRef<{
     active: boolean;
     rect: DOMRect | null;
@@ -2325,7 +2358,9 @@ export const TimelinePanel = memo(function TimelinePanel({
   });
 
   const handleFitToView = useCallback(() => {
-    const fitted = computeFitTimelineZoom(durationSeconds, bodyRef.current?.clientWidth ?? 0);
+    const width = bodyRef.current?.clientWidth ?? 0;
+    setBodyWidth(width);
+    const fitted = computeFitTimelineZoom(durationSeconds, width);
     if (fitted !== null) {
       onZoomChange(fitted);
       return;
@@ -2743,6 +2778,13 @@ export const TimelinePanel = memo(function TimelinePanel({
                   tickStep={tickStep}
                   laneMinWidth={laneMinWidth}
                 />
+                <TimelineKeyframes
+                  project={project}
+                  selectedClipIds={selectedClipIdSet}
+                  zoomPxPerSecond={zoomPxPerSecond}
+                  leadPx={LANE_LEAD_PX}
+                  onSeek={(time) => onSeekTime(time)}
+                />
                 {project.markers?.length ? (
                   <TimelineMarkers
                     markers={project.markers}
@@ -2800,8 +2842,8 @@ export const TimelinePanel = memo(function TimelinePanel({
               mediaDropTrackId={mediaDropTrackId}
               clipsByTrackId={clipsByTrackId}
               mediaById={mediaById}
-              laneMinWidth={laneMinWidth}
-              rulerSeconds={rulerSeconds}
+              laneMinWidth={tracksMinWidth}
+              rulerSeconds={tracksSeconds}
               zoomPxPerSecond={zoomPxPerSecond}
               selectedClipIdSet={selectedClipIdSet}
               orderedClipIds={orderedClipIds}

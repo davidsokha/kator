@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRationalTime } from '@kator/core';
 import type { WorkspaceProjectView } from './workspace-store.js';
@@ -76,4 +76,50 @@ it('redraws only what shows the playhead while it moves', () => {
   fireEvent.keyDown(window, { key: 'ArrowRight' });
   expect(timecode.textContent).not.toBe('00:00:00.000');
   expect(draws).toEqual({ tracks: 0, header: 0, sidebarTabs: 0, transport: 0, inspector: 0 });
+});
+
+it('does not redraw the shell, timeline tracks, or inspector on every scrub drag frame', () => {
+  const rafQueue: FrameRequestCallback[] = [];
+  const origRaf = window.requestAnimationFrame;
+  const origCancelRaf = window.cancelAnimationFrame;
+  const origElementFromPoint = document.elementFromPoint;
+  document.elementFromPoint = () => null;
+  window.requestAnimationFrame = (cb) => {
+    rafQueue.push(cb);
+    return rafQueue.length;
+  };
+  window.cancelAnimationFrame = () => {};
+  try {
+    const { container } = render(
+      <EditorShell initialProject={PROJECT} onSubmitEdit={vi.fn().mockResolvedValue(undefined)} />,
+    );
+    const ruler = container.querySelector('.kator-timeline-ruler__lane')!;
+    const timecode = screen.getByText('00:00:00.000', { selector: '.kator-preview-timecode' });
+    ruler.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 800, bottom: 30, width: 800, height: 30 }) as DOMRect;
+
+    // Start scrubbing (one state transition into scrub mode).
+    fireEvent.pointerDown(ruler, { button: 0, clientX: 80, pointerId: 1 });
+    for (const area of Object.keys(draws) as (keyof typeof draws)[]) {
+      draws[area] = 0;
+    }
+    const mediaDrawsBefore = mediaPanelProps.length;
+
+    // Drag across several frames: only PlaybackClock moves; shell/tracks/inspector/media stay idle.
+    for (const x of [160, 260, 380, 500]) {
+      fireEvent.pointerMove(ruler, { clientX: x, pointerId: 1 });
+      act(() => {
+        while (rafQueue.length > 0) rafQueue.shift()!(16);
+      });
+    }
+    expect(timecode.textContent).not.toBe('00:00:00.000');
+    expect(draws).toEqual({ tracks: 0, header: 0, sidebarTabs: 0, transport: 0, inspector: 0 });
+    expect(mediaPanelProps.length).toBe(mediaDrawsBefore);
+
+    fireEvent.pointerUp(ruler, { clientX: 500, pointerId: 1 });
+  } finally {
+    window.requestAnimationFrame = origRaf;
+    window.cancelAnimationFrame = origCancelRaf;
+    document.elementFromPoint = origElementFromPoint;
+  }
 });

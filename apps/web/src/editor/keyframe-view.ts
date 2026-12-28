@@ -10,6 +10,7 @@ import type {
 import {
   DEFAULT_FRAMING,
   DEFAULT_LOOK,
+  KEYFRAME_PROPERTIES,
   MAX_KEYFRAMES,
   MOTION_PROPERTIES,
   SHAPE_PROPERTIES,
@@ -448,6 +449,26 @@ export function pastedKeyframes(
     }
   }
   return [...byTime.values()].sort((a, b) => a.atMs - b.atMs);
+}
+
+/** The parts of the timeline, in seconds, in which keyframes move or fade a picture. */
+export function movingRanges(project: WorkspaceProjectView | null): [number, number][] {
+  return (project?.clips ?? []).flatMap((clip): [number, number][] => {
+    const seen = (clip.keyframes ?? []).filter((item) =>
+      KEYFRAME_PROPERTIES.some((key) => key !== 'volume' && names(item, key)),
+    );
+    if (seen.length < 2) return [];
+    const start = rationalTimeToSeconds(clip.startTime);
+    const from = clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0;
+    const at = (item: ClipKeyframe) => start + (item.atMs / 1000 - from) / (clip.speed ?? 1);
+    const frame = frameSecondsOf(project!);
+    return [
+      [
+        Math.max(start, at(seen[0]!) - frame),
+        Math.min(start + rationalTimeToSeconds(clip.durationTime), at(seen.at(-1)!) + frame),
+      ],
+    ];
+  });
 }
 
 /** Where a clip's keyframes are along it, from 0 to 1. Those trimmed away are left out. */

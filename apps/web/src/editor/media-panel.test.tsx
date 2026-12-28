@@ -9,6 +9,7 @@ import {
   saveFavoriteMediaIds,
   scopesForCategory,
 } from './asset-library.js';
+import { DubbingClient } from './dubbing-client.js';
 import { MediaPanel } from './MediaPanel.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
@@ -232,6 +233,24 @@ describe('MediaPanel asset library shell', () => {
     expect(screen.getByText('Media library is not available yet')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Favorites' }));
     expect(screen.getByText('No favorite media yet')).toBeTruthy();
+  });
+
+  it('opens Voices when asked, with saved voices under Import and a way to add one', async () => {
+    const client = new DubbingClient({ baseUrl: '' });
+    vi.spyOn(client, 'listVoices').mockResolvedValue({ presets: [], userPresets: [] });
+    const taken = vi.fn();
+    renderPanel({
+      dubbingClient: client,
+      requestedCategory: 'voices',
+      onRequestedCategoryTaken: taken,
+    });
+    expect(taken).toHaveBeenCalledOnce();
+    expect(await screen.findByRole('option', { name: /Warm Narrator/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(screen.queryByRole('option')).toBeNull();
+    expect(screen.getByText('No saved voices yet')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add voice' })[0]!);
+    expect(screen.getByRole('button', { name: 'Save voice', hidden: true })).toBeTruthy();
   });
 
   it('filters media by kind, including unused media, from the compact filter menu', () => {

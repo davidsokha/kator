@@ -87,6 +87,8 @@ export interface TtsReadiness {
   readonly premiumInstalled?: boolean;
   readonly pocketInstalled?: boolean;
   readonly englishInstalled?: boolean;
+  /** The English voices besides Heart. */
+  readonly englishVoicesInstalled?: boolean;
   readonly englishWorkerAvailable?: boolean;
   readonly modelInstalled: boolean;
   readonly workerAvailable: boolean;

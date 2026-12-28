@@ -105,4 +105,26 @@ describe('a video that just got its file', () => {
     hideUntilFrame(plain, () => 5)();
     expect(plain.dataset.firstFrame).toBeUndefined();
   });
+
+  it('reveals a seeked frame during continuous scrubbing even after wanted moves ahead', () => {
+    const fake = fakeVideo();
+    let wanted = 5;
+    hideUntilFrame(
+      fake.video,
+      () => wanted,
+      () => 0.04,
+      () => true,
+    );
+    expect(fake.isHidden()).toBe(true);
+    // Initial frame 0 before any seek stays hidden.
+    fake.present(0);
+    expect(fake.isHidden()).toBe(true);
+    // Browser finishes seeking to 5s, while the scrub pointer has already moved on to 5.4s.
+    fake.video.currentTime = 5;
+    wanted = 5.4;
+    fake.seek(false);
+    fake.present(5);
+    expect(fake.isHidden()).toBe(false);
+    expect(fake.isWatched()).toBe(false);
+  });
 });

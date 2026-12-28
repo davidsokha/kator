@@ -21,7 +21,16 @@ export interface ArchiveMember {
   readonly start: number;
   readonly compressedBytes: number;
 }
-export type DownloadSource = string | ArchiveMember;
+/**
+ * A Kokoro voice as its authors publish it: a PyTorch file whose one tensor is stored as plain
+ * little-endian floats. Only those bytes are fetched, so nothing in the file is ever unpickled.
+ */
+export interface KokoroVoiceTensor {
+  readonly voice: string;
+  readonly archive: string;
+  readonly archiveBytes: number;
+}
+export type DownloadSource = string | ArchiveMember | KokoroVoiceTensor;
 
 const NVIDIA_HOST = 'developer.download.nvidia.com';
 const CHROME_HOST = 'storage.googleapis.com';
@@ -75,6 +84,38 @@ const kokoroModel =
   'https://huggingface.co/cstr/kokoro-82m-GGUF/resolve/ab19534a3b5cc12bc2741478e9790eadb328654a/kokoro-82m-q8_0.gguf';
 const kokoroHeart =
   'https://huggingface.co/cstr/kokoro-voices-GGUF/resolve/1c98db113c69e3feef9644cf0aaec5c0bea02a8e/kokoro-voice-af_heart.gguf';
+const kokoroVoices =
+  'https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987/voices/';
+/** Size of each published voice file, which a partial download has to state. */
+const kokoroVoiceBytes = {
+  af_bella: 523_425,
+  af_nicole: 523_430,
+  af_aoede: 523_425,
+  af_kore: 523_420,
+  af_sarah: 523_425,
+  af_alloy: 523_425,
+  af_nova: 523_420,
+  af_sky: 523_351,
+  af_jessica: 523_435,
+  af_river: 523_425,
+  am_fenrir: 523_430,
+  am_michael: 523_435,
+  am_puck: 523_420,
+  am_echo: 523_420,
+  am_eric: 523_420,
+  am_liam: 523_420,
+  am_onyx: 523_420,
+  am_santa: 523_425,
+  am_adam: 523_420,
+  bf_emma: 523_420,
+  bf_isabella: 523_440,
+  bf_alice: 523_425,
+  bf_lily: 523_420,
+  bm_fable: 523_425,
+  bm_george: 523_430,
+  bm_lewis: 523_425,
+  bm_daniel: 523_430,
+};
 export type DownloadSources = Partial<
   Record<LocalModelPackage['id'], Record<string, DownloadSource>>
 >;
@@ -117,6 +158,12 @@ const sources: DownloadSources = {
     'kokoro-82m-q8_0.gguf': kokoroModel,
     'kokoro-voice-af_heart.gguf': kokoroHeart,
   },
+  'kokoro-voices-en': Object.fromEntries(
+    Object.entries(kokoroVoiceBytes).map(([voice, archiveBytes]) => [
+      `kokoro-voice-${voice}.gguf`,
+      { voice, archive: `${kokoroVoices}${voice}.pt`, archiveBytes },
+    ]),
+  ),
   'voxpocket-cuda': {
     ...Object.fromEntries(
       [
@@ -237,7 +284,9 @@ export async function downloadPackage(
     const source = files[artifact.relativePath]!;
     const progress = (fraction: number) =>
       report(artifact.relativePath, Math.round(artifact.bytes * Math.min(1, fraction)));
-    if (typeof source !== 'string')
+    if (typeof source !== 'string' && 'voice' in source)
+      await fetchKokoroVoice(file, artifact, source, options.signal, progress);
+    else if (typeof source !== 'string')
       await fetchMember(file, artifact, source, options.signal, progress);
     else if (source.endsWith('/inference.yml')) {
       const yaml = path.join(dir, config.relativePath);
@@ -266,9 +315,71 @@ export function downloadOverheadBytes(model: LocalModelPackage, from: DownloadSo
   return Math.max(
     0,
     ...Object.values(from[model.id] ?? {}).map((source) =>
-      typeof source === 'string' ? 0 : source.compressedBytes,
+      typeof source === 'string'
+        ? 0
+        : 'voice' in source
+          ? KOKORO_TENSOR.bytes
+          : source.compressedBytes,
     ),
   );
+}
+
+/** Where the 510 × 1 × 256 floats are in every published voice file. */
+const KOKORO_TENSOR = { start: 448, bytes: 510 * 256 * 4 };
+
+/** The GGUF v3 header CrispASR's own converter writes for a voice, without its optional stamps. */
+export function kokoroVoiceHeader(voice: string): Buffer {
+  const u32 = (value: number) => {
+    const buffer = Buffer.alloc(4);
+    buffer.writeUInt32LE(value);
+    return buffer;
+  };
+  const u64 = (value: number) => {
+    const buffer = Buffer.alloc(8);
+    buffer.writeBigUInt64LE(BigInt(value));
+    return buffer;
+  };
+  const text = (value: string) =>
+    Buffer.concat([u64(Buffer.byteLength(value)), Buffer.from(value)]);
+  const UINT32 = 4;
+  const STRING = 8;
+  const header = Buffer.concat([
+    ...[Buffer.from('GGUF'), u32(3), u64(1), u64(5)],
+    ...[text('general.architecture'), u32(STRING), text('kokoro-voice')],
+    ...[text('general.name'), u32(STRING), text(`kokoro-voice-${voice}`)],
+    ...[text('kokoro_voice.name'), u32(STRING), text(voice)],
+    ...[text('kokoro_voice.max_phonemes'), u32(UINT32), u32(510)],
+    ...[text('kokoro_voice.style_dim'), u32(UINT32), u32(256)],
+    // One tensor of 32-bit floats (type 0) at the start of the data.
+    ...[text('voice.pack'), u32(3), u64(256), u64(1), u64(510), u32(0), u64(0)],
+  ]);
+  return Buffer.concat([header, Buffer.alloc((32 - (header.length % 32)) % 32)]);
+}
+
+async function fetchKokoroVoice(
+  file: string,
+  artifact: LocalModelArtifact,
+  source: KokoroVoiceTensor,
+  signal?: AbortSignal,
+  progress?: (fraction: number) => void,
+) {
+  const existing = await fs.lstat(file).catch(() => null);
+  if (existing?.isFile() && existing.nlink === 1 && existing.size === artifact.bytes) return;
+  if (existing) await fs.unlink(file);
+  const tensor = file + '.tensor';
+  const { start, bytes } = KOKORO_TENSOR;
+  const member = { ...source, start, compressedBytes: bytes };
+  await fetchFile(tensor, { bytes }, source.archive, member, signal, progress);
+  try {
+    const voice = Buffer.concat([kokoroVoiceHeader(source.voice), await fs.readFile(tensor)]);
+    if (createHash('sha256').update(voice).digest('hex') !== artifact.sha256) throw Error();
+    const partial = file + '.partial';
+    await fs.rm(partial, { force: true });
+    await fs.writeFile(partial, voice, { flag: 'wx', mode: 0o600 });
+    await fs.rename(partial, file);
+  } finally {
+    await fs.rm(tensor, { force: true });
+  }
 }
 
 async function fetchMember(

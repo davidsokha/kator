@@ -9,16 +9,21 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { LocalTaskErrorCode, TtsErrorCode, TtsGenerationResult } from '@kator/contracts';
+import {
+  kokoroVoice,
+  kokoroVoiceFile,
+  type LocalTaskErrorCode,
+  type TtsErrorCode,
+  type TtsGenerationResult,
+} from '@kator/contracts';
 import type { LocalModelManager } from './local-models.js';
 import { LocalTaskError, type LocalTaskSupervisor, type TtsWorkerRequest } from './local-tasks.js';
 
 const VOXPOCKET_MODEL_ID = 'voxpocket-v6.3' as const;
 const VOXPOCKET_ARTIFACT = 'voxpocket-v6.3-Q8_0.gguf' as const;
 export const KOKORO_MODEL_ID = 'kokoro-82m' as const;
-export const KOKORO_VOICE_PRESET_ID = 'en-kokoro-heart' as const;
+const KOKORO_VOICES_ID = 'kokoro-voices-en' as const;
 const KOKORO_MODEL_ARTIFACT = 'kokoro-82m-q8_0.gguf' as const;
-const KOKORO_VOICE_ARTIFACT = 'kokoro-voice-af_heart.gguf' as const;
 // Keep only the last Speak request in memory. Never reuse a take for an explicit
 // regeneration of identical input. Dub owns its separate per-cue cache.
 const previousSpeech = new WeakMap<
@@ -163,27 +168,30 @@ function installedSpeech(list: Awaited<ReturnType<LocalModelManager['list']>>['m
     premiumInstalled: installed('voxcpm2'),
     pocketInstalled: installed(VOXPOCKET_MODEL_ID),
     englishInstalled: installed(KOKORO_MODEL_ID),
+    englishVoicesInstalled: installed(KOKORO_VOICES_ID),
   };
 }
 
-function resolveKokoroModel(listed: Awaited<ReturnType<LocalModelManager['list']>>): {
-  readonly modelPath: string;
-  readonly voicePath: string;
-} {
-  const status = listed.models.find((item) => item.package.id === KOKORO_MODEL_ID);
-  if (!status || status.state !== 'installed' || !status.owned) {
-    throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
-  }
-  const modelArtifact = status.package.artifacts.find(
-    (item) => item.relativePath === KOKORO_MODEL_ARTIFACT,
-  );
-  const voiceArtifact = status.package.artifacts.find(
-    (item) => item.relativePath === KOKORO_VOICE_ARTIFACT,
-  );
-  if (!modelArtifact || !voiceArtifact) throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
+function resolveKokoroModel(
+  listed: Awaited<ReturnType<LocalModelManager['list']>>,
+  voiceId: string,
+): { readonly modelPath: string; readonly voicePath: string } {
+  const voice = kokoroVoice(voiceId);
+  if (!voice) throw new TtsGenerationError('TTS_REFERENCE_INVALID');
+  const installedFile = (file: string) => {
+    const status = listed.models.find(
+      ({ package: { id, artifacts } }) =>
+        (id === KOKORO_MODEL_ID || id === KOKORO_VOICES_ID) &&
+        artifacts.some(({ relativePath }) => relativePath === file),
+    );
+    if (!status || status.state !== 'installed' || !status.owned) {
+      throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
+    }
+    return path.join(status.directory, file);
+  };
   return {
-    modelPath: path.join(status.directory, ...modelArtifact.relativePath.split('/')),
-    voicePath: path.join(status.directory, ...voiceArtifact.relativePath.split('/')),
+    modelPath: installedFile(KOKORO_MODEL_ARTIFACT),
+    voicePath: installedFile(kokoroVoiceFile(voice)),
   };
 }
 function resolveSpeechModel(
@@ -471,6 +479,7 @@ export async function generateEnglishSpeech(input: {
   readonly onProgress?: (progress: import('@kator/contracts').TtsProgress) => void;
   readonly onBackend?: ((backend: 'vulkan' | 'cpu' | 'cpu-fallback') => void) | undefined;
   readonly text: unknown;
+  readonly voiceId: string;
   readonly speed?: number | undefined;
   readonly models: LocalModelManager;
   readonly tasks: LocalTaskSupervisor;
@@ -484,7 +493,7 @@ export async function generateEnglishSpeech(input: {
     throw new TtsGenerationError('TTS_TEXT_INVALID');
   }
   const listed = await input.models.list();
-  const { modelPath, voicePath } = resolveKokoroModel(listed);
+  const { modelPath, voicePath } = resolveKokoroModel(listed, input.voiceId);
   const generationId = `tts-${randomBytes(8).toString('hex')}`;
   const finalPath = path.join(input.outputDir, `${generationId}.wav`);
   const text = input.text.trim();

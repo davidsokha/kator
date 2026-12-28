@@ -1146,7 +1146,6 @@ export function CaptionsPanel({
               );
             })}
           </ol>
-          <p className="kator-inspector-hint">{t('captions.listHint')}</p>
         </>
       ) : null}
     </div>

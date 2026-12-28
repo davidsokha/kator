@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import type { CaptionPreset, SoundEffectId, TransitionType } from '@kator/contracts';
 import type {
   AssetRegistryCategory,
@@ -16,6 +24,7 @@ import {
   StarFilledIcon,
   StarIcon,
   StopIcon,
+  TrashIcon,
 } from '../ui/icons.js';
 import {
   Button,
@@ -24,27 +33,40 @@ import {
   EmptyState,
   IconButton,
   InlineError,
+  Modal,
   Notice,
+  Section,
   Select,
 } from '../ui/primitives.js';
 import {
-  conciseVoiceName,
   describeAssetApply,
   filterOptionsForCategories,
-  getVoicePresetMeta,
   isAssetFavorite,
   isLanguageAssetCategory,
   isSoundEffectEntry,
   loadAssetFavorites,
   queryAssetBrowser,
   toggleAssetFavorite,
+  voiceOfEntry,
   type AssetApplyState,
   type AssetBrowserFilter,
 } from './asset-browser.js';
+import type { LocalAiApi } from './local-models-store.js';
+import { InspectorSection } from './InspectorSection.js';
+import { MissingModel } from './MissingModel.js';
 import { AssetThumbnail } from './AssetThumbnail.js';
 import type { PlannedEdit } from './edit-planning.js';
 import type { SoundLibraryApi } from './SoundLibrary.js';
 import { planTransitionType, selectedCut } from './transition-planning.js';
+import {
+  ENGLISH_VOICE_MISSING,
+  englishVoiceModels,
+  VOICE_ENGINE_MISSING,
+  voiceChoices,
+  type SpeechLanguage,
+  type VoiceChoice,
+  type VoiceListState,
+} from './voice-catalog.js';
 import type { MediaViewMode, WorkspaceProjectView } from './workspace-store.js';
 
 export interface AssetBrowserProps {
@@ -62,7 +84,19 @@ export interface AssetBrowserProps {
   readonly onAddShape?: ((kind: DrawnShapeKind) => void) | undefined;
   readonly onAddSound?: ((soundId: SoundEffectId) => Promise<void>) | undefined;
   readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
-  readonly onOpenVoice?: (() => void) | undefined;
+  /** The voices on this computer; the built-in ones are shown without it. */
+  readonly voiceList?: VoiceListState | undefined;
+  /** Shows only the voices the user saved. */
+  readonly ownVoicesOnly?: boolean | undefined;
+  readonly onAddVoice?: (() => void) | undefined;
+  readonly onLoadVoice?: ((voiceId: string, signal: AbortSignal) => Promise<Blob>) | undefined;
+  readonly onDeleteVoice?: ((voiceId: string) => Promise<unknown>) | undefined;
+  readonly onOpenVoice?: ((voiceId: string) => void) | undefined;
+  /** Downloads a missing voice model. */
+  readonly localAiApi?: LocalAiApi | undefined;
+  /** Where a missing voice model is installed. */
+  readonly onOpenModels?: (() => void) | undefined;
+  readonly onOpenUpdates?: (() => void) | undefined;
   readonly onOpenSubtitles?: (() => void) | undefined;
   readonly onClearSearch?: (() => void) | undefined;
 }
@@ -95,15 +129,19 @@ function localizedAssetLabel(entry: AssetRegistryEntry, t: TranslateFn): string 
     case 'sounds':
       return t(`sounds.item.${entry.nativeId}` as MessageKey);
     case 'voices':
-      return getVoicePresetMeta(entry.nativeId)?.label ?? entry.label;
+      return entry.label;
   }
 }
 
 function cardAssetLabel(entry: AssetRegistryEntry, t: TranslateFn): string {
-  if (entry.category === 'voices') {
-    return conciseVoiceName(localizedAssetLabel(entry, t));
-  }
-  return localizedAssetLabel(entry, t);
+  return voiceOfEntry(entry)?.name ?? localizedAssetLabel(entry, t);
+}
+
+function voiceSummary(entry: AssetRegistryEntry, t: TranslateFn): string | null {
+  const voice = voiceOfEntry(entry);
+  if (!voice) return null;
+  if (voice.own) return t('assetBrowser.voice.own');
+  return [voice.role, voice.ageGroup].filter(Boolean).join(' · ');
 }
 
 function localizedAssetSubtitle(entry: AssetRegistryEntry, t: TranslateFn): string {
@@ -120,10 +158,8 @@ function localizedAssetSubtitle(entry: AssetRegistryEntry, t: TranslateFn): stri
       return entry.durationSeconds !== undefined
         ? t('sounds.seconds', { count: entry.durationSeconds.toFixed(1) })
         : t('assetBrowser.filter.sounds');
-    case 'voices': {
-      const meta = getVoicePresetMeta(entry.nativeId);
-      return meta ? `${meta.role} · ${meta.ageGroup}` : t('assetBrowser.filter.voices');
-    }
+    case 'voices':
+      return voiceSummary(entry, t) ?? t('assetBrowser.filter.voices');
   }
 }
 
@@ -146,22 +182,25 @@ function cardMetaText(
       return entry.durationSeconds !== undefined
         ? t('sounds.seconds', { count: entry.durationSeconds.toFixed(1) })
         : null;
-    case 'voices': {
-      const meta = getVoicePresetMeta(entry.nativeId);
-      return meta ? `${meta.role} · ${meta.ageGroup}` : null;
-    }
+    case 'voices':
+      return voiceSummary(entry, t);
   }
 }
 
 function assetMetaLine(entry: AssetRegistryEntry, t: TranslateFn): string | null {
   const parts: string[] = [];
-  if (entry.category === 'voices') {
-    const voiceMeta = getVoicePresetMeta(entry.nativeId);
-    if (voiceMeta) {
-      parts.push(
-        `${voiceMeta.gender} · ${voiceMeta.ageGroup} · ${voiceMeta.pitchRatio.toFixed(2)}×`,
-      );
+  const voice = voiceOfEntry(entry);
+  if (voice) {
+    if (voice.own) {
+      parts.push(t('assetBrowser.voice.own'));
+      if (voice.durationSeconds !== undefined) {
+        parts.push(t('sounds.seconds', { count: voice.durationSeconds.toFixed(1) }));
+      }
+      return [...parts, voice.assessment ?? voice.style].filter(Boolean).join(' · ');
     }
+    parts.push(voice.gender);
+    if (voice.ageGroup) parts.push(voice.ageGroup);
+    if (voice.pitchRatio !== undefined) parts.push(`${voice.pitchRatio.toFixed(2)}×`);
   }
   if (entry.durationSeconds !== undefined) {
     parts.push(t('sounds.seconds', { count: entry.durationSeconds.toFixed(1) }));
@@ -196,7 +235,15 @@ export function AssetBrowser({
   onAddShape,
   onAddSound,
   onSubmitEdit,
+  voiceList,
+  ownVoicesOnly = false,
+  onAddVoice,
+  onLoadVoice,
+  onDeleteVoice,
   onOpenVoice,
+  localAiApi,
+  onOpenModels,
+  onOpenUpdates,
   onOpenSubtitles,
   onClearSearch,
 }: AssetBrowserProps) {
@@ -211,14 +258,23 @@ export function AssetBrowser({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [playingId, setPlayingId] = useState<SoundEffectId | null>(null);
-  const [soundFailed, setSoundFailed] = useState(false);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<VoiceChoice | null>(null);
+  const [soundFailed, setSoundFailed] = useState<{
+    readonly id: string;
+    readonly code: string;
+  } | null>(null);
+  const clearSoundFailed = useCallback(() => setSoundFailed(null), []);
+  /** The sound asked for is not here yet. */
+  const [preparing, setPreparing] = useState(false);
+  const loadRef = useRef<AbortController | null>(null);
   const playerRef = useRef<{ readonly audio: HTMLAudioElement; readonly url: string } | null>(null);
   const turnRef = useRef(0);
   const cardRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const stopSound = () => {
     turnRef.current += 1;
+    loadRef.current?.abort();
     const player = playerRef.current;
     playerRef.current = null;
     if (!player) return;
@@ -238,6 +294,17 @@ export function AssetBrowser({
   const effectiveFilter = filterOptions.includes(activeFilter) ? activeFilter : filterOptions[0]!;
   const isMixedView = filterOptions.length > 1 && effectiveFilter === 'all';
 
+  // While the voices are still being read there are none to show, not some that may be wrong.
+  const voicesLoading = voiceList?.status === 'loading';
+  const voices = useMemo(() => {
+    if (!voiceList) return undefined;
+    if (voicesLoading) return [];
+    const all = voiceChoices(voiceList);
+    return ownVoicesOnly ? all.filter((voice) => voice.own) : all;
+  }, [voiceList, voicesLoading, ownVoicesOnly]);
+  const showsVoices =
+    effectiveFilter === 'voices' || (isMixedView && filterOptions.includes('voices'));
+
   const categoryCounts = useMemo(() => {
     const counts = new Map<AssetBrowserFilter, number>();
     const allInScope = queryAssetBrowser({
@@ -247,13 +314,14 @@ export function AssetBrowser({
       favoritesOnly,
       assetFavorites: favorites.assets,
       soundFavorites: favorites.sounds,
+      voices,
     });
     counts.set('all', allInScope.length);
     for (const entry of allInScope) {
       counts.set(entry.category, (counts.get(entry.category) ?? 0) + 1);
     }
     return counts;
-  }, [allowedCategories, khmerOnly, favoritesOnly, favorites]);
+  }, [allowedCategories, khmerOnly, favoritesOnly, favorites, voices]);
 
   const filterSelectOptions = useMemo(
     () =>
@@ -275,9 +343,24 @@ export function AssetBrowser({
         assetFavorites: favorites.assets,
         soundFavorites: favorites.sounds,
         textOf: (entry) => `${localizedAssetLabel(entry, t)} ${localizedAssetSubtitle(entry, t)}`,
+        voices,
       }),
-    [allowedCategories, effectiveFilter, query, khmerOnly, favoritesOnly, favorites, t],
+    [allowedCategories, effectiveFilter, query, khmerOnly, favoritesOnly, favorites, voices, t],
   );
+
+  /** Voices are read by language; every other list is one group without a title. */
+  const groups = useMemo((): readonly {
+    readonly language: SpeechLanguage | null;
+    readonly entries: readonly AssetRegistryEntry[];
+  }[] => {
+    if (effectiveFilter !== 'voices') return [{ language: null, entries: items }];
+    return (['km', 'en'] as const)
+      .map((language) => ({
+        language,
+        entries: items.filter((entry) => voiceOfEntry(entry)?.language === language),
+      }))
+      .filter(({ entries }) => entries.length > 0);
+  }, [effectiveFilter, items]);
 
   const duplicateLabels = useMemo(() => {
     const counts = new Map<string, number>();
@@ -335,20 +418,23 @@ export function AssetBrowser({
 
   const selectedApply = selectedEntry ? describeAssetApply(selectedEntry, applyContext) : null;
 
-  async function togglePlaySound(soundId: SoundEffectId) {
-    if (!soundLibrary) return;
-    if (playingId === soundId) {
+  async function togglePlay(id: string, load: (signal: AbortSignal) => Promise<Blob>) {
+    if (playingId === id) {
       stopSound();
       setPlayingId(null);
       return;
     }
     stopSound();
     const turn = turnRef.current;
-    setSoundFailed(false);
-    setPlayingId(soundId);
+    const controller = new AbortController();
+    loadRef.current = controller;
+    setSoundFailed(null);
+    setPreparing(true);
+    setPlayingId(id);
     try {
-      const blob = await soundLibrary.load(soundId);
+      const blob = await load(controller.signal);
       if (turn !== turnRef.current) return;
+      setPreparing(false);
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       playerRef.current = { audio, url };
@@ -357,11 +443,29 @@ export function AssetBrowser({
         setPlayingId(null);
       };
       await audio.play();
-    } catch {
+    } catch (err) {
       if (turn !== turnRef.current) return;
       stopSound();
       setPlayingId(null);
-      setSoundFailed(true);
+      setSoundFailed({
+        id,
+        code: err instanceof Error ? err.message : '',
+      });
+    }
+  }
+
+  async function deleteVoice(voice: VoiceChoice) {
+    if (!onDeleteVoice) return;
+    setDeleting(null);
+    setError(null);
+    if (playingId === voice.id) {
+      stopSound();
+      setPlayingId(null);
+    }
+    try {
+      await onDeleteVoice(voice.id);
+    } catch {
+      setError(t('voices.delete.failed'));
     }
   }
 
@@ -372,7 +476,7 @@ export function AssetBrowser({
   async function handleApply(entry: AssetRegistryEntry) {
     setError(null);
     if (entry.category === 'voices') {
-      onOpenVoice?.();
+      onOpenVoice?.(entry.nativeId);
       return;
     }
     if (isSoundEffectEntry(entry)) {
@@ -458,7 +562,7 @@ export function AssetBrowser({
     if (!(target instanceof HTMLElement) || target.getAttribute('role') !== 'option') return;
     const options = [
       ...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="option"]'),
-    ];
+    ].filter((option) => !option.closest('[hidden]'));
     const index = options.indexOf(target as HTMLButtonElement);
     if (index < 0) return;
 
@@ -495,18 +599,51 @@ export function AssetBrowser({
   function renderApplyAction(entry: AssetRegistryEntry, state: AssetApplyState): ReactNode {
     const name = localizedAssetLabel(entry, t);
     const busy = busyId === entry.id;
-    const isPlaying = isSoundEffectEntry(entry) && playingId === entry.nativeId;
+    const isPlaying = playingId === entry.nativeId;
 
     if (entry.category === 'voices') {
+      const voice = voiceOfEntry(entry);
       return (
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={!onOpenVoice}
-          onClick={() => void handleApply(entry)}
-        >
-          {t('assetBrowser.action.openVoice')}
-        </Button>
+        <div className="kator-asset-preview__actions">
+          {voice && onLoadVoice ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              aria-label={t(isPlaying ? 'sounds.stop' : 'sounds.play', { name })}
+              onClick={() => void togglePlay(voice.id, (signal) => onLoadVoice(voice.id, signal))}
+            >
+              {isPlaying ? <StopIcon size={14} /> : <PlayIcon size={14} />}
+              <span>
+                {t(
+                  !isPlaying
+                    ? 'assetBrowser.action.listen'
+                    : preparing
+                      ? 'voices.preparing'
+                      : 'assetBrowser.action.stop',
+                )}
+              </span>
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!onOpenVoice}
+            onClick={() => void handleApply(entry)}
+          >
+            {t('assetBrowser.action.openVoice')}
+          </Button>
+          {voice?.own && onDeleteVoice ? (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              aria-label={t('voices.delete.aria', { name: voice.name })}
+              title={t('voices.delete.action')}
+              onClick={() => setDeleting(voice)}
+            >
+              <TrashIcon size={14} />
+            </IconButton>
+          ) : null}
+        </div>
       );
     }
 
@@ -518,7 +655,9 @@ export function AssetBrowser({
               size="sm"
               variant="secondary"
               aria-label={t(isPlaying ? 'sounds.stop' : 'sounds.play', { name })}
-              onClick={() => void togglePlaySound(entry.nativeId)}
+              onClick={() =>
+                void togglePlay(entry.nativeId, () => soundLibrary.load(entry.nativeId))
+              }
             >
               {isPlaying ? <StopIcon size={14} /> : <PlayIcon size={14} />}
               <span>
@@ -689,9 +828,34 @@ export function AssetBrowser({
       ) : null}
 
       <div className="kator-asset-browser__scroll">
-        {soundFailed ? <InlineError>{t('sounds.playFailed')}</InlineError> : null}
+        {showsVoices && voiceList?.status === 'failed' ? (
+          <InlineError>{t('assetBrowser.voice.loadFailed')}</InlineError>
+        ) : null}
 
-        {items.length === 0 ? (
+        {showsVoices && voiceList?.unreadable ? (
+          <p className="kator-inspector-hint" role="status">
+            {t('assetBrowser.voice.unreadable')}
+          </p>
+        ) : null}
+
+        {items.length === 0 && voicesLoading && showsVoices ? (
+          <p className="kator-inspector-hint" role="status">
+            {t('assetBrowser.voice.loading')}
+          </p>
+        ) : ownVoicesOnly && voices?.length === 0 ? (
+          <EmptyState
+            title={t('voices.emptyTitle')}
+            description={t('voices.emptyDesc')}
+            action={
+              onAddVoice ? (
+                <Button size="sm" variant="primary" onClick={onAddVoice}>
+                  <PlusIcon size={14} />
+                  <span>{t('voices.add.title')}</span>
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : items.length === 0 ? (
           <EmptyState
             title={
               favoritesOnly && !query.trim() && !khmerOnly
@@ -738,73 +902,101 @@ export function AssetBrowser({
             }
           />
         ) : (
-          <div
-            className={`kator-asset-browser__items kator-asset-browser__items--${viewMode}`}
-            role="listbox"
-            aria-label={t('assetBrowser.listAria')}
-            onKeyDown={handleListKeyDown}
-          >
-            {items.map((entry) => {
-              const name = localizedAssetLabel(entry, t);
-              const displayName = cardAssetLabel(entry, t);
-              const uniqueName = duplicateLabels.has(name)
-                ? `${name} (${t(FILTER_LABEL_KEYS[entry.category])})`
-                : name;
-              const ariaLabel =
-                isLanguageAssetCategory(entry.category) && entry.khmerSupport
-                  ? `${uniqueName}, ${t('assetBrowser.badge.khmer')}`
-                  : uniqueName;
-              const metaText = cardMetaText(entry, isMixedView, t);
-              const selected = selectedId === entry.id;
-              const favorite = isAssetFavorite(entry, favorites.assets, favorites.sounds);
-              return (
-                <div
-                  key={entry.id}
-                  className="kator-asset-card-wrap"
-                  data-asset-id={entry.id}
-                  data-category={entry.category}
-                  data-selected={selected ? 'true' : undefined}
-                >
-                  <button
-                    ref={(node) => {
-                      if (node) cardRefs.current.set(entry.id, node);
-                      else cardRefs.current.delete(entry.id);
-                    }}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    aria-label={ariaLabel}
-                    className="kator-asset-card"
-                    title={name}
-                    onClick={() => {
-                      setSelectedId((prev) => (prev === entry.id ? null : entry.id));
-                      setError(null);
-                    }}
+          // The arrow keys go on from one group's list to the next.
+          <div className="kator-asset-browser__groups" onKeyDown={handleListKeyDown}>
+            {groups.map(({ language, entries }) => {
+              const cards = entries.map((entry) => {
+                const name = localizedAssetLabel(entry, t);
+                const displayName = cardAssetLabel(entry, t);
+                const uniqueName = duplicateLabels.has(name)
+                  ? `${name} (${t(FILTER_LABEL_KEYS[entry.category])})`
+                  : name;
+                const ariaLabel =
+                  isLanguageAssetCategory(entry.category) && entry.khmerSupport
+                    ? `${uniqueName}, ${t('assetBrowser.badge.khmer')}`
+                    : uniqueName;
+                const metaText = cardMetaText(entry, isMixedView, t);
+                const selected = selectedId === entry.id;
+                const favorite = isAssetFavorite(entry, favorites.assets, favorites.sounds);
+                return (
+                  <div
+                    key={entry.id}
+                    className="kator-asset-card-wrap"
+                    data-asset-id={entry.id}
+                    data-category={entry.category}
+                    data-selected={selected ? 'true' : undefined}
                   >
-                    <AssetThumbnail entry={entry} variant="card" />
-                    <div className="kator-asset-card__info">
-                      <span className="kator-asset-card__name">{displayName}</span>
-                      {metaText ? <span className="kator-asset-card__sub">{metaText}</span> : null}
-                    </div>
-                  </button>
-                  <div className="kator-asset-card__actions">
-                    <IconButton
-                      size="sm"
-                      variant="ghost"
-                      className="kator-asset-card__favorite"
-                      aria-pressed={favorite}
-                      aria-label={t(favorite ? 'assets.favorite.remove' : 'assets.favorite.add', {
-                        name: uniqueName,
-                      })}
-                      title={t(
-                        favorite ? 'assets.favorite.removeTitle' : 'assets.favorite.addTitle',
-                      )}
-                      onClick={() => handleToggleFavorite(entry)}
+                    <button
+                      ref={(node) => {
+                        if (node) cardRefs.current.set(entry.id, node);
+                        else cardRefs.current.delete(entry.id);
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      aria-label={ariaLabel}
+                      className="kator-asset-card"
+                      title={name}
+                      onClick={() => {
+                        setSelectedId((prev) => (prev === entry.id ? null : entry.id));
+                        setError(null);
+                      }}
                     >
-                      {favorite ? <StarFilledIcon size={12} /> : <StarIcon size={12} />}
-                    </IconButton>
+                      <AssetThumbnail entry={entry} variant="card" />
+                      <div className="kator-asset-card__info">
+                        <span className="kator-asset-card__name">{displayName}</span>
+                        {metaText ? (
+                          <span className="kator-asset-card__sub">{metaText}</span>
+                        ) : null}
+                      </div>
+                    </button>
+                    <div className="kator-asset-card__actions">
+                      <IconButton
+                        size="sm"
+                        variant="ghost"
+                        className="kator-asset-card__favorite"
+                        aria-pressed={favorite}
+                        aria-label={t(favorite ? 'assets.favorite.remove' : 'assets.favorite.add', {
+                          name: uniqueName,
+                        })}
+                        title={t(
+                          favorite ? 'assets.favorite.removeTitle' : 'assets.favorite.addTitle',
+                        )}
+                        onClick={() => handleToggleFavorite(entry)}
+                      >
+                        {favorite ? <StarFilledIcon size={12} /> : <StarIcon size={12} />}
+                      </IconButton>
+                    </div>
                   </div>
+                );
+              });
+              const label = language
+                ? t(`voices.language.${language}`)
+                : t('assetBrowser.listAria');
+              const list = (
+                <div
+                  key="list"
+                  className={`kator-asset-browser__items kator-asset-browser__items--${viewMode}`}
+                  role="listbox"
+                  aria-label={label}
+                >
+                  {cards}
                 </div>
+              );
+              if (!language) return list;
+              // A search opens every group, so a match is never folded away unseen.
+              return query.trim() ? (
+                <Section key={`${language}-search`} title={label}>
+                  {list}
+                </Section>
+              ) : (
+                <InspectorSection
+                  key={language}
+                  title={label}
+                  storageKey={`assets.voices.${language}`}
+                >
+                  {list}
+                </InspectorSection>
               );
             })}
           </div>
@@ -856,16 +1048,16 @@ export function AssetBrowser({
 
             {(() => {
               const meta = assetMetaLine(selectedEntry, t);
-              const voiceMeta =
-                selectedEntry.category === 'voices'
-                  ? getVoicePresetMeta(selectedEntry.nativeId)
-                  : undefined;
+              const sample = voiceOfEntry(selectedEntry)?.referenceText;
               return (
                 <>
                   {meta ? <p className="kator-asset-preview__meta">{meta}</p> : null}
-                  {voiceMeta ? (
-                    <p className="kator-asset-preview__sample" lang="km">
-                      {voiceMeta.referenceText}
+                  {sample ? (
+                    <p
+                      className="kator-asset-preview__sample"
+                      lang={selectedEntry.khmerSupport ? 'km' : 'en'}
+                    >
+                      {sample}
                     </p>
                   ) : null}
                 </>
@@ -879,7 +1071,9 @@ export function AssetBrowser({
             ) : null}
 
             {(() => {
-              const reason = applyReasonText(selectedApply);
+              // An error by the buttons needs the room more than this hint.
+              const failed = error !== null || soundFailed?.id === selectedEntry.nativeId;
+              const reason = failed ? null : applyReasonText(selectedApply);
               return reason ? (
                 <p className="kator-asset-preview__reason">
                   {selectedApply.kind === 'caption' &&
@@ -890,14 +1084,62 @@ export function AssetBrowser({
                 </p>
               ) : null;
             })()}
-
-            {error ? <InlineError>{error}</InlineError> : null}
           </div>
 
           <div className="kator-asset-preview__footer">
+            {soundFailed?.id !== selectedEntry.nativeId ? null : soundFailed.code ===
+              ENGLISH_VOICE_MISSING ? (
+              <MissingModel
+                api={localAiApi}
+                ids={englishVoiceModels(selectedEntry.nativeId)}
+                message={t('voices.englishMissing')}
+                onOpenModels={onOpenModels}
+                onInstalled={clearSoundFailed}
+              />
+            ) : (
+              <>
+                <InlineError>
+                  {t(
+                    soundFailed.code === VOICE_ENGINE_MISSING
+                      ? 'voices.engineMissing'
+                      : 'sounds.playFailed',
+                  )}
+                </InlineError>
+                {soundFailed.code === VOICE_ENGINE_MISSING && onOpenUpdates ? (
+                  <Button size="sm" onClick={onOpenUpdates}>
+                    {t('voices.openUpdates')}
+                  </Button>
+                ) : null}
+              </>
+            )}
+            {error ? <InlineError>{error}</InlineError> : null}
             {renderApplyAction(selectedEntry, selectedApply)}
           </div>
         </section>
+      ) : null}
+
+      {deleting ? (
+        <Modal
+          open
+          size="sm"
+          title={t('voices.delete.title')}
+          description={deleting.name}
+          onClose={() => setDeleting(null)}
+          footer={
+            <>
+              <Button onClick={() => setDeleting(null)}>{t('common.cancel')}</Button>
+              <Button
+                variant="danger"
+                data-agent-confirm="Deletes this saved voice and its recording from this computer"
+                onClick={() => void deleteVoice(deleting)}
+              >
+                {t('voices.delete.action')}
+              </Button>
+            </>
+          }
+        >
+          <p>{t('voices.delete.hint')}</p>
+        </Modal>
       ) : null}
     </div>
   );

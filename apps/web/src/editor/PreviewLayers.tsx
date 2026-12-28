@@ -206,6 +206,8 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   offsetRef.current = mediaOffset;
   const frameSecondsRef = useRef(frameIntervalSeconds);
   frameSecondsRef.current = frameIntervalSeconds;
+  const scrubbingRef = useRef(seekIntent === 'scrub');
+  scrubbingRef.current = seekIntent === 'scrub';
   const rate = speed * playbackRate;
   const rateRef = useRef(rate);
   rateRef.current = rate;
@@ -231,6 +233,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
             el,
             () => offsetRef.current,
             () => frameSecondsRef.current,
+            () => scrubbingRef.current,
           )
         : undefined;
     return () => {

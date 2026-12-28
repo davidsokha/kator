@@ -8,6 +8,7 @@ export const LOCAL_MODEL_IDS = [
   'voxcpm2',
   'voxpocket-cuda',
   'kokoro-82m',
+  'kokoro-voices-en',
   'krama-km',
   'clip-browser',
 ] as const;
@@ -302,6 +303,155 @@ export const LOCAL_MODEL_INVENTORY: readonly LocalModelPackage[] = [
     license: 'Apache-2.0',
     distribution: 'cleared',
     acceptance: 'accepted',
+    installable: true,
+  },
+  {
+    id: 'kokoro-voices-en',
+    capability: 'More English voices',
+    model: 'Kokoro English voices',
+    runtime: 'CrispASR (Vulkan or CPU)',
+    description: 'Adds 27 English voices to Kokoro-82M.',
+    artifacts: [
+      {
+        relativePath: 'kokoro-voice-af_bella.gguf',
+        bytes: 522_560,
+        sha256: '63d24d0e5d91cb6cf3bca294a3b8c0b4428aa54ac9b5de42e5ba07f6bd110ea8',
+      },
+      {
+        relativePath: 'kokoro-voice-af_nicole.gguf',
+        bytes: 522_560,
+        sha256: '04bee67dd22b1eb687e50187c6851db96b6a1ebeee96daf5ec9448427a1bce42',
+      },
+      {
+        relativePath: 'kokoro-voice-af_aoede.gguf',
+        bytes: 522_560,
+        sha256: 'e8af69ae5eb4a05f55ed4a5916deacc11a694bf9792a7d68948cf7a50b2831a6',
+      },
+      {
+        relativePath: 'kokoro-voice-af_kore.gguf',
+        bytes: 522_560,
+        sha256: 'bfedbada16a3541f13679988e5a82c20e35d65fb09a967aaf57b23d25e97fc52',
+      },
+      {
+        relativePath: 'kokoro-voice-af_sarah.gguf',
+        bytes: 522_560,
+        sha256: '43cedb17753fd8fae61a1583a81b93a2bf360ccc48c69b9ea2f1a09aa647f0bc',
+      },
+      {
+        relativePath: 'kokoro-voice-af_alloy.gguf',
+        bytes: 522_560,
+        sha256: '6201a548c5cb29862687089a204704b317e77966281c670f4a327379a85014c6',
+      },
+      {
+        relativePath: 'kokoro-voice-af_nova.gguf',
+        bytes: 522_560,
+        sha256: 'bad32b526d3b4ece8b38dc901bbfcfbfa8f54aa03990042bc5054967f7028501',
+      },
+      {
+        relativePath: 'kokoro-voice-af_sky.gguf',
+        bytes: 522_560,
+        sha256: '6e4938f82892154eb2793644cb679c8198be863009c0e2e19b529a65af0ad9e3',
+      },
+      {
+        relativePath: 'kokoro-voice-af_jessica.gguf',
+        bytes: 522_560,
+        sha256: '58001aae46df272fde02bb25766c61271f7b9523d3e95635ac33d5ef5a4e1837',
+      },
+      {
+        relativePath: 'kokoro-voice-af_river.gguf',
+        bytes: 522_560,
+        sha256: '4728ac1a68ba61bb7385b213c67a6f0914b5713dfb3c8146d698a593ab61e4c9',
+      },
+      {
+        relativePath: 'kokoro-voice-am_fenrir.gguf',
+        bytes: 522_560,
+        sha256: '3983d48599b5e219f581ea4fbc186d9181101d282cd2715d521775ba8a6ba882',
+      },
+      {
+        relativePath: 'kokoro-voice-am_michael.gguf',
+        bytes: 522_560,
+        sha256: 'a2b71b49dd6320a2e235f8dfd176b197a2f76d5b32c1e3222efb08f117e78335',
+      },
+      {
+        relativePath: 'kokoro-voice-am_puck.gguf',
+        bytes: 522_560,
+        sha256: 'e72ebb9c3599dbff4c3cfa83e5b28708641dbe3e2619bdc0282d8c314437b3ff',
+      },
+      {
+        relativePath: 'kokoro-voice-am_echo.gguf',
+        bytes: 522_560,
+        sha256: 'cf8b334c10d2ded6e45f224bf5d9e1ac49b066a288ec374beaa4283dd80c408b',
+      },
+      {
+        relativePath: 'kokoro-voice-am_eric.gguf',
+        bytes: 522_560,
+        sha256: '27c1d63ca2e811439aa14c3c2d93d53bacdf5f2df0a4bb88aaf9fbff7eb3a52f',
+      },
+      {
+        relativePath: 'kokoro-voice-am_liam.gguf',
+        bytes: 522_560,
+        sha256: '1dd91a0788afc92cbc822fed6d6ca0e318d96a286312a2167468d805dc73819f',
+      },
+      {
+        relativePath: 'kokoro-voice-am_onyx.gguf',
+        bytes: 522_560,
+        sha256: 'dd905c10ca5ba4463081e9d0744e1d8a267877a1f143b7cec57baa225e82708c',
+      },
+      {
+        relativePath: 'kokoro-voice-am_santa.gguf',
+        bytes: 522_560,
+        sha256: '8fe64822d3e2a47b6b9dd122f3b901557d709e12cf11c2624524131433798417',
+      },
+      {
+        relativePath: 'kokoro-voice-am_adam.gguf',
+        bytes: 522_560,
+        sha256: '4cad76e54f38f2ba97811caa97ed220feb7f0973b0fbfe719e0a8b8ca2561634',
+      },
+      {
+        relativePath: 'kokoro-voice-bf_emma.gguf',
+        bytes: 522_560,
+        sha256: '78d519c9bfd34b5e15475169d0757cc77a8a3053d05dce65d3fcb77bf6743448',
+      },
+      {
+        relativePath: 'kokoro-voice-bf_isabella.gguf',
+        bytes: 522_560,
+        sha256: 'aa896efd783a4d5533c9ddb13ab6464a214ccd7a487b30d5e254e0b5b271d035',
+      },
+      {
+        relativePath: 'kokoro-voice-bf_alice.gguf',
+        bytes: 522_560,
+        sha256: '3aafb603c8c20830e5d3b22588eeffec2a95a2e1899fb3cd768067cd16e93e24',
+      },
+      {
+        relativePath: 'kokoro-voice-bf_lily.gguf',
+        bytes: 522_560,
+        sha256: '63c2085d71741cc39a0f7044c56f81aa5979e58447003d37c685d9ff1835ae03',
+      },
+      {
+        relativePath: 'kokoro-voice-bm_fable.gguf',
+        bytes: 522_560,
+        sha256: '5d870c3b12412cd5139797966ed17913180f523b79c4bc6c3afed1c5b97ec0c1',
+      },
+      {
+        relativePath: 'kokoro-voice-bm_george.gguf',
+        bytes: 522_560,
+        sha256: 'c72650919593bfeef032b898dfb53ebd192b70ae91081f81697469e6f8914718',
+      },
+      {
+        relativePath: 'kokoro-voice-bm_lewis.gguf',
+        bytes: 522_560,
+        sha256: '01b151df68b16e8d9bee3ea497b13d9f0fc8ee14c69a3a95e49515837c6cf3c9',
+      },
+      {
+        relativePath: 'kokoro-voice-bm_daniel.gguf',
+        bytes: 522_560,
+        sha256: '4fdd111e8668ea12f1b5a8f91a217b1e69b877e1f87da88c79d86216154d490b',
+      },
+    ],
+    totalBytes: 14_109_120,
+    license: 'Apache-2.0',
+    distribution: 'cleared',
+    acceptance: 'pending',
     installable: true,
   },
 ];

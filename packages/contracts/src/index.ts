@@ -86,6 +86,7 @@ export * from './provider-accounts.js';
 export * from './translation-provider.js';
 export * from './chat-handoff.js';
 export * from './dubbing.js';
+export * from './kokoro-voices.js';
 
 export {
   SOUND_EFFECTS,

@@ -88,6 +88,11 @@ const MODEL_COPY: Readonly<Record<LocalModelId, ModelCopy>> = {
     about: 'settings.localAi.kokoroAbout',
     icon: <UserSoundIcon size={18} />,
   },
+  'kokoro-voices-en': {
+    purpose: 'settings.localAi.kokoroVoices',
+    about: 'settings.localAi.kokoroVoicesAbout',
+    icon: <UserSoundIcon size={18} />,
+  },
   'clip-browser': {
     purpose: 'settings.localAi.clips',
     about: 'settings.localAi.clipsAbout',
@@ -114,7 +119,14 @@ const GROUPS: readonly { readonly title: MessageKey; readonly ids: readonly Loca
   },
   {
     title: 'settings.localAi.group.voices',
-    ids: ['voxcpm2', 'voxpocket-v6.3', 'voxpocket-cuda', 'kokoro-82m', 'htdemucs'],
+    ids: [
+      'voxcpm2',
+      'voxpocket-v6.3',
+      'voxpocket-cuda',
+      'kokoro-82m',
+      'kokoro-voices-en',
+      'htdemucs',
+    ],
   },
   {
     title: 'settings.localAi.group.clips',

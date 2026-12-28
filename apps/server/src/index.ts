@@ -20,6 +20,7 @@ import {
   type SourceTranscript,
   type ServerHealth,
   type TranscriptReviewErrorCode,
+  isKokoroVoiceId,
 } from '@kator/contracts';
 import {
   CoreValidationError,
@@ -165,7 +166,6 @@ import { createSessionTranslationProvider, translateTimedCaptions } from './dubb
 import { resolveUserVoiceForSynthesis } from './user-voices.js';
 import { resolveBuiltinVoicePreset, listBuiltinVoicePresets } from './voice-presets.js';
 import {
-  KOKORO_VOICE_PRESET_ID,
   TTS_ERROR_STATUS,
   TtsGenerationError,
   generateEnglishSpeech,
@@ -3674,11 +3674,12 @@ async function handleTtsGenerate(
       ? body['voicePresetId'].trim()
       : null;
 
-  if (presetId === KOKORO_VOICE_PRESET_ID) {
+  if (presetId && isKokoroVoiceId(presetId)) {
     const rawSpeed = body['speed'];
     const speed = typeof rawSpeed === 'number' && Number.isFinite(rawSpeed) ? rawSpeed : undefined;
     const { result } = await generateEnglishSpeech({
       text: body['text'],
+      voiceId: presetId,
       speed,
       signal: controller.signal,
       onProgress,

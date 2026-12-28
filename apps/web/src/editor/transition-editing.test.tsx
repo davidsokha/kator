@@ -160,7 +160,7 @@ describe('Transition section', () => {
   it('says what is needed when no clip ends where this one starts', () => {
     show(new Film(), 'p1');
     expect(screen.queryByRole('combobox')).toBeNull();
-    expect(screen.getByText(/right before this clip/)).toBeDefined();
+    expect(screen.getByText(/right before this one/i)).toBeDefined();
   });
 });
 

@@ -353,7 +353,7 @@ describe('AgentChatPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(props.onSendMessage).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Model: claude-sonnet-4-5' }));
-    expect(screen.getByText(/go to Claude Code CLI/)).toBeTruthy();
+    expect(screen.getByTitle(/go to Claude Code CLI/)).toBeTruthy();
   });
 
   it('sends on Enter, keeps Shift+Enter for a new line', () => {
@@ -619,12 +619,25 @@ describe('conversation presentation', () => {
   it('requires user confirmation before an agent can raise edit permissions', async () => {
     const onEditModeChange = vi.fn();
     renderPanel({ onEditModeChange });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit mode: Propose edits' }));
+    const model = screen.getByRole('button', { name: /^Model: / });
+    expect(model.title).toMatch(/Messages, project details and requested contact sheets go to/);
+    fireEvent.click(model);
+    const mode = screen.getByRole('button', { name: 'Edit mode: Propose edits' });
+    fireEvent.pointerDown(mode);
+    fireEvent.click(mode);
+    // Its choices are part of the model menu, so using them leaves that open.
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^Auto edit/ }));
+    expect(mode.isConnected).toBe(true);
     for (const ref of ['Auto edit', 'Full access']) {
       expect(agent.snapshot().some((item) => item.label === ref)).toBe(true);
       expect((await agent.act({ steps: [{ ref, action: 'press' }] })).ok).toBe(false);
     }
     expect(onEditModeChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: /^Auto edit/ })).toBeNull();
+    expect(mode.isConnected).toBe(true);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(mode.isConnected).toBe(false);
   });
 
   it('formats Khmer lists and keeps external resources inert', () => {

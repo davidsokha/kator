@@ -85,13 +85,22 @@ describe('alignment buttons', () => {
     ]);
   });
 
-  it('are off, and say why, when the picture fits the frame', () => {
+  it('are disabled with a tooltip explaining why when the picture fits the frame', () => {
+    const onAlign = vi.fn();
     const { view } = new Film();
     const fitted = { ...view, stage: { width: 1920, height: 1080 } };
-    render(<AlignControls project={fitted} clipIds={['p1']} disabled={false} onAlign={vi.fn()} />);
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Align left' }).disabled).toBe(
-      true,
+    const { container } = render(
+      <AlignControls project={fitted} clipIds={['p1']} disabled={false} onAlign={onAlign} />,
     );
-    expect(screen.getByText(/fits the frame exactly/)).toBeTruthy();
+    expect(container.querySelector('.kator-inspector-hint')).toBeNull();
+    const alignLeft = screen.getByRole<HTMLButtonElement>('button', { name: 'Align left' });
+    expect(alignLeft.getAttribute('aria-disabled')).toBe('true');
+    const describedBy = alignLeft.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    const tooltip = document.getElementById(describedBy!);
+    expect(tooltip?.getAttribute('role')).toBe('tooltip');
+    expect(tooltip?.textContent).toMatch(/fits the frame exactly/);
+    fireEvent.click(alignLeft);
+    expect(onAlign).not.toHaveBeenCalled();
   });
 });

@@ -44,7 +44,9 @@ import {
   PanelRightIcon,
   RedoIcon,
   TerminalIcon,
+  TranslateIcon,
   UndoIcon,
+  UserSoundIcon,
 } from '../ui/icons.js';
 import { useI18n } from '../i18n/index.js';
 import { useThemePreference, type ResolvedTheme } from '../ui/theme.js';
@@ -84,6 +86,13 @@ import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft, type TranslateCaptionsFn } from './CaptionsPanel.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
 import { DubbingClient } from './dubbing-client.js';
+import {
+  ENGLISH_SAMPLE_TEXT,
+  ENGLISH_VOICE_MISSING,
+  englishVoiceInstalled,
+  isEnglishVoiceId,
+  VOICE_ENGINE_MISSING,
+} from './voice-catalog.js';
 import { DubbingWorkspace } from './DubbingWorkspace.js';
 import { TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
 import { VoicePanel } from './VoicePanel.js';
@@ -992,9 +1001,12 @@ export function EditorShell({
   // While playing, the playhead lives in this clock instead of editor state, so a playback frame
   // renders only the preview, the timeline's playhead marker and the captions list.
   const [playbackClock] = useState(() => new PlaybackClock(statePreviewPlayhead));
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const isScrubbingRef = useRef(false);
+  isScrubbingRef.current = isScrubbing;
   const committedPlayheadRef = useRef(statePreviewPlayhead);
-  const clockIsPlayingRef = useRef(state.isPlaying);
-  clockIsPlayingRef.current = state.isPlaying;
+  const clockIsLiveRef = useRef(state.isPlaying || isScrubbing);
+  clockIsLiveRef.current = state.isPlaying || isScrubbing;
   const wasPlayingRef = useRef(state.isPlaying);
   const lastCommittedRef = useRef(statePreviewPlayhead);
   const committedMovedRef = useRef(false);
@@ -1009,15 +1021,15 @@ export function EditorShell({
   // holds the old committed value. Render from the clock now and let the layout effect commit it,
   // so pausing never shows a stale frame before correcting.
   const stoppingWithStalePlayhead =
-    wasPlayingRef.current && !state.isPlaying && !committedMovedRef.current;
+    wasPlayingRef.current && !state.isPlaying && !isScrubbing && !committedMovedRef.current;
   const previewPlayhead = stoppingWithStalePlayhead ? playbackClock.get() : statePreviewPlayhead;
   committedPlayheadRef.current = previewPlayhead;
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(previewPlayhead));
-  // The live playhead: the clock while playing, the editor state otherwise.
+  // The live playhead: the clock while playing or scrubbing, the editor state otherwise.
   const playheadRef = useMemo(
     () => ({
       get current(): RationalTime {
-        return clockIsPlayingRef.current ? playbackClock.get() : committedPlayheadRef.current;
+        return clockIsLiveRef.current ? playbackClock.get() : committedPlayheadRef.current;
       },
     }),
     [playbackClock],
@@ -1029,12 +1041,12 @@ export function EditorShell({
     wasPlayingRef.current = state.isPlaying;
     if (moved) {
       playbackClock.notify();
-    } else if (stopped) {
+    } else if (stopped && !isScrubbing) {
       // Playback stopped: the editor state takes the position the clock reached.
       const live = playbackClock.get();
       if (live.ticks !== statePreviewPlayhead.ticks) dispatch({ type: 'set_playhead', time: live });
     }
-  }, [statePreviewPlayhead, state.isPlaying, playbackClock]);
+  }, [statePreviewPlayhead, state.isPlaying, isScrubbing, playbackClock]);
   const subscribeClock = playbackClock.subscribe;
   const readOnPlayableVideo = () => hasPlayableVideoAtPlayhead(shownFilm, playheadRef.current);
   const isOnPlayableVideo = useSyncExternalStore(
@@ -1201,21 +1213,39 @@ export function EditorShell({
   isPlayingRef.current = state.isPlaying;
   const wasPlayingBeforeScrubRef = useRef(false);
 
-  const handleUserSeek = useCallback((time: RationalTime, intent: SeekIntent = 'commit') => {
-    setSourceMediaId(null);
-    if (intent === 'scrub') {
-      if (isPlayingRef.current && !wasPlayingBeforeScrubRef.current) {
-        wasPlayingBeforeScrubRef.current = true;
-        dispatch({ type: 'toggle_playing', playing: false });
+  const handleUserSeek = useCallback(
+    (time: RationalTime, intent: SeekIntent = 'commit') => {
+      if (intent === 'scrub') {
+        if (isPlayingRef.current && !wasPlayingBeforeScrubRef.current) {
+          wasPlayingBeforeScrubRef.current = true;
+          dispatch({ type: 'toggle_playing', playing: false });
+        }
+        // Drive continuous scrubbing through PlaybackClock so EditorShell, TimelinePanel,
+        // MediaPanel, and RightPanel do not re-render on every drag frame.
+        playbackClock.set(time);
+        if (!isScrubbingRef.current) {
+          setSourceMediaId(null);
+          isScrubbingRef.current = true;
+          setIsScrubbing(true);
+          setSeekIntent('scrub');
+        }
+        return;
       }
-    } else if (wasPlayingBeforeScrubRef.current) {
-      wasPlayingBeforeScrubRef.current = false;
-      dispatch({ type: 'toggle_playing', playing: true });
-    }
-    dispatch({ type: 'set_playhead', time });
-    setSeekIntent(intent);
-    setSeekVersion((prev) => prev + 1);
-  }, []);
+      setSourceMediaId(null);
+      if (isScrubbingRef.current) {
+        isScrubbingRef.current = false;
+        setIsScrubbing(false);
+      }
+      if (wasPlayingBeforeScrubRef.current) {
+        wasPlayingBeforeScrubRef.current = false;
+        dispatch({ type: 'toggle_playing', playing: true });
+      }
+      dispatch({ type: 'set_playhead', time });
+      setSeekIntent(intent);
+      setSeekVersion((prev) => prev + 1);
+    },
+    [playbackClock],
+  );
 
   const handleSeekSeconds = useCallback(
     (seconds: number) => {
@@ -1464,7 +1494,10 @@ export function EditorShell({
         return;
       }
 
-      playbackClock.set(secondsToRationalTime(currentSec, fpsNumerator, fpsDenominator, 'round'));
+      playbackClock.set(
+        secondsToRationalTime(currentSec, fpsNumerator, fpsDenominator, 'round'),
+        currentSec,
+      );
       rafId = window.requestAnimationFrame(tick);
     }
 
@@ -1707,6 +1740,37 @@ export function EditorShell({
       }),
     [],
   );
+  const speech = transcripts?.tts;
+  const englishSamplesRef = useRef(new Map<string, Blob>());
+  const handleLoadVoice = useCallback(
+    async (voiceId: string, signal: AbortSignal): Promise<Blob> => {
+      if (!isEnglishVoiceId(voiceId)) {
+        if (!dubbingClient) throw new Error('DUBBING_AUDIO_NOT_FOUND');
+        return dubbingClient.loadVoiceAudio(voiceId, signal);
+      }
+      const known = englishSamplesRef.current.get(voiceId);
+      if (known) return known;
+      // These voices have no recording, so each says a short line on this computer, once.
+      const ready = await speech?.readiness();
+      if (!speech || !ready || !englishVoiceInstalled(ready, voiceId))
+        throw new Error(ENGLISH_VOICE_MISSING);
+      if (!ready.englishWorkerAvailable) throw new Error(VOICE_ENGINE_MISSING);
+      const { generation } = await speech.generate(
+        { text: ENGLISH_SAMPLE_TEXT, voicePresetId: voiceId },
+        { signal, onProgress: () => {} },
+      );
+      const sample = await speech.fetchOutput(generation.generationId);
+      englishSamplesRef.current.set(voiceId, sample);
+      return sample;
+    },
+    [dubbingClient, speech],
+  );
+  const [requestedCategory, setRequestedCategory] = useState<'voices'>();
+  const handleRequestedCategoryTaken = useCallback(() => setRequestedCategory(undefined), []);
+  const handleManageVoices = useCallback(() => {
+    setRequestedCategory('voices');
+    handleSidebarView('media');
+  }, [handleSidebarView]);
   const desktopUpdate = useDesktopUpdate();
   const openUpdate = useCallback(() => {
     setSettingsSection('about');
@@ -1885,7 +1949,10 @@ export function EditorShell({
     },
     [film, submitEdit],
   );
-  const handleOpenVoiceFromAssets = useCallback(() => {
+  const [requestedVoice, setRequestedVoice] = useState<string>();
+  const handleRequestedVoiceTaken = useCallback(() => setRequestedVoice(undefined), []);
+  const handleOpenVoiceFromAssets = useCallback((voiceId: string) => {
+    setRequestedVoice(voiceId);
     setVoiceToolMode('tts');
     dispatch({ type: 'set_right_tab', tab: 'voice' });
   }, []);
@@ -1970,7 +2037,8 @@ export function EditorShell({
       submitPlanRef.current(atPlayheadRef.current(planShape({ id: clipId }, shape))),
     onCancel: () => setDraft(null),
   }));
-  const [voiceToolMode, setVoiceToolMode] = useState<'dub' | 'tts' | 'voices'>('dub');
+  const [chosenVoiceTool, setVoiceToolMode] = useState<'dub' | 'tts'>('tts');
+  const voiceToolMode = transcripts?.tts ? chosenVoiceTool : 'dub';
   const draftedFilm = useMemo(() => applyDraft(film, draft), [film, draft]);
   const drafted = useMemo(
     () => openGroup(draftedFilm, openGroupId) ?? draftedFilm,
@@ -2901,6 +2969,13 @@ export function EditorShell({
                     onAddShape={canSubmitEdits ? handleAddShape : undefined}
                     onAddTitle={canSubmitEdits ? handleAddTitle : undefined}
                     onApplyCaptionPreset={canSubmitEdits ? handleApplyCaptionPreset : undefined}
+                    dubbingClient={dubbingClient}
+                    localAiApi={localAiApi}
+                    onOpenModels={openLocalAi}
+                    onOpenUpdates={openUpdate}
+                    onLoadVoice={dubbingClient ? handleLoadVoice : undefined}
+                    requestedCategory={requestedCategory}
+                    onRequestedCategoryTaken={handleRequestedCategoryTaken}
                     onOpenVoice={transcripts?.tts ? handleOpenVoiceFromAssets : undefined}
                     onOpenSubtitles={handleOpenSubtitlesFromAssets}
                     timelineSelection={state.timelineSelection}
@@ -2970,6 +3045,7 @@ export function EditorShell({
                           playhead={previewPlayhead}
                           projectDuration={activePreviewDuration}
                           isPlaying={state.isPlaying}
+                          isScrubbing={isScrubbing}
                           playbackRate={reverseRate || forwardRate}
                           zoom={state.previewZoom}
                           onClearSelection={handleClearSelection}
@@ -2987,7 +3063,7 @@ export function EditorShell({
                           onJumpEnd={() => handleUserSeek(activePreviewDuration)}
                           onZoomChange={handlePreviewZoom}
                           playbackClock={playbackClock}
-                          onPlaybackTick={(time) => playbackClock.set(time)}
+                          onPlaybackTick={(time, seconds) => playbackClock.set(time, seconds)}
                           onPlaybackStop={() =>
                             dispatch({ type: 'toggle_playing', playing: false })
                           }
@@ -3055,14 +3131,23 @@ export function EditorShell({
                                   size="md"
                                   value={voiceToolMode}
                                   options={[
-                                    ...(dubbingClient && drafted
-                                      ? [{ value: 'dub' as const, label: 'Dub' }]
-                                      : []),
                                     ...(transcripts?.tts
-                                      ? [{ value: 'tts' as const, label: 'Speak' }]
+                                      ? [
+                                          {
+                                            value: 'tts' as const,
+                                            label: 'Speak',
+                                            icon: <UserSoundIcon size={14} />,
+                                          },
+                                        ]
                                       : []),
                                     ...(dubbingClient && drafted
-                                      ? [{ value: 'voices' as const, label: 'Voices' }]
+                                      ? [
+                                          {
+                                            value: 'dub' as const,
+                                            label: 'Dub',
+                                            icon: <TranslateIcon size={14} />,
+                                          },
+                                        ]
                                       : []),
                                   ]}
                                   onChange={setVoiceToolMode}
@@ -3105,9 +3190,7 @@ export function EditorShell({
                                           Place a video or audio clip on the timeline to dub it.
                                         </span>
                                       ))}
-                                    {((dubClip && (dubVisible || dubRunning)) ||
-                                      (voiceToolMode === 'voices' &&
-                                        state.activeRightTab === 'voice')) && (
+                                    {dubClip && (dubVisible || dubRunning) && (
                                       <DubbingWorkspace
                                         key={JSON.stringify([
                                           drafted.projectId,
@@ -3119,10 +3202,6 @@ export function EditorShell({
                                         onInstallModel={() => {
                                           setSettingsSection('local-ai');
                                           setOpenDialog('settings');
-                                        }}
-                                        onOpenAgentSettings={() => {
-                                          setOpenDialog('settings');
-                                          setSettingsSection('agents');
                                         }}
                                         translationPicker={translationPicker}
                                         client={dubbingClient}
@@ -3139,8 +3218,7 @@ export function EditorShell({
                                             source,
                                           })
                                         }
-                                        view={voiceToolMode === 'voices' ? 'voices' : 'dub'}
-                                        onOpenVoices={() => setVoiceToolMode('voices')}
+                                        onOpenVoices={handleManageVoices}
                                         onSeekOriginal={(seconds) => {
                                           uiToolHandlersRef.current?.seek(seconds);
                                           dispatch({ type: 'toggle_playing', playing: true });
@@ -3177,10 +3255,10 @@ export function EditorShell({
                                           : undefined
                                       }
                                       dubbingClient={dubbingClient}
+                                      requestedVoice={requestedVoice}
+                                      onRequestedVoiceTaken={handleRequestedVoiceTaken}
                                       onOpenVoices={
-                                        dubbingClient && drafted
-                                          ? () => setVoiceToolMode('voices')
-                                          : undefined
+                                        dubbingClient && drafted ? handleManageVoices : undefined
                                       }
                                       disabled={editingDisabled}
                                       onStageSpeech={
@@ -3201,7 +3279,7 @@ export function EditorShell({
                                             }
                                           : undefined
                                       }
-                                      libraryOpen={voiceToolMode === 'voices'}
+                                      localAiApi={localAiApi}
                                       modelRevision={localModelRevision}
                                     />
                                   </div>

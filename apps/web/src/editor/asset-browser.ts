@@ -1,10 +1,4 @@
-import {
-  BUILTIN_KHMER_VOICE_PRESETS,
-  type CaptionPreset,
-  type KhmerVoicePreset,
-  type SoundEffectId,
-  type TransitionType,
-} from '@kator/contracts';
+import { type CaptionPreset, type SoundEffectId, type TransitionType } from '@kator/contracts';
 import {
   ASSET_REGISTRY_CATEGORIES,
   DEFAULT_CAPTION_STYLE,
@@ -25,6 +19,7 @@ import {
 } from './edit-planning.js';
 import { SOUND_FAVORITES_ID, loadFavoriteMediaIds, saveFavoriteMediaIds } from './asset-library.js';
 import { cutTransition, planTransitionType, selectedCut } from './transition-planning.js';
+import { BUILTIN_VOICE_LIST, khmerVoiceChoices, type VoiceChoice } from './voice-catalog.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 export const ASSET_REGISTRY_FAVORITES_ID = 'library:assets';
@@ -41,27 +36,44 @@ export interface AssetBrowserQuery {
   readonly assetFavorites?: ReadonlySet<string> | undefined;
   readonly soundFavorites?: ReadonlySet<string> | undefined;
   readonly textOf?: ((entry: AssetRegistryEntry) => string) | undefined;
+  /** The voices on this computer, in place of the built-in ones the registry knows. */
+  readonly voices?: readonly VoiceChoice[] | undefined;
 }
 
-const VOICE_META_BY_ID = new Map<string, KhmerVoicePreset>(
-  BUILTIN_KHMER_VOICE_PRESETS.map((preset) => [preset.id, preset]),
+interface VoiceAssetEntry extends AssetRegistryEntry {
+  readonly voice: VoiceChoice;
+}
+
+function voiceEntry(voice: VoiceChoice): VoiceAssetEntry {
+  const details = [voice.gender, voice.ageGroup, voice.role, voice.style];
+  return {
+    id: `voices:${voice.id}`,
+    nativeId: voice.id,
+    category: 'voices',
+    label: voice.label,
+    renderer: 'tts',
+    khmerSupport: voice.language === 'km',
+    keywords: [
+      ...['voice', 'tts', 'speech', 'narration', voice.language === 'km' ? 'khmer' : 'english'],
+      ...details.filter((detail) => detail !== undefined),
+    ],
+    detailTool: 'list_voices',
+    voice,
+  };
+}
+
+const BUILTIN_VOICES = new Map(
+  khmerVoiceChoices(BUILTIN_VOICE_LIST).map((voice) => [voice.id, voice]),
 );
 
-export function getVoicePresetMeta(nativeId: string): KhmerVoicePreset | undefined {
-  return VOICE_META_BY_ID.get(nativeId);
+export function voiceOfEntry(entry: AssetRegistryEntry): VoiceChoice | undefined {
+  if (entry.category !== 'voices') return undefined;
+  return 'voice' in entry ? (entry as VoiceAssetEntry).voice : BUILTIN_VOICES.get(entry.nativeId);
 }
 
-export function conciseVoiceName(label: string): string {
-  const shortened = label
-    .replace(/\s*\([^)]*\)\s*$/, '')
-    .replace(/\s+Lead$/i, '')
-    .trim();
-  return shortened || label;
-}
-
-export function conciseVoiceTag(meta: KhmerVoicePreset): string {
-  const first = meta.style.split('/')[0]?.trim();
-  return first || meta.role;
+export function conciseVoiceTag(voice: VoiceChoice): string {
+  const first = voice.style.split('/')[0]?.trim();
+  return first || voice.role || voice.gender;
 }
 
 export function isLanguageAssetCategory(category: AssetRegistryCategory): boolean {
@@ -118,19 +130,27 @@ export function queryAssetBrowser({
   assetFavorites = new Set<string>(),
   soundFavorites = new Set<string>(),
   textOf,
+  voices,
 }: AssetBrowserQuery): readonly AssetRegistryEntry[] {
   const allowed = allowedCategories ? new Set(allowedCategories) : null;
   const activeCategory = filter !== 'all' && (!allowed || allowed.has(filter)) ? filter : undefined;
-  const base = filterAssets({
+  const known = filterAssets({
     category: activeCategory,
     khmerSupport: khmerOnly ? true : undefined,
-  }).filter((entry) => !allowed || allowed.has(entry.category));
+  });
+  const installed =
+    voices && (!activeCategory || activeCategory === 'voices')
+      ? voices.map(voiceEntry).filter((entry) => !khmerOnly || entry.khmerSupport)
+      : [];
+  const base = (
+    voices ? [...known.filter((entry) => entry.category !== 'voices'), ...installed] : known
+  ).filter((entry) => !allowed || allowed.has(entry.category));
 
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return base.filter((entry) => {
     if (favoritesOnly && !isAssetFavorite(entry, assetFavorites, soundFavorites)) return false;
     if (terms.length === 0) return true;
-    const voice = entry.category === 'voices' ? getVoicePresetMeta(entry.nativeId) : undefined;
+    const voice = voiceOfEntry(entry);
     const haystack = [
       entry.id,
       entry.nativeId,

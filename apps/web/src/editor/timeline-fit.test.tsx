@@ -120,7 +120,7 @@ describe('computeFitTimelineZoom, computeRulerIntervals, and formatZoomLabel', (
 
     // 65-minute episode fitted into 900 px body (~0.188 px/s).
     const zoom65m = computeFitTimelineZoom(3907, 900)!;
-    expect(zoom65m).toBeCloseTo(736 / 3911, 5);
+    expect(zoom65m).toBeCloseTo(715 / 3907, 5);
     const intervals65m = computeRulerIntervals(zoom65m);
     expect(intervals65m.majorStep * zoom65m).toBeGreaterThanOrEqual(80);
     expect(intervals65m.tickStep * zoom65m).toBeGreaterThanOrEqual(16);
@@ -128,14 +128,14 @@ describe('computeFitTimelineZoom, computeRulerIntervals, and formatZoomLabel', (
 
     // 3-hour composition fitted into 900 px body (~0.068 px/s).
     const zoom3h = computeFitTimelineZoom(10800, 900)!;
-    expect(zoom3h).toBeCloseTo(736 / 10804, 5);
+    expect(zoom3h).toBeCloseTo(715 / 10800, 5);
     const intervals3h = computeRulerIntervals(zoom3h);
     expect(intervals3h.majorStep * zoom3h).toBeGreaterThanOrEqual(80);
     expect(intervals3h.tickStep * zoom3h).toBeGreaterThanOrEqual(16);
     expect(intervals3h.majorStep % intervals3h.tickStep).toBe(0);
 
     expect(formatZoomLabel(48)).toBe('48px/s');
-    expect(formatZoomLabel(zoom65m)).toBe('0.19px/s');
+    expect(formatZoomLabel(zoom65m)).toBe('0.18px/s');
     expect(formatZoomLabel(zoom3h)).toBe('0.07px/s');
     expect(formatZoomLabel(0.015)).toBe('0.015px/s');
   });
@@ -201,14 +201,14 @@ describe('TimelinePanel fit-to-view integration', () => {
 
   it('fits a short clip cleanly without horizontal overflow and preserves normal editing', () => {
     const short = mountFittedTimeline(10, 900);
-    expect(short.fittedZoom).toBeCloseTo(736 / 18, 2);
+    expect(short.fittedZoom).toBeCloseTo(715 / 10, 2);
     const lane = short.container.querySelector('.kator-timeline-ruler__lane') as HTMLDivElement;
     expect(parseFloat(lane.style.minWidth)).toBeLessThanOrEqual(764);
     // The changing zoom text is gone; the slider still exposes it to assistive tech.
     expect(
       screen.getByRole('slider', { name: 'Timeline zoom' }).getAttribute('aria-valuetext'),
-    ).toBe('41px/s');
-    expect(screen.queryByText('41px/s')).toBeNull();
+    ).toBe('72px/s');
+    expect(screen.queryByText('72px/s')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reset timeline zoom' })).toBeNull();
 
     const clipOne = screen.getByRole('button', { name: /^Clip 1 on V1/ });
@@ -224,7 +224,7 @@ describe('TimelinePanel fit-to-view integration', () => {
     expect(parseFloat(lane.style.minWidth)).toBeLessThanOrEqual(764);
     expect(
       screen.getByRole('slider', { name: 'Timeline zoom' }).getAttribute('aria-valuetext'),
-    ).toBe('0.19px/s');
+    ).toBe('0.18px/s');
 
     const majorTicksEp = Array.from(
       ep.container.querySelectorAll('.kator-timeline-tick--major'),
@@ -287,7 +287,7 @@ describe('TimelinePanel fit-to-view integration', () => {
 
   it('fits a multi-hour composition with bounded readable ticks', () => {
     const multi = mountFittedTimeline(10800, 900, 12);
-    expect(multi.fittedZoom).toBeCloseTo(736 / 10804, 5);
+    expect(multi.fittedZoom).toBeCloseTo(715 / 10800, 5);
     const multiLane = multi.container.querySelector(
       '.kator-timeline-ruler__lane',
     ) as HTMLDivElement;

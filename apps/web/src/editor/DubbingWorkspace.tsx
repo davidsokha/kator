@@ -4,12 +4,11 @@ import type {
   DubbingMode,
   DubbingSession,
   DubbingVoiceAssignment,
-  UserVoicePreset,
-  KhmerVoicePreset,
 } from '@kator/contracts';
 import { Button } from '../ui/primitives.js';
 import { DubFailure, DubbingClient, VOICES_UNREADABLE } from './dubbing-client.js';
-import { VoiceLibrary, DubbingPanel, type DubbingPanelView } from './DubbingPanel.js';
+import { DubbingPanel } from './DubbingPanel.js';
+import { useVoiceList } from './voice-catalog.js';
 
 // Keep identifiers only, scoped to the current server connection and project.
 const runningStages = new Set<DubbingSession['stage']>([
@@ -26,11 +25,9 @@ export interface DubbingWorkspaceProps {
   readonly onSourceChange?: ((value: string) => void) | undefined;
   readonly onBusyChange?: (busy: boolean) => void;
   readonly projectId?: string;
-  readonly onOpenAgentSettings?: (() => void) | undefined;
   readonly translationPicker?: import('./use-translation-model.js').TranslationModel;
   readonly client: DubbingClient;
   readonly assetId: string;
-  readonly view?: DubbingPanelView | undefined;
   readonly onOpenVoices?: (() => void) | undefined;
   readonly onInstallModel?: (modelId: string) => void;
   readonly onAuditionCue?: (cueId: string, source: 'original' | 'dub') => void;
@@ -79,7 +76,7 @@ export function formatDubbingErrorMessage(code: string): string {
     case 'DUBBING_PLAY_FAILED':
       return 'Could not play the preview. Check audio output and try again.';
     case 'DUBBING_VOICES_FAILED':
-      return 'Could not load saved voices. Reopen Voices to retry.';
+      return 'Could not load saved voices. Reopen Dub to retry.';
     case 'USER_VOICE_LIST_UNREADABLE':
       return 'Your saved voices could not be read, so nothing was changed. Restart Kator and try again.';
     case 'DUBBING_AUDIO_NOT_FOUND':
@@ -136,14 +133,12 @@ export function formatDubbingErrorMessage(code: string): string {
 
 export function DubbingWorkspace({
   client,
-  onOpenAgentSettings,
   translationPicker,
   assetId,
   projectId,
   target,
   onSourceChange,
   onBusyChange,
-  view = 'all',
   onOpenVoices,
   onInstallModel,
   onAuditionCue,
@@ -160,30 +155,8 @@ export function DubbingWorkspace({
     quality: import('@kator/contracts').DubQuality;
   }>();
   const [session, setSession] = useState<DubbingSession | null>(null);
-  const [builtinPresets, setBuiltinPresets] = useState<readonly KhmerVoicePreset[]>();
-  const [userPresets, setUserPresets] = useState<readonly UserVoicePreset[]>([]);
-  const [voicesUnreadable, setVoicesUnreadable] = useState(false);
+  const voiceList = useVoiceList(client);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (typeof client.listVoices !== 'function') return;
-    let active = true;
-    void client
-      .listVoices()
-      .then((res) => {
-        if (active) {
-          setBuiltinPresets(res.presets);
-          setUserPresets(res.userPresets);
-          setVoicesUnreadable(res.userPresetsUnreadable === true);
-        }
-      })
-      .catch(() => {
-        if (active) setError('DUBBING_VOICES_FAILED');
-      });
-    return () => {
-      active = false;
-    };
-  }, [client]);
 
   useEffect(() => {
     let active = true;
@@ -373,7 +346,6 @@ export function DubbingWorkspace({
       auditionRef.current = null;
     }
     setPlayingAudition(null);
-    setPreviewingVoiceId(null);
   }, []);
 
   useEffect(() => stopAudition, [stopAudition]);
@@ -480,89 +452,6 @@ export function DubbingWorkspace({
     [client, session],
   );
 
-  const handleCreateUserVoice = useCallback(
-    (input: {
-      readonly label: string;
-      readonly referenceText: string;
-      readonly authorized: boolean;
-      readonly audioBase64: string;
-    }) => {
-      setError(null);
-      void client
-        .createUserVoice(input)
-        .then((created) => setUserPresets((prev) => [...prev, created]))
-        .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
-    },
-    [client],
-  );
-
-  const handleDeleteUserVoice = useCallback(
-    (voiceId: string) => {
-      setError(null);
-      void client
-        .deleteUserVoice(voiceId)
-        .then((deleted) => {
-          if (deleted) setUserPresets((prev) => prev.filter((p) => p.id !== voiceId));
-        })
-        .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
-    },
-    [client],
-  );
-
-  const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
-
-  const handlePreviewUserVoice = useCallback(
-    (voiceId: string) => {
-      if (previewingVoiceId === voiceId) {
-        stopAudition();
-        setPreviewingVoiceId(null);
-        return;
-      }
-      stopAudition();
-      setPreviewingVoiceId(voiceId);
-      const controller = new AbortController();
-      const load =
-        typeof client.loadUserVoiceAudio === 'function'
-          ? client.loadUserVoiceAudio(voiceId, controller.signal)
-          : fetch(client.getUserVoiceAudioUrl(voiceId), { signal: controller.signal }).then((r) => {
-              if (!r.ok) throw new Error('DUBBING_AUDIO_NOT_FOUND');
-              return r.blob();
-            });
-      void load
-        .then((blob) => {
-          if (controller.signal.aborted) return;
-          const url = URL.createObjectURL(blob);
-          const audio = new Audio(url);
-          auditionRef.current = { audio, url, controller };
-          audio.addEventListener(
-            'ended',
-            () => {
-              if (auditionRef.current?.audio === audio) {
-                URL.revokeObjectURL(url);
-                auditionRef.current = null;
-                setPreviewingVoiceId((prev) => (prev === voiceId ? null : prev));
-              }
-            },
-            { once: true },
-          );
-          void audio.play().catch(() => {
-            if (auditionRef.current?.audio === audio) {
-              stopAudition();
-              setError('DUBBING_PLAY_FAILED');
-              setPreviewingVoiceId(null);
-            }
-          });
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setPreviewingVoiceId(null);
-            setError('DUBBING_AUDIO_NOT_FOUND');
-          }
-        });
-    },
-    [client, previewingVoiceId, stopAudition],
-  );
-
   const handleStage = useCallback(() => {
     if (!session) return;
     setError(null);
@@ -575,26 +464,6 @@ export function DubbingWorkspace({
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   }, [client, session, onStaged]);
 
-  if (view === 'voices')
-    return (
-      <div className="kator-dubbing-panel">
-        {error && <div role="alert">{formatDubbingErrorMessage(error)}</div>}
-        {voicesUnreadable ? (
-          <p className="kator-inspector-hint" role="status">
-            {VOICES_UNREADABLE}
-          </p>
-        ) : null}
-        <VoiceLibrary
-          userPresetsUnreadable={voicesUnreadable}
-          userPresets={userPresets}
-          builtinPresets={builtinPresets}
-          onCreateUserVoice={handleCreateUserVoice}
-          onDeleteUserVoice={handleDeleteUserVoice}
-          onPreviewUserVoice={handlePreviewUserVoice}
-          previewingVoiceId={previewingVoiceId}
-        />
-      </div>
-    );
   if (!session) {
     if (error) {
       return (
@@ -618,7 +487,12 @@ export function DubbingWorkspace({
           <span>{formatDubbingErrorMessage(error)}</span>
         </div>
       ) : null}
-      {voicesUnreadable ? (
+      {voiceList.status === 'failed' ? (
+        <div role="alert" className="kator-dubbing-error">
+          {formatDubbingErrorMessage('DUBBING_VOICES_FAILED')}
+        </div>
+      ) : null}
+      {voiceList.unreadable ? (
         <p className="kator-inspector-hint" role="status">
           {VOICES_UNREADABLE}
         </p>
@@ -629,15 +503,13 @@ export function DubbingWorkspace({
       ) : null}
       <DubbingPanel
         snapshot={pending ? snapshot : null}
-        onOpenAgentSettings={onOpenAgentSettings}
         translationPicker={translationPicker}
         session={session}
         onSourceChange={onSourceChange}
         pendingStep={pending ? step : null}
-        view={view}
         onOpenVoices={onOpenVoices}
-        builtinPresets={builtinPresets}
-        userPresets={userPresets}
+        builtinPresets={voiceList.presets}
+        userPresets={voiceList.userPresets}
         onModeChange={handleModeChange}
         speechQuality={speechQuality}
         onSpeechQualityChange={(quality) => setSelection({ id: sessionKey, quality })}
@@ -651,10 +523,6 @@ export function DubbingWorkspace({
         onAuditionCue={handleAuditionCue}
         playingAudition={playingAudition}
         onUpdateVoice={handleUpdateVoice}
-        onCreateUserVoice={handleCreateUserVoice}
-        onDeleteUserVoice={handleDeleteUserVoice}
-        onPreviewUserVoice={handlePreviewUserVoice}
-        previewingVoiceId={previewingVoiceId}
         onStageDub={handleStage}
       />
     </div>

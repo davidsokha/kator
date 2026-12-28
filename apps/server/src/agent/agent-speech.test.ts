@@ -2,7 +2,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LOCAL_MODEL_INVENTORY, type ProjectMetadata } from '@kator/contracts';
+import {
+  LOCAL_MODEL_INVENTORY,
+  type ProjectMetadata,
+  KOKORO_DEFAULT_VOICE_ID,
+} from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ProjectManager } from '../index.js';
@@ -14,8 +18,8 @@ import type { AgentMediaToolsHost } from './agent-media-tools.js';
 import {
   AGENT_VOICES,
   AgentSpeechMaker,
-  ENGLISH_VOICE,
   localSpeech,
+  localVoice,
   surroundWithQuiet,
   trimQuiet,
   type HearLine,
@@ -297,15 +301,15 @@ describe('make_speech', () => {
     });
     const { run } = project(maker);
     const say = (...lines: object[]) => run('make_speech', { lines });
-    const english = { text: 'Hello', voiceId: ENGLISH_VOICE.id };
+    const english = { text: 'Hello', voiceId: KOKORO_DEFAULT_VOICE_ID };
     const made = await say(english, { text: HELLO, voiceId });
     expect(linesOf(made).map(({ mediaId }) => Boolean(mediaId))).toEqual([true, true]);
     expect(spoken).toEqual(['Hello', HELLO]);
-    expect(heard).toEqual([ENGLISH_VOICE.id, voiceId]);
+    expect(heard).toEqual([KOKORO_DEFAULT_VOICE_ID, voiceId]);
     await expect(say({ ...english, voiceId })).rejects.toThrow(/not Khmer.*en-kokoro-heart/);
     await expect(say({ ...english, text: HELLO })).rejects.toThrow(/not English/);
     // A dub is Khmer.
-    expect(AGENT_VOICES.map(({ id }) => id)).not.toContain(ENGLISH_VOICE.id);
+    expect(AGENT_VOICES.map(({ id }) => id)).not.toContain(KOKORO_DEFAULT_VOICE_ID);
   }, 30_000);
 
   it('needs only the engine and model of the language that is spoken', async () => {
@@ -319,7 +323,7 @@ describe('make_speech', () => {
           } as unknown as LocalTaskSupervisor,
         }),
       ).run('make_speech', { lines: [{ text, voiceId: voice }] });
-    const english = [ENGLISH_VOICE.id, 'Hello'] as const;
+    const english = [KOKORO_DEFAULT_VOICE_ID, 'Hello'] as const;
     await expect(say({ khmer: false, english: true }, ...english)).rejects.toThrow(/Kokoro-82M/);
     await expect(say({ khmer: true, english: false }, ...english)).rejects.toThrow(
       /no voice engine/,
@@ -341,6 +345,43 @@ describe('make_speech', () => {
     const { durationMs } = validateWavBuffer(fs.readFileSync(trimmed));
     expect(durationMs).toBeGreaterThan(1600);
     expect(durationMs).toBeLessThan(1850);
+  });
+
+  it('speaks with the English voice that is asked for, once it is installed', async () => {
+    const directory = temp();
+    const status = (id: string, state: string) => ({
+      ...{ state, owned: true, directory },
+      package: LOCAL_MODEL_INVENTORY.find((model) => model.id === id),
+    });
+    let voices = 'not-installed';
+    const models = {
+      list: async () => ({
+        models: [status('kokoro-82m', 'installed'), status('kokoro-voices-en', voices)],
+      }),
+    } as unknown as LocalModelManager;
+    const used: string[] = [];
+    const tasks = {
+      kokoroWorkerAvailability: () => ({ available: true, problem: null }),
+      submitKokoroTts: (request: KokoroTtsWorkerRequest) => {
+        used.push(path.relative(directory, request.voicePath));
+        return {
+          task: { taskId: 't' },
+          settled: Promise.resolve({ ok: false, errorCode: 'LOCAL_TASK_WORKER_FAILED' }),
+        };
+      },
+    } as unknown as LocalTaskSupervisor;
+    const voice = localVoice({ stateDir: temp(), models, tasks });
+    await expect(voice.ready(['en-kokoro-emma'])).rejects.toThrow(/Kokoro English voices/);
+    await voice.ready([KOKORO_DEFAULT_VOICE_ID]);
+    voices = 'installed';
+    await voice.ready(['en-kokoro-emma']);
+    for (const voiceId of ['en-kokoro-emma', KOKORO_DEFAULT_VOICE_ID]) {
+      const signal = new AbortController().signal;
+      await expect(
+        voice.speak({ ...{ text: 'Hello', voiceId, signal }, outputDir: temp() }),
+      ).rejects.toThrow();
+    }
+    expect(used).toEqual(['kokoro-voice-bf_emma.gguf', 'kokoro-voice-af_heart.gguf']);
   });
 
   it('asks the English engine for another pace with each take', async () => {
@@ -375,7 +416,7 @@ describe('make_speech', () => {
     } as unknown as LocalTaskSupervisor;
     const { run } = project(localSpeech({ stateDir: temp(), models, tasks }));
     const lines = [undefined, 2, 3].map((take) => ({
-      ...{ text: 'Hello there', voiceId: ENGLISH_VOICE.id },
+      ...{ text: 'Hello there', voiceId: KOKORO_DEFAULT_VOICE_ID },
       ...(take ? { take } : {}),
     }));
     const made = linesOf(await run('make_speech', { lines }));

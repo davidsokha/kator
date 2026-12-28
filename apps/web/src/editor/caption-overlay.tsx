@@ -34,11 +34,13 @@ export function CaptionOverlay({
   playhead,
   loadImage,
   isDraftingStyle = false,
+  isScrubbing = false,
 }: {
   readonly project: WorkspaceProjectView;
   readonly playhead: RationalTime;
   readonly loadImage?: CaptionImageLoader | undefined;
   readonly isDraftingStyle?: boolean | undefined;
+  readonly isScrubbing?: boolean | undefined;
 }) {
   const { t } = useI18n();
   const track = project.tracks.find((item) => item.kind === 'captions');
@@ -74,7 +76,7 @@ export function CaptionOverlay({
   const cacheRef = useRef(new Map<string, Entry>());
   const [, redraw] = useState(0);
   useEffect(() => {
-    if (!loadImage || isDraftingStyle) return undefined;
+    if (!loadImage || isDraftingStyle || isScrubbing) return undefined;
     const controller = new AbortController();
     const cache = cacheRef.current;
     const items = JSON.parse(wanted) as { text: string; speaker?: string }[];
@@ -104,7 +106,7 @@ export function CaptionOverlay({
       }
     })();
     return () => controller.abort();
-  }, [loadImage, isDraftingStyle, styleKey, wanted]);
+  }, [loadImage, isDraftingStyle, isScrubbing, styleKey, wanted]);
 
   useEffect(
     () => () => {

@@ -202,7 +202,6 @@ export function DrawnShapeSection({
         />
       </div>
       {problem ? <InlineError>{problem}</InlineError> : null}
-      <p className="kator-inspector-hint">{t('shape.dragHint')}</p>
     </InspectorSection>
   );
 }

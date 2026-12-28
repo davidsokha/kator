@@ -385,3 +385,22 @@ it('picks the nearest shape for footage', () => {
   ].map(([width, height]) => nearestShape(width!, height!).id);
   expect(ids).toEqual(['reel', 'portrait', 'square', 'wide', 'wide']);
 });
+
+it('keeps the Projects header fixed outside the scrollable card and list container', () => {
+  const library = {
+    projectId: null,
+    projectPath: null,
+    projectsDir: '/p',
+    projects: [row('Alpha', { durationSeconds: 5 }), row('Beta', { durationSeconds: 12 })],
+  };
+  const { container } = render(<ProjectStart library={library} {...startProps} />);
+  const head = container.querySelector('.kator-start__recent-head');
+  const scrollBody = container.querySelector('.kator-start__recent-body');
+  expect(head).toBeTruthy();
+  expect(scrollBody).toBeTruthy();
+  expect(scrollBody!.contains(head)).toBe(false);
+  expect(scrollBody!.querySelector('.kator-start__list')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'List' }));
+  expect(scrollBody!.querySelector('.kator-start__table')).toBeTruthy();
+});

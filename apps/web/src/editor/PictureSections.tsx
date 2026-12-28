@@ -176,6 +176,7 @@ const ratioOf = (name: Ratio) => {
   const [w, h] = name.split(':').map(Number);
   return w! / h!;
 };
+const sameRatio = (a: number, b: number) => Math.abs(a / b - 1) < 0.005;
 
 /** The largest crop with these proportions, around the middle of what is shown now. */
 export function cropToRatio(size: StageSize, ratio: number, now: ClipCrop = NO_CROP): ClipCrop {
@@ -213,11 +214,14 @@ export function CropSection({
   const size = shownSize(clip, media);
   const across = 1 - crop.left - crop.right;
   const down = 1 - crop.top - crop.bottom;
+  // Omit any preset that already matches the picture's uncropped proportions ("Original").
+  const ratioOptions = size
+    ? RATIOS.filter((name) => !sameRatio(size.width / size.height, ratioOf(name)))
+    : RATIOS;
   const ratio =
     size && framing.crop
-      ? (RATIOS.find(
-          (name) =>
-            Math.abs((size.width * across) / (size.height * down) / ratioOf(name) - 1) < 0.005,
+      ? (ratioOptions.find((name) =>
+          sameRatio((size.width * across) / (size.height * down), ratioOf(name)),
         ) ?? null)
       : 'original';
   /** Moves the crop over the picture: 0 is left or top, 100 right or bottom. */
@@ -280,7 +284,7 @@ export function CropSection({
           disabled={disabled}
           options={[
             { value: 'original', label: t('inspector.cropOriginal') },
-            ...RATIOS.map((name) => ({ value: name, label: name })),
+            ...ratioOptions.map((name) => ({ value: name, label: name })),
           ]}
           onChange={(name) =>
             commit({

@@ -1,13 +1,19 @@
 import { useId, useState } from 'react';
-import { FileTextIcon, LightningIcon, UnlockIcon, CheckIcon, LockIcon } from '../ui/icons.js';
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  LockIcon,
+  NewChatIcon as PencilLineIcon,
+  ShieldSlashIcon,
+} from '../ui/icons.js';
 import { useI18n } from '../i18n/index.js';
 import { Button, Popover } from '../ui/primitives.js';
 import type { EditMode } from './auto-edit.js';
 
 const choices = [
-  { icon: FileTextIcon, value: 'propose', label: 'agent.proposeEdits', hint: 'agent.proposeHint' },
-  { icon: LightningIcon, value: 'auto', label: 'agent.autoEdit', hint: 'agent.autoHint' },
-  { icon: UnlockIcon, value: 'full', label: 'agent.fullAccess', hint: 'agent.fullHint' },
+  { icon: LockIcon, value: 'propose', label: 'agent.proposeEdits', hint: 'agent.proposeHint' },
+  { icon: PencilLineIcon, value: 'auto', label: 'agent.autoEdit', hint: 'agent.autoHint' },
+  { icon: ShieldSlashIcon, value: 'full', label: 'agent.fullAccess', hint: 'agent.fullHint' },
 ] as const;
 
 export function EditModePicker({
@@ -61,7 +67,7 @@ export function EditModePicker({
   );
 }
 
-/** The edit mode in the composer: an icon, with its name when the agent may apply edits itself. */
+/** The edit mode in the model menu: one icon for each, with the one pointed at explained below. */
 export function EditModeMenu({
   mode,
   onChange,
@@ -72,39 +78,78 @@ export function EditModeMenu({
   readonly disabled: boolean;
 }) {
   const { t } = useI18n();
+  const id = useId();
   const [open, setOpen] = useState(false);
+  const [highlighted, setHighlighted] = useState<EditMode | null>(null);
+  const shown = highlighted ?? mode;
   const { icon: Icon, label } = choices.find(({ value }) => value === mode)!;
   const name = `${t('agent.editMode')}: ${t(label)}`;
   return (
     <Popover
       ariaLabel={t('agent.editMode')}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        setOpen(next);
+        setHighlighted(null);
+      }}
       triggerLabel={
         <>
           <Icon size={16} />
-          {mode === 'propose' ? null : <span>{t(label)}</span>}
+          <span>{t(label)}</span>
+          <ChevronDownIcon size={12} className="kator-chat-mode__chevron" />
         </>
       }
       triggerAriaLabel={name}
       triggerTitle={name}
       triggerVariant="ghost"
       triggerSize="sm"
-      triggerClassName={`kator-chat-attach${mode === 'propose' ? ' kator-btn--icon' : ' kator-chat-mode--elevated'}`}
+      triggerClassName={`kator-chat-mode${mode === 'propose' ? '' : ' kator-chat-mode--elevated'}`}
       triggerDisabled={disabled}
       width={320}
       side="top"
+      align="end"
       className="kator-chat-mode-popover"
     >
-      <p className="kator-chat-mode-popover__scope">{t('agent.allProjects')}</p>
-      <EditModePicker
-        mode={mode}
-        disabled={disabled}
-        onChange={(next) => {
-          onChange(next);
-          setOpen(false);
-        }}
-      />
+      <p className="kator-chat-mode-popover__title" title={t('agent.allProjects')}>
+        {t('agent.editMode')}
+      </p>
+      <div className="kator-chat-mode-popover__modes" role="group" aria-label={t('agent.editMode')}>
+        {choices.map(({ value, label: choice, hint, icon: ChoiceIcon }) => (
+          <Button
+            key={value}
+            variant="ghost"
+            aria-label={t(choice)}
+            aria-describedby={`${id}-${value}`}
+            aria-pressed={value === mode}
+            disabled={disabled}
+            data-agent-confirm={
+              value === 'propose' ? undefined : `${t('agent.modeScope')} ${t(hint)}`
+            }
+            onPointerEnter={() => setHighlighted(value)}
+            onPointerLeave={() => setHighlighted(null)}
+            onFocus={(event) => {
+              if (event.target.matches(':focus-visible')) setHighlighted(value);
+            }}
+            onBlur={() => setHighlighted(null)}
+            onClick={() => {
+              onChange(value);
+              setOpen(false);
+              setHighlighted(null);
+            }}
+          >
+            <ChoiceIcon size={16} />
+          </Button>
+        ))}
+      </div>
+      {/* All of them take the room of the longest, so nothing moves while pointing. */}
+      <div className="kator-chat-mode-popover__about">
+        {choices.map(({ value, label: choice, hint }) => (
+          <div key={value} data-shown={value === shown || undefined}>
+            <strong>{t(choice)}</strong>
+            <p id={`${id}-${value}`}>{t(hint)}</p>
+          </div>
+        ))}
+      </div>
     </Popover>
   );
 }

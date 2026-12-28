@@ -152,11 +152,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
           <span className="kator-field-box__note">{t('stage.unitPx')}</span>
         </label>
       </div>
-      {error ? (
-        <InlineError id={errorId}>{error}</InlineError>
-      ) : (
-        <p className="kator-stage-settings__note">{t('stage.note')}</p>
-      )}
+      {error ? <InlineError id={errorId}>{error}</InlineError> : null}
     </InspectorSection>
   );
 }
