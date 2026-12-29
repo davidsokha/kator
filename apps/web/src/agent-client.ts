@@ -16,6 +16,7 @@ import type {
   LocalModelsResponse,
   ProviderAccountsResponse,
   TelemetryLevel,
+  TelemetryNoticeResponse,
   TelemetrySettingsResponse,
   TelemetryStatusResponse,
   UploadsResponse,
@@ -783,6 +784,14 @@ export class KatorAgentRpcClient {
 
   getTelemetry(): Promise<TelemetryStatusResponse> {
     return this.request('GET', '/api/telemetry');
+  }
+
+  getTelemetryNotice(): Promise<TelemetryNoticeResponse> {
+    return this.request('GET', '/api/telemetry/notice');
+  }
+
+  markTelemetryNoticeShown(): Promise<TelemetryNoticeResponse> {
+    return this.request('POST', '/api/telemetry/notice');
   }
 
   setTelemetryLevel(level: TelemetryLevel): Promise<TelemetrySettingsResponse> {

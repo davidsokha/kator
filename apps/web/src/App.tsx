@@ -93,6 +93,7 @@ import type {
   UploadsApi,
   SettingsSectionId,
 } from './editor/SettingsDialog.js';
+import { TelemetryNotice, type TelemetryNoticeApi } from './editor/TelemetryNotice.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
 import {
   EMPTY_HISTORY,
@@ -654,6 +655,8 @@ export function App() {
     [client],
   );
 
+  /** A choice made in Settings answers the notice too. */
+  const [telemetryChosen, setTelemetryChosen] = useState(false);
   const diagnosticsApi = useMemo<DiagnosticsApi | undefined>(
     () =>
       client
@@ -662,7 +665,22 @@ export function App() {
             setEnabled: (enabled) => client.setDiagnosticsEnabled(enabled),
             clear: () => client.clearDiagnostics(),
             readTelemetry: () => client.getTelemetry(),
-            setTelemetryLevel: (level) => client.setTelemetryLevel(level),
+            setTelemetryLevel: async (level) => {
+              const updated = await client.setTelemetryLevel(level);
+              setTelemetryChosen(true);
+              return updated;
+            },
+          }
+        : undefined,
+    [client],
+  );
+  const telemetryNoticeApi = useMemo<TelemetryNoticeApi | undefined>(
+    () =>
+      client
+        ? {
+            read: () => client.getTelemetryNotice(),
+            markShown: () => client.markTelemetryNoticeShown(),
+            setLevel: (level) => client.setTelemetryLevel(level),
           }
         : undefined,
     [client],
@@ -2809,134 +2827,137 @@ export function App() {
   };
 
   return (
-    <EditorShell
-      initialProject={workspaceProject}
-      previewProject={proposedWorkspaceProject}
-      onRightTabChange={handleRightTabChange}
-      requestedRightTab={requestedRightTab}
-      onSelectionSummaryChange={handleSelectionSummaryChange}
-      hasReviewableProposal={Boolean(activeProposal && activeProposal.status === 'reviewable')}
-      agentSlot={agentSlot}
-      agentBusy={agentRunning}
-      reviewSlot={reviewSlot}
-      onAddSpeech={addStagedSpeech}
-      onAudioStaged={(id) => {
-        setSelectedProposalId(id);
-        void handleRefreshProject();
-      }}
-      canUndo={Boolean(
-        client &&
-        projectSnap &&
-        !hasUnreconciled &&
-        reviewPreviewMode !== 'after' &&
-        // An edit without an inverse can be undone once it is saved; the press waits for that.
-        (history.undo.length > 0 || editQueueRef.current.some((job) => !job.reverse)),
-      )}
-      canRedo={Boolean(
-        client &&
-        projectSnap &&
-        !hasUnreconciled &&
-        reviewPreviewMode !== 'after' &&
-        history.redo.length > 0,
-      )}
-      onUndo={stableUndo}
-      onRedo={stableRedo}
-      onSubmitEdit={stableSubmitEdit}
-      onFreezeFrame={client ? stableFreezeFrame : undefined}
-      soundLibrary={soundLibrary}
-      editingDisabled={!client || !projectSnap || hasUnreconciled}
-      editError={editError ?? (hasUnreconciled ? t('shell.editingPausedRecovery') : null)}
-      serverStatusLabel={
-        projectSnap
-          ? t('header.connectionConnected', { revision: activeRevision })
-          : t('header.connectionDisconnected')
-      }
-      connected={Boolean(projectSnap)}
-      pendingEdits={pendingEdits}
-      conversationTitle={
-        chats.find(({ id }) => id === shownChatId)?.name ||
-        chatTitle(shownMessages) ||
-        t('agent.newChat')
-      }
-      agentActions={agentActions}
-      uiBridgeRegistry={uiBridgeRegistry}
-      uiClientId={uiClientId}
-      exportState={exportState}
-      defaultExportDirectory={projectSnap?.exportDirectory}
-      onExport={
-        client &&
-        projectSnap &&
-        pendingEdits === 0 &&
-        !hasUnreconciled &&
-        reviewPreviewMode !== 'after'
-          ? handleStartExport
-          : undefined
-      }
-      onCancelExport={exportJobId ? handleCancelExport : undefined}
-      loadTemplateImage={loadTemplateImage}
-      loadCaptionImage={loadCaptionImage}
-      loadShapeText={loadShapeText}
-      translateCaptions={translateCaptions}
-      projects={
-        client && (projectSnap || library)
-          ? {
-              library,
-              listFolder: (dir, files) => client.listFolder(dir, files),
-              loadCover: (path) => client.getProjectCover(path),
-              onCreate: async (input) => {
-                assertCanSwitchProject();
-                await showOpenedProject((await client.createProject(input)).projectId);
-              },
-              onOpen: async (path) => {
-                assertCanSwitchProject();
-                await showOpenedProject((await client.openProject(path)).projectId);
-              },
-              onRename: handleRenameProject,
-              onDuplicate: async (path, name) => {
-                // A copy of the open project includes the edit that is still being saved.
-                if (projectSnap && path === library?.projectPath) {
-                  await settledProject(projectSnap.metadata.projectId);
-                }
-                await client.duplicateProject(path, name);
-                await refreshLibrary();
-              },
-              onRemove: async (path) => {
-                await client.removeProjectFromList(path);
-                await refreshLibrary();
-              },
-              onRefresh: () => void refreshLibrary(),
-              onGoHome: handleGoHome,
-            }
-          : undefined
-      }
-      importing={
-        client && projectSnap
-          ? {
-              progress: importProgress,
-              onImport: handleImportMedia,
-              uploadProgress,
-              onUpload: handleUploadMedia,
-              onCancelUpload: () => uploadAbortRef.current?.abort(),
-            }
-          : undefined
-      }
-      transcripts={transcriptApi}
-      translationCatalog={providerCatalog.filter((entry) =>
-        providerOptions.some((option) => option.value === entry.provider),
-      )}
-      dubbingClient={dubbingClient}
-      localAiApi={localAiApi}
-      uploadsApi={uploadsApi}
-      hardwareApi={hardwareApi}
-      previewStorageApi={previewStorageApi}
-      diagnosticsApi={diagnosticsApi}
-      audioTracks={audioTrackApi}
-      proxyPreparation={proxyPreparationApi}
-      localTasksApi={localTasksApi}
-      localModelRevision={localModelRevision}
-      agentSettings={agentSettingsConfig}
-      outsideAgents={outsideAgents}
-      requestedSettings={requestedSettings}
-    />
+    <>
+      <EditorShell
+        initialProject={workspaceProject}
+        previewProject={proposedWorkspaceProject}
+        onRightTabChange={handleRightTabChange}
+        requestedRightTab={requestedRightTab}
+        onSelectionSummaryChange={handleSelectionSummaryChange}
+        hasReviewableProposal={Boolean(activeProposal && activeProposal.status === 'reviewable')}
+        agentSlot={agentSlot}
+        agentBusy={agentRunning}
+        reviewSlot={reviewSlot}
+        onAddSpeech={addStagedSpeech}
+        onAudioStaged={(id) => {
+          setSelectedProposalId(id);
+          void handleRefreshProject();
+        }}
+        canUndo={Boolean(
+          client &&
+          projectSnap &&
+          !hasUnreconciled &&
+          reviewPreviewMode !== 'after' &&
+          // An edit without an inverse can be undone once it is saved; the press waits for that.
+          (history.undo.length > 0 || editQueueRef.current.some((job) => !job.reverse)),
+        )}
+        canRedo={Boolean(
+          client &&
+          projectSnap &&
+          !hasUnreconciled &&
+          reviewPreviewMode !== 'after' &&
+          history.redo.length > 0,
+        )}
+        onUndo={stableUndo}
+        onRedo={stableRedo}
+        onSubmitEdit={stableSubmitEdit}
+        onFreezeFrame={client ? stableFreezeFrame : undefined}
+        soundLibrary={soundLibrary}
+        editingDisabled={!client || !projectSnap || hasUnreconciled}
+        editError={editError ?? (hasUnreconciled ? t('shell.editingPausedRecovery') : null)}
+        serverStatusLabel={
+          projectSnap
+            ? t('header.connectionConnected', { revision: activeRevision })
+            : t('header.connectionDisconnected')
+        }
+        connected={Boolean(projectSnap)}
+        pendingEdits={pendingEdits}
+        conversationTitle={
+          chats.find(({ id }) => id === shownChatId)?.name ||
+          chatTitle(shownMessages) ||
+          t('agent.newChat')
+        }
+        agentActions={agentActions}
+        uiBridgeRegistry={uiBridgeRegistry}
+        uiClientId={uiClientId}
+        exportState={exportState}
+        defaultExportDirectory={projectSnap?.exportDirectory}
+        onExport={
+          client &&
+          projectSnap &&
+          pendingEdits === 0 &&
+          !hasUnreconciled &&
+          reviewPreviewMode !== 'after'
+            ? handleStartExport
+            : undefined
+        }
+        onCancelExport={exportJobId ? handleCancelExport : undefined}
+        loadTemplateImage={loadTemplateImage}
+        loadCaptionImage={loadCaptionImage}
+        loadShapeText={loadShapeText}
+        translateCaptions={translateCaptions}
+        projects={
+          client && (projectSnap || library)
+            ? {
+                library,
+                listFolder: (dir, files) => client.listFolder(dir, files),
+                loadCover: (path) => client.getProjectCover(path),
+                onCreate: async (input) => {
+                  assertCanSwitchProject();
+                  await showOpenedProject((await client.createProject(input)).projectId);
+                },
+                onOpen: async (path) => {
+                  assertCanSwitchProject();
+                  await showOpenedProject((await client.openProject(path)).projectId);
+                },
+                onRename: handleRenameProject,
+                onDuplicate: async (path, name) => {
+                  // A copy of the open project includes the edit that is still being saved.
+                  if (projectSnap && path === library?.projectPath) {
+                    await settledProject(projectSnap.metadata.projectId);
+                  }
+                  await client.duplicateProject(path, name);
+                  await refreshLibrary();
+                },
+                onRemove: async (path) => {
+                  await client.removeProjectFromList(path);
+                  await refreshLibrary();
+                },
+                onRefresh: () => void refreshLibrary(),
+                onGoHome: handleGoHome,
+              }
+            : undefined
+        }
+        importing={
+          client && projectSnap
+            ? {
+                progress: importProgress,
+                onImport: handleImportMedia,
+                uploadProgress,
+                onUpload: handleUploadMedia,
+                onCancelUpload: () => uploadAbortRef.current?.abort(),
+              }
+            : undefined
+        }
+        transcripts={transcriptApi}
+        translationCatalog={providerCatalog.filter((entry) =>
+          providerOptions.some((option) => option.value === entry.provider),
+        )}
+        dubbingClient={dubbingClient}
+        localAiApi={localAiApi}
+        uploadsApi={uploadsApi}
+        hardwareApi={hardwareApi}
+        previewStorageApi={previewStorageApi}
+        diagnosticsApi={diagnosticsApi}
+        audioTracks={audioTrackApi}
+        proxyPreparation={proxyPreparationApi}
+        localTasksApi={localTasksApi}
+        localModelRevision={localModelRevision}
+        agentSettings={agentSettingsConfig}
+        outsideAgents={outsideAgents}
+        requestedSettings={requestedSettings}
+      />
+      {telemetryNoticeApi && !telemetryChosen ? <TelemetryNotice api={telemetryNoticeApi} /> : null}
+    </>
   );
 }

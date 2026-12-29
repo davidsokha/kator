@@ -12,6 +12,9 @@ import {
   renderPerf09MarkdownReport,
 } from './perf09-evaluator.mjs';
 
+// Automated runs must not send usage stats, and the first-run notice would cover the page.
+process.env['KATOR_TELEMETRY_ENABLED'] = 'false';
+
 /**
  * Gate 6 / PERF-09 — Physical Reference-Hardware Acceptance Harness
  *

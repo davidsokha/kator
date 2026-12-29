@@ -55,7 +55,7 @@ In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Rev
 
 Warnings and conflicts still require review. Undo restores the preceding revision. A project can have several chats: **Chats** opens, renames or deletes one, and **New chat** starts another. While the agent works in one chat, the others can only be read. Chats are kept on this computer, not in the project folder. Expand a work summary for tool activity or an accepted edit for its revision. **Jump to latest** resumes following replies.
 
-Speech processing and rendering run locally. Translation sends subtitle text to your provider. Agents can receive approved project context, and sound only when you allow it. See [Privacy](PRIVACY.md).
+Speech processing and rendering run locally. Translation sends subtitle text to your provider. Agents can receive approved project context, and sound only when you allow it. Kator shares basic usage totals unless you turn them off. See [Privacy](PRIVACY.md).
 
 For a missing engine, use **Repair Whisper** in Transcript or **Repair voice engine** in Speak. If repair fails, update or reinstall Kator.
 

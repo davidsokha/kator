@@ -1895,12 +1895,18 @@ export const EN_MESSAGES = {
   'settings.diagnostics.clearKeepNotice':
     'Projects, media files, chats and recovery checkpoints are not changed.',
   'settings.diagnostics.confirmClearBtn': 'Clear logs',
+  'telemetryNotice.title': 'Kator shares basic usage stats',
+  'telemetryNotice.body':
+    'Daily counts, error codes and general computer details help improve Kator. Your prompts, files and project names are never sent. You can see the data or change this in Settings → General.',
+  'telemetryNotice.failed': 'Kator could not save your choice. Try again.',
+  'telemetryNotice.turnOff': 'Turn off',
+  'telemetryNotice.ok': 'OK',
   'settings.diagnostics.telemetryLabel': 'Usage and reliability stats',
   'settings.diagnostics.telemetryOff': 'Off',
   'settings.diagnostics.telemetryBasic': 'Basic',
   'settings.diagnostics.telemetryFull': 'Full',
   'settings.diagnostics.telemetryOffHint':
-    'Off by default. Kator sends nothing when set to Off, not even an opt-out signal.',
+    'Kator sends nothing when set to Off, not even an opt-out signal.',
   'settings.diagnostics.telemetryBasicHint':
     'Sends daily totals of coarse environment buckets, feature counts and error codes with a daily-rotating random ID, updated up to once an hour.',
   'settings.diagnostics.telemetryFullHint':
@@ -1912,7 +1918,7 @@ export const EN_MESSAGES = {
   'settings.diagnostics.telemetryPreviewBtn': 'Preview sent data',
   'settings.diagnostics.telemetryPreviewTitle': 'Telemetry payload preview',
   'settings.diagnostics.telemetryPreviewDesc':
-    'Exact daily JSON sent to {endpoint} if you opt in. The ID changes every UTC day. It is kept on this computer only until that day’s final totals are sent, for two days at most.',
+    'Exact daily JSON sent to {endpoint} unless you choose Off. The ID changes every UTC day. It is kept on this computer only until that day’s final totals are sent, for two days at most.',
   'settings.diagnostics.telemetryPreviewOffNotice':
     'Telemetry is currently Off — nothing is being sent. This is what Basic would send today.',
   'settings.diagnostics.telemetryPreviewOnNotice':

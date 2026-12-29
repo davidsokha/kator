@@ -8,6 +8,8 @@ export const TELEMETRY_MAX_PAYLOAD_BYTES = 16 * 1024;
 
 export const TELEMETRY_LEVELS = ['off', 'basic', 'full'] as const;
 export type TelemetryLevel = (typeof TELEMETRY_LEVELS)[number];
+/** Used until the user chooses a level; nothing is sent before the first-run notice was shown. */
+export const DEFAULT_TELEMETRY_LEVEL = 'basic' satisfies TelemetryLevel;
 
 export const TELEMETRY_CHANNELS = ['stable', 'test', 'source'] as const;
 export type TelemetryChannel = (typeof TELEMETRY_CHANNELS)[number];
@@ -195,6 +197,11 @@ export interface TelemetryStatusResponse {
   readonly lastSentUtcDay: string | null;
   /** Live preview of what would be sent today (shown as `basic` when level is `off`). */
   readonly preview: TelemetryBatch;
+}
+
+export interface TelemetryNoticeResponse {
+  /** True until the user chooses a level, unless the environment turns telemetry off. */
+  readonly pending: boolean;
 }
 
 export interface TelemetrySettingsResponse {
