@@ -20,5 +20,5 @@ it('changes the size, and keeps the old one with the reason when that is refused
   await waitFor(() => expect(large.getAttribute('aria-pressed')).toBe('true'));
   expect(write).toHaveBeenLastCalledWith('extended');
   expect(screen.queryByText('Wait for the export.')).toBeNull();
-  expect(screen.getByText(/1 hour 45 minutes/)).toBeTruthy();
+  expect(screen.getByText(/1 h 45 min/)).toBeTruthy();
 });

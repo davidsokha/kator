@@ -157,7 +157,7 @@ describe('title pack planning & composer UI', () => {
     // Unsupported char -> blocked!
     fireEvent.input(primary, { target: { value: 'Stone 🔥' } });
     expect(submit.disabled).toBe(true);
-    expect(screen.getByRole('status').textContent).toContain('not emoji');
+    expect(screen.getByRole('status').textContent).toContain('without emoji');
 
     // Restore Khmer only & switch to Dark text -> submits cleanly with no divider ornament!
     fireEvent.input(primary, { target: { value: 'សិល្បៈចម្លាក់ថ្ម' } });

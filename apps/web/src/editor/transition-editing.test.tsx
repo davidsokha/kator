@@ -121,7 +121,7 @@ describe('Transition section', () => {
   it('says that the film gets shorter before a dissolve is chosen', () => {
     show(tight(), 'p2');
     expect(screen.getByRole('combobox', { name: 'Transition' }).textContent).toContain('None');
-    expect(screen.getByText(/the film gets 0\.50 s shorter/)).toBeDefined();
+    expect(screen.getByText(/makes the film 0\.50 s shorter/)).toBeDefined();
     cleanup();
     show(new Film(), 'p2');
     expect(screen.queryByText(/shorter/)).toBeNull();
@@ -208,7 +208,7 @@ describe('Transitions in the library', () => {
     expect(screen.getByText(/Select a clip on the timeline/)).toBeDefined();
     cleanup();
     show(tight(), ['p2']);
-    expect(screen.getByText(/the film gets 0\.50 s shorter/)).toBeDefined();
+    expect(screen.getByText(/makes the film 0\.50 s shorter/)).toBeDefined();
     cleanup();
     const masked = new Film().run(
       plan({

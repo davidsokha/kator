@@ -99,7 +99,7 @@ describe('alignment buttons', () => {
     expect(describedBy).toBeTruthy();
     const tooltip = document.getElementById(describedBy!);
     expect(tooltip?.getAttribute('role')).toBe('tooltip');
-    expect(tooltip?.textContent).toMatch(/fits the frame exactly/);
+    expect(tooltip?.textContent).toMatch(/already fills the frame/);
     fireEvent.click(alignLeft);
     expect(onAlign).not.toHaveBeenCalled();
   });

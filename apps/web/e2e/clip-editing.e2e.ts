@@ -491,7 +491,7 @@ test.describe('clip editing', () => {
       await kind.click();
       await page.getByRole('option', { name, exact: true }).click();
     };
-    const shorter = page.getByText(/the film gets 0\.50 s shorter/);
+    const shorter = page.getByText(/makes the film 0\.50 s shorter/);
     await expect(shorter).toBeVisible();
     await page.keyboard.press('?');
     await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toBeVisible();

@@ -148,7 +148,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'start.emptyFormat.portrait': 'បង្ហោះ — Instagram',
   'start.emptyFormat.square': 'ការ៉េ',
   'start.tasksHeading': 'ឬចាប់ផ្តើមតាមការងារ',
-  'start.tasksHint': 'ជ្រើសការងារមួយដើម្បីរើសឯកសារ និងបើកឧបករណ៍នោះភ្លាមក្រោយនាំចូល។',
+  'start.tasksHint': 'ជ្រើសការងារ រួចរើសឯកសាររបស់អ្នក។',
   'start.task.subtitles.title': 'បន្ថែមអក្សររត់',
   'start.task.subtitles.desc': 'បំប្លែងសំឡេងនិយាយទៅជាអក្សររត់ខ្មែរ ឬអង់គ្លេស។',
   'start.task.subtitles.setup': 'ត្រូវការការដំឡើងម្តងដំបូង។',
@@ -219,14 +219,13 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
 
   // Import & export dialogs
   'import.title': 'នាំចូលមេឌៀ',
-  'import.description': 'ភ្ជាប់វីដេអូ សំឡេង និងរូបភាពពីកុំព្យូទ័ររបស់អ្នក។ ឯកសារដើមនៅដដែល។',
+  'import.description': 'ឯកសារដើមនៅដដែល។',
   'import.placeOnTimeline': 'ដាក់លើបន្ទាត់ពេលតាមលំដាប់ដែលបានជ្រើស',
   'import.readingProgress': 'កំពុងអាន {name} ({done} នៃ {total})',
   'import.importing': 'កំពុងនាំចូល…',
   'import.chooseFiles': 'ជ្រើសឯកសារ',
   'import.action': 'នាំចូល',
-  'import.descriptionUpload':
-    'នាំចូល ភ្ជាប់ឯកសារនៅកន្លែងដើម។ ផ្ទុកឡើង រក្សាទុកច្បាប់ចម្លងក្នុងទីផ្ទុករបស់ Kator លើកុំព្យូទ័រនេះ។ ឯកសារដើមមិនត្រូវបានកែប្រែទេ។',
+  'import.descriptionUpload': 'នាំចូល ភ្ជាប់ឯកសារដើម។ ផ្ទុកឡើង រក្សាទុកច្បាប់ចម្លងលើកុំព្យូទ័រនេះ។',
   'import.upload': 'ផ្ទុកឡើងពីកុំព្យូទ័រនេះ…',
   'import.uploadingAria': 'កំពុងផ្ទុកឡើងមេឌៀ',
   'import.uploadingOne': 'កំពុងផ្ទុកឡើង {name}',
@@ -476,8 +475,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'sounds.item.typing': 'វាយក្ដារចុច',
   'assets.libraryUnavailableTitle': 'បណ្ណាល័យ{category}មិនទាន់អាចប្រើបាន',
   'assets.libraryUnavailableDesc': 'ធនធាន{category}ដែលមានស្រាប់មិនមែនជាផ្នែកនៃកំណែនេះទេ។',
-  'assets.mediaLibraryUnavailableDesc':
-    'មេឌៀស្តុកដែលមានស្រាប់មិនមែនជាផ្នែកនៃកំណែនេះទេ។ មេឌៀគម្រោងស្ថិតនៅក្រោម នាំចូល។',
+  'assets.mediaLibraryUnavailableDesc': 'មេឌៀរបស់អ្នកស្ថិតនៅក្រោម នាំចូល។',
   'assets.favoritesUnavailableTitle': 'មិនទាន់មាន{category}សំណព្វ',
   'assets.favoritesUnavailableDesc': '{category}សំណព្វនឹងបង្ហាញនៅទីនេះ ពេលធនធានមាន។',
   'assets.importUnavailableTitle': 'មិនទាន់មាន{category}ដែលបាននាំចូល',
@@ -784,8 +782,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'group.back': 'ត្រឡប់ទៅវីដេអូ',
   'group.ungroup': 'បំបែកក្រុម',
   'group.ungroupTitle': 'បំបែកក្រុមនេះឬ?',
-  'group.ungroupHint':
-    'បំណែកនានាត្រឡប់ទៅបន្ទាត់ពេលវេលាវិញ ដូចដែលវានៅក្នុងក្រុម។ ការផ្លាស់ទី ប្ដូរទំហំ របាំង ការលេចបន្តិចម្ដងៗ ឬចលនារបស់ក្រុមខ្លួនឯងនឹងបាត់បង់។',
+  'group.ungroupHint': 'បំណែកត្រឡប់ទៅបន្ទាត់ពេលវេលាវិញ។ ការកែប្រែលើក្រុមខ្លួនឯងនឹងបាត់បង់។',
   'mask.title': 'របាំង',
   'mask.kindAria': 'រូបរាងរបាំង',
   'mask.none': 'គ្មាន',
@@ -880,7 +877,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transition.lengthAria': 'រយៈពេលនៃការប្ដូរ គិតជាវិនាទី',
   'transition.noCut': 'ត្រូវមានឃ្លីបនៅជាប់មុនឃ្លីបនេះ។',
   'transition.shortens':
-    'មិនមានវីដេអូដែលមិនទាន់ប្រើគ្រប់គ្រាន់នៅចំណុចកាត់នេះទេ។ ការប្ដូរទាំងអស់ លើកលែងតែរលាយទៅខ្មៅ នឹងរំកិលអ្វីៗនៅខាងក្រោយឱ្យមកមុន ហើយវីដេអូនឹងខ្លីជាងមុន {seconds} វិ.។',
+    'វីដេអូដែលមិនទាន់ប្រើមិនគ្រប់គ្រាន់នៅទីនេះទេ។ ការប្ដូរទាំងអស់ លើកលែងតែរលាយទៅខ្មៅ នឹងធ្វើឱ្យវីដេអូខ្លីជាងមុន {seconds} វិ.។',
   'transition.longerShortens':
     'មិនមានវីដេអូដែលមិនទាន់ប្រើនៅសល់នៅចំណុចកាត់នេះទៀតទេ។ ការប្ដូរយូរជាងនេះនឹងធ្វើឱ្យវីដេអូខ្លីជាងមុន។',
   'transition.about.none': 'ឃ្លីបទីពីរចាប់ផ្ដើមភ្លាមៗ។',
@@ -927,8 +924,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'audio.reading': 'កំពុងអានគន្លងសំឡេង…',
   'audio.noAudio': 'ឯកសារនេះគ្មានសំឡេងទេ។',
   'audio.chooseTrack': 'ជ្រើសរើសគន្លង…',
-  'audio.choiceRequired':
-    'ឯកសារនេះមានគន្លងសំឡេងច្រើន ហើយមិនទាន់បានជ្រើសមួយណាទេ ដូច្នេះវានឹងគ្មានសំឡេងរហូតដល់អ្នកជ្រើស។ កម្មវិធីមិនទាយតាមភាសាឡើយ។',
+  'audio.choiceRequired': 'ឯកសារនេះមានគន្លងសំឡេងច្រើន។ សូមជ្រើសមួយដើម្បីឮសំឡេង។',
   'audio.invalidChoice': 'គន្លងដែលបានជ្រើសលែងត្រូវនឹងឯកសារនេះទៀតហើយ។ សូមជ្រើសម្ដងទៀត។',
   'audio.trackAria': 'គន្លងសំឡេង',
   'audio.trackItem': 'គន្លង {num}',
@@ -1028,8 +1024,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'template.free.colorAria': 'ពណ៌ចំណងជើង',
   'template.free.customColor': 'ពណ៌ផ្សេងទៀត',
   'template.free.more': 'គម្លាត និងស្រមោល',
-  'template.free.textNotice':
-    'ចំណងជើងអាចគូរអក្សរខ្មែរ ឡាតាំង លេខ និងសញ្ញាវណ្ណយុត្តិ ប៉ុន្តែមិនអាចគូររូបអារម្មណ៍ { } ឬ \\ ទេ។',
+  'template.free.textNotice': 'ប្រើអក្សរខ្មែរ ឬឡាតាំង ដោយគ្មានរូបអារម្មណ៍ { } ឬ \\។',
   'template.latinNotice': 'ចំណងជើងអាចគូរបានតែអក្សរឡាតាំង លេខ និងសញ្ញាវណ្ណយុត្តិប៉ុណ្ណោះ។',
   'template.pack.broadsheet_news': 'ព័ត៌មាន Broadsheet',
   'template.pack.broadsheet_correspondent': 'អ្នកឆ្លើយឆ្លងព័ត៌មាន Broadsheet',
@@ -1324,7 +1319,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'header.exportingPercent': 'កំពុងនាំចេញ {pct}%',
   'media.noMatchesFilterType': 'គ្មានធាតុប្រភេទ {kind} ក្នុងគម្រោងទេ។',
   'media.listItemsAria': 'ធាតុមេឌៀក្នុងគម្រោង',
-  'media.cardTitle': 'ចុចពីរដងដើម្បីមើលជាមុន។ អូសទៅបន្ទាត់ពេល ឬជ្រើសហើយចុច I ដើម្បីបន្ថែម។',
+  'media.cardTitle': 'ចុចពីរដងដើម្បីមើលជាមុន។ អូស ឬចុច I ដើម្បីបន្ថែម។',
   'media.insertNamedAria': 'បញ្ចូល {name} នៅក្បាលចាក់',
   'media.addTimelineTitle': 'បន្ថែមទៅបន្ទាត់ពេល (I)',
   'right.panelAria': 'ផ្ទាំងលក្ខណៈ',
@@ -1378,13 +1373,12 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.autoEdit': 'កែស្វ័យប្រវត្តិ',
   'agent.fullAccess': 'សិទ្ធិពេញលេញ',
   'agent.allProjects': 'អនុវត្តលើគម្រោងទាំងអស់',
-  'agent.modeScope':
-    'ជ្រើសរបៀបដែលភ្នាក់ងារដោះស្រាយសំណើថ្មីក្នុងគម្រោងទាំងអស់លើឧបករណ៍នេះ។ ជម្រើសរបស់អ្នកត្រូវបានរក្សាទុកដោយស្វ័យប្រវត្តិ។',
-  'agent.proposeHint': 'ពិនិត្យសំណើនីមួយៗក្នុងការសន្ទនា រួចទទួលយក ឬបដិសេធ។',
-  'agent.autoHint': 'អនុវត្តដោយស្វ័យប្រវត្តិពេលការត្រួតពិនិត្យទាំងអស់ជោគជ័យ។ ផ្អាកពេលមានការកែតម្រូវ ឬការព្រមាន។',
+  'agent.modeScope': 'អនុវត្តចំពោះគម្រោងទាំងអស់លើឧបករណ៍នេះ រួមទាំងសំណើដែលកំពុងដំណើរការ។',
+  'agent.proposeHint': 'ទទួលយក ឬបដិសេធការកែសម្រួលនីមួយៗក្នុងការសន្ទនា។',
+  'agent.autoHint': 'អនុវត្តការកែសម្រួលដែលគ្មានបញ្ហា។ សួរពេលមានការកែតម្រូវ ឬការព្រមាន។',
   'agent.fullHint':
-    'អនុវត្តការកែសម្រួលដោយមិនសួរ ទោះមានការកែតម្រូវ ឬការព្រមានក៏ដោយ។ និងចាប់ផ្ដើមការនាំចេញដែលអ្នកស្នើ។ ការព្រមានបង្ហាញក្នុងការសន្ទនា។ ការកែសម្រួលដែលមានកំហុស ឬទំនាស់ នៅតែរង់ចាំអ្នក។',
-  'agent.modeGuard': 'គ្រប់របៀបគោរពការចាក់សោ ការត្រួតពិនិត្យកំណែ និងសិទ្ធិមេឌៀ។ មិនបន្ថែមសិទ្ធិលើឯកសារ ឬពាក្យបញ្ជាទេ។',
+    'អនុវត្តការកែសម្រួល ទោះមានការព្រមាន និងចាប់ផ្ដើមការនាំចេញដែលអ្នកស្នើ។ កំហុស និងទំនាស់នៅតែរង់ចាំអ្នក។',
+  'agent.modeGuard': 'គ្រប់របៀបគោរពការចាក់សោ និងសិទ្ធិមេឌៀ។ គ្មានរបៀបណាផ្ដល់សិទ្ធិលើឯកសារ ឬពាក្យបញ្ជាទេ។',
   'agent.modeSaveFailed': 'មិនអាចរក្សាទុករបៀបកែសម្រួលបានទេ។ សូមពិនិត្យកន្លែងផ្ទុកមុនប្ដូរគម្រោង។',
   'agent.accept': 'ទទួលយក',
   'agent.checkProposal': 'មិនអាចអនុវត្តការកែប្រែនេះបានទេ។ សូមពិនិត្យការផ្លាស់ប្ដូរ និងការប៉ះទង្គិច។',
@@ -1395,7 +1389,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.noProviders': 'គ្មានអ្នកផ្ដល់សេវាភ្នាក់ងារទេ',
   'agent.allProvidersOff': 'អ្នកផ្ដល់សេវាទាំងអស់ត្រូវបានបិទ',
   'agent.allProvidersOffDesc': 'សូមបើកអ្នកផ្ដល់សេវាមួយនៅក្នុងការកំណត់ ដើម្បីជជែក ឬបកប្រែអត្ថបទរត់។',
-  'agent.emptyDesc': 'ពិពណ៌នាអំពីការកាត់ ឬល្បឿនដែលអ្នកចង់បាន។ ភ្នាក់ងារនឹងស្នើ ហើយអ្នកអាចយល់ព្រម ឬបដិសេធ។',
+  'agent.emptyDesc': 'ពិពណ៌នាអំពីការកាត់ ឬល្បឿនដែលអ្នកចង់បាន។',
   'agent.manualEditFallback': 'អ្នកអាចបន្តកាត់តដោយដៃបាន។',
   'agent.notConnectedProject': 'មិនទាន់ភ្ជាប់ទៅគម្រោងទេ។',
   'agent.awaitingPermission': 'កំពុងរង់ចាំការអនុញ្ញាត',
@@ -1703,7 +1697,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.readThisTrack': 'អានគន្លងនេះ',
   'transcript.readingSubtitles': 'កំពុងអានអក្សររត់…',
   'transcript.pickerTitle': 'ជ្រើសឯកសារអក្សររត់',
-  'transcript.pickerDesc': 'Kator គ្រាន់តែអានឯកសារប៉ុណ្ណោះ ហើយមិនកែប្រែវាឡើយ។ រូបភាពដើមនៃវីដេអូក៏មិនប៉ះពាល់ដែរ។',
+  'transcript.pickerDesc': 'Kator គ្រាន់តែអានឯកសារប៉ុណ្ណោះ ហើយមិនកែប្រែវាឡើយ។',
   'transcript.readingShort': 'កំពុងអាន…',
   'transcript.readSubtitlesBtn': 'អានអក្សររត់',
   'transcript.languageOptional': 'ភាសា (មិនបង្ខំ)',
@@ -1717,9 +1711,9 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.linesCount.one': '{count} បន្ទាត់',
   'transcript.linesCount.other': '{count} បន្ទាត់',
   'transcript.staleAssetNotice':
-    'វីដេអូបានផ្លាស់ប្តូរ ឬត្រូវបានដកចេញបន្ទាប់ពីអានរួច។ ការពិនិត្យរបស់អ្នកត្រូវបានរក្សាទុក ប៉ុន្តែមិនអាចកែប្រែ ឬបន្ថែមទៀតទេ រហូតដល់អ្នកអានវាម្តងទៀត។',
+    'វីដេអូបានផ្លាស់ប្តូរ ឬត្រូវបានដកចេញ។ សូមអានវាម្តងទៀតដើម្បីបន្ត។ ការពិនិត្យរបស់អ្នកត្រូវបានរក្សាទុក។',
   'transcript.staleFileNotice':
-    'ឯកសារអក្សររត់បានផ្លាស់ប្តូរ ឬត្រូវបានផ្លាស់ទីបន្ទាប់ពីអានរួច។ ការពិនិត្យរបស់អ្នកត្រូវបានរក្សាទុក ប៉ុន្តែមិនអាចកែប្រែ ឬបន្ថែមទៀតទេ រហូតដល់អ្នកអានវាម្តងទៀត។',
+    'ឯកសារអក្សររត់បានផ្លាស់ប្តូរ ឬផ្លាស់ទី។ សូមអានវាម្តងទៀតដើម្បីបន្ត។ ការពិនិត្យរបស់អ្នកត្រូវបានរក្សាទុក។',
   'transcript.reviewProgress': 'បានពិនិត្យ {reviewed} / {total}',
   'transcript.reviewProgressSkipped': 'បានពិនិត្យ {reviewed} / {total} · បានរំលង {skipped}',
   'transcript.filterAll': 'ទាំងអស់ {count}',
@@ -1743,8 +1737,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.showMore': 'បង្ហាញ {shown} ទៀតក្នុងចំណោម {remaining}',
   'transcript.nothingHere': 'គ្មានទិន្នន័យនៅទីនេះ។',
   'transcript.readAgainToAdd': 'សូមអានប្រតិចារឹកម្តងទៀតដើម្បីបន្ថែមបន្ទាត់។',
-  'transcript.putVideoOnTimeline':
-    'ដាក់វីដេអូនេះលើបន្ទាត់ពេលដើម្បីបន្ថែមបន្ទាត់ជាអក្សររត់។ បន្ទាត់នឹងត្រូវបានដាក់តាមកន្លែងដែលវីដេអូចាក់។',
+  'transcript.putVideoOnTimeline': 'ដាក់វីដេអូនេះលើបន្ទាត់ពេលដើម្បីបន្ថែមអក្សររត់។',
   'transcript.whereItPlays': 'កន្លែងដែលវាចាក់',
   'transcript.placementFrom': '{label} · ចាប់ពី {time}',
   'transcript.summaryAdd.one': 'នឹងបន្ថែមអក្សររត់ {count}',
@@ -1763,13 +1756,12 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.summaryAutoSkipped.one': 'បន្ទាត់ {count} នឹងត្រូវរំលងដើម្បីកែពេលវេលា',
   'transcript.summaryAutoSkipped.other': 'បន្ទាត់ {count} នឹងត្រូវរំលងដើម្បីកែពេលវេលា',
   'transcript.summarySkipped': 'បានរំលងក្នុងការពិនិត្យ {count}',
-  'transcript.reviewedHint':
-    'ការពិនិត្យគឺស្រេចចិត្ត។ បន្ទាត់ត្រូវបានបន្ថែមដូចដែលបានអាន លុះត្រាតែអ្នកសម្គាល់វាថា រំលង។',
-  'transcript.roundingHint': 'ពេលវេលាត្រូវបានបង្គត់ទៅស៊ុមពេញ។ បន្ទាត់ខ្លះត្រូវបានកាត់តាមគែមឈុត ឬពន្លាតដល់ 0.1 s។',
+  'transcript.reviewedHint': 'បន្ទាត់ត្រូវបានបន្ថែមដូចដែលបានអាន លុះត្រាតែអ្នកសម្គាល់វាថា រំលង។',
+  'transcript.roundingHint': 'ពេលវេលាខ្លះត្រូវបានកែឱ្យត្រូវនឹងឈុត និងស៊ុមរបស់វា។',
   'transcript.leftOut.one':
-    'បន្ទាត់ {count} ត្រូវបានរំលង ព្រោះពុម្ពអក្សររត់មិនអាចគូរអក្សររបស់វាបានទេ (ឧទាហរណ៍ ភាសាចិន) ឬមិនអាចប្រើទាំងស្រុងបាន។ សូមសរសេរអត្ថបទក្នុងផ្នែកពិនិត្យខាងលើដើម្បីដាក់បញ្ចូល។',
+    'បន្ទាត់ {count} មិនអាចបង្ហាញជាអក្សររត់បានទេ ដូចជាអក្សរចិន។ សូមសរសេរវាឡើងវិញក្នុងផ្នែកពិនិត្យខាងលើ។',
   'transcript.leftOut.other':
-    'បន្ទាត់ {count} ត្រូវបានរំលង ព្រោះពុម្ពអក្សររត់មិនអាចគូរអក្សររបស់វាបានទេ (ឧទាហរណ៍ ភាសាចិន) ឬមិនអាចប្រើទាំងស្រុងបាន។ សូមសរសេរអត្ថបទក្នុងផ្នែកពិនិត្យខាងលើដើម្បីដាក់បញ្ចូល។',
+    'បន្ទាត់ {count} មិនអាចបង្ហាញជាអក្សររត់បានទេ ដូចជាអក្សរចិន។ សូមសរសេរវាឡើងវិញក្នុងផ្នែកពិនិត្យខាងលើ។',
   'transcript.overlapLegend': 'បន្ទាត់ពីរត្រួតគ្នា',
   'transcript.alreadyInSubtitles': ' (មានក្នុងអក្សររត់របស់អ្នករួចហើយ)',
   'transcript.resolveOverlapAria': 'វិធីដោះស្រាយការត្រួតគ្នានៅ {time}',
@@ -1810,8 +1802,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.uploads.none': 'គ្មានមេឌៀដែលបានផ្ទុកឡើង',
   'settings.uploads.total.one': 'ឯកសារបានផ្ទុកឡើង {count}, {size}',
   'settings.uploads.total.other': 'ឯកសារបានផ្ទុកឡើង {count}, {size}',
-  'settings.uploads.hint':
-    'ឯកសារដែលបន្ថែមតាមកម្មវិធីរុករក ត្រូវបានចម្លងទុកក្នុងកុំព្យូទ័រនេះ។ អ្នកអាចដកច្បាប់ចម្លងដែលគ្មានគម្រោងណាប្រើ។',
+  'settings.uploads.hint': 'ច្បាប់ចម្លងនៃឯកសារដែលបន្ថែមតាមកម្មវិធីរុករក។ អ្នកអាចដកអ្វីដែលគ្មានគម្រោងណាប្រើ។',
   'settings.uploads.usedBy': 'ប្រើដោយ {names}',
   'settings.uploads.unused': 'គ្មានគម្រោងណាប្រើ',
   'settings.uploads.projectMissing': 'ប្រើដោយ {names} ដែល Kator រកមិនឃើញទៀតទេ',
@@ -1877,7 +1868,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.localAi.whisperAbout': 'បម្លែងសំឡេងនិយាយជាច្រើនភាសាទៅជាអត្ថបទ។',
   'settings.localAi.kramaAbout': 'បម្លែងសំឡេងនិយាយខ្មែរទៅជាអត្ថបទ។ ក្នុងផ្ទាំងអត្ថបទ សូមជ្រើស ត្រឹមត្រូវ និង ខ្មែរ។',
   'settings.localAi.cohereNanoAbout':
-    'បម្លែងសំឡេងរហ័ស ១៤ ភាសា ដោយមានពេលវេលាតាមពាក្យ (រួមទាំងចិន អង់គ្លេស ជប៉ុន កូរ៉េ និងវៀតណាម)។ មិនសម្រាប់ភាសាខ្មែរទេ។',
+    'បម្លែងសំឡេងរហ័ស ១៤ ភាសា ដោយមានពេលវេលាតាមពាក្យ។ មិនសម្រាប់ភាសាខ្មែរទេ។',
   'settings.localAi.ocrAbout': 'អានអក្សររត់ដែលជាប់ក្នុងរូបភាពវីដេអូ។',
   'settings.localAi.speakersAbout': 'ដាក់ការសន្ទនាជាក្រុមតាមអ្នកនិយាយ។',
   'settings.localAi.voxCpmAbout': 'គុណភាពសំឡេងខ្មែរល្អបំផុត។ ប្រើសម្រាប់កម្រិតគុណភាព និងការបញ្ចូលសំឡេង។',
@@ -1940,7 +1931,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.localAi.cuda': 'ពន្លឿនសំឡេងខ្មែរ',
   'settings.localAi.clips': 'គូរឃ្លីបដែលភ្នាក់ងារសរសេរ',
   'settings.localAi.clipsAbout':
-    'អនុញ្ញាតឱ្យភ្នាក់ងារបង្កើតវីដេអូមានចលនា។ ទំព័រដែលវាសរសេរត្រូវបានគូរក្នុងកន្លែងដាច់ដោយឡែក ដោយគ្មានអ៊ីនធឺណិត និងមិនអាចចូលមើលឯកសាររបស់អ្នកបានទេ។',
+    'អនុញ្ញាតឱ្យភ្នាក់ងារបង្កើតវីដេអូមានចលនា ក្នុងកន្លែងដាច់ដោយឡែក ដោយគ្មានអ៊ីនធឺណិត ឬសិទ្ធិចូលមើលឯកសាររបស់អ្នក។',
   'settings.localAi.separation': 'បំបែកសំឡេងនិយាយចេញពីតន្ត្រី',
   'settings.localAi.notEnoughSpace': 'ទំហំមិនគ្រប់គ្រាន់។ ត្រូវការទំនេរ {size}។',
   'settings.localAi.fact.model': 'ម៉ូដែល',
@@ -1972,8 +1963,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.localAi.genericError': 'មិនអាចដំណើរការបានទេ។ សូមព្យាយាមម្ដងទៀត។',
   'settings.localAi.kramaReady': 'រួចរាល់',
   'settings.localAi.unresolvedRights': 'មិនអាចដំឡើងបានទេ ខណៈសិទ្ធិចែកចាយមិនទាន់ដោះស្រាយរួចរាល់។',
-  'settings.localAi.cudaVoiceHint':
-    'ជាជម្រើស។ បង្កើតសំឡេងខ្មែរលឿនជាងមុនលើ GPU NVIDIA នេះ។ បើគ្មានវាទេ Kator ប្រើ Vulkan ឬ CPU។',
+  'settings.localAi.cudaVoiceHint': 'ជាជម្រើស។ បង្កើតសំឡេងខ្មែរលឿនជាងមុនលើ GPU NVIDIA នេះ។',
   'settings.localAi.verifyingFiles': 'កំពុងផ្ទៀងផ្ទាត់ឯកសារដែលបានដំឡើង។',
   'settings.localAi.installingFiles': 'កំពុងដំឡើង និងផ្ទៀងផ្ទាត់។',
   'settings.localAi.downloadingAria': 'កំពុងទាញយក {model}',
@@ -1989,12 +1979,11 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.localAi.installFromFolderBtn': 'ដំឡើងពីថត…',
   'settings.localAi.installModalTitle': 'ដំឡើង {model}',
   'settings.localAi.installModalDesc':
-    'ជ្រើសថតដែលមានឯកសារម៉ូដែលដែលបានទាញយក។ Kator ផ្ទៀងផ្ទាត់ទំហំ និង SHA-256 គ្រប់ឯកសារមុនពេលដំឡើង។',
+    'ជ្រើសថតដែលមានម៉ូដែលដែលបានទាញយក។ Kator ផ្ទៀងផ្ទាត់គ្រប់ឯកសារមុនពេលដំឡើងច្បាប់ចម្លង។',
   'settings.localAi.folderStatus': 'ថត៖ {folder}',
   'settings.localAi.installAndVerifyBtn': 'ដំឡើង និងផ្ទៀងផ្ទាត់',
   'settings.localAi.chooseAnotherFolderBtn': 'ជ្រើសរើសថតផ្សេងទៀត…',
-  'settings.localAi.nativeFolderHint':
-    'ជ្រើសរើសថតដែលមានឯកសារកញ្ចប់ម៉ូដែល។ កម្មវិធីជ្រើសថតផ្ទៃតុអាចបើកបានគ្រប់ទីតាំងនៅលើកុំព្យូទ័រនេះ។ Kator ចម្លង និងផ្ទៀងផ្ទាត់ឯកសារទៅកាន់ថតម៉ូដែលរបស់ខ្លួន។',
+  'settings.localAi.nativeFolderHint': 'ជ្រើសរើសថតដែលមានឯកសារម៉ូដែល។ Kator ផ្ទៀងផ្ទាត់ និងចម្លងវា។',
   'settings.localAi.removeModalTitle': 'ដក {model} ឬ?',
 
   // Drafted 2026-12-16 without native review; see ADR-L10N-01.
@@ -2019,7 +2008,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.connect.disconnectAria': 'ផ្ដាច់ {name}',
   'settings.connect.disconnectFailed': 'មិនអាចផ្ដាច់ភ្នាក់ងារបានទេ។ សូមព្យាយាមម្ដងទៀត។',
   'settings.connect.disconnectHint':
-    'ភ្នាក់ងារដែលបានផ្ដាច់មិនភ្ជាប់វិញទេ រហូតដល់វាត្រូវបានចាប់ផ្ដើមឡើងវិញ។ ដើម្បីដកវាចេញជាអចិន្ត្រៃយ៍ សូមលុបពាក្យបញ្ជាចេញពីការកំណត់ MCP របស់វា។',
+    'វាអាចភ្ជាប់វិញក្រោយចាប់ផ្ដើមឡើងវិញ។ ដើម្បីដកចេញជាអចិន្ត្រៃយ៍ សូមលុបពាក្យបញ្ជាចេញពីការកំណត់ MCP របស់វា។',
   'settings.section.about': 'អំពី',
   'settings.about.appGroup': 'កម្មវិធី',
   'settings.about.appTitle': 'Kator',
@@ -2038,7 +2027,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.update.availableHint': 'ទំហំទាញយក៖ {size}។',
   'settings.update.downloading': 'កំពុងទាញយកកំណែ {version}',
   'settings.update.ready': 'កំណែ {version} រួចរាល់សម្រាប់ដំឡើង',
-  'settings.update.readyHint': 'Kator នឹងបិទ ធ្វើបច្ចុប្បន្នភាព ហើយបើកឡើងវិញ។ គម្រោងរបស់អ្នកនៅដដែល។',
+  'settings.update.readyHint': 'Kator នឹងចាប់ផ្ដើមឡើងវិញដើម្បីធ្វើបច្ចុប្បន្នភាព។ គម្រោងរបស់អ្នកនៅដដែល។',
   'settings.update.auto': 'ទាញយកបច្ចុប្បន្នភាពដោយស្វ័យប្រវត្តិ',
   'settings.update.autoHint':
     'Kator ពិនិត្យ GitHub ពេលវាចាប់ផ្ដើម ហើយទាញយកកំណែថ្មី។ វាដំឡើងតែពេលអ្នកចាប់ផ្ដើមឡើងវិញប៉ុណ្ណោះ។ GitHub មើលឃើញអាសយដ្ឋាន IP របស់អ្នក។ Kator មិនផ្ញើទិន្នន័យគម្រោងទេ។',
@@ -2052,8 +2041,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.update.notes': 'កំណត់ចំណាំកំណែ',
   'settings.update.headerFailed': 'បច្ចុប្បន្នភាពបរាជ័យ',
   'settings.update.testChannel': 'ទទួលកំណែសាកល្បងមុនគេ',
-  'settings.update.testChannelHint':
-    'កំណែសាកល្បងមកដល់មុនអ្នកផ្សេង ហើយអាចមានបញ្ហា។ អ្នកអាចត្រឡប់ទៅកំណែមុនវិញបាន ក្រោយពេលធ្វើបច្ចុប្បន្នភាព។',
+  'settings.update.testChannelHint': 'ទទួលកំណែថ្មីមុនគេ។ វាអាចមានបញ្ហា ប៉ុន្តែអ្នកអាចត្រឡប់ទៅកំណែមុនវិញបាន។',
   'settings.update.progress': 'ការទាញយកបច្ចុប្បន្នភាព',
   'settings.update.progressBytes': '{received} នៃ {total}',
   'settings.update.blocked': 'សូមបញ្ចប់ ឬបញ្ឈប់ការងារនេះជាមុនសិន៖ {work}។',
@@ -2172,7 +2160,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.copyFailed': 'ចម្លងមិនបាន',
   'agent.permission.aria': 'សំណើសុំការអនុញ្ញាតពីភ្នាក់ងារ',
   'agent.permission.title': 'អនុញ្ញាតឱ្យភ្នាក់ងាររៀបចំការកែសម្រួលនេះឬ?',
-  'agent.permission.hint': 'ការកែសម្រួលដែលបានរៀបចំ នៅតែត្រូវការការពិនិត្យពីអ្នក មុននឹងកែប្រែគម្រោង។',
+  'agent.permission.hint': 'អ្នកនៅតែពិនិត្យការកែសម្រួល មុនពេលអនុវត្ត។',
   'agent.permission.listenTitle': 'អនុញ្ញាតឱ្យភ្នាក់ងារស្ដាប់ការកែសម្រួលនេះឬ?',
   'agent.permission.listenHint':
     'Kator ផ្ញើសំឡេងនៃផ្នែកដែលភ្នាក់ងារពិនិត្យទៅ {provider} រួមទាំងសំឡេងមនុស្សនៅក្នុងវីដេអូរបស់អ្នក។ ឯកសារដើមរបស់អ្នកមិនត្រូវបានផ្ញើទេ។ បើអ្នកអនុញ្ញាត វាមានប្រសិទ្ធភាពសម្រាប់ការសន្ទនានេះទាំងមូល។',
@@ -2235,10 +2223,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'checkpoint.showAllCount': 'បង្ហាញទាំង {count}',
   'review.lengthUnknown': 'មិនដឹង',
   'review.sameLength': 'ប្រវែងដដែល',
-  'review.changedSinceOpen':
-    'គម្រោងបានផ្លាស់ប្ដូរបន្ទាប់ពីសំណើនេះ ដូច្នេះមិនអាចយល់ព្រមបានទេ។ សូមបដិសេធ ហើយសួរភ្នាក់ងារម្ដងទៀត។',
-  'review.changedSinceClosed':
-    'គម្រោងបានផ្លាស់ប្ដូរបន្ទាប់ពីសំណើនេះ ដូច្នេះមិនអាចយល់ព្រមបានទេ។ សូមសុំសំណើថ្មីពីភ្នាក់ងារ។',
+  'review.changedSinceOpen': 'គម្រោងបានផ្លាស់ប្ដូរបន្ទាប់ពីសំណើនេះ។ សូមបដិសេធ ហើយសួរម្ដងទៀត។',
+  'review.changedSinceClosed': 'គម្រោងបានផ្លាស់ប្ដូរបន្ទាប់ពីសំណើនេះ។ សូមសុំសំណើថ្មីពីភ្នាក់ងារ។',
   'review.details': 'ព័ត៌មានលម្អិត',
   'review.autoFixCount.one': 'ជួសជុលស្វ័យប្រវត្តិ {count}',
   'review.autoFixCount.other': 'ជួសជុលស្វ័យប្រវត្តិ {count}',
@@ -2293,7 +2279,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.ocr.areaLabel': 'តំបន់អក្សររត់',
   'transcript.ocr.setAreaBtn': 'កំណត់តំបន់',
   'transcript.ocr.doneAreaBtn': 'រួចរាល់',
-  'transcript.fileHint': 'អានអក្សររត់ពីឯកសារនៅលើកុំព្យូទ័រនេះ ឬពីបទនៅក្នុងវីដេអូ។',
+  'transcript.fileHint': 'ពីឯកសារ ឬពីបទនៅក្នុងវីដេអូ។',
   'transcript.ocr.languagePlaceholder': 'ភាសា (មិនបង្ខំ)៖ zh, en, km',
   'transcript.ocr.languageAria': 'ភាសា OCR',
   'transcript.ocr.testSampleBtn': 'សាកល្បងនៅពេលបច្ចុប្បន្ន',
@@ -2321,8 +2307,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'preview.ocrRegionAria': 'តំបន់ OCR អក្សររត់',
   'preview.ocrRegionLabel': 'អក្សររត់',
   'preview.ocrRegionTitle': 'អូសដើម្បីផ្លាស់ទី · អូសជ្រុង ឬ Shift+សញ្ញាព្រួញដើម្បីប្តូរទំហំ · សញ្ញាព្រួញផ្លាស់ទី',
-  'transcript.readingOcr':
-    'កំពុងអានអក្សររត់ដុតក្នុងវីដេអូក្នុងតំបន់ដែលបានជ្រើស។ អ្នកអាចបន្តធ្វើការបានខណៈពេលដែលវាកំពុងដំណើរការ។',
+  'transcript.readingOcr': 'កំពុងអានអក្សររត់ដុតក្នុងវីដេអូ។ អ្នកអាចបន្តធ្វើការបាន។',
   'transcript.error.OCR_MODEL_NOT_INSTALLED':
     'សូមដំឡើង PP-OCRv6 Small នៅក្នុងការកំណត់ → Local AI ជាមុនសិន។',
   'transcript.error.OCR_SOURCE_UNSUPPORTED': 'វីដេអូនេះមិនអាចអានសម្រាប់អក្សររត់ដុតក្នុងវីដេអូបានទេ។',

@@ -173,7 +173,7 @@ describe('AudioTrackSection', () => {
         disabled={false}
       />,
     );
-    expect(await screen.findByText(/plays without sound until you choose one/i)).toBeTruthy();
+    expect(await screen.findByText(/Choose one to hear sound/i)).toBeTruthy();
     expect(screen.getByRole('combobox', { name: 'Audio track' }).textContent).toContain(
       'Choose a track',
     );
