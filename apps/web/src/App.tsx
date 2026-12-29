@@ -468,14 +468,17 @@ export function App() {
   const [editMode, setEditMode] = useState<EditMode>(() => readEditMode());
   type EditConsent = { mode: 'auto' | 'full' };
   const consent = useRef<EditConsent | null>(editMode === 'propose' ? null : { mode: editMode });
-  const authorizedTurn = useRef<AuthorizedTurn | null>(null);
+  /** The turn sent from this window. The edit mode in effect when it needs a decision applies. */
+  const ownTurn = useRef<Omit<AuthorizedTurn, 'mode'> | null>(null);
+  function authorizedTurn(): AuthorizedTurn | null {
+    return ownTurn.current && consent.current && { ...ownTurn.current, ...consent.current };
+  }
   const [automatic, setAutomatic] = useState<{
     proposal: ProposalRecord;
     consent: EditConsent;
   } | null>(null);
   function applyEditMode(mode: EditMode) {
     consent.current = mode === 'propose' ? null : { mode };
-    authorizedTurn.current = null;
     setAutomatic(null);
     setEditMode(mode);
   }
@@ -496,6 +499,7 @@ export function App() {
   }, []);
   useEffect(() => {
     // Invalidate the previous project's turn token, keeping the global preference.
+    ownTurn.current = null;
     applyEditMode(readEditMode());
   }, [chatProjectId]);
   const [localModelRevision, setLocalModelRevision] = useState(0);
@@ -507,7 +511,7 @@ export function App() {
     const messages = chat ? readChatHistory(ownerId, id) : [];
     savedMessagesRef.current = messages;
     lastProcessedSeqRef.current = 0;
-    authorizedTurn.current = null;
+    ownTurn.current = null;
     setChats(saved);
     setOpenChat({ projectId: ownerId, id });
     setReadingChat(null);
@@ -871,10 +875,10 @@ export function App() {
       return;
     }
 
-    const authorized = authorizedTurn.current;
-    if (authorized && authorized.sessionId === detail.session.sessionId) {
-      authorizedTurn.current = null;
-      const proposal = automaticProposal(authorized, detail);
+    if (ownTurn.current?.sessionId === detail.session.sessionId) {
+      const authorized = authorizedTurn();
+      ownTurn.current = null;
+      const proposal = authorized && automaticProposal(authorized, detail);
       if (proposal && consent.current) setAutomatic({ proposal, consent: consent.current });
     }
     const turnEvents = detail.events.filter((e) => e.seq > lastProcessedSeqRef.current);
@@ -1093,18 +1097,11 @@ export function App() {
       return;
     }
     // The thread shows what was typed; the agent also gets what is selected in the editor.
-    const permission = consent.current;
     const revision = projectSnap?.metadata.activeRevision;
-    authorizedTurn.current = null;
+    ownTurn.current = null;
     function bindTurn(detail: SessionSnapshotResponse) {
-      if (
-        permission &&
-        permission === consent.current &&
-        revision &&
-        chatProjectId === detail.session.projectId
-      ) {
-        authorizedTurn.current = {
-          mode: permission.mode,
+      if (revision && chatProjectId === detail.session.projectId) {
+        ownTurn.current = {
           projectId: detail.session.projectId,
           sessionId: detail.session.sessionId,
           revision,
@@ -1230,7 +1227,7 @@ export function App() {
     setPrompt('');
     setQueuedMessage(null);
     setAttachedIds([]);
-    authorizedTurn.current = null;
+    ownTurn.current = null;
     setAutomatic(null);
     setSessionSnap(null);
     setChatMessages([]);
@@ -1581,7 +1578,7 @@ export function App() {
   );
 
   async function handleCancelSession() {
-    authorizedTurn.current = null;
+    ownTurn.current = null;
     if (!client || !projectSnap || !sessionSnap) return;
     setRpcError(null);
     try {
@@ -2065,10 +2062,11 @@ export function App() {
 
   useEffect(() => {
     if (!automatic) return;
-    setAutomatic(null);
+    // Kept until the decision is made, so that the chat does not ask about it meanwhile.
+    const done = () => setAutomatic((current) => (current === automatic ? null : current));
     if (automatic.consent === consent.current && automatic.proposal.projectId === chatProjectId) {
-      void decideProposal(automatic.proposal, undefined, automatic.consent);
-    }
+      void decideProposal(automatic.proposal, undefined, automatic.consent).finally(done);
+    } else done();
   }, [automatic]);
 
   const devFixture = useMemo(
@@ -2342,11 +2340,10 @@ export function App() {
     )
       return;
     const id = pendingPermission.permissionId;
-    if (lastStagingRequest.current === id || !mayStage(authorizedTurn.current, sessionSnap, id))
-      return;
+    if (lastStagingRequest.current === id || !mayStage(authorizedTurn(), sessionSnap, id)) return;
     lastStagingRequest.current = id;
     void handleResolvePermission(id, true);
-  }, [pendingPermission, sessionSnap, client, projectId]);
+  }, [pendingPermission, sessionSnap, client, projectId, editMode]);
 
   const agentRunning =
     turnStartedAtMs !== null ||
@@ -2492,6 +2489,7 @@ export function App() {
         hasUnreconciled={hasUnreconciled}
         sessionSnap={sessionSnap}
         proposals={allProposals}
+        applyingProposalId={automatic?.proposal.proposalId}
         messages={shownMessages}
         liveEvents={liveTurnEvents}
         turnStartedAtMs={turnStartedAtMs}
@@ -2834,7 +2832,10 @@ export function App() {
         onRightTabChange={handleRightTabChange}
         requestedRightTab={requestedRightTab}
         onSelectionSummaryChange={handleSelectionSummaryChange}
-        hasReviewableProposal={Boolean(activeProposal && activeProposal.status === 'reviewable')}
+        hasReviewableProposal={
+          activeProposal?.status === 'reviewable' &&
+          activeProposal.proposalId !== automatic?.proposal.proposalId
+        }
         agentSlot={agentSlot}
         agentBusy={agentRunning}
         reviewSlot={reviewSlot}

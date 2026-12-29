@@ -20,6 +20,7 @@ import type {
   AgentEventRecord,
   AgentUsageMetrics,
   ChatHandoffReceipt,
+  DiagnosticEntry,
   ProposalRecord,
   ProviderKind,
   ProviderModelOption,
@@ -142,6 +143,8 @@ export interface AgentChatPanelProps {
   readonly hasUnreconciled: boolean;
   readonly sessionSnap: SessionSnapshotResponse | null;
   readonly proposals: readonly ProposalRecord[];
+  /** The edit Kator is applying by itself. It needs no answer, so it has no card yet. */
+  readonly applyingProposalId?: string | undefined;
   readonly messages: readonly ChatTurnMessage[];
   readonly liveEvents: readonly AgentEventRecord[];
   readonly turnStartedAtMs: number | null;
@@ -270,13 +273,16 @@ const DIAGNOSTIC_KEY_MAP = {
   MISSING_ASSET: 'agent.diag.MISSING_ASSET',
 } as const;
 
+function diagnosticText(diagnostic: DiagnosticEntry, locale: SupportedLocale): string {
+  const key = DIAGNOSTIC_KEY_MAP[diagnostic.code as keyof typeof DIAGNOSTIC_KEY_MAP];
+  return key ? translate(locale, key) : diagnostic.message;
+}
+
 /** Why an invalid proposal cannot be applied, from its first diagnostic. */
 function invalidReason(proposal: ProposalRecord, locale: SupportedLocale): string {
   const first = proposal.diff.diagnostics[0];
   if (!first) return translate(locale, 'agent.cannotApply');
-  const key = DIAGNOSTIC_KEY_MAP[first.code as keyof typeof DIAGNOSTIC_KEY_MAP];
-  const reason = key ? translate(locale, key) : first.message;
-  return translate(locale, 'agent.cannotApplyReason', { reason });
+  return translate(locale, 'agent.cannotApplyReason', { reason: diagnosticText(first, locale) });
 }
 
 /** Why a proposal cannot be accepted right now, in plain words; null when it can. */
@@ -320,10 +326,10 @@ function ProposalCard({
   const { locale, t, tPlural } = useI18n();
   const clipCount = proposal.diff.affectedClipIds.length;
   const names = [...new Set(proposal.diff.affectedClipIds.map((id) => clipNames?.get(id) ?? ''))];
-  const repairs = proposal.diff.diagnostics.filter(
-    (d) => d.code === 'REPAIR_APPLIED' || d.severity === 'info',
-  ).length;
-  const warnings = proposal.diff.diagnostics.length - repairs;
+  const isRepair = (d: DiagnosticEntry) => d.code === 'REPAIR_APPLIED' || d.severity === 'info';
+  const warned = proposal.diff.diagnostics.filter((d) => !isRepair(d));
+  const warnings = warned.length;
+  const repairs = proposal.diff.diagnostics.length - warnings;
   const blocked = blockedReason(proposal, activeRevision, hasUnreconciled, locale);
   const status = proposal.status === 'reviewable' && blocked ? 'stale' : proposal.status;
 
@@ -356,9 +362,15 @@ function ProposalCard({
             label={t(PROPOSAL_STATUS_KEYS[status])}
           />
           {tPlural('agent.clipCount', clipCount)}
+          {status === 'applied' && warnings > 0
+            ? ` · ${tPlural('agent.warningCount', warnings)}`
+            : null}
           <ChevronDownIcon size={12} />
         </summary>
         <p>{summary}</p>
+        {status === 'applied'
+          ? warned.map((d, index) => <p key={index}>{diagnosticText(d, locale)}</p>)
+          : null}
         <p>{t('agent.basedOn', { revision: proposal.baseRevision })}</p>
       </details>
     );
@@ -617,6 +629,7 @@ export function AgentChatPanel({
   hasUnreconciled,
   sessionSnap,
   proposals,
+  applyingProposalId,
   messages,
   liveEvents,
   turnStartedAtMs,
@@ -904,7 +917,7 @@ export function AgentChatPanel({
                         ) : null}
                       </div>
                     ) : null}
-                    {proposal ? (
+                    {proposal && proposal.proposalId !== applyingProposalId ? (
                       <ProposalCard
                         clipNames={clipNames}
                         proposal={proposal}

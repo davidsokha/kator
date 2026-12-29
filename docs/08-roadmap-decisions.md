@@ -896,6 +896,15 @@ The owner expanded the initial session-only choice to all projects. Save the sel
 
 **Full access scope.** The requested third mode follows [T3 Code’s distinction between edits and broader actions](https://github.com/pingdotgg/t3code/blob/8f79a6df4eb2a1c65060cc1455664fbc6f04a582/apps/web/src/components/chat/runtimeModeConfig.ts) within Kator’s editor boundary. Kator keeps its existing provider containment. For an authorized new turn only, the client can approve a proposal-scope prompt for `propose_revision` or `assemble_rough_cut` and accept informational diagnostics. Unknown severities, warnings and errors prevent automatic application. Local profiles that already preapprove staging may see no staging prompt in any mode. No new permissions for sensitive reads, media transfer, translation, export or arbitrary commands.
 
+### Full access applies warnings (2026-12-29)
+
+Owner-approved amendment, after the owner reported that Full access still asked about edits.
+
+- **Warnings.** Full access also applies an edit whose diagnostics are all informational or warnings, in Kator's chat and for outside agents. Since `lintEdit` was added, small gaps and small text had made most edits wait. The receipt in the chat lists the warnings, and Undo restores the earlier revision. Errors, unknown severities, conflicts, out-of-date edits and edits that review cannot show still wait. Auto edit still requires zero diagnostics.
+- **Turn in progress.** Changing the mode now covers a turn this window has already sent; the mode in effect when the turn ends decides. Switching to Propose edits therefore also stops it. Edits that already wait stay with the user.
+- **No question while applying.** The chat showed Accept and Reject while Kator was applying an edit by itself. It now shows only the receipt, or the card if applying fails.
+- **Unchanged.** Sending sound still asks in every mode. This replaces the opposite statements about warnings and mode changes above and in later entries.
+
 ## Several chats per project (2026-12-26)
 
 Owner-approved (D34).

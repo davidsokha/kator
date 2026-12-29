@@ -1411,12 +1411,12 @@ export const EN_MESSAGES = {
   'agent.fullAccess': 'Full access',
   'agent.allProjects': 'Applies to all projects',
   'agent.modeScope':
-    'Choose how the agent handles new requests across all projects on this device. Your choice is saved automatically.',
+    'Choose how the agent’s edits are handled across all projects on this device. A change also covers the request in progress. Your choice is saved automatically.',
   'agent.proposeHint': 'Review each proposed edit in chat and choose Accept or Reject.',
   'agent.autoHint':
     'Apply edits automatically when all checks pass. Pause for repairs or warnings.',
   'agent.fullHint':
-    'Also approve staging requests and apply edits with informational repairs. Warnings still require review.',
+    'Apply edits without asking, also with repairs or warnings. The chat lists the warnings. Edits with errors or conflicts still wait for you.',
   'agent.modeGuard':
     'All modes respect locked clips, revision checks and media permissions. Full access grants no shell or filesystem privileges.',
   'agent.modeSaveFailed':
@@ -2062,7 +2062,7 @@ export const EN_MESSAGES = {
   'settings.connect.reads':
     'It can read project and file names, titles, captions, transcripts and pictures from your video, and may send them to its own provider. If it translates captions, Kator sends their text to the translation provider you are signed in to.',
   'settings.connect.edits':
-    'Its edits follow your edit mode. With Propose edits, they wait for your review in Version history. With Auto edit or Full access, Kator applies clean edits, and you can undo them. Edits always wait while no project window is open.',
+    'Its edits follow your edit mode. With Propose edits, they wait for your review in Version history. With Auto edit or Full access, Kator applies clean edits, and you can undo them. Full access also applies edits with warnings. Edits always wait while no project window is open.',
   'settings.connect.connected': 'Connected agents',
   'settings.connect.none': 'No agent is connected. An agent connects the first time it uses Kator.',
   'settings.connect.isConnected': '{name} is connected',
