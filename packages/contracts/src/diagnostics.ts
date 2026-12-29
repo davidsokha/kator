@@ -1,5 +1,6 @@
 import type { KatorErrorCode } from './index.js';
 import type { ProviderKind } from './gate3.js';
+import type { LocalModelId } from './local-models.js';
 
 export const DIAGNOSTIC_BUNDLE_SCHEMA_VERSION = 'kator.diagnostics.v1' as const;
 export const DIAGNOSTIC_MAX_RETENTION_DAYS = 30 as const;
@@ -14,9 +15,19 @@ export const DIAGNOSTIC_EVENT_TYPES = [
   'contact_sheet.served',
   'rough_cut.assembled',
   'proposal.committed',
+  'export.completed',
+  'export.failed',
+  'export.cancelled',
+  'local_ai.download.completed',
+  'local_ai.download.failed',
+  'local_ai.download.cancelled',
 ] as const;
 
 export type DiagnosticEventType = (typeof DIAGNOSTIC_EVENT_TYPES)[number];
+
+export const DIAGNOSTIC_AGENT_ORIGINS = ['builtin', 'mcp'] as const;
+
+export type DiagnosticAgentOrigin = (typeof DIAGNOSTIC_AGENT_ORIGINS)[number];
 
 export const DIAGNOSTIC_OUTCOMES = [
   'success',
@@ -91,7 +102,9 @@ export interface DiagnosticRecord {
   readonly timestamp: string;
   readonly type: DiagnosticEventType;
   readonly provider?: ProviderKind;
+  readonly agentOrigin?: DiagnosticAgentOrigin;
   readonly toolName?: DiagnosticAllowedToolName;
+  readonly modelId?: LocalModelId;
   readonly outcome?: DiagnosticOutcome;
   readonly errorCode?: KatorErrorCode;
   readonly durationMs?: number;
@@ -126,6 +139,23 @@ export interface DiagnosticMetricsSummary {
   readonly outputTokens: number | null;
   readonly estimatedCostUsd: number | null;
   readonly costProvenance: DiagnosticCostProvenance;
+  readonly exportsCompleted: number;
+  readonly exportsFailed: number;
+  readonly exportsCancelled: number;
+  readonly modelDownloadsCompleted: number;
+  readonly modelDownloadsFailed: number;
+  readonly modelDownloadsCancelled: number;
+}
+
+export interface DiagnosticSettingsResponse {
+  readonly enabled: boolean;
+  readonly persisted: boolean;
+}
+
+export interface DiagnosticClearResponse {
+  readonly cleared: boolean;
+  readonly error?: string;
+  readonly bundle: DiagnosticBundle;
 }
 
 export interface DiagnosticBundle {

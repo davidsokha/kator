@@ -35,6 +35,7 @@ import {
   type SelectOption,
 } from '../ui/primitives.js';
 import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
+import { DiagnosticsSettings, type DiagnosticsApi } from './DiagnosticsSettings.js';
 import { HardwareSettings, type HardwareApi } from './HardwareSettings.js';
 import { LocalModelsSettings, useLocalModelsPreload } from './LocalModelsSettings.js';
 import type { LocalAiApi } from './local-models-store.js';
@@ -50,7 +51,7 @@ import {
   type ProviderAccountsApi,
 } from './ProviderList.js';
 
-export type { HardwareApi, LocalAiApi, UploadsApi };
+export type { DiagnosticsApi, HardwareApi, LocalAiApi, UploadsApi };
 
 export type SettingsSectionId =
   'general' | 'edit-mode' | 'agents' | 'connect' | 'local-ai' | 'hardware' | 'shortcuts' | 'about';
@@ -83,7 +84,7 @@ const SETTINGS_SECTIONS: readonly {
     labelKey: 'settings.section.general',
     group: 'Preferences',
     terms:
-      'preferences playback scrubbing preview quality proxy full original video storage cache space 512 mb 2 gb uploaded uploads media files copies remove unused ការចាក់ ការមើលជាមុន ទំហំផ្ទុក ផ្ទុកឡើង មេឌៀ appearance theme system light dark language locale khmer english ទូទៅ រូបរាង ផ្ទៃពណ៌ ប្រព័ន្ធ ភ្លឺ ងងឹត ភាសា ខ្មែរ',
+      'preferences playback scrubbing preview quality proxy full original video storage cache space 512 mb 2 gb uploaded uploads media files copies remove unused privacy diagnostics telemetry report logs clear ការចាក់ ការមើលជាមុន ទំហំផ្ទុក ផ្ទុកឡើង មេឌៀ ឯកជនភាព វិនិច្ឆ័យ របាយការណ៍ appearance theme system light dark language locale khmer english ទូទៅ រូបរាង ផ្ទៃពណ៌ ប្រព័ន្ធ ភ្លឺ ងងឹត ភាសា ខ្មែរ',
   },
   {
     id: 'local-ai',
@@ -192,6 +193,7 @@ export interface SettingsDialogProps {
   readonly uploadsApi?: UploadsApi | undefined;
   readonly hardwareApi?: HardwareApi | undefined;
   readonly previewStorageApi?: PreviewStorageApi | undefined;
+  readonly diagnosticsApi?: DiagnosticsApi | undefined;
   /** Present only in the desktop app. */
   readonly desktopUpdate?: DesktopUpdate | null | undefined;
 }
@@ -214,6 +216,7 @@ export function SettingsDialog({
   uploadsApi,
   hardwareApi,
   previewStorageApi,
+  diagnosticsApi,
   desktopUpdate,
   outsideAgents,
 }: SettingsDialogProps) {
@@ -525,6 +528,7 @@ export function SettingsDialog({
                   </div>
                 ) : null}
                 {uploadsApi ? <UploadsSettings api={uploadsApi} /> : null}
+                {diagnosticsApi ? <DiagnosticsSettings api={diagnosticsApi} /> : null}
               </section>
             ) : null}
 

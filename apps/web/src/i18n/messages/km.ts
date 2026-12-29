@@ -1819,6 +1819,31 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.uploads.confirmDesc': 'វានឹងសន្សំទំហំ {size}។ ឯកសារដើមដែលអ្នកបានផ្ទុកឡើងមិនត្រូវបានកែប្រែទេ។',
   'settings.uploads.confirmMissing': 'បើអ្នកបានផ្លាស់ទី {names} ឬវានៅលើថាសដែលមិនបានភ្ជាប់ វានឹងបាត់មេឌៀនេះ។',
   'settings.uploads.confirmBtn': 'ដកចេញ',
+  'settings.diagnostics.title': 'ឯកជនភាព និងវិនិច្ឆ័យ',
+  'settings.diagnostics.localLabel': 'កំណត់ហេតុវិនិច្ឆ័យក្នុងម៉ាស៊ីន',
+  'settings.diagnostics.localDesc':
+    'រក្សាទុកតែលេខកូដកំហុស ចំនួន និងរយៈពេលដែលបានអនុញ្ញាតលើកុំព្យូទ័រនេះប៉ុណ្ណោះ។ មិនកត់ត្រាសំណួរ មេឌៀ អត្ថបទសន្ទនា ទីតាំងឯកសារ ឬព័ត៌មានសម្ងាត់ទេ ហើយមិនផ្ញើអ្វីដោយស្វ័យប្រវត្តិឡើយ។',
+  'settings.diagnostics.reportLabel': 'របាយការណ៍វិនិច្ឆ័យ',
+  'settings.diagnostics.hint': 'រក្សាទុកលើកុំព្យូទ័រនេះប៉ុណ្ណោះ។ សូមពិនិត្យមុនពេលចែករំលែក។',
+  'settings.diagnostics.storage.one':
+    'ព្រឹត្តិការណ៍ {count} · {used} ក្នុងចំណោម {max} · រក្សាទុករហូតដល់ {days} ថ្ងៃ',
+  'settings.diagnostics.storage.other':
+    'ព្រឹត្តិការណ៍ {count} · {used} ក្នុងចំណោម {max} · រក្សាទុករហូតដល់ {days} ថ្ងៃ',
+  'settings.diagnostics.inspectBtn': 'ពិនិត្យរបាយការណ៍',
+  'settings.diagnostics.clearBtn': 'សម្អាតវិនិច្ឆ័យ',
+  'settings.diagnostics.inspectTitle': 'របាយការណ៍វិនិច្ឆ័យក្នុងម៉ាស៊ីន',
+  'settings.diagnostics.inspectDesc':
+    'ព្រឹត្តិការណ៍ដែលបានសម្អាតពីការដំឡើងនេះ។ គ្មានអ្វីត្រូវបានផ្ញើទេ លុះត្រាតែអ្នករក្សាទុក និងចែករំលែកដោយខ្លួនឯង។',
+  'settings.diagnostics.reviewNotice':
+    'សូមពិនិត្យរបាយការណ៍នេះមុនពេលបង្ហោះជាសាធារណៈ។ Kator មិនដែលផ្ទុកឡើងរបាយការណ៍វិនិច្ឆ័យដោយស្វ័យប្រវត្តិទេ។',
+  'settings.diagnostics.copyBtn': 'ចម្លងរបាយការណ៍',
+  'settings.diagnostics.copiedBtn': 'បានចម្លង',
+  'settings.diagnostics.copyFailed': 'មិនអាចចម្លងរបាយការណ៍វិនិច្ឆ័យបានទេ។',
+  'settings.diagnostics.saveBtn': 'រក្សាទុករបាយការណ៍',
+  'settings.diagnostics.clearTitle': 'សម្អាតកំណត់ហេតុវិនិច្ឆ័យក្នុងម៉ាស៊ីនឬ?',
+  'settings.diagnostics.clearDesc': 'លុបកំណត់ហេតុវិនិច្ឆ័យក្នុងម៉ាស៊ីនចេញពីកុំព្យូទ័រនេះ។',
+  'settings.diagnostics.clearKeepNotice': 'គម្រោង ឯកសារមេឌៀ ការជជែក និងចំណុចស្តារឡើងវិញមិនត្រូវបានកែប្រែទេ។',
+  'settings.diagnostics.confirmClearBtn': 'សម្អាតកំណត់ហេតុ',
   'settings.localAi.whisperAbout': 'បម្លែងសំឡេងនិយាយជាច្រើនភាសាទៅជាអត្ថបទ។',
   'settings.localAi.kramaAbout': 'បម្លែងសំឡេងនិយាយខ្មែរទៅជាអត្ថបទ។ ក្នុងផ្ទាំងអត្ថបទ សូមជ្រើស ត្រឹមត្រូវ និង ខ្មែរ។',
   'settings.localAi.cohereNanoAbout':

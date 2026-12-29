@@ -12,6 +12,7 @@ import { ProviderAccountManager } from './agent/provider-accounts.js';
 import { loadProviderCatalog } from './agent/provider-catalog.js';
 import { SessionManager } from './agent/session-manager.js';
 import {
+  DiagnosticsStore,
   createDefaultServerConfig,
   createLoopbackCapabilityToken,
   startLocalServer,
@@ -203,10 +204,14 @@ async function main(): Promise<void> {
 
   if (manager && projectDir) library.remember(projectDir, manager.readState().metadata.name);
 
+  const diagnostics = new DiagnosticsStore({
+    diagnosticsDir: path.join(stateDir, 'diagnostics'),
+  });
   const createSessionManager = (target: ProjectManager) =>
     new SessionManager(target, {
       ...providers,
       providerCatalog,
+      diagnostics,
       // Local signed-in runs stage edits directly: the proposal review card is the approval step.
       // The controlled Docker gateway keeps its explicit per-tool permission prompt.
       ...(providers.policy.localProfiles ? { autoApprovePermissions: true } : {}),
@@ -229,7 +234,12 @@ async function main(): Promise<void> {
     commandKey,
     mcpKey,
   };
-  const localModels = new LocalModelManager({ modelsDir: path.join(stateDir, 'models') });
+  const localModels = new LocalModelManager({
+    modelsDir: path.join(stateDir, 'models'),
+    onDiagnostic: (event) => {
+      diagnostics.record(event);
+    },
+  });
   const providerAccounts = new ProviderAccountManager({
     executables: installedLocalProviders,
     canInstall: canUseLocalProviders,
@@ -249,6 +259,7 @@ async function main(): Promise<void> {
     {
       library,
       localModels,
+      diagnostics,
       localTasks: new LocalTaskSupervisor({
         taskDir: path.join(stateDir, 'local-tasks'),
         kramaRoot: localModels.directoryFor('krama-km'),

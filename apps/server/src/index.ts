@@ -145,6 +145,7 @@ import type {
   PreviewStorageSize,
 } from '@kator/contracts';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
+import { DiagnosticsStore } from './diagnostics/diagnostics-store.js';
 import { kramaConfigured, managedKrama, resolveKrama } from './krama.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
@@ -1068,6 +1069,9 @@ function exportManagerFor(
       projectDir: runtime.projectManager.projectDir,
       exportDir: exportDirectoryFor(runtime, library),
       media: proxyManagerFor(runtime, runtime.projectManager.readState().metadata.projectId),
+      onDiagnostic: (event) => {
+        runtime.sessionManager.diagnostics.record(event);
+      },
     });
     mediaExportManagers.set(runtime, manager);
   }
@@ -2535,6 +2539,7 @@ export function handleLocalRequest(
   localModels?: LocalModelManager,
   localTasks?: LocalTaskSupervisor,
   providerAccounts?: ProviderAccountManager,
+  diagnostics?: DiagnosticsStore,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -3122,9 +3127,10 @@ export function handleLocalRequest(
     return;
   }
 
-  if (runtime && url.pathname === '/api/diagnostics') {
+  const diagnosticsStore = diagnostics ?? runtime?.sessionManager.diagnostics;
+  if (diagnosticsStore && url.pathname === '/api/diagnostics') {
     if (req.method === 'GET') {
-      void runtime.sessionManager.diagnostics
+      void diagnosticsStore
         .exportBundle()
         .then((bundle) => writeJson(res, 200, bundle))
         .catch((err: unknown) => {
@@ -3137,11 +3143,11 @@ export function handleLocalRequest(
     return;
   }
 
-  if (runtime && url.pathname === '/api/diagnostics/clear' && req.method === 'POST') {
-    void runtime.sessionManager.diagnostics
+  if (diagnosticsStore && url.pathname === '/api/diagnostics/clear' && req.method === 'POST') {
+    void diagnosticsStore
       .clear()
       .then(async (clearResult) => {
-        const bundle = await runtime.sessionManager.diagnostics.exportBundle();
+        const bundle = await diagnosticsStore.exportBundle();
         writeJson(res, clearResult.cleared ? 200 : 500, {
           ...clearResult,
           bundle,
@@ -3154,7 +3160,7 @@ export function handleLocalRequest(
     return;
   }
 
-  if (runtime && url.pathname === '/api/diagnostics/settings' && req.method === 'POST') {
+  if (diagnosticsStore && url.pathname === '/api/diagnostics/settings' && req.method === 'POST') {
     void readJsonBody(req)
       .then((body) => {
         if (typeof body['enabled'] !== 'boolean') {
@@ -3164,7 +3170,7 @@ export function handleLocalRequest(
             400,
           );
         }
-        const updated = runtime.sessionManager.diagnostics.setEnabled(body['enabled']);
+        const updated = diagnosticsStore.setEnabled(body['enabled']);
         writeJson(res, updated.persisted ? 200 : 500, updated);
       })
       .catch((err: unknown) => {
@@ -3967,7 +3973,10 @@ function handleLocalTasksRequest(
 }
 
 /** Stops a project's background work. Its manager is closed by whoever opened it. */
-async function stopRuntime(runtime: ServerProjectRuntime): Promise<void> {
+async function stopRuntime(
+  runtime: ServerProjectRuntime,
+  sharedDiagnostics?: DiagnosticsStore,
+): Promise<void> {
   outsideAgentsFor(runtime).close();
   await cancelProjectMediaJobsAndWait(runtime.projectManager);
   await mediaExportManagers.get(runtime)?.cancelAllAndWait();
@@ -3976,7 +3985,9 @@ async function stopRuntime(runtime: ServerProjectRuntime): Promise<void> {
   // server open.
   mediaFrameServices.get(runtime)?.close();
   // Then end held UI polls; otherwise their open requests keep the server from closing.
-  runtime.sessionManager.diagnostics.stopIdleRetention();
+  if (runtime.sessionManager.diagnostics !== sharedDiagnostics) {
+    runtime.sessionManager.diagnostics.stopIdleRetention();
+  }
   runtime.sessionManager.close();
 }
 
@@ -3993,6 +4004,8 @@ export interface LibraryOptions {
   readonly localTasks?: LocalTaskSupervisor | undefined;
   /** Provider CLIs on this computer and their sign-in. */
   readonly providerAccounts?: ProviderAccountManager | undefined;
+  /** App-profile diagnostic store; defaults to `<stateDir>/diagnostics` when library mode is enabled. */
+  readonly diagnostics?: DiagnosticsStore | undefined;
 }
 
 async function handleLocalModelsRequest(
@@ -4410,9 +4423,16 @@ export async function startLocalServer(
   let actualPort = config.port;
   let runtime = initialRuntime;
   const localTasks = libraryOptions?.localTasks;
+  const appDiagnostics = libraryOptions
+    ? (libraryOptions.diagnostics ??
+      new DiagnosticsStore({ diagnosticsDir: path.join(resolveStateDir(), 'diagnostics') }))
+    : undefined;
   const localModels =
     libraryOptions?.localModels ??
-    new LocalModelManager({ modelsDir: path.join(resolveStateDir(), 'models') });
+    new LocalModelManager({
+      modelsDir: path.join(resolveStateDir(), 'models'),
+      ...(appDiagnostics ? { onDiagnostic: (event) => appDiagnostics.record(event) } : {}),
+    });
   const generatedClips = new GeneratedClipMaker(localModels);
   const voiceHere = { stateDir: resolveStateDir(), models: localModels, tasks: localTasks };
   const speech = localSpeech(voiceHere);
@@ -4454,13 +4474,15 @@ export async function startLocalServer(
             ),
           );
           runtime = next;
-          runtime.sessionManager.diagnostics.startIdleRetention();
+          if (runtime.sessionManager.diagnostics !== appDiagnostics) {
+            runtime.sessionManager.diagnostics.startIdleRetention();
+          }
           libraryOptions.onProjectOpened?.(opened);
           if (previous) {
             generatedClips.close();
             speech.close();
             dubber.close();
-            await stopRuntime(previous);
+            await stopRuntime(previous, appDiagnostics);
             // As on shutdown: a provider that will not stop cannot keep the old project open.
             await previous.sessionManager.cancelActiveSessions().catch(() => undefined);
             previous.projectManager.close();
@@ -4481,6 +4503,7 @@ export async function startLocalServer(
         localModels,
         localTasks,
         libraryOptions?.providerAccounts,
+        appDiagnostics,
       );
     } catch (err) {
       // One request that throws must not stop the server for the rest of the editor.
@@ -4502,7 +4525,10 @@ export async function startLocalServer(
         return;
       }
       actualPort = address.port;
-      runtime?.sessionManager.diagnostics.startIdleRetention();
+      appDiagnostics?.startIdleRetention();
+      if (runtime && runtime.sessionManager.diagnostics !== appDiagnostics) {
+        runtime.sessionManager.diagnostics.startIdleRetention();
+      }
       resolve();
     });
   });
@@ -4518,7 +4544,8 @@ export async function startLocalServer(
         coverFrameServices.get(libraryOptions.library)?.close();
         coverFrameServices.delete(libraryOptions.library);
       }
-      if (runtime) await stopRuntime(runtime);
+      if (runtime) await stopRuntime(runtime, appDiagnostics);
+      appDiagnostics?.stopIdleRetention();
       generatedClips.close();
       speech.close();
       dubber.close();

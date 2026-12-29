@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DIAGNOSTIC_BUNDLE_SCHEMA_VERSION, PHASE_0_PROJECT_SCHEMA_VERSION } from '@kator/contracts';
 import { callNativeKatorTool } from '../agent/cli-runner.js';
+import { defaultProjectLibrary } from '../project-library.js';
 import {
   DiagnosticsStore,
   MockProviderAdapter,
@@ -328,6 +329,12 @@ describe('DiagnosticsStore (PR G)', () => {
       outputTokens: null,
       estimatedCostUsd: null,
       costProvenance: 'unavailable',
+      exportsCompleted: 0,
+      exportsFailed: 0,
+      exportsCancelled: 0,
+      modelDownloadsCompleted: 0,
+      modelDownloadsFailed: 0,
+      modelDownloadsCancelled: 0,
     });
 
     // Verify pre-router native refusal (permission denial) is counted at native tool boundary.
@@ -636,6 +643,166 @@ describe('DiagnosticsStore (PR G)', () => {
     } finally {
       await server.close();
       pm.close();
+    }
+  });
+
+  it('accepts opencode/antigravity providers, export and local AI events, and rejects unknown origins/models', () => {
+    const nowIso = '2026-12-29T10:00:00.000Z';
+    const opencodeTurn = projectDiagnosticRecord(
+      { type: 'turn.completed', provider: 'opencode', durationMs: 320 },
+      1,
+      nowIso,
+    );
+    const antigravityTool = projectDiagnosticRecord(
+      {
+        type: 'tool.completed',
+        provider: 'antigravity',
+        agentOrigin: 'builtin',
+        toolName: 'get_project_summary',
+        durationMs: 14,
+      },
+      2,
+      nowIso,
+    );
+    const mcpTool = projectDiagnosticRecord(
+      {
+        type: 'tool.completed',
+        agentOrigin: 'mcp',
+        toolName: 'propose_revision',
+        durationMs: 42,
+      },
+      3,
+      nowIso,
+    );
+    const exportDone = projectDiagnosticRecord(
+      { type: 'export.completed', outcome: 'success', durationMs: 4200 },
+      4,
+      nowIso,
+    );
+    const exportFail = projectDiagnosticRecord(
+      {
+        type: 'export.failed',
+        outcome: 'failure',
+        errorCode: 'EXPORT_FFMPEG_FAILED',
+        durationMs: 900,
+      },
+      5,
+      nowIso,
+    );
+    const modelDone = projectDiagnosticRecord(
+      {
+        type: 'local_ai.download.completed',
+        modelId: 'krama-km',
+        outcome: 'success',
+        durationMs: 1500,
+      },
+      6,
+      nowIso,
+    );
+    const modelCancel = projectDiagnosticRecord(
+      {
+        type: 'local_ai.download.cancelled',
+        modelId: 'voxcpm2',
+        outcome: 'cancelled',
+        errorCode: 'MODEL_CANCELLED',
+        durationMs: 200,
+      },
+      7,
+      nowIso,
+    );
+
+    expect(opencodeTurn?.provider).toBe('opencode');
+    expect(antigravityTool?.provider).toBe('antigravity');
+    expect(antigravityTool?.agentOrigin).toBe('builtin');
+    expect(mcpTool?.agentOrigin).toBe('mcp');
+    expect(exportDone?.type).toBe('export.completed');
+    expect(exportFail?.errorCode).toBe('EXPORT_FFMPEG_FAILED');
+    expect(modelDone?.modelId).toBe('krama-km');
+    expect(modelCancel?.type).toBe('local_ai.download.cancelled');
+
+    // Rejects arbitrary outside agent names and non-allowlisted model IDs/paths.
+    expect(
+      projectDiagnosticRecord(
+        { type: 'tool.completed', agentOrigin: 'Claude Code', toolName: 'get_revision' },
+        8,
+        nowIso,
+      ),
+    ).toBeNull();
+    expect(
+      projectDiagnosticRecord(
+        { type: 'local_ai.download.failed', modelId: 'C:/Users/secret/model.bin' },
+        9,
+        nowIso,
+      ),
+    ).toBeNull();
+
+    const summary = summarizeDiagnosticRecords([
+      opencodeTurn!,
+      antigravityTool!,
+      mcpTool!,
+      exportDone!,
+      exportFail!,
+      modelDone!,
+      modelCancel!,
+    ]);
+    expect(summary.turnCount).toBe(1);
+    expect(summary.toolSuccesses).toBe(2);
+    expect(summary.exportsCompleted).toBe(1);
+    expect(summary.exportsFailed).toBe(1);
+    expect(summary.exportsCancelled).toBe(0);
+    expect(summary.modelDownloadsCompleted).toBe(1);
+    expect(summary.modelDownloadsFailed).toBe(0);
+    expect(summary.modelDownloadsCancelled).toBe(1);
+  });
+
+  it('serves installation-scoped /api/diagnostics even when no project is open', async () => {
+    const stateDir = makeTempDir('kator-diag-home-');
+    const diagnostics = new DiagnosticsStore({
+      diagnosticsDir: path.join(stateDir, 'diagnostics'),
+    });
+    diagnostics.record({
+      type: 'local_ai.download.completed',
+      modelId: 'kokoro-82m',
+      outcome: 'success',
+      durationMs: 500,
+    });
+    await diagnostics.flush();
+
+    const config = createDefaultServerConfig(0, createLoopbackCapabilityToken());
+    const server = await startLocalServer(config, undefined, {
+      library: defaultProjectLibrary(stateDir),
+      diagnostics,
+      createSessionManager: (pm) => new SessionManager(pm, { adapters: [], diagnostics }),
+    });
+    try {
+      const headers = {
+        authorization: `Bearer ${config.capabilityToken}`,
+        'content-type': 'application/json',
+      };
+      const getRes = await fetch(`${server.url}/api/diagnostics`, { headers });
+      expect(getRes.status).toBe(200);
+      const bundle = (await getRes.json()) as {
+        events: { type: string; modelId?: string }[];
+        summary: { modelDownloadsCompleted: number };
+      };
+      expect(bundle.events).toHaveLength(1);
+      expect(bundle.events[0]?.type).toBe('local_ai.download.completed');
+      expect(bundle.events[0]?.modelId).toBe('kokoro-82m');
+      expect(bundle.summary.modelDownloadsCompleted).toBe(1);
+
+      const clearRes = await fetch(`${server.url}/api/diagnostics/clear`, {
+        method: 'POST',
+        headers,
+      });
+      expect(clearRes.status).toBe(200);
+      const cleared = (await clearRes.json()) as {
+        cleared: boolean;
+        bundle: { events: unknown[] };
+      };
+      expect(cleared.cleared).toBe(true);
+      expect(cleared.bundle.events).toHaveLength(0);
+    } finally {
+      await server.close();
     }
   });
 });

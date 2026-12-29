@@ -13,11 +13,13 @@ import type {
   ClipLook,
   ClipMask,
   ClipShape,
+  KatorErrorCode,
   MediaAssetRecord,
   ProjectMetadata,
   StreamInventory,
   TemplateId,
 } from '@kator/contracts';
+import type { DiagnosticEventInput } from './diagnostics/diagnostics-store.js';
 import {
   DEFAULT_FRAMING,
   DUCK_RAMP_SECONDS,
@@ -2874,12 +2876,28 @@ function assertReplaceable(target: string, metadata: ProjectMetadata): void {
   }
 }
 
+function classifyExportErrorCode(message: string): KatorErrorCode {
+  if (message === 'EXPORT_FILE_EXISTS') return 'EXPORT_FILE_EXISTS';
+  if (message === 'STALE_REVISION') return 'STALE_REVISION';
+  if (message.startsWith('MISSING_ASSET')) return 'MISSING_ASSET';
+  if (message.startsWith('ASSET_FINGERPRINT_MISMATCH')) return 'ASSET_FINGERPRINT_MISMATCH';
+  if (
+    message.startsWith('EXPORT_OUTPUT_VALIDATION_FAILED') ||
+    message.startsWith('EXPORT_OUTPUT_PLAN_MISMATCH')
+  ) {
+    return 'EXPORT_OUTPUT_VALIDATION_FAILED';
+  }
+  if (message.startsWith('EXPORT_FFMPEG_FAILED')) return 'EXPORT_FFMPEG_FAILED';
+  return 'EXPORT_FAILED';
+}
+
 export class MediaExportManager {
   readonly #exportDir: string;
   readonly #ffmpegBin: string;
   readonly #jobs = new Map<string, ActiveJobRecord>();
   readonly #projectDir: string | undefined;
   readonly #media: MediaProxyManager | undefined;
+  readonly #onDiagnostic: ((event: DiagnosticEventInput) => void) | undefined;
   #activeJobId: string | null = null;
 
   constructor(options: {
@@ -2888,9 +2906,11 @@ export class MediaExportManager {
     readonly ffmpegBin?: string;
     /** Derived-media manager that draws template PNGs; without it templates are refused. */
     readonly media?: MediaProxyManager;
+    readonly onDiagnostic?: (event: DiagnosticEventInput) => void;
   }) {
     this.#projectDir = options.projectDir;
     this.#media = options.media;
+    this.#onDiagnostic = options.onDiagnostic;
     this.#exportDir = options.exportDir;
     this.#ffmpegBin = options.ffmpegBin ?? resolveRuntimeTool('ffmpeg');
     fs.mkdirSync(this.#exportDir, { recursive: true });
@@ -3045,6 +3065,7 @@ export class MediaExportManager {
         : undefined;
 
     const run = (async (): Promise<ExportJobState> => {
+      const exportStartPerf = performance.now();
       const deadlineTimer = setTimeout(() => controller.abort(), DEFAULT_EXPORT_TIMEOUT_MS);
       deadlineTimer.unref();
       try {
@@ -3467,6 +3488,11 @@ export class MediaExportManager {
           ...(peakDb === undefined ? {} : { peakDb }),
           finishedAt: new Date().toISOString(),
         };
+        this.#onDiagnostic?.({
+          type: 'export.completed',
+          outcome: 'success',
+          durationMs: Math.max(0, Math.round(performance.now() - exportStartPerf)),
+        });
         return record.state;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -3477,6 +3503,17 @@ export class MediaExportManager {
           error: cancelled ? undefined : message,
           finishedAt: new Date().toISOString(),
         };
+        const durationMs = Math.max(0, Math.round(performance.now() - exportStartPerf));
+        this.#onDiagnostic?.(
+          cancelled
+            ? { type: 'export.cancelled', outcome: 'cancelled', durationMs }
+            : {
+                type: 'export.failed',
+                outcome: 'failure',
+                errorCode: classifyExportErrorCode(message),
+                durationMs,
+              },
+        );
         return record.state;
       } finally {
         clearTimeout(deadlineTimer);

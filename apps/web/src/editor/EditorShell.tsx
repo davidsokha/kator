@@ -121,6 +121,7 @@ import { RightPanel } from './RightPanel.js';
 import {
   SettingsDialog,
   type AgentSettingsConfig,
+  type DiagnosticsApi,
   type HardwareApi,
   type LocalAiApi,
   type UploadsApi,
@@ -305,6 +306,7 @@ export interface EditorShellProps {
   readonly uploadsApi?: UploadsApi | undefined;
   readonly hardwareApi?: HardwareApi | undefined;
   readonly previewStorageApi?: PreviewStorageApi | undefined;
+  readonly diagnosticsApi?: DiagnosticsApi | undefined;
   /** Lists and chooses a video's audio track (Matroska files). */
   readonly audioTracks?: AudioTrackApi | undefined;
   /** Builds and reports preview proxies for the monitor. */
@@ -927,6 +929,7 @@ export function EditorShell({
   uploadsApi,
   hardwareApi,
   previewStorageApi,
+  diagnosticsApi,
   audioTracks,
   proxyPreparation,
   localTasksApi,
@@ -3498,6 +3501,7 @@ export function EditorShell({
           uploadsApi={uploadsApi}
           hardwareApi={hardwareApi}
           previewStorageApi={previewStorageApi}
+          diagnosticsApi={diagnosticsApi}
           desktopUpdate={desktopUpdate}
         />
       ) : null}

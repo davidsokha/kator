@@ -5315,6 +5315,28 @@
   color: var(--kator-text-primary);
 }
 
+.kator-diagnostics__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  flex: none;
+}
+
+.kator-diagnostics__preview {
+  margin: var(--kator-space-3) 0 0;
+  padding: var(--kator-space-3);
+  max-height: 320px;
+  overflow: auto;
+  border-radius: var(--kator-radius-lg);
+  background: var(--kator-surface-elevated);
+  border: 1px solid var(--kator-border-subtle);
+  color: var(--kator-text-primary);
+  font-size: var(--kator-size-small);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 560px) {
   .kator-settings-dialog {
     --kator-settings-edge: var(--kator-space-4);

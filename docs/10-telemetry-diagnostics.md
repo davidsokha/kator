@@ -1,6 +1,6 @@
 # 10 — Telemetry, diagnostics and privacy engineering
 
-Status: proposed operational baseline, 2026-12-08. Public commitments: [PRIVACY.md](../PRIVACY.md). Local observability is required for feasibility; remote analytics infrastructure is not.
+Status: proposed operational baseline, 2026-12-08 (extended by [ADR-T01](08-roadmap-decisions.md#adr-t01--privacy-first-diagnostics-and-opt-in-telemetry-architecture-2026-12-29) on 2026-12-29). Public commitments: [PRIVACY.md](../PRIVACY.md). Local observability is required for feasibility; remote analytics infrastructure is not.
 
 ## 1. Data classification and authority
 

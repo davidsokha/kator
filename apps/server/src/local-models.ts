@@ -22,6 +22,7 @@ import {
   type LocalModelStatus,
 } from '@kator/contracts';
 import { ServerOperationError } from './project/project-manager.js';
+import type { DiagnosticEventInput } from './diagnostics/diagnostics-store.js';
 
 const MARKER_FILE = '.kator-model.json';
 const OWNER_FILE = '.kator-owned.json';
@@ -50,6 +51,7 @@ export interface LocalModelManagerOptions {
   readonly inventory?: readonly LocalModelPackage[];
   /** Test seam; defaults to the pinned sources in model-download.ts. */
   readonly downloadSources?: DownloadSources;
+  readonly onDiagnostic?: (event: DiagnosticEventInput) => void;
 }
 
 function isWithin(root: string, candidate: string): boolean {
@@ -162,6 +164,7 @@ export class LocalModelManager {
   #downloads: Promise<unknown> = Promise.resolve();
   readonly #downloadErrors = new Map<LocalModelId, string>();
   readonly #downloadSources: DownloadSources | undefined;
+  readonly #onDiagnostic: ((event: DiagnosticEventInput) => void) | undefined;
 
   constructor(options: LocalModelManagerOptions) {
     this.modelsDir = path.resolve(options.modelsDir);
@@ -175,6 +178,7 @@ export class LocalModelManager {
       ...[clipBrowserPackage()].filter((pkg) => pkg !== null),
     ];
     this.#downloadSources = options.downloadSources;
+    this.#onDiagnostic = options.onDiagnostic;
     this.#byId = new Map(this.#inventory.map((model) => [model.id, model]));
   }
 
@@ -458,11 +462,38 @@ export class LocalModelManager {
     model: LocalModelPackage,
     before: Promise<unknown>,
   ): Promise<LocalModelsResponse> {
+    const startPerf = performance.now();
     try {
-      return await this.#downloadInTurn(model, before);
+      const result = await this.#downloadInTurn(model, before);
+      this.#onDiagnostic?.({
+        type: 'local_ai.download.completed',
+        modelId: model.id,
+        outcome: 'success',
+        durationMs: Math.max(0, Math.round(performance.now() - startPerf)),
+      });
+      return result;
     } catch (error) {
-      if (error instanceof ServerOperationError && error.code !== 'MODEL_CANCELLED')
-        this.#downloadErrors.set(model.id, error.message);
+      const durationMs = Math.max(0, Math.round(performance.now() - startPerf));
+      if (error instanceof ServerOperationError && error.code === 'MODEL_CANCELLED') {
+        this.#onDiagnostic?.({
+          type: 'local_ai.download.cancelled',
+          modelId: model.id,
+          outcome: 'cancelled',
+          errorCode: 'MODEL_CANCELLED',
+          durationMs,
+        });
+      } else {
+        if (error instanceof ServerOperationError) {
+          this.#downloadErrors.set(model.id, error.message);
+        }
+        this.#onDiagnostic?.({
+          type: 'local_ai.download.failed',
+          modelId: model.id,
+          outcome: 'failure',
+          errorCode: error instanceof ServerOperationError ? error.code : 'MODEL_UNAVAILABLE',
+          durationMs,
+        });
+      }
       throw error;
     }
   }
