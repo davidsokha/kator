@@ -5253,6 +5253,33 @@
   min-width: 0;
 }
 
+/* A long description wraps instead of the choices beside it, which move below when space is short. */
+.kator-settings__row:has(> .kator-segmented) {
+  flex-wrap: wrap;
+}
+
+.kator-settings__row > .kator-segmented {
+  flex: none;
+  max-width: 100%;
+}
+
+.kator-settings__row > .kator-settings__row-copy:has(+ .kator-segmented) {
+  flex: 1 1 240px;
+}
+
+/* As tall as the longest hint, so choosing a level does not move the rows below. */
+.kator-diagnostics__hints {
+  display: grid;
+}
+
+.kator-diagnostics__hints > span {
+  grid-area: 1 / 1;
+}
+
+.kator-diagnostics__hints > [aria-hidden='true'] {
+  visibility: hidden;
+}
+
 .kator-update-button {
   flex-shrink: 0;
   gap: 6px;
@@ -5390,6 +5417,10 @@
   .kator-settings__row {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .kator-settings__row > .kator-settings__row-copy:has(+ .kator-segmented) {
+    flex: none;
   }
 }
 

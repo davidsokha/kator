@@ -265,7 +265,12 @@ describe('DiagnosticsSettings', () => {
     // Opt in to Basic via the Segmented control.
     fireEvent.click(screen.getByRole('button', { name: 'Basic' }));
     await waitFor(() => expect(api.setTelemetryLevel).toHaveBeenCalledWith('basic'));
-    await screen.findByText(/daily-rotating random ID/);
+    await waitFor(() =>
+      expect(screen.getByText(/daily-rotating random ID/).getAttribute('aria-hidden')).toBe(
+        'false',
+      ),
+    );
+    expect(screen.getByText(/Kator sends nothing/).getAttribute('aria-hidden')).toBe('true');
 
     cleanup();
 

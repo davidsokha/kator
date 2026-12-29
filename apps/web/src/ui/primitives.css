@@ -1460,6 +1460,20 @@ a.kator-btn {
   font-size: var(--kator-size-large);
 }
 
+/* Keeps room for the bold label, so choosing an option does not move the others. */
+.kator-segmented--lg .kator-segmented__label {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.kator-segmented--lg .kator-segmented__label::after {
+  content: attr(data-label) / '';
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: var(--kator-weight-semibold);
+}
+
 .kator-segmented--lg button[aria-pressed='true'] {
   background-color: var(--kator-surface-active);
   font-weight: var(--kator-weight-semibold);

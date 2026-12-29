@@ -169,15 +169,11 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
       })
     : t('settings.diagnostics.hint');
 
-  const telemetryHint = telemetry?.lockedByEnv
-    ? t('settings.diagnostics.telemetryLocked', {
-        env: telemetry.envReason ?? 'DO_NOT_TRACK',
-      })
-    : telemetry?.effectiveLevel === 'full'
-      ? t('settings.diagnostics.telemetryFullHint')
-      : telemetry?.effectiveLevel === 'basic'
-        ? t('settings.diagnostics.telemetryBasicHint')
-        : t('settings.diagnostics.telemetryOffHint');
+  const telemetryHints = [
+    ['off', t('settings.diagnostics.telemetryOffHint')],
+    ['basic', t('settings.diagnostics.telemetryBasicHint')],
+    ['full', t('settings.diagnostics.telemetryFullHint')],
+  ] as const;
 
   return (
     <div className="kator-settings__group">
@@ -227,7 +223,21 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
               <span className="kator-settings__row-label">
                 {t('settings.diagnostics.telemetryLabel')}
               </span>
-              <span className="kator-muted">{telemetryHint}</span>
+              {telemetry.lockedByEnv ? (
+                <span className="kator-muted">
+                  {t('settings.diagnostics.telemetryLocked', {
+                    env: telemetry.envReason ?? 'DO_NOT_TRACK',
+                  })}
+                </span>
+              ) : (
+                <span className="kator-diagnostics__hints kator-muted">
+                  {telemetryHints.map(([level, hint]) => (
+                    <span key={level} aria-hidden={level !== telemetry.effectiveLevel}>
+                      {hint}
+                    </span>
+                  ))}
+                </span>
+              )}
             </div>
             <Segmented
               ariaLabel={t('settings.diagnostics.telemetryLabel')}
