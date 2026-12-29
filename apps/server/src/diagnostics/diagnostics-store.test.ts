@@ -335,6 +335,12 @@ describe('DiagnosticsStore (PR G)', () => {
       modelDownloadsCompleted: 0,
       modelDownloadsFailed: 0,
       modelDownloadsCancelled: 0,
+      localAiTasksCompleted: 0,
+      localAiTasksFailed: 0,
+      localAiTasksCancelled: 0,
+      localAiTasksByKind: {},
+      localAiTasksByBackend: {},
+      exportsByEncoder: {},
     });
 
     // Verify pre-router native refusal (permission denial) is counted at native tool boundary.
@@ -804,5 +810,173 @@ describe('DiagnosticsStore (PR G)', () => {
     } finally {
       await server.close();
     }
+  });
+
+  it('projects and summarizes Slice 2 local AI task and export encoder metadata fail-closed', () => {
+    const nowIso = '2026-12-29T10:00:00.000Z';
+    const ocrDone = projectDiagnosticRecord(
+      {
+        type: 'local_ai.task.completed',
+        taskKind: 'ocr',
+        modelId: 'pp-ocrv6-small',
+        backend: 'cpu',
+        outcome: 'success',
+        durationMs: 420,
+      },
+      1,
+      nowIso,
+    );
+    const ttsFail = projectDiagnosticRecord(
+      {
+        type: 'local_ai.task.failed',
+        taskKind: 'tts',
+        modelId: 'voxpocket-v6.3',
+        backend: 'cpu-fallback',
+        outcome: 'failure',
+        localTaskErrorCode: 'TTS_FAILED',
+        durationMs: 900,
+      },
+      2,
+      nowIso,
+    );
+    const clipCancel = projectDiagnosticRecord(
+      {
+        type: 'local_ai.task.cancelled',
+        taskKind: 'generated_clip',
+        modelId: 'clip-browser',
+        outcome: 'cancelled',
+        durationMs: 150,
+      },
+      3,
+      nowIso,
+    );
+    const clipFail = projectDiagnosticRecord(
+      {
+        type: 'local_ai.task.failed',
+        taskKind: 'generated_clip',
+        modelId: 'clip-browser',
+        outcome: 'failure',
+        localTaskErrorCode: 'CLIP_BROWSER_UNAVAILABLE',
+        durationMs: 0,
+      },
+      4,
+      nowIso,
+    );
+    const exportNvenc = projectDiagnosticRecord(
+      {
+        type: 'export.completed',
+        outcome: 'success',
+        durationMs: 1200,
+        exportEncoder: 'h264_nvenc',
+        exportResolutionBucket: '1080p',
+        exportAspectBucket: 'landscape',
+        exportSplit: false,
+        exportHasCaptions: true,
+        exportLoudnessWarning: false,
+      },
+      5,
+      nowIso,
+    );
+    const exportFallback = projectDiagnosticRecord(
+      {
+        type: 'export.completed',
+        outcome: 'success',
+        durationMs: 3400,
+        exportEncoder: 'libx264_fallback',
+        exportResolutionBucket: '1440p+',
+        exportAspectBucket: 'portrait',
+        exportSplit: true,
+        exportHasCaptions: false,
+        exportLoudnessWarning: true,
+      },
+      6,
+      nowIso,
+    );
+
+    expect(ocrDone).not.toBeNull();
+    expect(ttsFail?.localTaskErrorCode).toBe('TTS_FAILED');
+    expect(clipCancel?.taskKind).toBe('generated_clip');
+    expect(clipFail?.localTaskErrorCode).toBe('CLIP_BROWSER_UNAVAILABLE');
+    expect(exportNvenc?.exportEncoder).toBe('h264_nvenc');
+    expect(exportFallback?.exportLoudnessWarning).toBe(true);
+
+    // Fail-closed rejection of invalid enums, paths, secrets, and non-booleans.
+    expect(
+      projectDiagnosticRecord(
+        { type: 'local_ai.task.completed', taskKind: 'C:/secret/task.exe' },
+        7,
+        nowIso,
+      ),
+    ).toBeNull();
+    expect(
+      projectDiagnosticRecord(
+        { type: 'local_ai.task.failed', backend: 'nvidia-rtx-4090' },
+        8,
+        nowIso,
+      ),
+    ).toBeNull();
+    expect(
+      projectDiagnosticRecord(
+        { type: 'local_ai.task.failed', localTaskErrorCode: 'sk-secret-token-123' },
+        9,
+        nowIso,
+      ),
+    ).toBeNull();
+    expect(
+      projectDiagnosticRecord(
+        { type: 'export.completed', exportEncoder: '/usr/bin/ffmpeg' },
+        10,
+        nowIso,
+      ),
+    ).toBeNull();
+    expect(
+      projectDiagnosticRecord(
+        { type: 'export.completed', exportResolutionBucket: '1920x1080' },
+        11,
+        nowIso,
+      ),
+    ).toBeNull();
+    expect(
+      projectDiagnosticRecord({ type: 'export.completed', exportAspectBucket: '16:9' }, 12, nowIso),
+    ).toBeNull();
+    expect(
+      projectDiagnosticRecord({ type: 'export.completed', exportSplit: 'yes' }, 13, nowIso),
+    ).toBeNull();
+    expect(
+      projectDiagnosticRecord({ type: 'export.completed', exportHasCaptions: 1 }, 14, nowIso),
+    ).toBeNull();
+    expect(
+      projectDiagnosticRecord(
+        { type: 'export.completed', exportLoudnessWarning: 'loud' },
+        15,
+        nowIso,
+      ),
+    ).toBeNull();
+
+    const summary = summarizeDiagnosticRecords([
+      ocrDone!,
+      ttsFail!,
+      clipCancel!,
+      clipFail!,
+      exportNvenc!,
+      exportFallback!,
+    ]);
+    expect(summary.localAiTasksCompleted).toBe(1);
+    expect(summary.localAiTasksFailed).toBe(2);
+    expect(summary.localAiTasksCancelled).toBe(1);
+    expect(summary.localAiTasksByKind).toEqual({
+      ocr: 1,
+      tts: 1,
+      generated_clip: 2,
+    });
+    expect(summary.localAiTasksByBackend).toEqual({
+      cpu: 1,
+      'cpu-fallback': 1,
+    });
+    expect(summary.exportsCompleted).toBe(2);
+    expect(summary.exportsByEncoder).toEqual({
+      h264_nvenc: 1,
+      libx264_fallback: 1,
+    });
   });
 });

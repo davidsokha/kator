@@ -33,7 +33,8 @@ it('reports that it was shown and saves either choice', async () => {
       .snapshot()
       .map((entry) => entry.label);
     expect(labels).toEqual(expect.arrayContaining(['Turn off', 'OK']));
-    expect(api.markShown).toHaveBeenCalledTimes(1);
+    // The effect that reports it can run after the button is on screen.
+    await waitFor(() => expect(api.markShown).toHaveBeenCalledTimes(1));
     expect(api.setLevel).not.toHaveBeenCalled();
     fireEvent.click(choice);
     await waitFor(() => expect(screen.queryByRole('button')).toBeNull());
@@ -58,7 +59,7 @@ it('does not count as shown while the window is hidden', async () => {
   expect(api.markShown).not.toHaveBeenCalled();
   visibility.mockReturnValue('visible');
   fireEvent(document, new Event('visibilitychange'));
-  expect(api.markShown).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(api.markShown).toHaveBeenCalledTimes(1));
 });
 
 it('keeps a choice from another window, and stays open when saving fails', async () => {

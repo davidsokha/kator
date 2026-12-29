@@ -3,27 +3,40 @@ import path from 'node:path';
 import {
   DIAGNOSTIC_AGENT_ORIGINS,
   DIAGNOSTIC_ALLOWED_TOOL_NAMES,
+  DIAGNOSTIC_ASPECT_BUCKETS,
   DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
   DIAGNOSTIC_EVENT_TYPES,
+  DIAGNOSTIC_EXPORT_ENCODERS,
+  DIAGNOSTIC_LOCAL_TASK_BACKENDS,
+  DIAGNOSTIC_LOCAL_TASK_ERROR_CODES,
+  DIAGNOSTIC_LOCAL_TASK_KINDS,
   DIAGNOSTIC_MAX_RETENTION_DAYS,
   DIAGNOSTIC_MAX_STORAGE_BYTES,
   DIAGNOSTIC_OUTCOMES,
+  DIAGNOSTIC_RESOLUTION_BUCKETS,
   KATOR_ERROR_CODES,
   LOCAL_MODEL_IDS,
   PROVIDER_KINDS,
   type DiagnosticAgentOrigin,
   type DiagnosticAllowedToolName,
+  type DiagnosticAspectBucket,
   type DiagnosticBundle,
   type DiagnosticCostProvenance,
   type DiagnosticEventType,
+  type DiagnosticExportEncoder,
+  type DiagnosticLocalTaskBackend,
+  type DiagnosticLocalTaskErrorCode,
+  type DiagnosticLocalTaskKind,
   type DiagnosticMetricsSummary,
   type DiagnosticOutcome,
   type DiagnosticRecord,
+  type DiagnosticResolutionBucket,
   type DiagnosticUsageSummary,
   type KatorErrorCode,
   type LocalModelId,
   type ProviderKind,
 } from '@kator/contracts';
+import { pruneCrashRecords } from '../telemetry/crash-store.js';
 
 const ALLOWED_PROVIDERS = new Set<ProviderKind>(PROVIDER_KINDS);
 const ALLOWED_AGENT_ORIGINS = new Set<DiagnosticAgentOrigin>(DIAGNOSTIC_AGENT_ORIGINS);
@@ -32,6 +45,18 @@ const ALLOWED_OUTCOMES = new Set<DiagnosticOutcome>(DIAGNOSTIC_OUTCOMES);
 const ALLOWED_TOOL_NAMES = new Set<DiagnosticAllowedToolName>(DIAGNOSTIC_ALLOWED_TOOL_NAMES);
 const ALLOWED_MODEL_IDS = new Set<LocalModelId>(LOCAL_MODEL_IDS);
 const ALLOWED_ERROR_CODES = new Set<KatorErrorCode>(KATOR_ERROR_CODES);
+const ALLOWED_LOCAL_TASK_KINDS = new Set<DiagnosticLocalTaskKind>(DIAGNOSTIC_LOCAL_TASK_KINDS);
+const ALLOWED_LOCAL_TASK_BACKENDS = new Set<DiagnosticLocalTaskBackend>(
+  DIAGNOSTIC_LOCAL_TASK_BACKENDS,
+);
+const ALLOWED_LOCAL_TASK_ERROR_CODES = new Set<DiagnosticLocalTaskErrorCode>(
+  DIAGNOSTIC_LOCAL_TASK_ERROR_CODES,
+);
+const ALLOWED_EXPORT_ENCODERS = new Set<DiagnosticExportEncoder>(DIAGNOSTIC_EXPORT_ENCODERS);
+const ALLOWED_RESOLUTION_BUCKETS = new Set<DiagnosticResolutionBucket>(
+  DIAGNOSTIC_RESOLUTION_BUCKETS,
+);
+const ALLOWED_ASPECT_BUCKETS = new Set<DiagnosticAspectBucket>(DIAGNOSTIC_ASPECT_BUCKETS);
 
 const ALLOWED_RECORD_KEYS = new Set<string>([
   'seq',
@@ -50,6 +75,15 @@ const ALLOWED_RECORD_KEYS = new Set<string>([
   'contactSheetCount',
   'contactSheetBytes',
   'usage',
+  'taskKind',
+  'backend',
+  'localTaskErrorCode',
+  'exportEncoder',
+  'exportResolutionBucket',
+  'exportAspectBucket',
+  'exportSplit',
+  'exportHasCaptions',
+  'exportLoudnessWarning',
 ]);
 
 const ALLOWED_USAGE_KEYS = new Set<string>([
@@ -82,6 +116,15 @@ export interface DiagnosticEventInput {
   readonly contactSheetCount?: number;
   readonly contactSheetBytes?: number;
   readonly usage?: DiagnosticUsageSummary;
+  readonly taskKind?: DiagnosticLocalTaskKind;
+  readonly backend?: DiagnosticLocalTaskBackend;
+  readonly localTaskErrorCode?: DiagnosticLocalTaskErrorCode;
+  readonly exportEncoder?: DiagnosticExportEncoder;
+  readonly exportResolutionBucket?: DiagnosticResolutionBucket;
+  readonly exportAspectBucket?: DiagnosticAspectBucket;
+  readonly exportSplit?: boolean;
+  readonly exportHasCaptions?: boolean;
+  readonly exportLoudnessWarning?: boolean;
 }
 
 export interface DiagnosticsStoreOptions {
@@ -199,6 +242,15 @@ export function projectDiagnosticRecord(
     contactSheetCount?: number;
     contactSheetBytes?: number;
     usage?: DiagnosticUsageSummary;
+    taskKind?: DiagnosticLocalTaskKind;
+    backend?: DiagnosticLocalTaskBackend;
+    localTaskErrorCode?: DiagnosticLocalTaskErrorCode;
+    exportEncoder?: DiagnosticExportEncoder;
+    exportResolutionBucket?: DiagnosticResolutionBucket;
+    exportAspectBucket?: DiagnosticAspectBucket;
+    exportSplit?: boolean;
+    exportHasCaptions?: boolean;
+    exportLoudnessWarning?: boolean;
   } = {
     seq,
     timestamp,
@@ -295,6 +347,81 @@ export function projectDiagnosticRecord(
     record.usage = usage;
   }
 
+  if (obj['taskKind'] !== undefined) {
+    if (
+      typeof obj['taskKind'] !== 'string' ||
+      !ALLOWED_LOCAL_TASK_KINDS.has(obj['taskKind'] as DiagnosticLocalTaskKind)
+    ) {
+      return null;
+    }
+    record.taskKind = obj['taskKind'] as DiagnosticLocalTaskKind;
+  }
+
+  if (obj['backend'] !== undefined) {
+    if (
+      typeof obj['backend'] !== 'string' ||
+      !ALLOWED_LOCAL_TASK_BACKENDS.has(obj['backend'] as DiagnosticLocalTaskBackend)
+    ) {
+      return null;
+    }
+    record.backend = obj['backend'] as DiagnosticLocalTaskBackend;
+  }
+
+  if (obj['localTaskErrorCode'] !== undefined) {
+    if (
+      typeof obj['localTaskErrorCode'] !== 'string' ||
+      !ALLOWED_LOCAL_TASK_ERROR_CODES.has(obj['localTaskErrorCode'] as DiagnosticLocalTaskErrorCode)
+    ) {
+      return null;
+    }
+    record.localTaskErrorCode = obj['localTaskErrorCode'] as DiagnosticLocalTaskErrorCode;
+  }
+
+  if (obj['exportEncoder'] !== undefined) {
+    if (
+      typeof obj['exportEncoder'] !== 'string' ||
+      !ALLOWED_EXPORT_ENCODERS.has(obj['exportEncoder'] as DiagnosticExportEncoder)
+    ) {
+      return null;
+    }
+    record.exportEncoder = obj['exportEncoder'] as DiagnosticExportEncoder;
+  }
+
+  if (obj['exportResolutionBucket'] !== undefined) {
+    if (
+      typeof obj['exportResolutionBucket'] !== 'string' ||
+      !ALLOWED_RESOLUTION_BUCKETS.has(obj['exportResolutionBucket'] as DiagnosticResolutionBucket)
+    ) {
+      return null;
+    }
+    record.exportResolutionBucket = obj['exportResolutionBucket'] as DiagnosticResolutionBucket;
+  }
+
+  if (obj['exportAspectBucket'] !== undefined) {
+    if (
+      typeof obj['exportAspectBucket'] !== 'string' ||
+      !ALLOWED_ASPECT_BUCKETS.has(obj['exportAspectBucket'] as DiagnosticAspectBucket)
+    ) {
+      return null;
+    }
+    record.exportAspectBucket = obj['exportAspectBucket'] as DiagnosticAspectBucket;
+  }
+
+  if (obj['exportSplit'] !== undefined) {
+    if (typeof obj['exportSplit'] !== 'boolean') return null;
+    record.exportSplit = obj['exportSplit'];
+  }
+
+  if (obj['exportHasCaptions'] !== undefined) {
+    if (typeof obj['exportHasCaptions'] !== 'boolean') return null;
+    record.exportHasCaptions = obj['exportHasCaptions'];
+  }
+
+  if (obj['exportLoudnessWarning'] !== undefined) {
+    if (typeof obj['exportLoudnessWarning'] !== 'boolean') return null;
+    record.exportLoudnessWarning = obj['exportLoudnessWarning'];
+  }
+
   return record;
 }
 
@@ -321,6 +448,12 @@ export function summarizeDiagnosticRecords(
   let modelDownloadsCompleted = 0;
   let modelDownloadsFailed = 0;
   let modelDownloadsCancelled = 0;
+  let localAiTasksCompleted = 0;
+  let localAiTasksFailed = 0;
+  let localAiTasksCancelled = 0;
+  const localAiTasksByKind: Partial<Record<DiagnosticLocalTaskKind, number>> = {};
+  const localAiTasksByBackend: Partial<Record<DiagnosticLocalTaskBackend, number>> = {};
+  const exportsByEncoder: Partial<Record<DiagnosticExportEncoder, number>> = {};
 
   let providerTokensAvailable = false;
   let inputTokensSum = 0;
@@ -402,14 +535,23 @@ export function summarizeDiagnosticRecords(
 
     if (record.type === 'export.completed') {
       exportsCompleted += 1;
+      if (record.exportEncoder) {
+        exportsByEncoder[record.exportEncoder] = (exportsByEncoder[record.exportEncoder] ?? 0) + 1;
+      }
       continue;
     }
     if (record.type === 'export.failed') {
       exportsFailed += 1;
+      if (record.exportEncoder) {
+        exportsByEncoder[record.exportEncoder] = (exportsByEncoder[record.exportEncoder] ?? 0) + 1;
+      }
       continue;
     }
     if (record.type === 'export.cancelled') {
       exportsCancelled += 1;
+      if (record.exportEncoder) {
+        exportsByEncoder[record.exportEncoder] = (exportsByEncoder[record.exportEncoder] ?? 0) + 1;
+      }
       continue;
     }
     if (record.type === 'local_ai.download.completed') {
@@ -422,6 +564,22 @@ export function summarizeDiagnosticRecords(
     }
     if (record.type === 'local_ai.download.cancelled') {
       modelDownloadsCancelled += 1;
+      continue;
+    }
+    if (
+      record.type === 'local_ai.task.completed' ||
+      record.type === 'local_ai.task.failed' ||
+      record.type === 'local_ai.task.cancelled'
+    ) {
+      if (record.type === 'local_ai.task.completed') localAiTasksCompleted += 1;
+      else if (record.type === 'local_ai.task.failed') localAiTasksFailed += 1;
+      else localAiTasksCancelled += 1;
+      if (record.taskKind) {
+        localAiTasksByKind[record.taskKind] = (localAiTasksByKind[record.taskKind] ?? 0) + 1;
+      }
+      if (record.backend) {
+        localAiTasksByBackend[record.backend] = (localAiTasksByBackend[record.backend] ?? 0) + 1;
+      }
     }
   }
 
@@ -458,6 +616,12 @@ export function summarizeDiagnosticRecords(
     modelDownloadsCompleted,
     modelDownloadsFailed,
     modelDownloadsCancelled,
+    localAiTasksCompleted,
+    localAiTasksFailed,
+    localAiTasksCancelled,
+    localAiTasksByKind,
+    localAiTasksByBackend,
+    exportsByEncoder,
   };
 }
 
@@ -517,6 +681,10 @@ export class DiagnosticsStore {
       await this.reconcileTempFileAsync();
       await this.pruneAsync();
     });
+  }
+
+  getDiagnosticsDir(): string {
+    return this.diagnosticsDir;
   }
 
   isEnabled(): boolean {
@@ -621,6 +789,8 @@ export class DiagnosticsStore {
       try {
         await fs.promises.rm(this.eventsFilePath, { force: true });
         await fs.promises.rm(this.tempFilePath, { force: true });
+        await fs.promises.rm(path.join(this.diagnosticsDir, 'crashes.ndjson'), { force: true });
+        await fs.promises.rm(path.join(this.diagnosticsDir, 'crashes.ndjson.tmp'), { force: true });
         if (fs.existsSync(this.eventsFilePath) || fs.existsSync(this.tempFilePath)) {
           this.writeErrorCount += 1;
           result = { cleared: false, error: 'CLEAR_FAILED' };
@@ -735,6 +905,7 @@ export class DiagnosticsStore {
   private async pruneAsync(): Promise<void> {
     this.writesSincePrune = 0;
     const nowMs = this.now();
+    pruneCrashRecords(this.diagnosticsDir, this.maxRetentionDays, nowMs);
     try {
       if (this.onBeforeIo) {
         await this.onBeforeIo('prune');

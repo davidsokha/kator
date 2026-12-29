@@ -1,3 +1,17 @@
+import {
+  DIAGNOSTIC_ASPECT_BUCKETS,
+  DIAGNOSTIC_EXPORT_ENCODERS,
+  DIAGNOSTIC_LOCAL_TASK_BACKENDS,
+  DIAGNOSTIC_LOCAL_TASK_ERROR_CODES,
+  DIAGNOSTIC_LOCAL_TASK_KINDS,
+  DIAGNOSTIC_RESOLUTION_BUCKETS,
+  type DiagnosticAspectBucket,
+  type DiagnosticExportEncoder,
+  type DiagnosticLocalTaskBackend,
+  type DiagnosticLocalTaskErrorCode,
+  type DiagnosticLocalTaskKind,
+  type DiagnosticResolutionBucket,
+} from './diagnostics.js';
 import { KATOR_ERROR_CODES, type KatorErrorCode } from './error-codes.js';
 import { PROVIDER_KINDS, type ProviderKind } from './gate3.js';
 import { LOCAL_MODEL_IDS, type LocalModelId } from './local-models.js';
@@ -113,6 +127,21 @@ export interface TelemetryOutcomeCounts {
   readonly cancelled: number;
 }
 
+export interface TelemetryLocalAiCounts extends TelemetryOutcomeCounts {
+  readonly byKind: Readonly<Partial<Record<DiagnosticLocalTaskKind, number>>>;
+  readonly byBackend: Readonly<Partial<Record<DiagnosticLocalTaskBackend, number>>>;
+  readonly errorsByCode: Readonly<Partial<Record<DiagnosticLocalTaskErrorCode, number>>>;
+}
+
+export interface TelemetryExportBreakdown {
+  readonly byEncoder: Readonly<Partial<Record<DiagnosticExportEncoder, number>>>;
+  readonly byResolution: Readonly<Partial<Record<DiagnosticResolutionBucket, number>>>;
+  readonly byAspect: Readonly<Partial<Record<DiagnosticAspectBucket, number>>>;
+  readonly splitCount: number;
+  readonly captionedCount: number;
+  readonly loudnessWarningCount: number;
+}
+
 export interface TelemetryCounts {
   readonly exports: TelemetryOutcomeCounts;
   readonly modelDownloads: TelemetryOutcomeCounts & {
@@ -137,6 +166,8 @@ export interface TelemetryCounts {
     readonly failed: number;
   };
   readonly errorsByCode: Readonly<Partial<Record<KatorErrorCode, number>>>;
+  readonly localAiTasks?: TelemetryLocalAiCounts;
+  readonly exportBreakdown?: TelemetryExportBreakdown;
 }
 
 export type TelemetryDurationHistogram = Readonly<Record<TelemetryDurationBucket, number>>;
@@ -242,6 +273,8 @@ const ALLOWED_COUNTS_KEYS = new Set([
   'proposals',
   'toolCalls',
   'errorsByCode',
+  'localAiTasks',
+  'exportBreakdown',
 ]);
 const ALLOWED_OUTCOME_KEYS = new Set(['completed', 'failed', 'cancelled']);
 const ALLOWED_MODEL_DL_KEYS = new Set(['completed', 'failed', 'cancelled', 'byModel']);
@@ -249,6 +282,22 @@ const ALLOWED_TURNS_KEYS = new Set(['total', 'byProvider', 'byOrigin']);
 const ALLOWED_ORIGIN_KEYS = new Set(['builtin', 'mcp']);
 const ALLOWED_PROPOSAL_KEYS = new Set(['staged', 'applied', 'rejected', 'stale']);
 const ALLOWED_TOOL_KEYS = new Set(['total', 'failed']);
+const ALLOWED_LOCAL_AI_TASKS_KEYS = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+  'byKind',
+  'byBackend',
+  'errorsByCode',
+]);
+const ALLOWED_EXPORT_BREAKDOWN_KEYS = new Set([
+  'byEncoder',
+  'byResolution',
+  'byAspect',
+  'splitCount',
+  'captionedCount',
+  'loudnessWarningCount',
+]);
 const ALLOWED_FULL_KEYS = new Set(['crashes', 'durationBuckets', 'hardware']);
 const HARDWARE_KEYS = new Set([
   'processor',
@@ -275,6 +324,12 @@ const CRASH_CODES = new Set<string>(TELEMETRY_CRASH_CODES);
 const PROVIDERS = new Set<string>(PROVIDER_KINDS);
 const MODEL_IDS = new Set<string>(LOCAL_MODEL_IDS);
 const ERROR_CODES = new Set<string>(KATOR_ERROR_CODES);
+const LOCAL_TASK_KINDS = new Set<string>(DIAGNOSTIC_LOCAL_TASK_KINDS);
+const LOCAL_TASK_BACKENDS = new Set<string>(DIAGNOSTIC_LOCAL_TASK_BACKENDS);
+const LOCAL_TASK_ERROR_CODES = new Set<string>(DIAGNOSTIC_LOCAL_TASK_ERROR_CODES);
+const EXPORT_ENCODERS = new Set<string>(DIAGNOSTIC_EXPORT_ENCODERS);
+const RESOLUTION_BUCKETS = new Set<string>(DIAGNOSTIC_RESOLUTION_BUCKETS);
+const ASPECT_BUCKETS = new Set<string>(DIAGNOSTIC_ASPECT_BUCKETS);
 
 function asPlainObject(
   raw: unknown,
@@ -471,6 +526,74 @@ export function projectTelemetryBatch(raw: unknown): TelemetryBatch | null {
   const errorsByCode = projectCounterMap<KatorErrorCode>(countsObj['errorsByCode'], ERROR_CODES);
   if (!errorsByCode) return null;
 
+  let localAiTasks: TelemetryLocalAiCounts | undefined;
+  if (countsObj['localAiTasks'] !== undefined) {
+    const localAiObj = asPlainObject(countsObj['localAiTasks'], ALLOWED_LOCAL_AI_TASKS_KEYS);
+    if (
+      !localAiObj ||
+      !isNonNegativeInt(localAiObj['completed']) ||
+      !isNonNegativeInt(localAiObj['failed']) ||
+      !isNonNegativeInt(localAiObj['cancelled'])
+    ) {
+      return null;
+    }
+    const byKind = projectCounterMap<DiagnosticLocalTaskKind>(
+      localAiObj['byKind'],
+      LOCAL_TASK_KINDS,
+    );
+    const byBackend = projectCounterMap<DiagnosticLocalTaskBackend>(
+      localAiObj['byBackend'],
+      LOCAL_TASK_BACKENDS,
+    );
+    const localErrorsByCode = projectCounterMap<DiagnosticLocalTaskErrorCode>(
+      localAiObj['errorsByCode'],
+      LOCAL_TASK_ERROR_CODES,
+    );
+    if (!byKind || !byBackend || !localErrorsByCode) return null;
+    localAiTasks = {
+      completed: localAiObj['completed'],
+      failed: localAiObj['failed'],
+      cancelled: localAiObj['cancelled'],
+      byKind,
+      byBackend,
+      errorsByCode: localErrorsByCode,
+    };
+  }
+
+  let exportBreakdown: TelemetryExportBreakdown | undefined;
+  if (countsObj['exportBreakdown'] !== undefined) {
+    const breakdownObj = asPlainObject(countsObj['exportBreakdown'], ALLOWED_EXPORT_BREAKDOWN_KEYS);
+    if (
+      !breakdownObj ||
+      !isNonNegativeInt(breakdownObj['splitCount']) ||
+      !isNonNegativeInt(breakdownObj['captionedCount']) ||
+      !isNonNegativeInt(breakdownObj['loudnessWarningCount'])
+    ) {
+      return null;
+    }
+    const byEncoder = projectCounterMap<DiagnosticExportEncoder>(
+      breakdownObj['byEncoder'],
+      EXPORT_ENCODERS,
+    );
+    const byResolution = projectCounterMap<DiagnosticResolutionBucket>(
+      breakdownObj['byResolution'],
+      RESOLUTION_BUCKETS,
+    );
+    const byAspect = projectCounterMap<DiagnosticAspectBucket>(
+      breakdownObj['byAspect'],
+      ASPECT_BUCKETS,
+    );
+    if (!byEncoder || !byResolution || !byAspect) return null;
+    exportBreakdown = {
+      byEncoder,
+      byResolution,
+      byAspect,
+      splitCount: breakdownObj['splitCount'],
+      captionedCount: breakdownObj['captionedCount'],
+      loudnessWarningCount: breakdownObj['loudnessWarningCount'],
+    };
+  }
+
   let fullOnly: TelemetryFullDetails | undefined;
   if (obj['fullOnly'] !== undefined) {
     if (obj['level'] !== 'full') return null;
@@ -551,6 +674,8 @@ export function projectTelemetryBatch(raw: unknown): TelemetryBatch | null {
         failed: toolObj['failed'],
       },
       errorsByCode,
+      ...(localAiTasks ? { localAiTasks } : {}),
+      ...(exportBreakdown ? { exportBreakdown } : {}),
     },
     ...(fullOnly ? { fullOnly } : {}),
   };

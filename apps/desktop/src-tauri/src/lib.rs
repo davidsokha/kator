@@ -1,7 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use supervisor::{ConnectionInfo, SidecarSupervisor};
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder,
@@ -15,6 +15,8 @@ mod supervisor;
 mod update_files;
 mod updater;
 mod window;
+
+static PANIC_STATE_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 pub(crate) struct ShellState {
     supervisor: Mutex<Option<SidecarSupervisor>>,
@@ -81,6 +83,13 @@ pub fn run_installer_step() -> Option<i32> {
 ///
 /// Panics if Tauri cannot construct the application context or event loop.
 pub fn run() {
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(dir) = PANIC_STATE_DIR.get() {
+            supervisor::record_crash_code(dir, "shell_panic");
+        }
+        previous_hook(info);
+    }));
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main_window(app);
@@ -111,6 +120,7 @@ pub fn run() {
         .setup(|app| {
             let state_dir = resolve_state_dir(app).map_err(io::Error::other)?;
             fs::create_dir_all(&state_dir).map_err(io::Error::other)?;
+            let _ = PANIC_STATE_DIR.set(state_dir.clone());
             let supervisor = SidecarSupervisor::start(&state_dir).map_err(|error| {
                 updater::offer_rollback_after_failed_start(app.handle(), &state_dir);
                 io::Error::other(error)
