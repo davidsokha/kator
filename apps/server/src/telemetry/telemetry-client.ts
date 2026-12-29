@@ -11,7 +11,13 @@ import {
   TELEMETRY_MAX_PAYLOAD_BYTES,
   TELEMETRY_SCHEMA_VERSION,
   projectTelemetryBatch,
+  type DiagnosticAspectBucket,
+  type DiagnosticExportEncoder,
+  type DiagnosticLocalTaskBackend,
+  type DiagnosticLocalTaskErrorCode,
+  type DiagnosticLocalTaskKind,
   type DiagnosticRecord,
+  type DiagnosticResolutionBucket,
   type HardwareInfo,
   type KatorErrorCode,
   type LocalModelId,
@@ -684,6 +690,23 @@ function aggregateRecordsIntoBatch(input: {
   const proposals = { staged: 0, applied: 0, rejected: 0, stale: 0 };
   const toolCalls = { total: 0, failed: 0 };
   const errorsByCode: Partial<Record<KatorErrorCode, number>> = {};
+  const localAiTasks = {
+    completed: 0,
+    failed: 0,
+    cancelled: 0,
+    byKind: {} as Partial<Record<DiagnosticLocalTaskKind, number>>,
+    byBackend: {} as Partial<Record<DiagnosticLocalTaskBackend, number>>,
+    errorsByCode: {} as Partial<Record<DiagnosticLocalTaskErrorCode, number>>,
+  };
+  let hasExportBreakdown = false;
+  const exportBreakdown = {
+    byEncoder: {} as Partial<Record<DiagnosticExportEncoder, number>>,
+    byResolution: {} as Partial<Record<DiagnosticResolutionBucket, number>>,
+    byAspect: {} as Partial<Record<DiagnosticAspectBucket, number>>,
+    splitCount: 0,
+    captionedCount: 0,
+    loudnessWarningCount: 0,
+  };
 
   const exportDur = emptyHistogram();
   const turnDur = emptyHistogram();
@@ -691,6 +714,36 @@ function aggregateRecordsIntoBatch(input: {
   const incError = (code: KatorErrorCode | undefined) => {
     if (!code) return;
     errorsByCode[code] = (errorsByCode[code] ?? 0) + 1;
+  };
+
+  const recordExportBreakdown = (record: DiagnosticRecord) => {
+    if (record.exportEncoder) {
+      exportBreakdown.byEncoder[record.exportEncoder] =
+        (exportBreakdown.byEncoder[record.exportEncoder] ?? 0) + 1;
+      hasExportBreakdown = true;
+    }
+    if (record.exportResolutionBucket) {
+      exportBreakdown.byResolution[record.exportResolutionBucket] =
+        (exportBreakdown.byResolution[record.exportResolutionBucket] ?? 0) + 1;
+      hasExportBreakdown = true;
+    }
+    if (record.exportAspectBucket) {
+      exportBreakdown.byAspect[record.exportAspectBucket] =
+        (exportBreakdown.byAspect[record.exportAspectBucket] ?? 0) + 1;
+      hasExportBreakdown = true;
+    }
+    if (record.exportSplit) {
+      exportBreakdown.splitCount += 1;
+      hasExportBreakdown = true;
+    }
+    if (record.exportHasCaptions) {
+      exportBreakdown.captionedCount += 1;
+      hasExportBreakdown = true;
+    }
+    if (record.exportLoudnessWarning) {
+      exportBreakdown.loudnessWarningCount += 1;
+      hasExportBreakdown = true;
+    }
   };
 
   for (const record of input.records) {
@@ -729,17 +782,41 @@ function aggregateRecordsIntoBatch(input: {
 
     if (record.type === 'export.completed') {
       exports.completed += 1;
+      recordExportBreakdown(record);
       if (record.durationMs !== undefined) exportDur[bucketDurationMs(record.durationMs)] += 1;
       continue;
     }
     if (record.type === 'export.failed') {
       exports.failed += 1;
+      recordExportBreakdown(record);
       if (record.durationMs !== undefined) exportDur[bucketDurationMs(record.durationMs)] += 1;
       continue;
     }
     if (record.type === 'export.cancelled') {
       exports.cancelled += 1;
+      recordExportBreakdown(record);
       if (record.durationMs !== undefined) exportDur[bucketDurationMs(record.durationMs)] += 1;
+      continue;
+    }
+
+    if (
+      record.type === 'local_ai.task.completed' ||
+      record.type === 'local_ai.task.failed' ||
+      record.type === 'local_ai.task.cancelled'
+    ) {
+      if (record.type === 'local_ai.task.completed') localAiTasks.completed += 1;
+      else if (record.type === 'local_ai.task.failed') localAiTasks.failed += 1;
+      else localAiTasks.cancelled += 1;
+      if (record.taskKind) {
+        localAiTasks.byKind[record.taskKind] = (localAiTasks.byKind[record.taskKind] ?? 0) + 1;
+      }
+      if (record.backend) {
+        localAiTasks.byBackend[record.backend] = (localAiTasks.byBackend[record.backend] ?? 0) + 1;
+      }
+      if (record.localTaskErrorCode) {
+        localAiTasks.errorsByCode[record.localTaskErrorCode] =
+          (localAiTasks.errorsByCode[record.localTaskErrorCode] ?? 0) + 1;
+      }
       continue;
     }
 
@@ -765,6 +842,8 @@ function aggregateRecordsIntoBatch(input: {
     }
   }
 
+  const hasLocalAiTasks = localAiTasks.completed + localAiTasks.failed + localAiTasks.cancelled > 0;
+
   return {
     schemaVersion: TELEMETRY_SCHEMA_VERSION,
     utcDay: input.utcDay,
@@ -778,6 +857,8 @@ function aggregateRecordsIntoBatch(input: {
       proposals,
       toolCalls,
       errorsByCode,
+      ...(hasLocalAiTasks ? { localAiTasks } : {}),
+      ...(hasExportBreakdown ? { exportBreakdown } : {}),
     },
     ...(input.level === 'full'
       ? {

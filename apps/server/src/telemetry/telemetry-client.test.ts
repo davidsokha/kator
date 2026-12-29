@@ -558,8 +558,8 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     }
   });
 
-  it('ignores local-only Slice 2 task events and extra export metadata in kator.telemetry.v1', async () => {
-    const dir = makeTempDir('kator-telemetry-slice2-');
+  it('rolls up local AI task and export breakdown counts into kator.telemetry.v1 and rejects invalid fields fail-closed', async () => {
+    const dir = makeTempDir('kator-telemetry-rollup-');
     const now = Date.parse('2026-12-29T12:00:00.000Z');
     const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir, now: () => now });
     diagnostics.record({
@@ -577,6 +577,13 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
       outcome: 'failure',
       localTaskErrorCode: 'CLIP_BROWSER_UNAVAILABLE',
       durationMs: 0,
+    });
+    diagnostics.record({
+      type: 'local_ai.task.cancelled',
+      taskKind: 'tts',
+      backend: 'cpu-fallback',
+      outcome: 'cancelled',
+      durationMs: 900,
     });
     diagnostics.record({
       type: 'export.completed',
@@ -600,11 +607,60 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     const batch = await client.buildBatch('full');
     expect(batch.counts.exports).toEqual({ completed: 1, failed: 0, cancelled: 0 });
     expect(batch.counts.errorsByCode).toEqual({});
-    const serialized = JSON.stringify(batch);
-    expect(serialized).not.toContain('CLIP_BROWSER_UNAVAILABLE');
-    expect(serialized).not.toContain('libx264_fallback');
-    expect(serialized).not.toContain('local_ai.task');
-    expect(serialized).not.toContain('exportLoudnessWarning');
+    expect(batch.counts.localAiTasks).toEqual({
+      completed: 1,
+      failed: 1,
+      cancelled: 1,
+      byKind: { ocr: 1, generated_clip: 1, tts: 1 },
+      byBackend: { cpu: 1, 'cpu-fallback': 1 },
+      errorsByCode: { CLIP_BROWSER_UNAVAILABLE: 1 },
+    });
+    expect(batch.counts.exportBreakdown).toEqual({
+      byEncoder: { libx264_fallback: 1 },
+      byResolution: { '1080p': 1 },
+      byAspect: { landscape: 1 },
+      splitCount: 1,
+      captionedCount: 1,
+      loudnessWarningCount: 1,
+    });
+
+    // Reject unknown local task kinds, backends, error codes, encoders, and extra keys fail-closed.
+    expect(
+      projectTelemetryBatch({
+        ...batch,
+        counts: {
+          ...batch.counts,
+          localAiTasks: { ...batch.counts.localAiTasks, byKind: { custom: 1 } },
+        },
+      }),
+    ).toBeNull();
+    expect(
+      projectTelemetryBatch({
+        ...batch,
+        counts: {
+          ...batch.counts,
+          localAiTasks: { ...batch.counts.localAiTasks, byBackend: { rocm: 1 } },
+        },
+      }),
+    ).toBeNull();
+    expect(
+      projectTelemetryBatch({
+        ...batch,
+        counts: {
+          ...batch.counts,
+          exportBreakdown: { ...batch.counts.exportBreakdown, byEncoder: { libx265: 1 } },
+        },
+      }),
+    ).toBeNull();
+    expect(
+      projectTelemetryBatch({
+        ...batch,
+        counts: {
+          ...batch.counts,
+          exportBreakdown: { ...batch.counts.exportBreakdown, extra: 1 },
+        },
+      }),
+    ).toBeNull();
   });
 
   it('persists closed-allowlist env.locale across restarts and handles invalid values safely', async () => {
@@ -662,7 +718,9 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir, now: () => nowMs });
 
     // Privacy canary: reject records with stack traces, stderr, paths, or unknown codes.
-    expect(projectCrashRecord({ utcDay: '2026-12-29', code: 'shell_panic', stack: 'C:/secret' })).toBeNull();
+    expect(
+      projectCrashRecord({ utcDay: '2026-12-29', code: 'shell_panic', stack: 'C:/secret' }),
+    ).toBeNull();
     expect(projectCrashRecord({ utcDay: '2026-12-29', code: 'arbitrary_crash' })).toBeNull();
     expect(projectCrashRecord({ utcDay: 'not-a-date', code: 'unknown' })).toBeNull();
 
@@ -729,8 +787,12 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
         'content-type': 'application/json',
       };
 
-      expect((await fetch(`${server.url}/api/telemetry/locale`, { method: 'POST' })).status).toBe(401);
-      expect((await fetch(`${server.url}/api/diagnostics/crash`, { method: 'POST' })).status).toBe(401);
+      expect((await fetch(`${server.url}/api/telemetry/locale`, { method: 'POST' })).status).toBe(
+        401,
+      );
+      expect((await fetch(`${server.url}/api/diagnostics/crash`, { method: 'POST' })).status).toBe(
+        401,
+      );
 
       // Invalid / extra fields fail closed.
       expect(
@@ -807,9 +869,7 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
       expect(await crashDisabled.json()).toEqual({ recorded: false });
 
       const today = new Date().toISOString().slice(0, 10);
-      expect(readCrashCountsForDay(diagnosticsDir, today)).toEqual([
-        { code: 'unknown', count: 1 },
-      ]);
+      expect(readCrashCountsForDay(diagnosticsDir, today)).toEqual([{ code: 'unknown', count: 1 }]);
     } finally {
       await server.close();
     }
@@ -836,7 +896,10 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
       }
     ).recordToolAttempt.bind(manager);
 
-    recordAttempt({ sessionId: 's-1', provider: 'codex' }, { toolName: 'get_revision', ok: true, durationMs: 5 });
+    recordAttempt(
+      { sessionId: 's-1', provider: 'codex' },
+      { toolName: 'get_revision', ok: true, durationMs: 5 },
+    );
     recordAttempt({ sessionId: 'mcp-1' }, { toolName: 'find_shots', ok: false, durationMs: 12 });
     await diagnostics.flush();
 
