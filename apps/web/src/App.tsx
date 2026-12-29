@@ -94,6 +94,7 @@ import type {
   SettingsSectionId,
 } from './editor/SettingsDialog.js';
 import { TelemetryNotice, type TelemetryNoticeApi } from './editor/TelemetryNotice.js';
+import { setCrashReporter } from './ErrorSurface.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
 import {
   EMPTY_HISTORY,
@@ -685,6 +686,26 @@ export function App() {
         : undefined,
     [client],
   );
+
+  // Sync the resolved UI locale (`en` | `km`) to the local server for telemetry `env.locale`.
+  // Fire-and-forget so older servers never break and UI rendering is never blocked.
+  useEffect(() => {
+    if (!client) return;
+    void client.setTelemetryLocale(locale).catch(() => undefined);
+  }, [client, locale]);
+
+  useEffect(() => {
+    if (!client) {
+      setCrashReporter(null);
+      return;
+    }
+    setCrashReporter((code) => {
+      void client.reportCrash(code).catch(() => undefined);
+    });
+    return () => {
+      setCrashReporter(null);
+    };
+  }, [client]);
 
   const localAiApi = useMemo<LocalAiApi | undefined>(
     () =>

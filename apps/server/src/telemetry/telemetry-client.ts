@@ -7,6 +7,7 @@ import {
   DEFAULT_TELEMETRY_LEVEL,
   TELEMETRY_DURATION_BUCKETS,
   TELEMETRY_LEVELS,
+  TELEMETRY_LOCALES,
   TELEMETRY_MAX_PAYLOAD_BYTES,
   TELEMETRY_SCHEMA_VERSION,
   projectTelemetryBatch,
@@ -18,6 +19,7 @@ import {
   type TelemetryArchKind,
   type TelemetryBatch,
   type TelemetryChannel,
+  type TelemetryCrashCode,
   type TelemetryDurationBucket,
   type TelemetryDurationHistogram,
   type TelemetryEnvLockReason,
@@ -32,6 +34,7 @@ import {
 } from '@kator/contracts';
 import type { DiagnosticsStore } from '../diagnostics/diagnostics-store.js';
 import { appVersion, isPackagedRuntime } from '../runtime-tools.js';
+import { readCrashCountsForDay } from './crash-store.js';
 import { graphicsGroups, hardwareDetails } from './telemetry-hardware.js';
 
 const TELEMETRY_FLUSH_TIMEOUT_MS = 5_000;
@@ -55,6 +58,8 @@ interface PersistedTelemetryConfig {
   readonly level?: TelemetryLevel;
   /** The user has seen that telemetry is on by default. */
   readonly noticeShown?: boolean;
+  /** Last resolved UI locale (`en` | `km`), persisted for restarts and previous-day flushes. */
+  readonly locale?: TelemetryLocale;
   readonly lastSentUtcDay?: string;
   readonly days?: readonly TelemetryDay[];
 }
@@ -87,6 +92,10 @@ export interface TelemetryClientOptions {
 
 export function isTelemetryLevel(value: unknown): value is TelemetryLevel {
   return typeof value === 'string' && (TELEMETRY_LEVELS as readonly string[]).includes(value);
+}
+
+export function isTelemetryLocale(value: unknown): value is TelemetryLocale {
+  return typeof value === 'string' && (TELEMETRY_LOCALES as readonly string[]).includes(value);
 }
 
 export function formatUtcDay(ms: number): string {
@@ -214,7 +223,8 @@ export class TelemetryClient {
   private readonly diagnostics: DiagnosticsStore;
   private readonly appVersion: string;
   private readonly readChannel: () => TelemetryChannel;
-  private readonly locale: TelemetryLocale;
+  private locale: TelemetryLocale;
+  private chosenLocale: TelemetryLocale | null;
   private readonly endpoint: string;
   private readonly env: NodeJS.ProcessEnv;
   private readonly now: () => number;
@@ -246,7 +256,6 @@ export class TelemetryClient {
     this.appVersion = options.appVersion ?? readAppVersion();
     const channel = options.channel ?? 'source';
     this.readChannel = typeof channel === 'function' ? channel : () => channel;
-    this.locale = options.locale ?? 'en';
     this.allowLoopbackEndpoint = options.allowLoopbackEndpoint ?? false;
     const configuredEndpoint =
       options.endpoint ??
@@ -261,6 +270,11 @@ export class TelemetryClient {
     const stored = this.readConfigFromDisk();
     this.chosenLevel = stored.level ?? null;
     this.noticeShown = stored.noticeShown ?? false;
+    this.chosenLocale = stored.locale ?? null;
+    this.locale =
+      options.locale && isTelemetryLocale(options.locale)
+        ? options.locale
+        : (stored.locale ?? 'en');
     this.lastSentUtcDay = stored.lastSentUtcDay ?? null;
     this.days = stored.days ?? [];
     if (this.days.length > 0 && this.getEffectiveLevel() === 'off') {
@@ -319,6 +333,23 @@ export class TelemetryClient {
   }
 
   /**
+   * Updates the resolved UI locale (`en` | `km`) strictly fail-closed and persists it locally
+   * so restarts and previous-day flushes preserve the user's locale. Never sends network requests.
+   */
+  setLocale(locale: TelemetryLocale): {
+    readonly locale: TelemetryLocale;
+    readonly persisted: boolean;
+  } {
+    if (!isTelemetryLocale(locale)) {
+      return { locale: this.locale, persisted: false };
+    }
+    this.locale = locale;
+    this.chosenLocale = locale;
+    this.persisted = this.writeConfigToDisk();
+    return { locale: this.locale, persisted: this.persisted };
+  }
+
+  /**
    * Persists the user's chosen level. Switching to `off` sends no opt-out ping,
    * immediately aborts any in-flight request, and discards every daily ID.
    */
@@ -370,12 +401,15 @@ export class TelemetryClient {
   ): Promise<TelemetryBatch> {
     const bundle = await this.diagnostics.exportBundle();
     const { env, hardware } = await this.collectEnvironment();
+    const crashes =
+      targetLevel === 'full' ? readCrashCountsForDay(this.diagnosticsDir, day.utcDay) : [];
     const batch = aggregateRecordsIntoBatch({
       utcDay: day.utcDay,
       dailyId: day.id,
       level: targetLevel,
       env,
       hardware,
+      crashes,
       records: bundle.events.filter((record) => record.timestamp.startsWith(day.utcDay)),
     });
 
@@ -475,6 +509,39 @@ export class TelemetryClient {
     }
   }
 
+  /**
+   * Attempts a bounded flush on graceful shutdown so short sessions do not lose dirty daily
+   * totals. Resolves immediately with `false` when telemetry is off, env-locked, or waiting for
+   * the first-run notice, and never throws or blocks shutdown past `timeoutMs`.
+   */
+  async flushBeforeClose(timeoutMs = 1_500): Promise<boolean> {
+    try {
+      this.readSharedConfig();
+      if (this.getEffectiveLevel() === 'off') return false;
+      if (resolveTelemetryEnvLock(this.env) !== null) return false;
+      if (this.chosenLevel === null && !this.noticeShown) return false;
+      if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          this.flushIfDue(),
+          new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => {
+              this.abortInFlight();
+              resolve(false);
+            }, timeoutMs);
+            timer.unref();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } catch {
+      return false;
+    }
+  }
+
   /** Aborts any in-flight request and stops periodic timers on server shutdown. */
   close(): void {
     this.stopPeriodicFlush();
@@ -507,6 +574,10 @@ export class TelemetryClient {
     const stored = this.readConfigFromDisk();
     this.chosenLevel = stored.level ?? null;
     this.noticeShown = stored.noticeShown ?? false;
+    if (stored.locale) {
+      this.chosenLocale = stored.locale;
+      this.locale = stored.locale;
+    }
     this.lastSentUtcDay = stored.lastSentUtcDay ?? null;
     this.days = stored.days ?? [];
   }
@@ -543,6 +614,7 @@ export class TelemetryClient {
       const parsed = JSON.parse(fs.readFileSync(this.configFilePath, 'utf8')) as {
         level?: unknown;
         noticeShown?: unknown;
+        locale?: unknown;
         lastSentUtcDay?: unknown;
         days?: unknown;
       };
@@ -551,6 +623,7 @@ export class TelemetryClient {
         : parsed.level === undefined
           ? undefined
           : 'off';
+      const locale = isTelemetryLocale(parsed.locale) ? parsed.locale : undefined;
       const lastSentUtcDay =
         typeof parsed.lastSentUtcDay === 'string' &&
         /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastSentUtcDay)
@@ -561,6 +634,7 @@ export class TelemetryClient {
         days,
         noticeShown: parsed.noticeShown === true,
         ...(level ? { level } : {}),
+        ...(locale ? { locale } : {}),
         ...(lastSentUtcDay ? { lastSentUtcDay } : {}),
       };
     } catch {
@@ -574,6 +648,7 @@ export class TelemetryClient {
       const data: PersistedTelemetryConfig = {
         ...(this.chosenLevel ? { level: this.chosenLevel } : {}),
         ...(this.noticeShown ? { noticeShown: true } : {}),
+        ...(this.chosenLocale ? { locale: this.chosenLocale } : {}),
         ...(this.lastSentUtcDay ? { lastSentUtcDay: this.lastSentUtcDay } : {}),
         ...(this.days.length > 0 ? { days: this.days } : {}),
       };
@@ -591,6 +666,7 @@ function aggregateRecordsIntoBatch(input: {
   readonly level: Exclude<TelemetryLevel, 'off'>;
   readonly env: TelemetryEnvironment;
   readonly hardware: TelemetryHardware | null;
+  readonly crashes: readonly { readonly code: TelemetryCrashCode; readonly count: number }[];
   readonly records: readonly DiagnosticRecord[];
 }): TelemetryBatch {
   const exports = { completed: 0, failed: 0, cancelled: 0 };
@@ -706,7 +782,7 @@ function aggregateRecordsIntoBatch(input: {
     ...(input.level === 'full'
       ? {
           fullOnly: {
-            crashes: [],
+            crashes: [...input.crashes],
             durationBuckets: {
               exports: exportDur as TelemetryDurationHistogram,
               turns: turnDur as TelemetryDurationHistogram,

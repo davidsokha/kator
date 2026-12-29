@@ -11,10 +11,16 @@ import {
 import { defaultProjectLibrary } from '../project-library.js';
 import {
   DiagnosticsStore,
+  MockProviderAdapter,
+  ProjectManager,
   SessionManager,
   TelemetryClient,
+  appendCrashRecord,
   createDefaultServerConfig,
   createLoopbackCapabilityToken,
+  isTelemetryLocale,
+  projectCrashRecord,
+  readCrashCountsForDay,
   readTelemetryChannel,
   startLocalServer,
   type TelemetryFetch,
@@ -599,5 +605,310 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     expect(serialized).not.toContain('libx264_fallback');
     expect(serialized).not.toContain('local_ai.task');
     expect(serialized).not.toContain('exportLoudnessWarning');
+  });
+
+  it('persists closed-allowlist env.locale across restarts and handles invalid values safely', async () => {
+    const dir = makeTempDir('kator-telemetry-locale-');
+    const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir });
+    const fetchSpy = vi.fn<TelemetryFetch>(async () => ({ ok: true, status: 202 }));
+
+    expect(isTelemetryLocale('en')).toBe(true);
+    expect(isTelemetryLocale('km')).toBe(true);
+    expect(isTelemetryLocale('fr')).toBe(false);
+    expect(isTelemetryLocale('km-KH')).toBe(false);
+
+    const client = new TelemetryClient({
+      diagnosticsDir: dir,
+      diagnostics,
+      env: {},
+      fetchImpl: fetchSpy,
+    });
+    expect(client.setLocale('km')).toEqual({ locale: 'km', persisted: true });
+    expect((await client.getStatus()).preview.env.locale).toBe('km');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Invalid locale fails closed without overwriting valid persisted locale.
+    expect(client.setLocale('fr' as 'en')).toEqual({ locale: 'km', persisted: false });
+    expect((await client.getStatus()).preview.env.locale).toBe('km');
+
+    // Restart preserves persisted locale.
+    const restarted = new TelemetryClient({
+      diagnosticsDir: dir,
+      diagnostics,
+      env: {},
+      fetchImpl: fetchSpy,
+    });
+    expect((await restarted.getStatus()).preview.env.locale).toBe('km');
+
+    // Switching telemetry off keeps sending zero requests.
+    restarted.setLevel('off');
+    restarted.setLocale('en');
+    expect(await restarted.flushIfDue()).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Invalid locale stored on disk falls back safely to 'en'.
+    fs.writeFileSync(
+      path.join(dir, 'telemetry.json'),
+      JSON.stringify({ level: 'basic', locale: 'de-DE' }),
+      'utf8',
+    );
+    const fallback = new TelemetryClient({ diagnosticsDir: dir, diagnostics, env: {} });
+    expect((await fallback.getStatus()).preview.env.locale).toBe('en');
+  });
+
+  it('wires closed-allowlist crashes into fullOnly.crashes and clears them with DiagnosticsStore', async () => {
+    const dir = makeTempDir('kator-telemetry-crashes-');
+    const nowMs = Date.parse('2026-12-29T12:00:00.000Z');
+    const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir, now: () => nowMs });
+
+    // Privacy canary: reject records with stack traces, stderr, paths, or unknown codes.
+    expect(projectCrashRecord({ utcDay: '2026-12-29', code: 'shell_panic', stack: 'C:/secret' })).toBeNull();
+    expect(projectCrashRecord({ utcDay: '2026-12-29', code: 'arbitrary_crash' })).toBeNull();
+    expect(projectCrashRecord({ utcDay: 'not-a-date', code: 'unknown' })).toBeNull();
+
+    expect(appendCrashRecord(dir, 'server_timeout', '2026-12-29', nowMs)).toBe(true);
+    expect(appendCrashRecord(dir, 'server_timeout', '2026-12-29', nowMs)).toBe(true);
+    expect(appendCrashRecord(dir, 'server_exit_nonzero', '2026-12-29', nowMs)).toBe(true);
+    // Different UTC day must not leak into today's batch.
+    expect(appendCrashRecord(dir, 'shell_panic', '2026-12-28', nowMs)).toBe(true);
+    // Malformed line with secret canary is ignored fail-closed.
+    fs.appendFileSync(
+      path.join(dir, 'crashes.ndjson'),
+      '{"utcDay":"2026-12-29","code":"unknown","stderr":"sk-canary-secret"}\nnot-json\n',
+      'utf8',
+    );
+
+    expect(readCrashCountsForDay(dir, '2026-12-29')).toEqual([
+      { code: 'server_exit_nonzero', count: 1 },
+      { code: 'server_timeout', count: 2 },
+    ]);
+
+    const client = new TelemetryClient({
+      diagnosticsDir: dir,
+      diagnostics,
+      env: {},
+      now: () => nowMs,
+    });
+    const basicBatch = await client.buildBatch('basic');
+    expect(basicBatch.fullOnly).toBeUndefined();
+    expect(JSON.stringify(basicBatch)).not.toContain('sk-canary-secret');
+
+    const fullBatch = await client.buildBatch('full');
+    expect(fullBatch.fullOnly?.crashes).toEqual([
+      { code: 'server_exit_nonzero', count: 1 },
+      { code: 'server_timeout', count: 2 },
+    ]);
+    expect(JSON.stringify(fullBatch)).not.toContain('sk-canary-secret');
+
+    // DiagnosticsStore.clear() removes crash records too.
+    await diagnostics.clear();
+    expect(fs.existsSync(path.join(dir, 'crashes.ndjson'))).toBe(false);
+    expect((await client.buildBatch('full')).fullOnly?.crashes).toEqual([]);
+  });
+
+  it('serves /api/telemetry/locale, notice locale, and /api/diagnostics/crash fail-closed', async () => {
+    const stateDir = makeTempDir('kator-telemetry-routes-');
+    const diagnosticsDir = path.join(stateDir, 'diagnostics');
+    const diagnostics = new DiagnosticsStore({ diagnosticsDir });
+    const telemetry = new TelemetryClient({
+      diagnosticsDir,
+      diagnostics,
+      env: {},
+    });
+
+    const config = createDefaultServerConfig(0, createLoopbackCapabilityToken());
+    const server = await startLocalServer(config, undefined, {
+      library: defaultProjectLibrary(stateDir),
+      diagnostics,
+      telemetry,
+      createSessionManager: (pm) => new SessionManager(pm, { adapters: [], diagnostics }),
+    });
+    try {
+      const headers = {
+        authorization: `Bearer ${config.capabilityToken}`,
+        'content-type': 'application/json',
+      };
+
+      expect((await fetch(`${server.url}/api/telemetry/locale`, { method: 'POST' })).status).toBe(401);
+      expect((await fetch(`${server.url}/api/diagnostics/crash`, { method: 'POST' })).status).toBe(401);
+
+      // Invalid / extra fields fail closed.
+      expect(
+        (
+          await fetch(`${server.url}/api/telemetry/locale`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ locale: 'km', extra: true }),
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await fetch(`${server.url}/api/telemetry/locale`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ locale: 'es' }),
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await fetch(`${server.url}/api/diagnostics/crash`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ code: 'unknown', stack: 'secret trace' }),
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await fetch(`${server.url}/api/diagnostics/crash`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ code: 'invalid_code' }),
+          })
+        ).status,
+      ).toBe(400);
+
+      // Valid locale update + notice locale update.
+      const localeRes = await fetch(`${server.url}/api/telemetry/locale`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ locale: 'km' }),
+      });
+      expect(localeRes.status).toBe(200);
+      expect(await localeRes.json()).toEqual({ locale: 'km', persisted: true });
+      expect((await telemetry.getStatus()).preview.env.locale).toBe('km');
+
+      const noticeRes = await fetch(`${server.url}/api/telemetry/notice`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ locale: 'en' }),
+      });
+      expect(noticeRes.status).toBe(200);
+      expect((await telemetry.getStatus()).preview.env.locale).toBe('en');
+
+      // Valid crash report respects diagnostics.isEnabled().
+      const crashOk = await fetch(`${server.url}/api/diagnostics/crash`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ code: 'unknown' }),
+      });
+      expect(crashOk.status).toBe(200);
+      expect(await crashOk.json()).toEqual({ recorded: true });
+
+      diagnostics.setEnabled(false);
+      const crashDisabled = await fetch(`${server.url}/api/diagnostics/crash`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ code: 'shell_panic' }),
+      });
+      expect(crashDisabled.status).toBe(200);
+      expect(await crashDisabled.json()).toEqual({ recorded: false });
+
+      const today = new Date().toISOString().slice(0, 10);
+      expect(readCrashCountsForDay(diagnosticsDir, today)).toEqual([
+        { code: 'unknown', count: 1 },
+      ]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('attributes SessionManager.recordToolAttempt to builtin or mcp in agentTurns.byOrigin', async () => {
+    const dir = makeTempDir('kator-telemetry-origin-');
+    const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir });
+    const manager = new SessionManager(
+      {
+        readState: () => ({ metadata: { projectId: 'proj-1' } }),
+        setProposalTransitionListener: () => undefined,
+        store: { listSessions: () => [] },
+      } as unknown as ProjectManager,
+      { adapters: [new MockProviderAdapter()], diagnostics },
+    );
+
+    const recordAttempt = (
+      manager as unknown as {
+        recordToolAttempt: (
+          caller: { sessionId: string; provider?: 'codex' },
+          entry: { toolName: string; ok: boolean; durationMs: number },
+        ) => void;
+      }
+    ).recordToolAttempt.bind(manager);
+
+    recordAttempt({ sessionId: 's-1', provider: 'codex' }, { toolName: 'get_revision', ok: true, durationMs: 5 });
+    recordAttempt({ sessionId: 'mcp-1' }, { toolName: 'find_shots', ok: false, durationMs: 12 });
+    await diagnostics.flush();
+
+    const client = new TelemetryClient({ diagnosticsDir: dir, diagnostics, env: {} });
+    const batch = await client.buildBatch('basic');
+    expect(batch.counts.agentTurns.byOrigin).toEqual({ builtin: 1, mcp: 1 });
+    expect(batch.counts.toolCalls).toEqual({ total: 2, failed: 1 });
+  });
+
+  it('flushBeforeClose flushes dirty totals and bounds hanging requests without throwing', async () => {
+    const dir = makeTempDir('kator-telemetry-shutdown-');
+    const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir });
+
+    // Off or notice pending returns false immediately with zero requests.
+    const pendingFetch = vi.fn<TelemetryFetch>(async () => ({ ok: true, status: 202 }));
+    const pendingClient = new TelemetryClient({
+      diagnosticsDir: dir,
+      diagnostics,
+      env: {},
+      fetchImpl: pendingFetch,
+    });
+    expect(await pendingClient.flushBeforeClose(50)).toBe(false);
+    expect(pendingFetch).not.toHaveBeenCalled();
+
+    // Env lock returns false immediately.
+    const lockedClient = new TelemetryClient({
+      diagnosticsDir: dir,
+      diagnostics,
+      env: { DO_NOT_TRACK: '1' },
+      fetchImpl: pendingFetch,
+    });
+    lockedClient.setLevel('basic');
+    expect(await lockedClient.flushBeforeClose(50)).toBe(false);
+    expect(pendingFetch).not.toHaveBeenCalled();
+
+    // Opted-in client flushes dirty totals cleanly.
+    const okFetch = vi.fn<TelemetryFetch>(async () => ({ ok: true, status: 202 }));
+    const okClient = new TelemetryClient({
+      diagnosticsDir: dir,
+      diagnostics,
+      env: {},
+      fetchImpl: okFetch,
+    });
+    okClient.setLevel('basic');
+    diagnostics.record({ type: 'export.completed', outcome: 'success', durationMs: 500 });
+    await diagnostics.flush();
+    expect(await okClient.flushBeforeClose(500)).toBe(true);
+    expect(okFetch).toHaveBeenCalledTimes(1);
+
+    // Hanging request is aborted at timeoutMs and resolves false without throwing.
+    let aborted = false;
+    const hangingFetch = vi.fn<TelemetryFetch>(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            aborted = true;
+            reject(new Error('aborted'));
+          });
+        }),
+    );
+    const hangingClient = new TelemetryClient({
+      diagnosticsDir: dir,
+      diagnostics,
+      env: {},
+      fetchImpl: hangingFetch,
+    });
+    hangingClient.setLevel('basic');
+    diagnostics.record({ type: 'export.completed', outcome: 'success', durationMs: 750 });
+    await diagnostics.flush();
+    const start = Date.now();
+    expect(await hangingClient.flushBeforeClose(40)).toBe(false);
+    expect(aborted).toBe(true);
+    expect(Date.now() - start).toBeLessThan(1_000);
   });
 });

@@ -682,6 +682,10 @@ export class DiagnosticsStore {
     });
   }
 
+  getDiagnosticsDir(): string {
+    return this.diagnosticsDir;
+  }
+
   isEnabled(): boolean {
     return this.enabled;
   }
@@ -784,6 +788,8 @@ export class DiagnosticsStore {
       try {
         await fs.promises.rm(this.eventsFilePath, { force: true });
         await fs.promises.rm(this.tempFilePath, { force: true });
+        await fs.promises.rm(path.join(this.diagnosticsDir, 'crashes.ndjson'), { force: true });
+        await fs.promises.rm(path.join(this.diagnosticsDir, 'crashes.ndjson.tmp'), { force: true });
         if (fs.existsSync(this.eventsFilePath) || fs.existsSync(this.tempFilePath)) {
           this.writeErrorCount += 1;
           result = { cleared: false, error: 'CLEAR_FAILED' };

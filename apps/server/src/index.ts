@@ -146,7 +146,18 @@ import type {
 } from '@kator/contracts';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
 import { DiagnosticsStore } from './diagnostics/diagnostics-store.js';
-import { TelemetryClient, isTelemetryLevel } from './telemetry/telemetry-client.js';
+import {
+  appendCrashRecord,
+  isTelemetryCrashCode,
+  projectCrashRecord,
+  readCrashCountsForDay,
+} from './telemetry/crash-store.js';
+import {
+  TelemetryClient,
+  formatUtcDay,
+  isTelemetryLevel,
+  isTelemetryLocale,
+} from './telemetry/telemetry-client.js';
 import { kramaConfigured, managedKrama, resolveKrama } from './krama.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
@@ -275,12 +286,21 @@ export {
   bucketRamBytes,
   formatUtcDay,
   isTelemetryLevel,
+  isTelemetryLocale,
   readTelemetryChannel,
   resolveTelemetryEnvLock,
   type TelemetryClientOptions,
   type TelemetryFetch,
   type TelemetryHardwareSnapshot,
 } from './telemetry/telemetry-client.js';
+export {
+  appendCrashRecord,
+  isTelemetryCrashCode,
+  projectCrashRecord,
+  readCrashCountsForDay,
+  type CrashCountEntry,
+  type CrashRecord,
+} from './telemetry/crash-store.js';
 
 export interface ServerRuntimeConfig {
   readonly host: string;
@@ -3200,6 +3220,39 @@ export function handleLocalRequest(
     return;
   }
 
+  if (diagnosticsStore && url.pathname === '/api/diagnostics/crash' && req.method === 'POST') {
+    void readJsonBody(req)
+      .then((body) => {
+        const keys = Object.keys(body);
+        if (keys.length !== 1 || keys[0] !== 'code' || !isTelemetryCrashCode(body['code'])) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'diagnostics crash report requires only a valid code',
+            400,
+          );
+        }
+        if (!diagnosticsStore.isEnabled()) {
+          writeJson(res, 200, { recorded: false });
+          return;
+        }
+        const recorded = appendCrashRecord(
+          diagnosticsStore.getDiagnosticsDir(),
+          body['code'],
+          formatUtcDay(Date.now()),
+        );
+        writeJson(res, 200, { recorded });
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ServerOperationError) {
+          writeJson(res, err.statusCode, { error: err.code, message: err.message });
+          return;
+        }
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
+    return;
+  }
+
   if (telemetry && url.pathname === '/api/telemetry') {
     if (req.method === 'GET') {
       void telemetry
@@ -3220,8 +3273,58 @@ export function handleLocalRequest(
       writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
       return;
     }
-    if (req.method === 'POST') telemetry.markNoticeShown();
+    if (req.method === 'POST') {
+      void readJsonBody(req)
+        .then((body) => {
+          if (body['locale'] !== undefined) {
+            if (!isTelemetryLocale(body['locale'])) {
+              throw new ServerOperationError(
+                'UNSUPPORTED_MUTATION',
+                'telemetry notice locale must be en or km',
+                400,
+              );
+            }
+            telemetry.setLocale(body['locale']);
+          }
+          telemetry.markNoticeShown();
+          writeJson(res, 200, { pending: telemetry.isNoticePending() });
+        })
+        .catch((err: unknown) => {
+          if (err instanceof ServerOperationError) {
+            writeJson(res, err.statusCode, { error: err.code, message: err.message });
+            return;
+          }
+          const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+          writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+        });
+      return;
+    }
     writeJson(res, 200, { pending: telemetry.isNoticePending() });
+    return;
+  }
+
+  if (telemetry && url.pathname === '/api/telemetry/locale' && req.method === 'POST') {
+    void readJsonBody(req)
+      .then((body) => {
+        const keys = Object.keys(body);
+        if (keys.length !== 1 || keys[0] !== 'locale' || !isTelemetryLocale(body['locale'])) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'telemetry locale requires only en or km',
+            400,
+          );
+        }
+        const updated = telemetry.setLocale(body['locale']);
+        writeJson(res, updated.persisted ? 200 : 500, updated);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ServerOperationError) {
+          writeJson(res, err.statusCode, { error: err.code, message: err.message });
+          return;
+        }
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
     return;
   }
 
@@ -4626,6 +4729,7 @@ export async function startLocalServer(
       }
       if (runtime) await stopRuntime(runtime, appDiagnostics);
       appDiagnostics?.stopIdleRetention();
+      await appTelemetry?.flushBeforeClose();
       appTelemetry?.close();
       generatedClips.close();
       speech.close();

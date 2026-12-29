@@ -1,7 +1,15 @@
 import { Component, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { TelemetryCrashCode } from '@kator/contracts';
 import { useI18n } from './i18n/index.js';
 import { KatorRpcError, serverReachability } from './server-fetch.js';
 import { Button, EmptyState, Notice } from './ui/primitives.js';
+
+let crashReporter: ((code: TelemetryCrashCode) => void) | null = null;
+
+/** Registers a best-effort handler that sends only a closed crash code (no error details). */
+export function setCrashReporter(reporter: ((code: TelemetryCrashCode) => void) | null): void {
+  crashReporter = reporter;
+}
 
 /** Failures that are part of normal operation, or that another message already covers. */
 function isExpected(error: unknown): boolean {
@@ -75,6 +83,14 @@ export class ErrorBoundary extends Component<
 
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+
+  override componentDidCatch() {
+    try {
+      crashReporter?.('unknown');
+    } catch {
+      // Crash reporting must never mask the recovery screen.
+    }
   }
 
   override render() {
