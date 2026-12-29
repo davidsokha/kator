@@ -1902,7 +1902,7 @@ export const EN_MESSAGES = {
   'settings.diagnostics.telemetryOffHint':
     'Off by default. Kator sends nothing when set to Off, not even an opt-out signal.',
   'settings.diagnostics.telemetryBasicHint':
-    'Sends one daily aggregate of coarse environment buckets, feature counts and error codes with a daily-rotating random ID.',
+    'Sends daily totals of coarse environment buckets, feature counts and error codes with a daily-rotating random ID, updated up to once an hour.',
   'settings.diagnostics.telemetryFullHint':
     'Adds coarse duration buckets and closed crash exit codes. Never sends prompts, files, paths, transcripts or stack traces.',
   'settings.diagnostics.telemetryLocked': 'Disabled by environment variable ({env}).',
@@ -1912,11 +1912,11 @@ export const EN_MESSAGES = {
   'settings.diagnostics.telemetryPreviewBtn': 'Preview sent data',
   'settings.diagnostics.telemetryPreviewTitle': 'Telemetry payload preview',
   'settings.diagnostics.telemetryPreviewDesc':
-    'Exact daily JSON sent to {endpoint} if you opt in. Daily IDs rotate every UTC day and are never stored across days.',
+    'Exact daily JSON sent to {endpoint} if you opt in. The ID changes every UTC day. It is kept on this computer only until that day’s final totals are sent, for two days at most.',
   'settings.diagnostics.telemetryPreviewOffNotice':
     'Telemetry is currently Off — nothing is being sent. This is what Basic would send today.',
   'settings.diagnostics.telemetryPreviewOnNotice':
-    'Kator sends at most one batch per UTC day and never includes prompts, media, transcripts, paths or custom names.',
+    'Kator updates today’s totals at most once an hour while it is open, and never includes prompts, media, transcripts, paths or custom names.',
   'settings.localAi.whisperAbout': 'Turns speech in many languages into text.',
   'settings.localAi.kramaAbout':
     'Turns Khmer speech into text. In Transcript, choose Accurate and Khmer.',

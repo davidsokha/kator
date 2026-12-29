@@ -30,13 +30,28 @@ import {
   type TelemetryVramBucket,
 } from '@kator/contracts';
 import type { DiagnosticsStore } from '../diagnostics/diagnostics-store.js';
+import { appVersion, isPackagedRuntime } from '../runtime-tools.js';
 
 const TELEMETRY_FLUSH_TIMEOUT_MS = 5_000;
-const TELEMETRY_DAILY_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** Soon enough for a short session, late enough to undo a choice made by mistake. */
+const TELEMETRY_FIRST_SEND_DELAY_MS = 60 * 1000;
+const TELEMETRY_SEND_INTERVAL_MS = 60 * 60 * 1000;
+/** The collector refuses days further back than this. */
+const TELEMETRY_MAX_DAY_AGE = 2;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A UTC day whose totals are not final yet, with the random ID of its row at the collector. */
+interface TelemetryDay {
+  readonly utcDay: string;
+  readonly id: string;
+  /** The level in use on that day. A later, higher level never adds detail to it. */
+  readonly level: Exclude<TelemetryLevel, 'off'>;
+}
 
 interface PersistedTelemetryConfig {
   readonly level: TelemetryLevel;
   readonly lastSentUtcDay?: string;
+  readonly days?: readonly TelemetryDay[];
 }
 
 export interface TelemetryHardwareSnapshot {
@@ -54,7 +69,8 @@ export interface TelemetryClientOptions {
   readonly diagnosticsDir: string;
   readonly diagnostics: DiagnosticsStore;
   readonly appVersion?: string;
-  readonly channel?: TelemetryChannel;
+  /** A function is asked for every batch, because the user can switch channel while Kator runs. */
+  readonly channel?: TelemetryChannel | (() => TelemetryChannel);
   readonly locale?: TelemetryLocale;
   readonly endpoint?: string;
   readonly env?: NodeJS.ProcessEnv;
@@ -165,32 +181,56 @@ export function resolveTelemetryEnvLock(env: NodeJS.ProcessEnv): TelemetryEnvLoc
   return null;
 }
 
-function readPackageVersion(): string {
-  try {
-    const pkgPath = new URL('../../package.json', import.meta.url);
-    const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: unknown };
-    if (typeof parsed.version === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+/.test(parsed.version)) {
-      return parsed.version;
-    }
-  } catch {
-    // Fall back to static baseline version when packaged without package.json nearby.
-  }
-  return '0.1.0';
+/**
+ * The update channel this app follows. The desktop app keeps the choice as a file in its state
+ * folder (`uses_test_channel` in `updater.rs`).
+ */
+export function readTelemetryChannel(
+  stateDir: string,
+  packaged: boolean = isPackagedRuntime(),
+  env: NodeJS.ProcessEnv = process.env,
+): TelemetryChannel {
+  if (!packaged) return 'source';
+  return env['KATOR_UPDATE_CHANNEL'] === 'test' ||
+    fs.existsSync(path.join(stateDir, 'updates', 'test-channel'))
+    ? 'test'
+    : 'stable';
+}
+
+function readAppVersion(): string {
+  const version = appVersion();
+  return /^[0-9]+\.[0-9]+\.[0-9]+/.test(version) ? version : '0.0.0';
+}
+
+function isTelemetryDay(value: unknown): value is TelemetryDay {
+  const day = value as Partial<Record<keyof TelemetryDay, unknown>> | null;
+  return (
+    typeof day === 'object' &&
+    day !== null &&
+    typeof day.utcDay === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(day.utcDay) &&
+    typeof day.id === 'string' &&
+    /^[0-9a-f]{32}$/.test(day.id) &&
+    (day.level === 'basic' || day.level === 'full')
+  );
 }
 
 /**
  * Server-owned opt-in remote telemetry client (ADR-T01 PR 2).
  *
- * Strictly `off` by default. Uses a daily-rotating random ID kept only in memory
- * for the current UTC day, sends zero requests when `off` or locked by env, and
- * validates every batch through `projectTelemetryBatch` fail-closed.
+ * Strictly `off` by default. Sends the totals of the current UTC day soon after start and then
+ * every hour while they change; the collector replaces the row of the same day and ID. The random
+ * ID is new every UTC day. It is saved only while telemetry is on, so a restart updates the same
+ * row, and it is deleted once the day's final totals are sent, after two days, or on `off`.
+ * Sends zero requests when `off` or locked by env, and validates every batch through
+ * `projectTelemetryBatch` fail-closed.
  */
 export class TelemetryClient {
   private readonly diagnosticsDir: string;
   private readonly configFilePath: string;
   private readonly diagnostics: DiagnosticsStore;
   private readonly appVersion: string;
-  private readonly channel: TelemetryChannel;
+  private readonly readChannel: () => TelemetryChannel;
   private readonly locale: TelemetryLocale;
   private readonly endpoint: string;
   private readonly env: NodeJS.ProcessEnv;
@@ -201,10 +241,16 @@ export class TelemetryClient {
 
   private level: TelemetryLevel;
   private lastSentUtcDay: string | null;
-  /** Daily-rotating token, held only in memory and rotated whenever UTC day changes or turned off. */
-  private dailyToken: { readonly utcDay: string; readonly id: string } | null = null;
+  private days: readonly TelemetryDay[];
+  /** ID for a day that has not been sent yet, so the preview shows the ID a first send will use. */
+  private nextId: { readonly utcDay: string; readonly id: string } | null = null;
+  /** What each open day last sent, to skip a send that would change nothing. */
+  private readonly sentPayloads = new Map<string, string>();
+  private persisted = true;
+  private flushing = false;
   private inFlight: AbortController | null = null;
   private periodicTimer: ReturnType<typeof setInterval> | null = null;
+  private firstTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: TelemetryClientOptions) {
     this.diagnosticsDir = options.diagnosticsDir;
@@ -212,8 +258,9 @@ export class TelemetryClient {
     this.diagnostics = options.diagnostics;
     this.env = options.env ?? process.env;
     this.now = options.now ?? (() => Date.now());
-    this.appVersion = options.appVersion ?? readPackageVersion();
-    this.channel = options.channel ?? 'source';
+    this.appVersion = options.appVersion ?? readAppVersion();
+    const channel = options.channel ?? 'source';
+    this.readChannel = typeof channel === 'function' ? channel : () => channel;
     this.locale = options.locale ?? 'en';
     this.allowLoopbackEndpoint = options.allowLoopbackEndpoint ?? false;
     const configuredEndpoint =
@@ -229,6 +276,11 @@ export class TelemetryClient {
     const stored = this.readConfigFromDisk();
     this.level = stored.level;
     this.lastSentUtcDay = stored.lastSentUtcDay ?? null;
+    this.days = stored.days ?? [];
+    if (this.days.length > 0 && this.getEffectiveLevel() === 'off') {
+      this.days = [];
+      this.persisted = this.writeConfigToDisk();
+    }
   }
 
   getLevel(): TelemetryLevel {
@@ -240,39 +292,53 @@ export class TelemetryClient {
     return this.level;
   }
 
-  /** Starts periodic daily flush checks; no-ops while telemetry is off. */
-  startPeriodicFlush(intervalMs = TELEMETRY_DAILY_INTERVAL_MS): void {
+  /** Starts the send checks; each one does nothing while telemetry is off. */
+  startPeriodicFlush(): void {
     this.stopPeriodicFlush();
     this.periodicTimer = setInterval(() => {
       void this.flushIfDue();
-    }, intervalMs);
+    }, TELEMETRY_SEND_INTERVAL_MS);
     this.periodicTimer.unref();
+    this.scheduleFirstFlush();
   }
 
   stopPeriodicFlush(): void {
-    if (this.periodicTimer) {
-      clearInterval(this.periodicTimer);
-      this.periodicTimer = null;
-    }
+    if (this.periodicTimer) clearInterval(this.periodicTimer);
+    if (this.firstTimer) clearTimeout(this.firstTimer);
+    this.periodicTimer = null;
+    this.firstTimer = null;
+  }
+
+  private scheduleFirstFlush(): void {
+    if (this.firstTimer) clearTimeout(this.firstTimer);
+    this.firstTimer = setTimeout(() => {
+      this.firstTimer = null;
+      void this.flushIfDue();
+    }, TELEMETRY_FIRST_SEND_DELAY_MS);
+    this.firstTimer.unref();
   }
 
   /**
    * Persists the user's chosen level. Switching to `off` sends no opt-out ping,
-   * immediately aborts any in-flight request, and discards the current daily ID.
+   * immediately aborts any in-flight request, and discards every daily ID.
    */
   setLevel(level: TelemetryLevel): TelemetrySettingsResponse {
     this.level = level;
     if (level === 'off') {
       this.abortInFlight();
-      this.dailyToken = null;
+      this.days = [];
+      this.nextId = null;
+      this.sentPayloads.clear();
+    } else if (this.periodicTimer) {
+      this.scheduleFirstFlush();
     }
-    const persisted = this.writeConfigToDisk();
+    this.persisted = this.writeConfigToDisk();
     const lockedByEnv = resolveTelemetryEnvLock(this.env) !== null;
     return {
       level: this.level,
       effectiveLevel: this.getEffectiveLevel(),
       lockedByEnv,
-      persisted,
+      persisted: this.persisted,
     };
   }
 
@@ -295,23 +361,20 @@ export class TelemetryClient {
   }
 
   /**
-   * Builds the strict allowlisted daily batch for the current UTC day.
+   * Builds the strict allowlisted batch of a UTC day, by default the current one.
    * Never mutates local projects, diagnostics, or recovery state.
    */
-  async buildBatch(targetLevel: Exclude<TelemetryLevel, 'off'>): Promise<TelemetryBatch> {
-    const nowMs = this.now();
-    const utcDay = formatUtcDay(nowMs);
-    const dailyId = this.currentDailyId(utcDay);
+  async buildBatch(
+    targetLevel: Exclude<TelemetryLevel, 'off'>,
+    day: { readonly utcDay: string; readonly id: string } = this.currentDay(),
+  ): Promise<TelemetryBatch> {
     const bundle = await this.diagnostics.exportBundle();
-    const todayRecords = bundle.events.filter((record) => record.timestamp.startsWith(utcDay));
-
-    const env = await this.collectEnvironment();
     const batch = aggregateRecordsIntoBatch({
-      utcDay,
-      dailyId,
+      utcDay: day.utcDay,
+      dailyId: day.id,
       level: targetLevel,
-      env,
-      records: todayRecords,
+      env: await this.collectEnvironment(),
+      records: bundle.events.filter((record) => record.timestamp.startsWith(day.utcDay)),
     });
 
     const projected = projectTelemetryBatch(batch);
@@ -322,38 +385,65 @@ export class TelemetryClient {
   }
 
   /**
-   * Sends today's aggregate batch at most once per UTC day when opted in.
-   * Returns `false` (and sends 0 bytes) whenever effective level is `off`,
-   * already sent today, or running under test env without an injected fetch.
+   * Sends the final totals of earlier days that are still open, then the totals of today when they
+   * changed. Returns whether anything was sent; sends 0 bytes while the effective level is `off`.
    */
   async flushIfDue(): Promise<boolean> {
-    const effectiveLevel = this.getEffectiveLevel();
-    if (effectiveLevel === 'off') {
-      return false;
-    }
-    const utcDay = formatUtcDay(this.now());
-    if (this.lastSentUtcDay === utcDay) {
-      return false;
-    }
-    if (!isAllowedEndpoint(this.endpoint, this.allowLoopbackEndpoint)) {
-      return false;
-    }
+    if (this.flushing) return false;
+    this.flushing = true;
+    try {
+      this.readSharedConfig();
+      const effectiveLevel = this.getEffectiveLevel();
+      if (effectiveLevel === 'off') return false;
+      const now = this.now();
+      const today = formatUtcDay(now);
+      const oldest = formatUtcDay(now - TELEMETRY_MAX_DAY_AGE * DAY_MS);
+      const open = this.days.filter((day) => day.utcDay >= oldest && day.utcDay <= today);
+      const current = open.find((day) => day.utcDay === today);
+      const next = [...open.filter((day) => day !== current)];
+      // Without its ID, a day that was already sent would be counted twice. This is the case after
+      // telemetry was turned off and on again.
+      if (current || this.lastSentUtcDay !== today) {
+        next.push({ ...(current ?? this.currentDay()), level: effectiveLevel });
+      }
+      this.days = next;
+      this.persisted = this.writeConfigToDisk();
 
+      let sent = false;
+      for (const day of next) {
+        const level = effectiveLevel === 'basic' ? 'basic' : day.level;
+        const result = await this.sendDay(day, level);
+        if (result === 'failed' || !this.days.includes(day)) continue;
+        if (result === 'sent') sent = true;
+        if (day.utcDay === today) {
+          this.lastSentUtcDay = today;
+        } else {
+          this.days = this.days.filter((item) => item !== day);
+          this.sentPayloads.delete(day.id);
+        }
+        this.persisted = this.writeConfigToDisk();
+      }
+      return sent;
+    } finally {
+      this.flushing = false;
+    }
+  }
+
+  private async sendDay(
+    day: TelemetryDay,
+    level: Exclude<TelemetryLevel, 'off'>,
+  ): Promise<'sent' | 'unchanged' | 'failed'> {
+    if (!isAllowedEndpoint(this.endpoint, this.allowLoopbackEndpoint)) return 'failed';
     let payload: string;
     try {
-      const batch = await this.buildBatch(effectiveLevel);
-      payload = JSON.stringify(batch);
-      if (Buffer.byteLength(payload, 'utf8') > TELEMETRY_MAX_PAYLOAD_BYTES) {
-        return false;
-      }
+      payload = JSON.stringify(await this.buildBatch(level, day));
     } catch {
-      return false;
+      return 'failed';
     }
-
-    // Re-check right before network egress in case user turned telemetry off during async build.
-    if (this.getEffectiveLevel() === 'off') {
-      return false;
-    }
+    if (Buffer.byteLength(payload, 'utf8') > TELEMETRY_MAX_PAYLOAD_BYTES) return 'failed';
+    if (this.sentPayloads.get(day.id) === payload) return 'unchanged';
+    // Telemetry may have been turned off, which drops the day, while the batch was built.
+    if (this.getEffectiveLevel() === 'off' || !this.days.includes(day)) return 'failed';
 
     const controller = new AbortController();
     this.inFlight = controller;
@@ -368,15 +458,11 @@ export class TelemetryClient {
         redirect: 'error',
         signal: controller.signal,
       });
-      if (!response.ok) return false;
-      // Only mark sent if telemetry was not turned off while the request was in flight.
-      if (this.getEffectiveLevel() !== 'off') {
-        this.lastSentUtcDay = utcDay;
-        this.writeConfigToDisk();
-      }
-      return true;
+      if (!response.ok) return 'failed';
+      if (this.days.includes(day)) this.sentPayloads.set(day.id, payload);
+      return 'sent';
     } catch {
-      return false;
+      return 'failed';
     } finally {
       clearTimeout(timer);
       if (this.inFlight === controller) {
@@ -398,13 +484,26 @@ export class TelemetryClient {
     }
   }
 
-  private currentDailyId(utcDay: string): string {
-    if (this.dailyToken && this.dailyToken.utcDay === utcDay) {
-      return this.dailyToken.id;
+  private currentDay(): { readonly utcDay: string; readonly id: string } {
+    const utcDay = formatUtcDay(this.now());
+    const open = this.days.find((day) => day.utcDay === utcDay);
+    if (open) return open;
+    if (this.nextId?.utcDay !== utcDay) {
+      this.nextId = { utcDay, id: randomBytes(16).toString('hex') };
     }
-    const id = randomBytes(16).toString('hex');
-    this.dailyToken = { utcDay, id };
-    return id;
+    return this.nextId;
+  }
+
+  /**
+   * Another Kator on this computer may have changed the level or started the day. The file is not
+   * trusted when this process could not save its own choice to it.
+   */
+  private readSharedConfig(): void {
+    if (!this.persisted) return;
+    const stored = this.readConfigFromDisk();
+    this.level = stored.level;
+    this.lastSentUtcDay = stored.lastSentUtcDay ?? null;
+    this.days = stored.days ?? [];
   }
 
   private async collectEnvironment(): Promise<TelemetryEnvironment> {
@@ -418,7 +517,7 @@ export class TelemetryClient {
     }
     return {
       appVersion: this.appVersion,
-      channel: this.channel,
+      channel: this.readChannel(),
       os: bucketOs(process.platform, os.release()),
       arch: bucketArch(process.arch),
       locale: this.locale,
@@ -437,6 +536,7 @@ export class TelemetryClient {
       const parsed = JSON.parse(fs.readFileSync(this.configFilePath, 'utf8')) as {
         level?: unknown;
         lastSentUtcDay?: unknown;
+        days?: unknown;
       };
       const level = isTelemetryLevel(parsed.level) ? parsed.level : 'off';
       const lastSentUtcDay =
@@ -444,7 +544,8 @@ export class TelemetryClient {
         /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastSentUtcDay)
           ? parsed.lastSentUtcDay
           : undefined;
-      return lastSentUtcDay ? { level, lastSentUtcDay } : { level };
+      const days = Array.isArray(parsed.days) ? parsed.days.filter(isTelemetryDay) : [];
+      return { level, days, ...(lastSentUtcDay ? { lastSentUtcDay } : {}) };
     } catch {
       return { level: 'off' };
     }
@@ -453,9 +554,11 @@ export class TelemetryClient {
   private writeConfigToDisk(): boolean {
     try {
       fs.mkdirSync(this.diagnosticsDir, { recursive: true });
-      const data: PersistedTelemetryConfig = this.lastSentUtcDay
-        ? { level: this.level, lastSentUtcDay: this.lastSentUtcDay }
-        : { level: this.level };
+      const data: PersistedTelemetryConfig = {
+        level: this.level,
+        ...(this.lastSentUtcDay ? { lastSentUtcDay: this.lastSentUtcDay } : {}),
+        ...(this.days.length > 0 ? { days: this.days } : {}),
+      };
       fs.writeFileSync(this.configFilePath, JSON.stringify(data, null, 2), 'utf8');
       return true;
     } catch {

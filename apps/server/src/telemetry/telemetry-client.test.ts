@@ -15,9 +15,11 @@ import {
   TelemetryClient,
   createDefaultServerConfig,
   createLoopbackCapabilityToken,
+  readTelemetryChannel,
   startLocalServer,
   type TelemetryFetch,
 } from '../index.js';
+import { appVersion } from '../runtime-tools.js';
 
 const tempDirs: string[] = [];
 
@@ -88,7 +90,7 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('sends one daily basic aggregate without fullOnly, rotates dailyId across UTC days, and never persists dailyId', async () => {
+  it('sends one daily basic aggregate without fullOnly, and rotates dailyId across UTC days', async () => {
     const dir = makeTempDir('kator-telemetry-basic-');
     let nowMs = Date.parse('2026-12-29T10:00:00.000Z');
     const diagnostics = new DiagnosticsStore({
@@ -141,7 +143,7 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
 
     client.setLevel('basic');
     expect(await client.flushIfDue()).toBe(true);
-    // Second flush on the same UTC day is skipped.
+    // Nothing changed, so a second check sends nothing.
     expect(await client.flushIfDue()).toBe(false);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy.mock.calls[0]?.[0]).toBe(DEFAULT_TELEMETRY_ENDPOINT);
@@ -161,10 +163,6 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     expect(day1.counts.agentTurns.byOrigin.mcp).toBe(1);
     expect(day1.counts.errorsByCode['EXPORT_FFMPEG_FAILED']).toBe(1);
 
-    // Persisted config never contains dailyId.
-    const rawConfig = fs.readFileSync(path.join(dir, 'telemetry.json'), 'utf8');
-    expect(rawConfig).not.toContain(day1.dailyId);
-
     // Advance to next UTC day: dailyId rotates to a fresh random token and full includes histograms.
     nowMs = Date.parse('2026-12-30T01:00:00.000Z');
     diagnostics.record({ type: 'export.completed', outcome: 'success', durationMs: 2500 });
@@ -179,6 +177,167 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     expect(day2.dailyId).not.toBe(day1.dailyId);
     expect(day2.level).toBe('full');
     expect(day2.fullOnly?.durationBuckets.exports['1-5s']).toBe(1);
+
+    // The finished day leaves no ID behind.
+    const rawConfig = fs.readFileSync(path.join(dir, 'telemetry.json'), 'utf8');
+    expect(rawConfig).not.toContain(day1.dailyId);
+  });
+
+  describe('send schedule', () => {
+    function setup(start = '2026-12-29T10:00:00.000Z') {
+      const dir = makeTempDir('kator-telemetry-schedule-');
+      const clock = { ms: Date.parse(start) };
+      const sent: TelemetryBatch[] = [];
+      const response = { ok: true };
+      const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir, now: () => clock.ms });
+      const open = (env: NodeJS.ProcessEnv = {}) =>
+        new TelemetryClient({
+          diagnosticsDir: dir,
+          diagnostics,
+          env,
+          now: () => clock.ms,
+          fetchImpl: async (_url, init) => {
+            if (response.ok) sent.push(JSON.parse(String(init?.body)) as TelemetryBatch);
+            return { ok: response.ok, status: response.ok ? 202 : 503 };
+          },
+        });
+      const exportOnce = () =>
+        diagnostics.record({ type: 'export.completed', outcome: 'success', durationMs: 2500 });
+      const config = () => fs.readFileSync(path.join(dir, 'telemetry.json'), 'utf8');
+      return { clock, sent, response, open, exportOnce, config };
+    }
+
+    it('sends new totals for the same day with the same ID, also after a restart', async () => {
+      const { sent, open, exportOnce } = setup();
+      const first = open();
+      first.setLevel('basic');
+      const preview = (await first.getStatus()).preview;
+      exportOnce();
+      expect(await first.flushIfDue()).toBe(true);
+      exportOnce();
+      expect(await first.flushIfDue()).toBe(true);
+      first.close();
+
+      exportOnce();
+      expect(await open().flushIfDue()).toBe(true);
+      expect(sent.map((batch) => batch.counts.exports.completed)).toEqual([1, 2, 3]);
+      expect(new Set(sent.map((batch) => batch.dailyId))).toEqual(new Set([preview.dailyId]));
+    });
+
+    it('sends the final totals of the day before at the next start, then forgets its ID', async () => {
+      const { clock, sent, response, open, exportOnce, config } = setup();
+      const first = open();
+      first.setLevel('basic');
+      await first.flushIfDue();
+      exportOnce();
+      first.close();
+
+      clock.ms = Date.parse('2026-12-30T08:00:00.000Z');
+      const second = open();
+      second.setLevel('full');
+      response.ok = false;
+      expect(await second.flushIfDue()).toBe(false);
+      expect(config()).toContain(sent[0]!.dailyId);
+
+      response.ok = true;
+      expect(await second.flushIfDue()).toBe(true);
+      expect(sent.map((batch) => batch.utcDay)).toEqual(['2026-12-29', '2026-12-29', '2026-12-30']);
+      expect(sent[1]).toMatchObject({ dailyId: sent[0]!.dailyId, level: 'basic' });
+      expect(sent[1]!.counts.exports.completed).toBe(1);
+      expect(sent[1]!.fullOnly).toBeUndefined();
+      expect(sent[2]!.dailyId).not.toBe(sent[0]!.dailyId);
+      expect(config()).not.toContain(sent[0]!.dailyId);
+    });
+
+    it('drops a day the collector no longer accepts', async () => {
+      const { clock, sent, open, config } = setup();
+      const client = open();
+      client.setLevel('basic');
+      await client.flushIfDue();
+      clock.ms = Date.parse('2027-01-01T08:00:00.000Z');
+      await open().flushIfDue();
+      expect(sent.map((batch) => batch.utcDay)).toEqual(['2026-12-29', '2027-01-01']);
+      expect(config()).not.toContain(sent[0]!.dailyId);
+    });
+
+    it('deletes the saved ID on off and does not count the same day twice when turned on again', async () => {
+      const { clock, sent, open, exportOnce, config } = setup();
+      const client = open();
+      client.setLevel('basic');
+      await client.flushIfDue();
+      client.setLevel('off');
+      expect(config()).not.toContain(sent[0]!.dailyId);
+
+      client.setLevel('basic');
+      exportOnce();
+      expect(await client.flushIfDue()).toBe(false);
+      clock.ms = Date.parse('2026-12-30T08:00:00.000Z');
+      expect(await client.flushIfDue()).toBe(true);
+      expect(sent.map((batch) => batch.utcDay)).toEqual(['2026-12-29', '2026-12-30']);
+    });
+
+    it('deletes the saved ID when the environment turns telemetry off', async () => {
+      const { sent, open, config } = setup();
+      const client = open();
+      client.setLevel('basic');
+      await client.flushIfDue();
+      open({ DO_NOT_TRACK: '1' });
+      expect(config()).not.toContain(sent[0]!.dailyId);
+    });
+
+    it('follows a choice made in another Kator on this computer', async () => {
+      const { sent, open } = setup();
+      const one = open();
+      one.setLevel('basic');
+      const two = open();
+      await one.flushIfDue();
+      await two.flushIfDue();
+      expect(new Set(sent.map((batch) => batch.dailyId)).size).toBe(1);
+      one.setLevel('off');
+      expect(await two.flushIfDue()).toBe(false);
+      expect(two.getLevel()).toBe('off');
+    });
+
+    it('checks one minute after start or after opting in, then every hour, until closed', async () => {
+      vi.useFakeTimers();
+      try {
+        const client = setup().open();
+        const flush = vi.spyOn(client, 'flushIfDue').mockResolvedValue(false);
+        client.startPeriodicFlush();
+        vi.advanceTimersByTime(60_000);
+        expect(flush).toHaveBeenCalledTimes(1);
+        client.setLevel('basic');
+        vi.advanceTimersByTime(60_000);
+        expect(flush).toHaveBeenCalledTimes(2);
+        vi.advanceTimersByTime(2 * 60 * 60 * 1000);
+        expect(flush).toHaveBeenCalledTimes(4);
+        client.close();
+        vi.advanceTimersByTime(24 * 60 * 60 * 1000);
+        expect(flush).toHaveBeenCalledTimes(4);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('reports the app version and the update channel', async () => {
+    const stateDir = makeTempDir('kator-telemetry-channel-');
+    expect(readTelemetryChannel(stateDir, false, {})).toBe('source');
+    expect(readTelemetryChannel(stateDir, true, {})).toBe('stable');
+    expect(readTelemetryChannel(stateDir, true, { KATOR_UPDATE_CHANNEL: 'test' })).toBe('test');
+    fs.mkdirSync(path.join(stateDir, 'updates'));
+    fs.writeFileSync(path.join(stateDir, 'updates', 'test-channel'), '');
+    expect(readTelemetryChannel(stateDir, true, {})).toBe('test');
+
+    const client = new TelemetryClient({
+      diagnosticsDir: stateDir,
+      diagnostics: new DiagnosticsStore({ diagnosticsDir: stateDir }),
+      env: {},
+      channel: () => readTelemetryChannel(stateDir, true, {}),
+    });
+    const { env } = (await client.getStatus()).preview;
+    expect(env.channel).toBe('test');
+    expect(env.appVersion).toBe(appVersion());
   });
 
   it('aborts in-flight requests and sends zero opt-out ping when switched to off', async () => {
