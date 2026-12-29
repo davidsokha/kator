@@ -13,6 +13,7 @@ import { loadProviderCatalog } from './agent/provider-catalog.js';
 import { SessionManager } from './agent/session-manager.js';
 import {
   DiagnosticsStore,
+  TelemetryClient,
   createDefaultServerConfig,
   createLoopbackCapabilityToken,
   startLocalServer,
@@ -240,6 +241,16 @@ async function main(): Promise<void> {
       diagnostics.record(event);
     },
   });
+  const telemetry = new TelemetryClient({
+    diagnosticsDir: path.join(stateDir, 'diagnostics'),
+    diagnostics,
+    readHardware: async () => ({
+      cudaInstalled:
+        process.platform === 'win32' &&
+        process.arch === 'x64' &&
+        Boolean(localModels.installedFile(CUDA_VOICE_ID, CUDA_VOICE_BINARY)),
+    }),
+  });
   const providerAccounts = new ProviderAccountManager({
     executables: installedLocalProviders,
     canInstall: canUseLocalProviders,
@@ -260,6 +271,7 @@ async function main(): Promise<void> {
       library,
       localModels,
       diagnostics,
+      telemetry,
       localTasks: new LocalTaskSupervisor({
         taskDir: path.join(stateDir, 'local-tasks'),
         kramaRoot: localModels.directoryFor('krama-km'),

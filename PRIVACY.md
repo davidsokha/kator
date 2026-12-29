@@ -22,7 +22,15 @@ Future update checks, downloads and optional analytics are separate purposes. Di
 
 Diagnostic logs use a closed allowlist (`kator.diagnostics.v1`) and exclude raw prompts, responses, media, thumbnails, transcripts, paths, credentials, raw exception messages, tool arguments, project names, asset fingerprints, and stable user/device identifiers. Support bundles are generated locally (`GET /api/diagnostics` or **Settings → General → Privacy & diagnostics**), sanitized, inspectable, and shared only by a separate deliberate action. Local diagnostic retention is bounded to 30 days and 50 MiB (`POST /api/diagnostics/clear`, `POST /api/diagnostics/settings`). Clearing or disabling diagnostics does not delete projects, creative history, or required recovery records.
 
-Any later remote analytics or automatic crash reporting requires a separate approved design, explicit opt-in (off by default), documented fields/destination/retention, revocation, deletion procedures and tested redaction. Do not describe data as anonymous unless re-identification risks are evaluated, including transport metadata such as IP addresses.
+## Optional usage and reliability telemetry
+
+Optional remote telemetry is **Off by default** and controlled in **Settings → General → Privacy & diagnostics** (`Off`, `Basic`, `Full`), or disabled globally with `KATOR_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1`.
+
+- **Off (default):** Kator sends nothing—not even an opt-out ping. Switching to `Off` cancels any in-flight request immediately and discards the current daily token.
+- **Basic (opt-in):** Sends at most one daily aggregate (`kator.telemetry.v1`) to Kator's first-party endpoint (`https://telemetry.kator.app/v1/ingest`) with a random 16-byte `dailyId` rotated every UTC day and never persisted across days. Includes coarse environment buckets (`appVersion`, `channel`, `os`, `arch`, `locale`, `ramBucket`, `gpuVendor`, `vramBucket`, `cudaInstalled`), daily feature/export/model-download/agent counts, and closed error codes. Never includes prompts, responses, media, transcripts, file paths, project names, custom model or voice names, connected MCP agent names, or provider credentials.
+- **Full (opt-in):** Adds coarse duration buckets (`<1s` to `2m+`) and closed crash exit codes—never raw stack traces or memory dumps.
+
+You can inspect the exact live JSON batch under **Preview sent data** before turning telemetry on. The collector runs on Cloudflare Workers (`telemetry.kator.app`); Cloudflare's edge receives your IP address and request headers in transit, but the collector discards IP addresses and headers before storage and deletes daily aggregates after 90 days. Because IP addresses are present in transit, this data is described as pseudonymous/minimized rather than strictly anonymous. Turning telemetry off stops all future sends; already transmitted daily aggregates expire automatically under the 90-day retention schedule.
 
 ## Contact and changes
 

@@ -146,6 +146,7 @@ import type {
 } from '@kator/contracts';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
 import { DiagnosticsStore } from './diagnostics/diagnostics-store.js';
+import { TelemetryClient, isTelemetryLevel } from './telemetry/telemetry-client.js';
 import { kramaConfigured, managedKrama, resolveKrama } from './krama.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
@@ -266,6 +267,21 @@ export {
   type DiagnosticEventInput,
   type DiagnosticsStoreOptions,
 } from './diagnostics/diagnostics-store.js';
+export {
+  TelemetryClient,
+  bucketArch,
+  bucketDurationMs,
+  bucketGpuVendor,
+  bucketOs,
+  bucketRamBytes,
+  bucketVramBytes,
+  formatUtcDay,
+  isTelemetryLevel,
+  resolveTelemetryEnvLock,
+  type TelemetryClientOptions,
+  type TelemetryFetch,
+  type TelemetryHardwareSnapshot,
+} from './telemetry/telemetry-client.js';
 
 export interface ServerRuntimeConfig {
   readonly host: string;
@@ -2540,6 +2556,7 @@ export function handleLocalRequest(
   localTasks?: LocalTaskSupervisor,
   providerAccounts?: ProviderAccountManager,
   diagnostics?: DiagnosticsStore,
+  telemetry?: TelemetryClient,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -3171,6 +3188,45 @@ export function handleLocalRequest(
           );
         }
         const updated = diagnosticsStore.setEnabled(body['enabled']);
+        writeJson(res, updated.persisted ? 200 : 500, updated);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ServerOperationError) {
+          writeJson(res, err.statusCode, { error: err.code, message: err.message });
+          return;
+        }
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
+    return;
+  }
+
+  if (telemetry && url.pathname === '/api/telemetry') {
+    if (req.method === 'GET') {
+      void telemetry
+        .getStatus()
+        .then((status) => writeJson(res, 200, status))
+        .catch((err: unknown) => {
+          const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+          writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+        });
+      return;
+    }
+    writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+    return;
+  }
+
+  if (telemetry && url.pathname === '/api/telemetry/settings' && req.method === 'POST') {
+    void readJsonBody(req)
+      .then((body) => {
+        if (!isTelemetryLevel(body['level'])) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'telemetry settings require level off, basic, or full',
+            400,
+          );
+        }
+        const updated = telemetry.setLevel(body['level']);
         writeJson(res, updated.persisted ? 200 : 500, updated);
       })
       .catch((err: unknown) => {
@@ -4006,6 +4062,8 @@ export interface LibraryOptions {
   readonly providerAccounts?: ProviderAccountManager | undefined;
   /** App-profile diagnostic store; defaults to `<stateDir>/diagnostics` when library mode is enabled. */
   readonly diagnostics?: DiagnosticsStore | undefined;
+  /** Opt-in remote telemetry client (off by default); defaults to app-profile store when library mode is enabled. */
+  readonly telemetry?: TelemetryClient | undefined;
 }
 
 async function handleLocalModelsRequest(
@@ -4433,6 +4491,13 @@ export async function startLocalServer(
       modelsDir: path.join(resolveStateDir(), 'models'),
       ...(appDiagnostics ? { onDiagnostic: (event) => appDiagnostics.record(event) } : {}),
     });
+  const appTelemetry = appDiagnostics
+    ? (libraryOptions?.telemetry ??
+      new TelemetryClient({
+        diagnosticsDir: path.join(resolveStateDir(), 'diagnostics'),
+        diagnostics: appDiagnostics,
+      }))
+    : undefined;
   const generatedClips = new GeneratedClipMaker(localModels);
   const voiceHere = { stateDir: resolveStateDir(), models: localModels, tasks: localTasks };
   const speech = localSpeech(voiceHere);
@@ -4504,6 +4569,7 @@ export async function startLocalServer(
         localTasks,
         libraryOptions?.providerAccounts,
         appDiagnostics,
+        appTelemetry,
       );
     } catch (err) {
       // One request that throws must not stop the server for the rest of the editor.
@@ -4526,6 +4592,7 @@ export async function startLocalServer(
       }
       actualPort = address.port;
       appDiagnostics?.startIdleRetention();
+      appTelemetry?.startPeriodicFlush();
       if (runtime && runtime.sessionManager.diagnostics !== appDiagnostics) {
         runtime.sessionManager.diagnostics.startIdleRetention();
       }
@@ -4546,6 +4613,7 @@ export async function startLocalServer(
       }
       if (runtime) await stopRuntime(runtime, appDiagnostics);
       appDiagnostics?.stopIdleRetention();
+      appTelemetry?.close();
       generatedClips.close();
       speech.close();
       dubber.close();

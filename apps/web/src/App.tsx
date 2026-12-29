@@ -661,6 +661,8 @@ export function App() {
             read: () => client.getDiagnostics(),
             setEnabled: (enabled) => client.setDiagnosticsEnabled(enabled),
             clear: () => client.clearDiagnostics(),
+            readTelemetry: () => client.getTelemetry(),
+            setTelemetryLevel: (level) => client.setTelemetryLevel(level),
           }
         : undefined,
     [client],

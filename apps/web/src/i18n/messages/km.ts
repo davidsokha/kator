@@ -1844,6 +1844,28 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.diagnostics.clearDesc': 'លុបកំណត់ហេតុវិនិច្ឆ័យក្នុងម៉ាស៊ីនចេញពីកុំព្យូទ័រនេះ។',
   'settings.diagnostics.clearKeepNotice': 'គម្រោង ឯកសារមេឌៀ ការជជែក និងចំណុចស្តារឡើងវិញមិនត្រូវបានកែប្រែទេ។',
   'settings.diagnostics.confirmClearBtn': 'សម្អាតកំណត់ហេតុ',
+  'settings.diagnostics.telemetryLabel': 'ស្ថិតិការប្រើប្រាស់ និងភាពទុកចិត្តបាន',
+  'settings.diagnostics.telemetryOff': 'បិទ',
+  'settings.diagnostics.telemetryBasic': 'មូលដ្ឋាន',
+  'settings.diagnostics.telemetryFull': 'ពេញលេញ',
+  'settings.diagnostics.telemetryOffHint':
+    'បិទតាមលំនាំដើម។ Kator មិនផ្ញើអ្វីឡើយនៅពេលបិទ សូម្បីតែសញ្ញាឈប់ប្រើក៏ដោយ។',
+  'settings.diagnostics.telemetryBasicHint':
+    'ផ្ញើសេចក្តីសង្ខេបប្រចាំថ្ងៃមួយដងនៃក្រុមផ្នែករឹង ចំនួនមុខងារ និងលេខកូដកំហុស ដោយប្រើលេខសម្គាល់ចៃដន្យប្តូររៀងរាល់ថ្ងៃ។',
+  'settings.diagnostics.telemetryFullHint':
+    'បន្ថែមក្រុមរយៈពេល និងលេខកូដគាំង។ មិនដែលផ្ញើសំណួរ ឯកសារ ទីតាំង អត្ថបទសន្ទនា ឬដានកំហុសទេ។',
+  'settings.diagnostics.telemetryLocked': 'ត្រូវបានបិទដោយអថេរបរិស្ថាន ({env})។',
+  'settings.diagnostics.telemetryPreviewLabel': 'ទិន្នន័យតេឡេម៉េទ្រីដែលចែករំលែក',
+  'settings.diagnostics.telemetryPreviewHint':
+    'ផ្ញើទៅ {endpoint} តែនៅពេលជ្រើស មូលដ្ឋាន ឬ ពេញលេញ ប៉ុណ្ណោះ។',
+  'settings.diagnostics.telemetryPreviewBtn': 'មើលទិន្នន័យដែលផ្ញើជាមុន',
+  'settings.diagnostics.telemetryPreviewTitle': 'ការមើលទិន្នន័យតេឡេម៉េទ្រីជាមុន',
+  'settings.diagnostics.telemetryPreviewDesc':
+    'JSON ប្រចាំថ្ងៃពិតប្រាកដដែលផ្ញើទៅ {endpoint} ប្រសិនបើអ្នកយល់ព្រម។ លេខសម្គាល់ប្តូររៀងរាល់ថ្ងៃ UTC ហើយមិនត្រូវបានរក្សាទុកឆ្លងថ្ងៃទេ។',
+  'settings.diagnostics.telemetryPreviewOffNotice':
+    'តេឡេម៉េទ្រីកំពុងបិទ — គ្មានអ្វីកំពុងត្រូវបានផ្ញើទេ។ នេះជាអ្វីដែលកម្រិតមូលដ្ឋាននឹងផ្ញើថ្ងៃនេះ។',
+  'settings.diagnostics.telemetryPreviewOnNotice':
+    'Kator ផ្ញើច្រើនបំផុតមួយដងក្នុងមួយថ្ងៃ UTC ហើយមិនដែលរួមបញ្ចូលសំណួរ មេឌៀ អត្ថបទសន្ទនា ទីតាំង ឬឈ្មោះផ្ទាល់ខ្លួនទេ។',
   'settings.localAi.whisperAbout': 'បម្លែងសំឡេងនិយាយជាច្រើនភាសាទៅជាអត្ថបទ។',
   'settings.localAi.kramaAbout': 'បម្លែងសំឡេងនិយាយខ្មែរទៅជាអត្ថបទ។ ក្នុងផ្ទាំងអត្ថបទ សូមជ្រើស ត្រឹមត្រូវ និង ខ្មែរ។',
   'settings.localAi.cohereNanoAbout':

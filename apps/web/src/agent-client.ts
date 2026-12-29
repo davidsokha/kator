@@ -15,6 +15,9 @@ import type {
   HardwareInfo,
   LocalModelsResponse,
   ProviderAccountsResponse,
+  TelemetryLevel,
+  TelemetrySettingsResponse,
+  TelemetryStatusResponse,
   UploadsResponse,
   LocalTaskStatus,
   LocalTasksResponse,
@@ -776,6 +779,14 @@ export class KatorAgentRpcClient {
 
   clearDiagnostics(): Promise<DiagnosticClearResponse> {
     return this.request('POST', '/api/diagnostics/clear');
+  }
+
+  getTelemetry(): Promise<TelemetryStatusResponse> {
+    return this.request('GET', '/api/telemetry');
+  }
+
+  setTelemetryLevel(level: TelemetryLevel): Promise<TelemetrySettingsResponse> {
+    return this.request('POST', '/api/telemetry/settings', { level });
   }
 
   listLocalModels(): Promise<LocalModelsResponse> {
