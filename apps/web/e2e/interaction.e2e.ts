@@ -251,7 +251,7 @@ test('collapses the sidebar without leaving space or remounting the preview', as
   if (shots) await page.screenshot({ path: path.join(shots, 'sidebar-expanded.png') });
 
   const pane = page.locator('.kator-sidebar-pane');
-  await expect(pane).toHaveCSS('transition-property', 'none');
+  // The sidebar opens and closes in one step, so the preview and timeline never slide along.
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   for (const expanded of [false, true]) {
     const widths = await pane.evaluate(
@@ -273,7 +273,7 @@ test('collapses the sidebar without leaving space or remounting the preview', as
     expect(
       widths.some((width) => width > 8 && width < openWidth - 8),
       widths.join(', '),
-    ).toBe(true);
+    ).toBe(false);
     expect(widths.at(-1)).toBeCloseTo(expanded ? openWidth : 0, 0);
   }
   expect(await project.revision()).toBe(before);
