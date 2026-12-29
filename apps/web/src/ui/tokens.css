@@ -273,7 +273,8 @@
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+    /* Exactly zero: any other value animates every property, so sizes would land a frame late. */
+    transition-duration: 0s !important;
   }
 }
 

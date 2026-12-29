@@ -228,11 +228,8 @@
   overflow: hidden;
 }
 
-.kator-sidebar-pane {
-  max-inline-size: var(--resizable-panel-size, 280px);
-  transition: max-inline-size 160ms ease-in-out;
-}
-
+/* Panels never animate their size or place: the saved size arrives right after they appear, and
+   the preview and timeline would move along with it. */
 .kator-sidebar-pane--closed {
   max-inline-size: 0;
 }
@@ -247,16 +244,6 @@
   .kator-editor-top-row > .kator-resizable-pane:last-child:not(:first-child) {
     flex-basis: clamp(216px, 25vw, 232px) !important;
     max-inline-size: clamp(216px, 25vw, 232px) !important;
-  }
-}
-
-.kator-editor-columns:has(> .kator-sidebar-divider[data-dragging]) > .kator-sidebar-pane {
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .kator-sidebar-pane {
-    transition: none;
   }
 }
 
@@ -323,36 +310,6 @@
   min-height: 0;
   background-color: var(--kator-surface-elevated);
   overflow: hidden;
-}
-
-.kator-side-panel--left {
-  animation: kator-panel-enter-left var(--kator-duration-normal) cubic-bezier(0.2, 0, 0, 1);
-}
-
-.kator-side-panel--right {
-  animation: kator-panel-enter-right var(--kator-duration-normal) cubic-bezier(0.2, 0, 0, 1);
-}
-
-@keyframes kator-panel-enter-left {
-  from {
-    opacity: 0;
-    transform: translateX(-12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes kator-panel-enter-right {
-  from {
-    opacity: 0;
-    transform: translateX(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
 }
 
 .kator-side-panel--left,

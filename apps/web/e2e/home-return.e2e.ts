@@ -1,0 +1,74 @@
+import type { Page } from '@playwright/test';
+import { expect, openEditor, test } from './harness.js';
+
+/** Opens the project again from Home and returns each distinct layout that was painted. */
+async function layoutsOnReturn(page: Page, extra: string): Promise<string[]> {
+  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(page.locator('.kator-home-back')).toBeVisible();
+  return page.evaluate(async (panel) => {
+    const parts = [
+      '.kator-header-brand',
+      '.kator-workspace-sidebar',
+      '.kator-center-column',
+      '.kator-preview-stage',
+      '.kator-side-panel--right',
+      '.kator-timeline-toolbar',
+      '.kator-timeline-clip',
+      panel,
+    ];
+    document.querySelector<HTMLElement>('.kator-home-back')!.click();
+    const seen: string[] = [];
+    const start = performance.now();
+    while (performance.now() - start < 600) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const layout = parts
+        .map((part) => {
+          const rect = document.querySelector(part)?.getBoundingClientRect();
+          return rect?.width
+            ? `${part} ${[rect.x, rect.y, rect.width, rect.height].map(Math.round).join(',')}`
+            : `${part} missing`;
+        })
+        .join(' | ');
+      if (seen.at(-1) !== layout) seen.push(layout);
+    }
+    return seen;
+  }, extra);
+}
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`coming back from Home moves nothing (motion: ${reducedMotion})`, async ({
+    page,
+    project,
+  }) => {
+    await project.revision();
+    await page.emulateMedia({ reducedMotion });
+    // Not stabilized: that would turn off the motion this is about.
+    await openEditor(page, { stabilize: false });
+    // A saved width other than the default, which arrives after the panels appear.
+    const divider = page.locator('.kator-sidebar-divider');
+    const box = (await divider.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 70, box.y + 200, { steps: 4 });
+    await page.mouse.up();
+    const sidebar = page.locator('.kator-workspace-sidebar');
+    const width = (await sidebar.boundingBox())!.width;
+    expect(width).toBeGreaterThan(box.x + 50);
+
+    for (const [tab, panel] of [
+      ['#tab-media', '.kator-side-panel--left'],
+      ['#tab-agent', '.kator-chat-model'],
+    ] as const) {
+      await page.locator(tab).click();
+      const layouts = await layoutsOnReturn(page, panel);
+      expect(layouts).toHaveLength(1);
+      expect(layouts[0]).not.toContain('missing');
+      expect((await sidebar.boundingBox())!.width).toBeCloseTo(width, 0);
+    }
+
+    await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+    expect((await sidebar.boundingBox())?.width ?? 0).toBe(0);
+    await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+    expect((await sidebar.boundingBox())!.width).toBeCloseTo(width, 0);
+  });
+}
