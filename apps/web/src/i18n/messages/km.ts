@@ -1853,7 +1853,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.diagnostics.telemetryBasicHint':
     'ផ្ញើចំនួនសរុបប្រចាំថ្ងៃនៃក្រុមផ្នែករឹង ចំនួនមុខងារ និងលេខកូដកំហុស ដោយប្រើលេខសម្គាល់ចៃដន្យប្តូររៀងរាល់ថ្ងៃ ហើយធ្វើបច្ចុប្បន្នភាពច្រើនបំផុតម្តងក្នុងមួយម៉ោង។',
   'settings.diagnostics.telemetryFullHint':
-    'បន្ថែមក្រុមរយៈពេល និងលេខកូដគាំង។ មិនដែលផ្ញើសំណួរ ឯកសារ ទីតាំង អត្ថបទសន្ទនា ឬដានកំហុសទេ។',
+    'បន្ថែមក្រុមរយៈពេល លេខកូដគាំង ម៉ូដែលស៊ីភីយូ និងកាតក្រាហ្វិក ព្រមទាំងទំហំអង្គចងចាំ និងទំហំផ្ទុកដែលបានបង្គត់។ មិនដែលផ្ញើសំណួរ ឯកសារ ទីតាំង អត្ថបទសន្ទនា ឬដានកំហុសទេ។',
   'settings.diagnostics.telemetryLocked': 'ត្រូវបានបិទដោយអថេរបរិស្ថាន ({env})។',
   'settings.diagnostics.telemetryPreviewLabel': 'ទិន្នន័យតេឡេម៉េទ្រីដែលចែករំលែក',
   'settings.diagnostics.telemetryPreviewHint':

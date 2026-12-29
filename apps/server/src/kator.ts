@@ -19,6 +19,8 @@ import {
   createLoopbackCapabilityToken,
   startLocalServer,
 } from './index.js';
+import { readHardware } from './hardware.js';
+import { rememberHardware } from './telemetry/telemetry-hardware.js';
 import { setMediaCacheProfile } from './media-proxy.js';
 import { readPreviewStorage } from './preview-storage.js';
 import { defaultProjectLibrary } from './project-library.js';
@@ -242,11 +244,24 @@ async function main(): Promise<void> {
       diagnostics.record(event);
     },
   });
+  const localTasks = new LocalTaskSupervisor({
+    taskDir: path.join(stateDir, 'local-tasks'),
+    kramaRoot: localModels.directoryFor('krama-km'),
+    ...(process.platform === 'win32' && process.arch === 'x64'
+      ? {
+          installedCudaVoice: () => localModels.installedFile(CUDA_VOICE_ID, CUDA_VOICE_BINARY),
+        }
+      : {}),
+  });
+  const readComputer = rememberHardware(async () =>
+    readHardware({ storageDir: localModels.modelsDir, localAi: await localTasks.hardware() }),
+  );
   const telemetry = new TelemetryClient({
     diagnosticsDir: path.join(stateDir, 'diagnostics'),
     diagnostics,
     channel: () => readTelemetryChannel(stateDir),
     readHardware: async () => ({
+      computer: await readComputer(),
       cudaInstalled:
         process.platform === 'win32' &&
         process.arch === 'x64' &&
@@ -274,15 +289,7 @@ async function main(): Promise<void> {
       localModels,
       diagnostics,
       telemetry,
-      localTasks: new LocalTaskSupervisor({
-        taskDir: path.join(stateDir, 'local-tasks'),
-        kramaRoot: localModels.directoryFor('krama-km'),
-        ...(process.platform === 'win32' && process.arch === 'x64'
-          ? {
-              installedCudaVoice: () => localModels.installedFile(CUDA_VOICE_ID, CUDA_VOICE_BINARY),
-            }
-          : {}),
-      }),
+      localTasks,
       createSessionManager,
       providerAccounts,
       onProjectOpened: (opened) => {

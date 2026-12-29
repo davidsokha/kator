@@ -6,8 +6,9 @@ import type { HardwareGraphics, HardwareInfo } from '@kator/contracts';
 import type { GpuDevice } from './gpu-selection.js';
 
 /**
- * Read-only facts about this computer, collected when Settings → Hardware asks. Nothing is stored,
- * logged or sent anywhere, and no serial number, host name or user name is read.
+ * Read-only facts about this computer for Settings → Hardware. Nothing is stored or logged, and no
+ * serial number, host name or user name is read. Opt-in telemetry sends only what
+ * `telemetry-hardware.ts` makes of them.
  */
 
 const TIMEOUT_MS = 5000;
