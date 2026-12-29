@@ -1,6 +1,7 @@
 import type { KatorErrorCode } from './index.js';
 import type { ProviderKind } from './gate3.js';
 import type { LocalModelId } from './local-models.js';
+import { LOCAL_TASK_ERROR_CODES, TTS_ERROR_CODES } from './local-tasks.js';
 
 export const DIAGNOSTIC_BUNDLE_SCHEMA_VERSION = 'kator.diagnostics.v1' as const;
 export const DIAGNOSTIC_MAX_RETENTION_DAYS = 30 as const;
@@ -21,9 +22,68 @@ export const DIAGNOSTIC_EVENT_TYPES = [
   'local_ai.download.completed',
   'local_ai.download.failed',
   'local_ai.download.cancelled',
+  'local_ai.task.completed',
+  'local_ai.task.failed',
+  'local_ai.task.cancelled',
 ] as const;
 
 export type DiagnosticEventType = (typeof DIAGNOSTIC_EVENT_TYPES)[number];
+
+export const DIAGNOSTIC_LOCAL_TASK_KINDS = [
+  'asr',
+  'ocr',
+  'tts',
+  'separation',
+  'generated_clip',
+  'beat_detect',
+] as const;
+
+export type DiagnosticLocalTaskKind = (typeof DIAGNOSTIC_LOCAL_TASK_KINDS)[number];
+
+export const DIAGNOSTIC_LOCAL_TASK_BACKENDS = ['cuda', 'vulkan', 'cpu', 'cpu-fallback'] as const;
+
+export type DiagnosticLocalTaskBackend = (typeof DIAGNOSTIC_LOCAL_TASK_BACKENDS)[number];
+
+export const DIAGNOSTIC_CLIP_ERROR_CODES = [
+  'CLIP_BROWSER_UNAVAILABLE',
+  'CLIP_RENDER_FAILED',
+  'CLIP_TIMEOUT',
+  'CLIP_CANCELLED',
+] as const;
+
+export type DiagnosticClipErrorCode = (typeof DIAGNOSTIC_CLIP_ERROR_CODES)[number];
+
+/**
+ * Closed error codes for local AI tasks and generated clips.
+ * Kept separate from KATOR_ERROR_CODES so kator.telemetry.v1 never emits
+ * unapproved codes before the remote collector accepts them.
+ */
+export const DIAGNOSTIC_LOCAL_TASK_ERROR_CODES = [
+  ...LOCAL_TASK_ERROR_CODES,
+  ...TTS_ERROR_CODES,
+  ...DIAGNOSTIC_CLIP_ERROR_CODES,
+] as const;
+
+export type DiagnosticLocalTaskErrorCode = (typeof DIAGNOSTIC_LOCAL_TASK_ERROR_CODES)[number];
+
+export const DIAGNOSTIC_EXPORT_ENCODERS = [
+  'libx264',
+  'libx264_fallback',
+  'h264_nvenc',
+  'h264_qsv',
+  'h264_amf',
+  'h264_videotoolbox',
+] as const;
+
+export type DiagnosticExportEncoder = (typeof DIAGNOSTIC_EXPORT_ENCODERS)[number];
+
+export const DIAGNOSTIC_RESOLUTION_BUCKETS = ['<=720p', '1080p', '1440p+'] as const;
+
+export type DiagnosticResolutionBucket = (typeof DIAGNOSTIC_RESOLUTION_BUCKETS)[number];
+
+export const DIAGNOSTIC_ASPECT_BUCKETS = ['landscape', 'portrait', 'square', 'other'] as const;
+
+export type DiagnosticAspectBucket = (typeof DIAGNOSTIC_ASPECT_BUCKETS)[number];
 
 export const DIAGNOSTIC_AGENT_ORIGINS = ['builtin', 'mcp'] as const;
 
@@ -115,6 +175,15 @@ export interface DiagnosticRecord {
   readonly contactSheetCount?: number;
   readonly contactSheetBytes?: number;
   readonly usage?: DiagnosticUsageSummary;
+  readonly taskKind?: DiagnosticLocalTaskKind;
+  readonly backend?: DiagnosticLocalTaskBackend;
+  readonly localTaskErrorCode?: DiagnosticLocalTaskErrorCode;
+  readonly exportEncoder?: DiagnosticExportEncoder;
+  readonly exportResolutionBucket?: DiagnosticResolutionBucket;
+  readonly exportAspectBucket?: DiagnosticAspectBucket;
+  readonly exportSplit?: boolean;
+  readonly exportHasCaptions?: boolean;
+  readonly exportLoudnessWarning?: boolean;
 }
 
 export interface DiagnosticMetricsSummary {
@@ -146,6 +215,12 @@ export interface DiagnosticMetricsSummary {
   readonly modelDownloadsCompleted: number;
   readonly modelDownloadsFailed: number;
   readonly modelDownloadsCancelled: number;
+  readonly localAiTasksCompleted: number;
+  readonly localAiTasksFailed: number;
+  readonly localAiTasksCancelled: number;
+  readonly localAiTasksByKind: Readonly<Partial<Record<DiagnosticLocalTaskKind, number>>>;
+  readonly localAiTasksByBackend: Readonly<Partial<Record<DiagnosticLocalTaskBackend, number>>>;
+  readonly exportsByEncoder: Readonly<Partial<Record<DiagnosticExportEncoder, number>>>;
 }
 
 export interface DiagnosticSettingsResponse {

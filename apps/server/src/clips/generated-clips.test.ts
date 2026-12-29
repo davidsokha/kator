@@ -127,10 +127,23 @@ describe('make_clip without a browser', () => {
     vi.stubEnv('KATOR_CLIP_BROWSER', '');
     const models = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-models-'));
     cleanups.push(() => fs.rmSync(models, { recursive: true, force: true }));
+    const events: unknown[] = [];
     const { router, run, pm } = project(
-      new GeneratedClipMaker(new LocalModelManager({ modelsDir: models })),
+      new GeneratedClipMaker(new LocalModelManager({ modelsDir: models }), undefined, (event) =>
+        events.push(event),
+      ),
     );
     await expect(run('make_clip', args)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+    expect(events).toEqual([
+      {
+        type: 'local_ai.task.failed',
+        taskKind: 'generated_clip',
+        modelId: 'clip-browser',
+        outcome: 'failure',
+        localTaskErrorCode: 'CLIP_BROWSER_UNAVAILABLE',
+        durationMs: 0,
+      },
+    ]);
     await expect(
       router.execute({ sessionId: 's', toolName: 'make_clip', args }),
     ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });

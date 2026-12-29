@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ErrorBoundary, ErrorNotices } from './ErrorSurface.js';
+import { ErrorBoundary, ErrorNotices, setCrashReporter } from './ErrorSurface.js';
 import { serverFetch } from './server-fetch.js';
 
 afterEach(() => {
+  setCrashReporter(null);
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -16,10 +17,12 @@ function reject(reason: unknown) {
   act(() => void window.dispatchEvent(event));
 }
 
-it('offers Reload instead of a blank window when rendering fails', () => {
+it('offers Reload instead of a blank window when rendering fails and reports only the closed code', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
+  const reporter = vi.fn();
+  setCrashReporter(reporter);
   function Broken(): never {
-    throw new Error('boom');
+    throw new Error('boom secret stack');
   }
   render(
     <ErrorBoundary>
@@ -28,6 +31,7 @@ it('offers Reload instead of a blank window when rendering fails', () => {
   );
   expect(screen.getByRole('alert')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy();
+  expect(reporter).toHaveBeenCalledExactlyOnceWith('unknown');
 });
 
 it('shows unhandled failures but not interrupted playback', () => {

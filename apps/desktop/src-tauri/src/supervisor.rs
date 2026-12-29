@@ -1,18 +1,86 @@
 use serde::{Deserialize, Serialize};
 use std::env;
+use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const STDERR_TAIL_LIMIT: usize = 8 * 1024;
+const CRASH_MAX_BYTES: u64 = 64 * 1024;
 const DESKTOP_READY_PREFIX: &str = "KATOR_DESKTOP_READY ";
 const PREFERRED_SIDECAR_PORT: u16 = 41723;
+
+/// Formats Unix epoch seconds as a UTC day (`YYYY-MM-DD`) without extra crate dependencies
+/// (Howard Hinnant's civil-from-days algorithm).
+fn format_utc_day_from_secs(secs: u64) -> String {
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
+fn is_allowed_crash_code(code: &str) -> bool {
+    matches!(
+        code,
+        "server_exit_nonzero" | "server_timeout" | "shell_panic" | "unknown"
+    )
+}
+
+/// The server keeps the choice in `config.json` (`DiagnosticsStore`); no file means on.
+fn diagnostics_disabled(diagnostics_dir: &Path) -> bool {
+    std::fs::read(diagnostics_dir.join("config.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .is_some_and(|config| config["enabled"] == serde_json::Value::Bool(false))
+}
+
+/// Appends one closed-allowlist crash record (`{"utcDay":"YYYY-MM-DD","code":"..."}`) to
+/// `<state_dir>/diagnostics/crashes.ndjson`. Never records messages, stderr, stack traces, or
+/// paths, and never panics or exceeds the bounded file cap. Records nothing while the user has
+/// local diagnostics turned off.
+pub(crate) fn record_crash_code(state_dir: &Path, code: &str) -> bool {
+    if !is_allowed_crash_code(code) {
+        return false;
+    }
+    let diagnostics_dir = state_dir.join("diagnostics");
+    if std::fs::create_dir_all(&diagnostics_dir).is_err() {
+        return false;
+    }
+    if diagnostics_disabled(&diagnostics_dir) {
+        return false;
+    }
+    let file_path = diagnostics_dir.join("crashes.ndjson");
+    if std::fs::metadata(&file_path)
+        .map(|meta| meta.len())
+        .unwrap_or(0)
+        >= CRASH_MAX_BYTES
+    {
+        return false;
+    }
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let utc_day = format_utc_day_from_secs(secs);
+    let line = format!(r#"{{"utcDay":"{utc_day}","code":"{code}"}}"#);
+    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(file_path) else {
+        return false;
+    };
+    writeln!(file, "{line}").is_ok()
+}
 
 /// Prefers a stable loopback port so WebView2 keeps the same origin (and therefore `localStorage`
 /// preferences like track heights, timeline zoom, and theme) across launches, falling back to an
@@ -200,9 +268,11 @@ impl SidecarSupervisor {
                         .unwrap_or_default();
                     let reason = match error {
                         mpsc::RecvTimeoutError::Timeout => {
+                            record_crash_code(state_dir, "server_timeout");
                             "Kator sidecar did not become ready within 20 seconds"
                         }
                         mpsc::RecvTimeoutError::Disconnected => {
+                            record_crash_code(state_dir, "server_exit_nonzero");
                             "Kator sidecar exited before becoming ready"
                         }
                     };
@@ -663,6 +733,63 @@ mod tests {
             .expect("write manifest");
             assert!(node_directory(&runtime, &manifest).is_err());
         }
+        fs::remove_dir_all(directory).expect("cleanup scratch directory");
+    }
+
+    #[test]
+    fn record_crash_code_writes_closed_allowlist_and_respects_size_cap() {
+        assert_eq!(format_utc_day_from_secs(0), "1970-01-01");
+        assert_eq!(format_utc_day_from_secs(1_798_502_400), "2026-12-29");
+
+        let directory = scratch_dir("crash-codes");
+        assert!(!record_crash_code(&directory, "arbitrary_error"));
+        assert!(
+            !directory
+                .join("diagnostics")
+                .join("crashes.ndjson")
+                .exists()
+        );
+
+        for code in [
+            "server_exit_nonzero",
+            "server_timeout",
+            "shell_panic",
+            "unknown",
+        ] {
+            assert!(record_crash_code(&directory, code));
+        }
+
+        let file_path = directory.join("diagnostics").join("crashes.ndjson");
+        let content = fs::read_to_string(&file_path).expect("read crash file");
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 4);
+        for (line, expected_code) in lines.iter().zip([
+            "server_exit_nonzero",
+            "server_timeout",
+            "shell_panic",
+            "unknown",
+        ]) {
+            let parsed: serde_json::Value = serde_json::from_str(line).expect("valid json");
+            let obj = parsed.as_object().expect("json object");
+            assert_eq!(obj.len(), 2);
+            assert_eq!(obj["code"].as_str(), Some(expected_code));
+            let day = obj["utcDay"].as_str().expect("utcDay string");
+            assert_eq!(day.len(), 10);
+        }
+
+        let config = directory.join("diagnostics").join("config.json");
+        fs::write(&config, r#"{"enabled": false}"#).expect("turn diagnostics off");
+        assert!(!record_crash_code(&directory, "server_timeout"));
+        fs::write(&config, r#"{"enabled": true}"#).expect("turn diagnostics on");
+        assert!(record_crash_code(&directory, "server_timeout"));
+
+        fs::write(
+            &file_path,
+            vec![b'x'; usize::try_from(CRASH_MAX_BYTES).unwrap()],
+        )
+        .expect("fill crash file");
+        assert!(!record_crash_code(&directory, "server_timeout"));
+
         fs::remove_dir_all(directory).expect("cleanup scratch directory");
     }
 

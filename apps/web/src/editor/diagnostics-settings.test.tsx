@@ -59,6 +59,12 @@ function makeBundle(overrides: Partial<DiagnosticBundle> = {}): DiagnosticBundle
       modelDownloadsCompleted: 0,
       modelDownloadsFailed: 0,
       modelDownloadsCancelled: 0,
+      localAiTasksCompleted: 0,
+      localAiTasksFailed: 0,
+      localAiTasksCancelled: 0,
+      localAiTasksByKind: {},
+      localAiTasksByBackend: {},
+      exportsByEncoder: {},
     },
     events: [
       {

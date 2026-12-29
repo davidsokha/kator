@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { MediaAssetRecord, ProjectMetadata } from '@kator/contracts';
+import type {
+  DiagnosticLocalTaskErrorCode,
+  MediaAssetRecord,
+  ProjectMetadata,
+} from '@kator/contracts';
+import type { DiagnosticEventInput } from '../diagnostics/diagnostics-store.js';
 import { WaitingJobs } from '../agent/waiting-jobs.js';
 import type { LocalModelManager } from '../local-models.js';
 import { sha256FileAsync } from '../media-import.js';
@@ -205,6 +210,7 @@ export class GeneratedClipMaker {
   constructor(
     private readonly models: LocalModelManager | undefined,
     waitMs?: number,
+    private readonly onDiagnostic?: (event: DiagnosticEventInput) => void,
   ) {
     this.jobs = new WaitingJobs(
       'Still drawing. Call make_clip again with only this jobId to wait for it.',
@@ -235,6 +241,14 @@ export class GeneratedClipMaker {
     const { request, metadata, mediaDir } = input;
     const executable = await this.browser();
     if (!executable) {
+      this.onDiagnostic?.({
+        type: 'local_ai.task.failed',
+        taskKind: 'generated_clip',
+        modelId: 'clip-browser',
+        outcome: 'failure',
+        localTaskErrorCode: 'CLIP_BROWSER_UNAVAILABLE',
+        durationMs: 0,
+      });
       const offered = clipBrowserPackage();
       throw new ServerOperationError(
         'PROVIDER_UNAVAILABLE',
@@ -302,6 +316,7 @@ export class GeneratedClipMaker {
     // H.264 needs even sides, and the page's own ratio must stay the stage's.
     const even = (side: number) => Math.max(2, Math.round((side * scale) / 2) * 2);
     const size = { width: even(width), height: even(height) };
+    const startPerf = performance.now();
     try {
       const target = path.join(work, 'clip.mp4');
       const pictures = new Set<string>();
@@ -332,6 +347,13 @@ export class GeneratedClipMaker {
       if (!fs.existsSync(kept)) fs.renameSync(target, kept);
       const still =
         frames > 1 && pictures.size === 1 ? ['Nothing moves: every frame is the same'] : [];
+      this.onDiagnostic?.({
+        type: 'local_ai.task.completed',
+        taskKind: 'generated_clip',
+        modelId: 'clip-browser',
+        outcome: 'success',
+        durationMs: Math.max(0, Math.round(performance.now() - startPerf)),
+      });
       return {
         mediaId: `made-${hash}`,
         name: request.name,
@@ -341,6 +363,33 @@ export class GeneratedClipMaker {
         ...(notes.length + still.length ? { notes: [...still, ...notes] } : {}),
       };
     } catch (error) {
+      const durationMs = Math.max(0, Math.round(performance.now() - startPerf));
+      const cancelled =
+        stopped.aborted || (error instanceof ClipPageError && error.problem === 'stopped');
+      const timedOut = !stopped.aborted && signal.aborted;
+      const localTaskErrorCode: DiagnosticLocalTaskErrorCode = cancelled
+        ? 'CLIP_CANCELLED'
+        : timedOut
+          ? 'CLIP_TIMEOUT'
+          : 'CLIP_RENDER_FAILED';
+      this.onDiagnostic?.(
+        cancelled
+          ? {
+              type: 'local_ai.task.cancelled',
+              taskKind: 'generated_clip',
+              modelId: 'clip-browser',
+              outcome: 'cancelled',
+              durationMs,
+            }
+          : {
+              type: 'local_ai.task.failed',
+              taskKind: 'generated_clip',
+              modelId: 'clip-browser',
+              outcome: 'failure',
+              localTaskErrorCode,
+              durationMs,
+            },
+      );
       throw clipFailure(error);
     } finally {
       await fs.promises

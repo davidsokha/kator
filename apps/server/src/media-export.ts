@@ -13,6 +13,9 @@ import type {
   ClipLook,
   ClipMask,
   ClipShape,
+  DiagnosticAspectBucket,
+  DiagnosticExportEncoder,
+  DiagnosticResolutionBucket,
   KatorErrorCode,
   MediaAssetRecord,
   ProjectMetadata,
@@ -399,6 +402,27 @@ export function resolveExportVideoEncoder(
 
 function isHardwareDimensionsSupported(width: number, height: number): boolean {
   return width >= 160 && height >= 160 && width <= 4096 && height <= 4096;
+}
+
+const EXPORT_LOUDNESS_WARNING_DB = 1;
+
+export function bucketExportResolution(width: number, height: number): DiagnosticResolutionBucket {
+  const minSide = Math.min(width, height);
+  const maxSide = Math.max(width, height);
+  if (maxSide <= 1280 && minSide <= 720) return '<=720p';
+  if (maxSide <= 1920 && minSide <= 1080) return '1080p';
+  return '1440p+';
+}
+
+export function bucketExportAspect(width: number, height: number): DiagnosticAspectBucket {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return 'other';
+  }
+  const ratio = width / height;
+  if (Math.abs(ratio - 1) <= 0.08) return 'square';
+  if (ratio > 1) return 'landscape';
+  if (ratio < 1) return 'portrait';
+  return 'other';
 }
 
 /**
@@ -3068,6 +3092,11 @@ export class MediaExportManager {
       const exportStartPerf = performance.now();
       const deadlineTimer = setTimeout(() => controller.abort(), DEFAULT_EXPORT_TIMEOUT_MS);
       deadlineTimer.unref();
+      let usedEncoder: DiagnosticExportEncoder | undefined;
+      let exportResolutionBucket: DiagnosticResolutionBucket | undefined;
+      let exportAspectBucket: DiagnosticAspectBucket | undefined;
+      let exportSplit: boolean | undefined;
+      let exportHasCaptions: boolean | undefined;
       try {
         assertDiskHeadroom(exportDir, DEFAULT_MIN_DISK_HEADROOM_BYTES);
         const planRange = (range: ExportRange | undefined) =>
@@ -3077,6 +3106,9 @@ export class MediaExportManager {
             ...(range ? { range } : {}),
           });
         const fullPlan = await planRange(input.range);
+        exportResolutionBucket = bucketExportResolution(fullPlan.width, fullPlan.height);
+        exportAspectBucket = bucketExportAspect(fullPlan.width, fullPlan.height);
+        exportHasCaptions = Boolean(fullPlan.captionAss);
         const fullStart = fullPlan.rangeStartSec ?? 0;
         const parts =
           input.splitSec === undefined
@@ -3087,6 +3119,7 @@ export class MediaExportManager {
                 fullPlan.fpsNumerator / fullPlan.fpsDenominator,
               );
         const split = parts.length > 1;
+        exportSplit = split;
         const fileNames = split
           ? this.#availablePartNames(safeName, parts.length, exportDir)
           : [input.splitSec === undefined ? safeName : this.availableName(safeName, exportDir)];
@@ -3125,6 +3158,7 @@ export class MediaExportManager {
           isHardwareDimensionsSupported(fullPlan.width, fullPlan.height)
             ? detectedEncoder
             : 'libx264';
+        usedEncoder = videoEncoder;
 
         /** Renders one file. True when its output was already validated. */
         const renderFile = async (
@@ -3395,6 +3429,9 @@ export class MediaExportManager {
               } catch {
                 // Ignore cleanup errors before fallback.
               }
+              if (videoEncoder !== 'libx264') {
+                usedEncoder = 'libx264_fallback';
+              }
               await runSinglePass('libx264');
             }
           }
@@ -3492,6 +3529,12 @@ export class MediaExportManager {
           type: 'export.completed',
           outcome: 'success',
           durationMs: Math.max(0, Math.round(performance.now() - exportStartPerf)),
+          ...(usedEncoder ? { exportEncoder: usedEncoder } : {}),
+          ...(exportResolutionBucket ? { exportResolutionBucket } : {}),
+          ...(exportAspectBucket ? { exportAspectBucket } : {}),
+          ...(exportSplit !== undefined ? { exportSplit } : {}),
+          ...(exportHasCaptions !== undefined ? { exportHasCaptions } : {}),
+          exportLoudnessWarning: peakDb !== undefined && peakDb >= EXPORT_LOUDNESS_WARNING_DB,
         });
         return record.state;
       } catch (err) {
@@ -3504,14 +3547,22 @@ export class MediaExportManager {
           finishedAt: new Date().toISOString(),
         };
         const durationMs = Math.max(0, Math.round(performance.now() - exportStartPerf));
+        const exportMeta = {
+          ...(usedEncoder ? { exportEncoder: usedEncoder } : {}),
+          ...(exportResolutionBucket ? { exportResolutionBucket } : {}),
+          ...(exportAspectBucket ? { exportAspectBucket } : {}),
+          ...(exportSplit !== undefined ? { exportSplit } : {}),
+          ...(exportHasCaptions !== undefined ? { exportHasCaptions } : {}),
+        };
         this.#onDiagnostic?.(
           cancelled
-            ? { type: 'export.cancelled', outcome: 'cancelled', durationMs }
+            ? { type: 'export.cancelled', outcome: 'cancelled', durationMs, ...exportMeta }
             : {
                 type: 'export.failed',
                 outcome: 'failure',
                 errorCode: classifyExportErrorCode(message),
                 durationMs,
+                ...exportMeta,
               },
         );
         return record.state;
