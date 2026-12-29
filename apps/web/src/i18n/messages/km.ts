@@ -486,7 +486,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'media.title': 'ធនធាន',
   'media.importTitle': 'នាំចូលវីដេអូ សំឡេង ឬរូបភាព',
   'media.searchAria': 'ស្វែងរកធនធាន',
-  'media.searchPlaceholder': 'ស្វែងរកធនធាន...',
+  'media.searchPlaceholder': 'ស្វែងរក',
   'media.viewAria': 'ទិដ្ឋភាពមេឌៀ',
   'media.gridView': 'ទិដ្ឋភាពក្រឡាចត្រង្គ',
   'media.gridViewTitle': 'បង្ហាញមេឌៀជាក្រឡាចត្រង្គ',

@@ -499,7 +499,7 @@ export const EN_MESSAGES = {
   'media.title': 'Assets',
   'media.importTitle': 'Import video, sound or pictures',
   'media.searchAria': 'Search assets',
-  'media.searchPlaceholder': 'Search assets...',
+  'media.searchPlaceholder': 'Search',
   'media.viewAria': 'Media view',
   'media.gridView': 'Grid view',
   'media.gridViewTitle': 'Display media items as grid',

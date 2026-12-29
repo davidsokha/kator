@@ -72,3 +72,30 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     expect((await sidebar.boundingBox())!.width).toBeCloseTo(width, 0);
   });
 }
+
+test('in a small window the side panels start narrow and can still be resized', async ({
+  page,
+  project,
+}) => {
+  await project.revision();
+  await page.setViewportSize({ width: 900, height: 670 });
+  await openEditor(page);
+  const width = async (selector: string) => (await page.locator(selector).boundingBox())!.width;
+  for (const [name, panel, toWider] of [
+    ['Resize sidebar', '.kator-workspace-sidebar', 1],
+    ['Resize inspector panel', '.kator-side-panel--right', -1],
+  ] as const) {
+    const before = await width(panel);
+    expect(before).toBeGreaterThan(210);
+    expect(before).toBeLessThan(235);
+    const box = (await page.getByRole('separator', { name }).boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 50 * toWider, y, { steps: 5 });
+    await page.mouse.up();
+    expect(await width(panel)).toBeCloseTo(before + 50, -1);
+  }
+  // The preview keeps a usable share.
+  expect(await width('.kator-center-column')).toBeGreaterThan(200);
+});
