@@ -47,13 +47,13 @@ Switch between **Original** and **Translated** subtitles offline. Dub a selected
 
 **Export** saves an MP4 in `Kator Projects/Exports` in your home folder unless you choose another folder. Kator remembers your choice and tells you when the finished sound is too loud.
 
-In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Review** opens the detailed comparison and Before/After preview. **Propose edits** is the default. Choose an edit mode in the model menu of the message box or **Settings → Agents → Edit mode**. Kator saves the choice locally for all projects in this app profile. It applies to new requests and stays in effect after you restart. Existing proposals still need your decision.
+In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Review** opens the detailed comparison and Before/After preview. **Propose edits** is the default. Choose an edit mode in the model menu of the message box or **Settings → Agents → Edit mode**. Kator saves the choice locally for all projects in this app profile. It applies to new requests and the one in progress, and stays in effect after you restart. Existing proposals still need your decision.
 
 - **Propose edits** waits for your approval.
 - **Auto edit** applies a single clean edit from a completed request.
-- **Full access** also approves staging requests for edits and rough cuts and accepts informational repairs. It grants no extra shell, filesystem or media access.
+- **Full access** also approves staging requests for edits and rough cuts and applies edits with repairs or warnings. The chat lists the warnings. It grants no extra shell, filesystem or media access.
 
-Warnings and conflicts still require review. Undo restores the preceding revision. A project can have several chats: **Chats** opens, renames or deletes one, and **New chat** starts another. While the agent works in one chat, the others can only be read. Chats are kept on this computer, not in the project folder. Expand a work summary for tool activity or an accepted edit for its revision. **Jump to latest** resumes following replies.
+Conflicts and errors always wait for you, and so do warnings outside Full access. Undo restores the preceding revision. A project can have several chats: **Chats** opens, renames or deletes one, and **New chat** starts another. While the agent works in one chat, the others can only be read. Chats are kept on this computer, not in the project folder. Expand a work summary for tool activity or an accepted edit for its revision. **Jump to latest** resumes following replies.
 
 Speech processing and rendering run locally. Translation sends subtitle text to your provider. Agents can receive approved project context, and sound only when you allow it. Kator shares basic usage totals unless you turn them off. See [Privacy](PRIVACY.md).
 
@@ -97,7 +97,7 @@ Use Kator from an agent you already have, such as a coding agent in a terminal. 
 
 - **What the agent gets:** the same tools as Kator's own agent. It can read the project, look at pictures from the video, transcribe, translate captions and propose edits. It gets no shell or file access from Kator, and originals are never changed.
 - **What it sees:** project and file names, titles, captions, transcripts and pictures from your video. The agent may send these to its own provider. Captions it translates go to the translation provider signed in to Kator.
-- **Its edits** follow your edit mode. With **Propose edits**, they wait for your review in **Version history**. With **Auto edit** or **Full access**, Kator applies clean edits, and you can undo them. Warnings and conflicts wait for you, and so does every edit made while no window of the project is open. The agent is told whether its edit was applied. The history names the agent that made each edit.
+- **Its edits** follow your edit mode. With **Propose edits**, they wait for your review in **Version history**. With **Auto edit** or **Full access**, Kator applies clean edits, and you can undo them. Conflicts wait for you, warnings do too unless you chose **Full access**, and so does every edit made while no window of the project is open. The agent is told whether its edit was applied. The history names the agent that made each edit.
 - **Which project:** the open one. `kator mcp <project-folder>` works on that project only. The installed app starts when an agent first needs it. From source, start Kator yourself.
 - **Disconnect:** the connected agent is named above the chat, with a **Disconnect** button. It stays away until it is restarted. To remove it for good, delete the command from its MCP settings.
 

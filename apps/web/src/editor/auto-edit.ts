@@ -10,10 +10,13 @@ export interface AuthorizedTurn {
   readonly afterSeq: number;
 }
 
+/** Auto edit takes only clean edits. Full access also takes repairs and warnings, never errors. */
 export function eligibleDiagnostics(proposal: ProposalRecord, mode: EditMode) {
   return (
     mode !== 'propose' &&
-    proposal.diff.diagnostics.every((d) => mode === 'full' && d.severity === 'info')
+    proposal.diff.diagnostics.every(
+      (d) => mode === 'full' && (d.severity === 'info' || d.severity === 'warning'),
+    )
   );
 }
 

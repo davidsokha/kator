@@ -129,6 +129,23 @@ class FakeServer {
     this.notices.push(proposalId);
   }
 
+  /** Kator's own agent stages the same edit and ends its turn. */
+  finishWithEdit(proposalId: string, severity?: 'info' | 'warning') {
+    this.stage(proposalId, severity);
+    this.notices.length = 0;
+    const last = this.proposals.length - 1;
+    const { agentName: _outside, ...edit } = this.proposals[last]!;
+    this.proposals[last] = {
+      ...edit,
+      sessionId: this.session!.session.sessionId,
+      diff: { ...edit.diff, affectedClipIds: ['clip-02'] },
+    };
+    this.endTurn('completed', proposalId);
+  }
+
+  /** Holds the review of an edit back until it resolves. */
+  reviewGate: Promise<void> = Promise.resolve();
+
   private answerProposal(proposalId: string, approve: boolean): unknown {
     const index = this.proposals.findIndex((p) => p.proposalId === proposalId);
     const proposal = this.proposals[index]!;
@@ -229,11 +246,12 @@ class FakeServer {
   }
 
   /** Ends the running turn the way a real one would. */
-  endTurn(status: 'completed' | 'failed' | 'cancelled') {
+  endTurn(status: 'completed' | 'failed' | 'cancelled', proposalId?: string) {
     const { session, events } = this.session!;
-    const seq = session.lastSeq + 1;
+    const seq = session.lastSeq + (proposalId ? 2 : 1);
     this.session = {
       ...this.session!,
+      proposals: this.proposals.filter((p) => p.proposalId === proposalId),
       session: {
         ...session,
         status,
@@ -242,11 +260,25 @@ class FakeServer {
       },
       events: [
         ...events,
+        ...(proposalId
+          ? [
+              {
+                seq: seq - 1,
+                sessionId: session.sessionId,
+                type: 'proposal.staged' as const,
+                payload: { proposalId },
+                timestamp: session.updatedAt,
+              },
+            ]
+          : []),
         {
           seq,
           sessionId: session.sessionId,
           type: `session.${status}`,
-          payload: status === 'completed' ? { message: `Reply ${String(this.turns.length)}` } : {},
+          payload:
+            status === 'completed'
+              ? { message: `Reply ${String(this.turns.length)}`, proposalId: proposalId ?? null }
+              : {},
           timestamp: session.updatedAt,
         },
       ],
@@ -284,6 +316,7 @@ class FakeServer {
       return json({});
     }
     const decision = /\/proposals\/([^/]+)\/(review|approve)$/.exec(url);
+    if (decision?.[2] === 'review') await this.reviewGate;
     if (decision?.[1]) return json(this.answerProposal(decision[1], decision[2] === 'approve'));
     if (/\/api\/projects\/[^/]+\/sessions$/.test(url) && init?.method === 'POST') {
       this.prompts.push((JSON.parse(String(init.body)) as { prompt: string }).prompt);
@@ -497,7 +530,7 @@ describe('edits of an outside agent', () => {
     ['auto', 'warning', false],
     ['full', undefined, true],
     ['full', 'info', true],
-    ['full', 'warning', false],
+    ['full', 'warning', true],
   ] as const)('in %s mode with %s: applied is %s', async (mode, severity, applied) => {
     await stageIn(mode, severity);
     expect(server.rev).toBe(applied ? 'rev-0002' : 'rev-0001');
@@ -553,6 +586,73 @@ describe('edits of an outside agent', () => {
     expect(server.rev).toBe('rev-0002');
     expect(server.proposals[0]?.status).toBe('reviewable');
     expect(clip('clip-02')).not.toBeNull();
+  });
+});
+
+describe('edits of a turn in this chat', () => {
+  afterEach(() => localStorage.clear());
+  const setMode = (mode: string) => {
+    localStorage.setItem('kator.agent.editMode', mode);
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'kator.agent.editMode' }));
+    });
+  };
+  async function startTurn(mode: string) {
+    localStorage.setItem('kator.agent.editMode', mode);
+    server.answersAgent = true;
+    server.holdsTurns = true;
+    server.availableProviders = ['codex'];
+    server.providerCatalog = [
+      { provider: 'codex', models: [{ id: 'large', label: 'large', reasoningEfforts: [] }] },
+    ];
+    render(<App />);
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message the agent' }), {
+      target: { value: 'cut it' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByRole('button', { name: 'Stop the agent' });
+  }
+  const card = () => screen.queryByRole('region', { name: 'Proposed edit' });
+
+  it('applies an edit with a warning in Full access without asking, and lists the warning', async () => {
+    await startTurn('full');
+    let open!: () => void;
+    server.reviewGate = new Promise((resolve) => (open = resolve));
+    server.finishWithEdit('prop-1', 'warning');
+    await screen.findByText('Reply 1');
+    expect(card()).toBeNull();
+    expect(screen.queryByTitle('Version history: changes are waiting for review')).toBeNull();
+    open();
+    await waitFor(() => expect(clip('clip-02')).toBeNull());
+    await waitFor(() =>
+      expect(document.querySelector('.chat-receipt')?.textContent).toContain('Look'),
+    );
+    expect(card()).toBeNull();
+  });
+
+  it.each([
+    ['propose', 'full', true],
+    ['full', 'propose', false],
+  ] as const)('switched from %s to %s while working: applied is %s', async (from, to, applied) => {
+    await startTurn(from);
+    setMode(to);
+    server.finishWithEdit('prop-1');
+    await screen.findByText('Reply 1');
+    if (applied) await waitFor(() => expect(clip('clip-02')).toBeNull());
+    else await waitFor(() => expect(card()).not.toBeNull());
+    expect(server.rev).toBe(applied ? 'rev-0002' : 'rev-0001');
+  });
+
+  it('leaves an edit that already waits when the mode changes', async () => {
+    await startTurn('propose');
+    server.finishWithEdit('prop-1');
+    await waitFor(() => expect(card()).not.toBeNull());
+    setMode('full');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(card()).not.toBeNull();
+    expect(server.rev).toBe('rev-0001');
   });
 });
 

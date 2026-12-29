@@ -99,7 +99,7 @@ describe('automatic proposal eligibility', () => {
   });
 });
 
-it('limits Full access to staging and informational diagnostics', () => {
+it('limits Full access to staging, repairs and warnings', () => {
   const data = snapshot();
   const full = { ...turn, mode: 'full' as const };
   const edit = data.proposals[0]!;
@@ -116,7 +116,7 @@ it('limits Full access to staging and informational diagnostics', () => {
         },
       ],
     });
-    expect(Boolean(result)).toBe(severity === 'info');
+    expect(Boolean(result)).toBe(severity !== 'error');
   }
   for (const toolName of [
     'propose_revision',
