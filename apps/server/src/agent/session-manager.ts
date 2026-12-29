@@ -794,6 +794,7 @@ export class SessionManager {
     this.diagnostics.record({
       type: entry.ok ? 'tool.completed' : 'tool.failed',
       ...(caller.provider ? { provider: caller.provider } : {}),
+      agentOrigin: caller.provider ? 'builtin' : 'mcp',
       ...(toolName ? { toolName } : {}),
       outcome: entry.ok ? 'success' : 'failure',
       ...(entry.errorCode ? { errorCode: entry.errorCode } : {}),

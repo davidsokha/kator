@@ -7,10 +7,17 @@ import {
   DEFAULT_TELEMETRY_LEVEL,
   TELEMETRY_DURATION_BUCKETS,
   TELEMETRY_LEVELS,
+  TELEMETRY_LOCALES,
   TELEMETRY_MAX_PAYLOAD_BYTES,
   TELEMETRY_SCHEMA_VERSION,
   projectTelemetryBatch,
+  type DiagnosticAspectBucket,
+  type DiagnosticExportEncoder,
+  type DiagnosticLocalTaskBackend,
+  type DiagnosticLocalTaskErrorCode,
+  type DiagnosticLocalTaskKind,
   type DiagnosticRecord,
+  type DiagnosticResolutionBucket,
   type HardwareInfo,
   type KatorErrorCode,
   type LocalModelId,
@@ -18,6 +25,7 @@ import {
   type TelemetryArchKind,
   type TelemetryBatch,
   type TelemetryChannel,
+  type TelemetryCrashCode,
   type TelemetryDurationBucket,
   type TelemetryDurationHistogram,
   type TelemetryEnvLockReason,
@@ -32,6 +40,7 @@ import {
 } from '@kator/contracts';
 import type { DiagnosticsStore } from '../diagnostics/diagnostics-store.js';
 import { appVersion, isPackagedRuntime } from '../runtime-tools.js';
+import { readCrashCountsForDay } from './crash-store.js';
 import { graphicsGroups, hardwareDetails } from './telemetry-hardware.js';
 
 const TELEMETRY_FLUSH_TIMEOUT_MS = 5_000;
@@ -55,6 +64,8 @@ interface PersistedTelemetryConfig {
   readonly level?: TelemetryLevel;
   /** The user has seen that telemetry is on by default. */
   readonly noticeShown?: boolean;
+  /** Last resolved UI locale (`en` | `km`), persisted for restarts and previous-day flushes. */
+  readonly locale?: TelemetryLocale;
   readonly lastSentUtcDay?: string;
   readonly days?: readonly TelemetryDay[];
 }
@@ -87,6 +98,10 @@ export interface TelemetryClientOptions {
 
 export function isTelemetryLevel(value: unknown): value is TelemetryLevel {
   return typeof value === 'string' && (TELEMETRY_LEVELS as readonly string[]).includes(value);
+}
+
+export function isTelemetryLocale(value: unknown): value is TelemetryLocale {
+  return typeof value === 'string' && (TELEMETRY_LOCALES as readonly string[]).includes(value);
 }
 
 export function formatUtcDay(ms: number): string {
@@ -214,7 +229,8 @@ export class TelemetryClient {
   private readonly diagnostics: DiagnosticsStore;
   private readonly appVersion: string;
   private readonly readChannel: () => TelemetryChannel;
-  private readonly locale: TelemetryLocale;
+  private locale: TelemetryLocale;
+  private chosenLocale: TelemetryLocale | null;
   private readonly endpoint: string;
   private readonly env: NodeJS.ProcessEnv;
   private readonly now: () => number;
@@ -236,6 +252,9 @@ export class TelemetryClient {
   private inFlight: AbortController | null = null;
   private periodicTimer: ReturnType<typeof setInterval> | null = null;
   private firstTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The user saw the notice or turned telemetry on less than the first-send delay ago. */
+  private choiceIsNew = false;
+  private closed = false;
 
   constructor(options: TelemetryClientOptions) {
     this.diagnosticsDir = options.diagnosticsDir;
@@ -246,7 +265,6 @@ export class TelemetryClient {
     this.appVersion = options.appVersion ?? readAppVersion();
     const channel = options.channel ?? 'source';
     this.readChannel = typeof channel === 'function' ? channel : () => channel;
-    this.locale = options.locale ?? 'en';
     this.allowLoopbackEndpoint = options.allowLoopbackEndpoint ?? false;
     const configuredEndpoint =
       options.endpoint ??
@@ -261,6 +279,11 @@ export class TelemetryClient {
     const stored = this.readConfigFromDisk();
     this.chosenLevel = stored.level ?? null;
     this.noticeShown = stored.noticeShown ?? false;
+    this.chosenLocale = stored.locale ?? null;
+    this.locale =
+      options.locale && isTelemetryLocale(options.locale)
+        ? options.locale
+        : (stored.locale ?? 'en');
     this.lastSentUtcDay = stored.lastSentUtcDay ?? null;
     this.days = stored.days ?? [];
     if (this.days.length > 0 && this.getEffectiveLevel() === 'off') {
@@ -283,6 +306,7 @@ export class TelemetryClient {
   markNoticeShown(): void {
     if (!this.isNoticePending() || this.noticeShown) return;
     this.noticeShown = true;
+    this.choiceIsNew = true;
     this.persisted = this.writeConfigToDisk();
     if (this.periodicTimer) this.scheduleFirstFlush();
   }
@@ -313,9 +337,29 @@ export class TelemetryClient {
     if (this.firstTimer) clearTimeout(this.firstTimer);
     this.firstTimer = setTimeout(() => {
       this.firstTimer = null;
+      this.choiceIsNew = false;
       void this.flushIfDue();
     }, TELEMETRY_FIRST_SEND_DELAY_MS);
     this.firstTimer.unref();
+  }
+
+  /**
+   * Updates the resolved UI locale (`en` | `km`) strictly fail-closed and persists it locally
+   * so restarts and previous-day flushes preserve the user's locale. Never sends network requests.
+   */
+  setLocale(locale: TelemetryLocale): {
+    readonly locale: TelemetryLocale;
+    readonly persisted: boolean;
+  } {
+    if (!isTelemetryLocale(locale)) {
+      return { locale: this.locale, persisted: false };
+    }
+    // Writing the file must not undo a choice that another Kator saved.
+    this.readSharedConfig();
+    this.locale = locale;
+    this.chosenLocale = locale;
+    this.persisted = this.writeConfigToDisk();
+    return { locale: this.locale, persisted: this.persisted };
   }
 
   /**
@@ -330,6 +374,7 @@ export class TelemetryClient {
       this.nextId = null;
       this.sentPayloads.clear();
     } else if (this.periodicTimer) {
+      this.choiceIsNew = true;
       this.scheduleFirstFlush();
     }
     this.persisted = this.writeConfigToDisk();
@@ -370,12 +415,15 @@ export class TelemetryClient {
   ): Promise<TelemetryBatch> {
     const bundle = await this.diagnostics.exportBundle();
     const { env, hardware } = await this.collectEnvironment();
+    const crashes =
+      targetLevel === 'full' ? readCrashCountsForDay(this.diagnosticsDir, day.utcDay) : [];
     const batch = aggregateRecordsIntoBatch({
       utcDay: day.utcDay,
       dailyId: day.id,
       level: targetLevel,
       env,
       hardware,
+      crashes,
       records: bundle.events.filter((record) => record.timestamp.startsWith(day.utcDay)),
     });
 
@@ -447,7 +495,9 @@ export class TelemetryClient {
     if (Buffer.byteLength(payload, 'utf8') > TELEMETRY_MAX_PAYLOAD_BYTES) return 'failed';
     if (this.sentPayloads.get(day.id) === payload) return 'unchanged';
     // Telemetry may have been turned off, which drops the day, while the batch was built.
-    if (this.getEffectiveLevel() === 'off' || !this.days.includes(day)) return 'failed';
+    if (this.closed || this.getEffectiveLevel() === 'off' || !this.days.includes(day)) {
+      return 'failed';
+    }
 
     const controller = new AbortController();
     this.inFlight = controller;
@@ -475,8 +525,45 @@ export class TelemetryClient {
     }
   }
 
+  /**
+   * Attempts a bounded flush on graceful shutdown so short sessions do not lose dirty daily
+   * totals. Resolves immediately with `false` when telemetry is off, env-locked, or waiting for
+   * the first-run notice, and while a new choice or an unanswered notice still has its first-send
+   * delay, so quitting right after the notice sends nothing. Never throws or blocks shutdown past `timeoutMs`.
+   */
+  async flushBeforeClose(timeoutMs = 1_500): Promise<boolean> {
+    try {
+      this.readSharedConfig();
+      if (this.getEffectiveLevel() === 'off') return false;
+      if (resolveTelemetryEnvLock(this.env) !== null) return false;
+      if (this.chosenLevel === null && !this.noticeShown) return false;
+      if (this.firstTimer && (this.choiceIsNew || this.chosenLevel === null)) return false;
+      if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          this.flushIfDue(),
+          new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => {
+              this.closed = true;
+              this.abortInFlight();
+              resolve(false);
+            }, timeoutMs);
+            timer.unref();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } catch {
+      return false;
+    }
+  }
+
   /** Aborts any in-flight request and stops periodic timers on server shutdown. */
   close(): void {
+    this.closed = true;
     this.stopPeriodicFlush();
     this.abortInFlight();
   }
@@ -507,6 +594,10 @@ export class TelemetryClient {
     const stored = this.readConfigFromDisk();
     this.chosenLevel = stored.level ?? null;
     this.noticeShown = stored.noticeShown ?? false;
+    if (stored.locale) {
+      this.chosenLocale = stored.locale;
+      this.locale = stored.locale;
+    }
     this.lastSentUtcDay = stored.lastSentUtcDay ?? null;
     this.days = stored.days ?? [];
   }
@@ -543,6 +634,7 @@ export class TelemetryClient {
       const parsed = JSON.parse(fs.readFileSync(this.configFilePath, 'utf8')) as {
         level?: unknown;
         noticeShown?: unknown;
+        locale?: unknown;
         lastSentUtcDay?: unknown;
         days?: unknown;
       };
@@ -551,6 +643,7 @@ export class TelemetryClient {
         : parsed.level === undefined
           ? undefined
           : 'off';
+      const locale = isTelemetryLocale(parsed.locale) ? parsed.locale : undefined;
       const lastSentUtcDay =
         typeof parsed.lastSentUtcDay === 'string' &&
         /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastSentUtcDay)
@@ -561,6 +654,7 @@ export class TelemetryClient {
         days,
         noticeShown: parsed.noticeShown === true,
         ...(level ? { level } : {}),
+        ...(locale ? { locale } : {}),
         ...(lastSentUtcDay ? { lastSentUtcDay } : {}),
       };
     } catch {
@@ -574,6 +668,7 @@ export class TelemetryClient {
       const data: PersistedTelemetryConfig = {
         ...(this.chosenLevel ? { level: this.chosenLevel } : {}),
         ...(this.noticeShown ? { noticeShown: true } : {}),
+        ...(this.chosenLocale ? { locale: this.chosenLocale } : {}),
         ...(this.lastSentUtcDay ? { lastSentUtcDay: this.lastSentUtcDay } : {}),
         ...(this.days.length > 0 ? { days: this.days } : {}),
       };
@@ -591,6 +686,7 @@ function aggregateRecordsIntoBatch(input: {
   readonly level: Exclude<TelemetryLevel, 'off'>;
   readonly env: TelemetryEnvironment;
   readonly hardware: TelemetryHardware | null;
+  readonly crashes: readonly { readonly code: TelemetryCrashCode; readonly count: number }[];
   readonly records: readonly DiagnosticRecord[];
 }): TelemetryBatch {
   const exports = { completed: 0, failed: 0, cancelled: 0 };
@@ -608,6 +704,23 @@ function aggregateRecordsIntoBatch(input: {
   const proposals = { staged: 0, applied: 0, rejected: 0, stale: 0 };
   const toolCalls = { total: 0, failed: 0 };
   const errorsByCode: Partial<Record<KatorErrorCode, number>> = {};
+  const localAiTasks = {
+    completed: 0,
+    failed: 0,
+    cancelled: 0,
+    byKind: {} as Partial<Record<DiagnosticLocalTaskKind, number>>,
+    byBackend: {} as Partial<Record<DiagnosticLocalTaskBackend, number>>,
+    errorsByCode: {} as Partial<Record<DiagnosticLocalTaskErrorCode, number>>,
+  };
+  let hasExportBreakdown = false;
+  const exportBreakdown = {
+    byEncoder: {} as Partial<Record<DiagnosticExportEncoder, number>>,
+    byResolution: {} as Partial<Record<DiagnosticResolutionBucket, number>>,
+    byAspect: {} as Partial<Record<DiagnosticAspectBucket, number>>,
+    splitCount: 0,
+    captionedCount: 0,
+    loudnessWarningCount: 0,
+  };
 
   const exportDur = emptyHistogram();
   const turnDur = emptyHistogram();
@@ -615,6 +728,36 @@ function aggregateRecordsIntoBatch(input: {
   const incError = (code: KatorErrorCode | undefined) => {
     if (!code) return;
     errorsByCode[code] = (errorsByCode[code] ?? 0) + 1;
+  };
+
+  const recordExportBreakdown = (record: DiagnosticRecord) => {
+    if (record.exportEncoder) {
+      exportBreakdown.byEncoder[record.exportEncoder] =
+        (exportBreakdown.byEncoder[record.exportEncoder] ?? 0) + 1;
+      hasExportBreakdown = true;
+    }
+    if (record.exportResolutionBucket) {
+      exportBreakdown.byResolution[record.exportResolutionBucket] =
+        (exportBreakdown.byResolution[record.exportResolutionBucket] ?? 0) + 1;
+      hasExportBreakdown = true;
+    }
+    if (record.exportAspectBucket) {
+      exportBreakdown.byAspect[record.exportAspectBucket] =
+        (exportBreakdown.byAspect[record.exportAspectBucket] ?? 0) + 1;
+      hasExportBreakdown = true;
+    }
+    if (record.exportSplit) {
+      exportBreakdown.splitCount += 1;
+      hasExportBreakdown = true;
+    }
+    if (record.exportHasCaptions) {
+      exportBreakdown.captionedCount += 1;
+      hasExportBreakdown = true;
+    }
+    if (record.exportLoudnessWarning) {
+      exportBreakdown.loudnessWarningCount += 1;
+      hasExportBreakdown = true;
+    }
   };
 
   for (const record of input.records) {
@@ -653,17 +796,41 @@ function aggregateRecordsIntoBatch(input: {
 
     if (record.type === 'export.completed') {
       exports.completed += 1;
+      recordExportBreakdown(record);
       if (record.durationMs !== undefined) exportDur[bucketDurationMs(record.durationMs)] += 1;
       continue;
     }
     if (record.type === 'export.failed') {
       exports.failed += 1;
+      recordExportBreakdown(record);
       if (record.durationMs !== undefined) exportDur[bucketDurationMs(record.durationMs)] += 1;
       continue;
     }
     if (record.type === 'export.cancelled') {
       exports.cancelled += 1;
+      recordExportBreakdown(record);
       if (record.durationMs !== undefined) exportDur[bucketDurationMs(record.durationMs)] += 1;
+      continue;
+    }
+
+    if (
+      record.type === 'local_ai.task.completed' ||
+      record.type === 'local_ai.task.failed' ||
+      record.type === 'local_ai.task.cancelled'
+    ) {
+      if (record.type === 'local_ai.task.completed') localAiTasks.completed += 1;
+      else if (record.type === 'local_ai.task.failed') localAiTasks.failed += 1;
+      else localAiTasks.cancelled += 1;
+      if (record.taskKind) {
+        localAiTasks.byKind[record.taskKind] = (localAiTasks.byKind[record.taskKind] ?? 0) + 1;
+      }
+      if (record.backend) {
+        localAiTasks.byBackend[record.backend] = (localAiTasks.byBackend[record.backend] ?? 0) + 1;
+      }
+      if (record.localTaskErrorCode) {
+        localAiTasks.errorsByCode[record.localTaskErrorCode] =
+          (localAiTasks.errorsByCode[record.localTaskErrorCode] ?? 0) + 1;
+      }
       continue;
     }
 
@@ -689,6 +856,8 @@ function aggregateRecordsIntoBatch(input: {
     }
   }
 
+  const hasLocalAiTasks = localAiTasks.completed + localAiTasks.failed + localAiTasks.cancelled > 0;
+
   return {
     schemaVersion: TELEMETRY_SCHEMA_VERSION,
     utcDay: input.utcDay,
@@ -702,11 +871,13 @@ function aggregateRecordsIntoBatch(input: {
       proposals,
       toolCalls,
       errorsByCode,
+      ...(hasLocalAiTasks ? { localAiTasks } : {}),
+      ...(hasExportBreakdown ? { exportBreakdown } : {}),
     },
     ...(input.level === 'full'
       ? {
           fullOnly: {
-            crashes: [],
+            crashes: [...input.crashes],
             durationBuckets: {
               exports: exportDur as TelemetryDurationHistogram,
               turns: turnDur as TelemetryDurationHistogram,

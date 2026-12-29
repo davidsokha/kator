@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createDefaultServerConfig, startLocalServer } from './index.js';
 import {
   MediaExportManager,
+  bucketExportAspect,
+  bucketExportResolution,
   buildCompositionFfmpegArgs,
   buildCompositionRenderPlan,
   exportThreadCount,
@@ -735,4 +737,19 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
 
     created.manager.close();
   }, 25_000);
+
+  it('buckets export resolution and aspect ratio cleanly without raw dimensions', () => {
+    expect(bucketExportResolution(1280, 720)).toBe('<=720p');
+    expect(bucketExportResolution(720, 1280)).toBe('<=720p');
+    expect(bucketExportResolution(1920, 1080)).toBe('1080p');
+    expect(bucketExportResolution(1080, 1920)).toBe('1080p');
+    expect(bucketExportResolution(2560, 1440)).toBe('1440p+');
+    expect(bucketExportResolution(3840, 2160)).toBe('1440p+');
+
+    expect(bucketExportAspect(1920, 1080)).toBe('landscape');
+    expect(bucketExportAspect(1080, 1920)).toBe('portrait');
+    expect(bucketExportAspect(1080, 1080)).toBe('square');
+    expect(bucketExportAspect(1000, 1050)).toBe('square');
+    expect(bucketExportAspect(0, 1080)).toBe('other');
+  });
 });

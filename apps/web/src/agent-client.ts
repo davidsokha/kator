@@ -15,7 +15,9 @@ import type {
   HardwareInfo,
   LocalModelsResponse,
   ProviderAccountsResponse,
+  TelemetryCrashCode,
   TelemetryLevel,
+  TelemetryLocale,
   TelemetryNoticeResponse,
   TelemetrySettingsResponse,
   TelemetryStatusResponse,
@@ -796,6 +798,16 @@ export class KatorAgentRpcClient {
 
   setTelemetryLevel(level: TelemetryLevel): Promise<TelemetrySettingsResponse> {
     return this.request('POST', '/api/telemetry/settings', { level });
+  }
+
+  setTelemetryLocale(
+    locale: TelemetryLocale,
+  ): Promise<{ readonly locale: TelemetryLocale; readonly persisted: boolean }> {
+    return this.request('POST', '/api/telemetry/locale', { locale });
+  }
+
+  reportCrash(code: TelemetryCrashCode): Promise<{ readonly recorded: boolean }> {
+    return this.request('POST', '/api/diagnostics/crash', { code });
   }
 
   listLocalModels(): Promise<LocalModelsResponse> {
