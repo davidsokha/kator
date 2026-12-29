@@ -784,17 +784,7 @@ const EditorHeader = memo(function EditorHeader({
             </IconButton>
             {!showHome && (project || !projects) ? (
               <>
-                {exportState?.status === 'completed' ? (
-                  <span
-                    title={
-                      exportState.outputPath
-                        ? t('header.exportSavedTo', { path: exportState.outputPath })
-                        : undefined
-                    }
-                  >
-                    <StatusBadge tone="success" label={t('export.exported')} />
-                  </span>
-                ) : exportState?.status === 'failed' ? (
+                {exportState?.status === 'failed' ? (
                   <span title={exportState.error}>
                     <StatusBadge tone="danger" label={t('header.exportFailedBadge')} />
                   </span>
@@ -812,7 +802,11 @@ const EditorHeader = memo(function EditorHeader({
                   aria-haspopup="dialog"
                   onClick={() => onOpenDialog('export')}
                   title={
-                    project ? t('header.exportFromOriginalsTitle') : t('header.openProjectFirst')
+                    !project
+                      ? t('header.openProjectFirst')
+                      : exportState?.status === 'completed' && exportState.outputPath
+                        ? t('header.exportSavedTo', { path: exportState.outputPath })
+                        : t('header.exportFromOriginalsTitle')
                   }
                 >
                   <DownloadIcon size={18} />
