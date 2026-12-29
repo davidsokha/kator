@@ -20,6 +20,7 @@ export function eligibleDiagnostics(proposal: ProposalRecord, mode: EditMode) {
   );
 }
 
+/** Whether Full access answers this question of the turn: staging an edit, or an export. */
 export function mayStage(
   turn: AuthorizedTurn | null,
   detail: SessionSnapshotResponse,
@@ -40,7 +41,8 @@ export function mayStage(
       e.payload['permissionId'] === permissionId &&
       e.payload['scope'] === 'propose' &&
       (e.payload['toolName'] === 'propose_revision' ||
-        e.payload['toolName'] === 'assemble_rough_cut'),
+        e.payload['toolName'] === 'assemble_rough_cut' ||
+        e.payload['toolName'] === 'export_sequence'),
   );
 }
 

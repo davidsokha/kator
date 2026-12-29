@@ -203,6 +203,28 @@ describe('startUiCommandLoop', () => {
     await waitFor(() => expect(server.results).toHaveLength(3));
   });
 
+  it('starts an export only for a request that names nothing', async () => {
+    const server = fakeTransport();
+    const { registry } = bridgeWithSpies();
+    const onStartExport = vi.fn(() => Promise.resolve({ ok: true as const, state: {} }));
+    stops.push(
+      startUiCommandLoop({
+        transport: server.transport,
+        registry,
+        projectId: PROJECT,
+        clientId: CLIENT,
+        onStartExport,
+      }),
+    );
+    server.push(
+      envelope('uic-1', { tool: 'start_export', outputDirectory: '/tmp' }),
+      envelope('uic-2', { tool: 'start_export' }),
+    );
+    await waitFor(() => expect(server.results).toHaveLength(2));
+    expect(server.results.map((r) => r.result.ok)).toEqual([false, true]);
+    expect(onStartExport).toHaveBeenCalledOnce();
+  });
+
   it('registers again when the server no longer knows the window', async () => {
     const server = fakeTransport();
     const { registry } = bridgeWithSpies();

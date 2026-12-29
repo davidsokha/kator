@@ -4,6 +4,7 @@ import type {
   RationalTime,
   SafeScalar,
   TemplateId,
+  StartExportRequest,
   UiCommand,
   UiCommandResult,
 } from '@kator/contracts';
@@ -56,7 +57,7 @@ import { isUiAgentToolName, parseUiToolCall } from './ui-client-hub.js';
 /** Sends a validated UI command to the window bound to the session. */
 export type UiCommandDispatcher = (
   sessionId: string,
-  command: UiCommand,
+  command: UiCommand | StartExportRequest,
 ) => Promise<UiCommandResult>;
 
 const ALLOWED_SCOPED_TOOLS = new Set([
@@ -89,6 +90,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'get_contact_sheet',
   'get_edit_frames',
   'listen_to_edit',
+  'export_sequence',
   'propose_revision',
   'assemble_rough_cut',
   'ui_seek',
@@ -165,6 +167,7 @@ const ROUGH_CUT_SEGMENT_KEYS = new Set([
   'durationSeconds',
 ]);
 const ROUGH_CUT_OVERLAY_KEYS = new Set(['templateId', 'props', 'atSeconds', 'durationSeconds']);
+const NO_KEYS: ReadonlySet<string> = new Set();
 const LIST_ASSETS_KEYS = new Set(['category', 'query', 'khmerSupport']);
 
 function assertAllowedKeys(
@@ -1025,6 +1028,25 @@ export class ScopedProjectToolRouter {
           media: projectMediaManager(this.projectManager, metadata.projectId),
           signal,
         }),
+      };
+    }
+
+    if (normalizedTool === 'export_sequence') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "export_sequence" requires explicit session permission grant',
+          403,
+        );
+      }
+      assertAllowedKeys(args, NO_KEYS, 'export_sequence');
+      return {
+        result: this.uiDispatch
+          ? await this.uiDispatch(sessionId, { tool: 'start_export' })
+          : ({
+              ok: false,
+              error: { code: 'UNAVAILABLE', message: 'No editor window is connected' },
+            } satisfies UiCommandResult),
       };
     }
 

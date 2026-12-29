@@ -80,6 +80,8 @@ export interface ProviderTurnContext {
   readonly prompt: string;
   /** The model can hear, so it is offered `listen_to_edit`. */
   readonly hearsAudio?: boolean;
+  /** A turn in Kator's own chat may ask to export. Absent for outside agents. */
+  readonly canExport?: boolean;
   readonly consentGranted: boolean;
   readonly policy: ProviderRuntimePolicy;
   readonly sandboxRuntimeDir: string;

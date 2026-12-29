@@ -7,7 +7,7 @@ import { KATOR_MCP_RELAY_SOURCE, startKatorMcpSocket } from './claude-mcp-socket
 import {
   KATOR_CHAT_INSTRUCTIONS,
   TRANSLATION_INSTRUCTIONS,
-  KATOR_NATIVE_TOOLS,
+  nativeTools,
   assertAuthorizedCliInvocation,
   assertSafeAdapterInvocation,
   buildNativeTurnResult,
@@ -27,7 +27,7 @@ const RELAY_TARGET = '/opt/kator-mcp-relay.mjs';
 const SOCKET_DIR_TARGET = '/run/kator-mcp';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_DELTA_EVENTS = 400;
-const ALLOWED_TOOLS = KATOR_NATIVE_TOOLS.map((tool) => `mcp__kator__${tool.name}`);
+const ALLOWED_TOOLS = nativeTools().map((tool) => `mcp__kator__${tool.name}`);
 
 /**
  * Kator-owned adapter for the unmodified Claude Code CLI in stream-json mode. The CLI has no
@@ -126,7 +126,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         : undefined;
       mcp = await startKatorMcpSocket(
         mcpBridge ? mcpBridge.hostPipe : path.join(socketDir, 'kator-mcp.sock'),
-        ctx.translationOnly ? [] : KATOR_NATIVE_TOOLS,
+        ctx.translationOnly ? [] : nativeTools(),
         (name, args) => callNativeKatorTool(ctx, state, name, args),
       );
 

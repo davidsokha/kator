@@ -11,7 +11,7 @@ import type { KatorUiBridgeRegistry, KatorUiToolCommand } from './agent-bridge.j
  * long-polls the server for its commands, runs each through the window's UI bridge and posts
  * the answer back. Commands only move the playhead, change the selection or open a panel tab.
  * The server can also say that an outside agent staged an edit; what happens to it is decided by
- * `onProposalStaged`, never by the agent.
+ * `onProposalStaged`, never by the agent. An allowed export starts through `onStartExport`.
  */
 
 /** The RPC calls the loop needs; {@link KatorAgentRpcClient} provides them. */
@@ -38,6 +38,8 @@ export interface UiCommandLoopOptions {
   readonly clientId: string;
   /** Handles an edit an outside agent staged, by the user's edit mode (ADR-P1-MCP). */
   readonly onProposalStaged?: (proposalId: string) => Promise<void>;
+  /** Starts the export the agent of this window's chat was allowed to start. */
+  readonly onStartExport?: () => Promise<UiCommandResult>;
   /** Delay before retrying after a failed request; doubled up to `maxRetryMs`. */
   readonly retryMs?: number;
   readonly maxRetryMs?: number;
@@ -106,6 +108,11 @@ function parseProposalStaged(raw: unknown): string | null {
   return parseId(value['proposalId']) ?? null;
 }
 
+function isStartExport(raw: unknown): boolean {
+  const value = raw as Record<string, unknown> | null;
+  return value?.['tool'] === 'start_export' && Object.keys(value).length === 1;
+}
+
 function isUnknownClientError(err: unknown): boolean {
   return (
     typeof err === 'object' &&
@@ -171,6 +178,8 @@ export function startUiCommandLoop(options: UiCommandLoopOptions): () => void {
       // One at a time, so the second of two edits meets the project the first one left.
       await options.onProposalStaged(proposalId).catch(() => {});
       result = { ok: true, state: {} };
+    } else if (options.onStartExport && isStartExport(envelope['command'])) {
+      result = await options.onStartExport();
     } else if (!command) {
       result = {
         ok: false,

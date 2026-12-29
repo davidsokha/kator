@@ -905,6 +905,16 @@ Owner-approved amendment, after the owner reported that Full access still asked 
 - **No question while applying.** The chat showed Accept and Reject while Kator was applying an edit by itself. It now shows only the receipt, or the card if applying fails.
 - **Unchanged.** Sending sound still asks in every mode. This replaces the opposite statements about warnings and mode changes above and in later entries.
 
+### The chat's agent can export (2026-12-29)
+
+Owner-approved. "Export to MP4" in the chat was answered with a hint to use the Export button. This replaces "no new permissions for … export" above, for Kator's own chat only.
+
+- **What.** `export_sequence` exports the whole saved project through the same path as the Export button, to the folder the user last chose or the default one. It has no arguments. File names never collide, so nothing is overwritten.
+- **Who allows it.** Each export is a question in the chat with Propose edits and Auto edit, also for local providers whose staging is preapproved. Full access answers it for a turn sent from this window, and the chat then does not show it.
+- **Edits.** An export after an edit in the same turn is refused, because that edit is not in the project yet. The agent tells the user to ask again. Edits waiting from earlier are counted in the reply.
+- **Window.** The server asks the window bound to the chat, which starts the export and shows its progress, Cancel and the finished file in the chat. The agent learns that it started, not the path. Without a window nothing is exported.
+- **Outside agents** still cannot export.
+
 ## Several chats per project (2026-12-26)
 
 Owner-approved (D34).

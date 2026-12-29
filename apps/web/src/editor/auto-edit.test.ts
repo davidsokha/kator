@@ -121,6 +121,7 @@ it('limits Full access to staging, repairs and warnings', () => {
   for (const toolName of [
     'propose_revision',
     'assemble_rough_cut',
+    'export_sequence',
     'translate_captions',
     'get_transcript',
     'transcribe_asset',
@@ -137,7 +138,7 @@ it('limits Full access to staging, repairs and warnings', () => {
       ],
     };
     expect(mayStage(full, detail, 'ask')).toBe(
-      ['propose_revision', 'assemble_rough_cut'].includes(toolName),
+      ['propose_revision', 'assemble_rough_cut', 'export_sequence'].includes(toolName),
     );
     expect(mayStage(turn, detail, 'ask')).toBe(false);
     expect(mayStage(full, detail, 'other')).toBe(false);

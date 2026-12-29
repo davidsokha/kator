@@ -74,6 +74,7 @@ export const DIAGNOSTIC_ALLOWED_TOOL_NAMES = [
   'get_contact_sheet',
   'get_edit_frames',
   'listen_to_edit',
+  'export_sequence',
   'propose_revision',
   'assemble_rough_cut',
   'ui_seek',

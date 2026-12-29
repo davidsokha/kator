@@ -96,6 +96,9 @@ function diagnosticToolName(name: string | undefined): DiagnosticAllowedToolName
   return DIAGNOSTIC_ALLOWED_TOOL_NAMES.find((allowed) => allowed === name);
 }
 
+/** How long the window may take to start an export before the agent is told it did not answer. */
+const EXPORT_START_WAIT_MS = 20_000;
+
 export class SessionManager {
   private readonly adapters = new Map<ProviderKind, ProviderAdapter>();
   private readonly toolRouter: ScopedProjectToolRouter;
@@ -167,7 +170,11 @@ export class SessionManager {
             error: { code: 'UNAVAILABLE', message: 'No editor window is bound to this session' },
           });
         }
-        return this.uiClients.dispatch(target, command);
+        return this.uiClients.dispatch(
+          target,
+          command,
+          command.tool === 'start_export' ? EXPORT_START_WAIT_MS : undefined,
+        );
       },
       options.mediaTools,
     );
@@ -953,6 +960,7 @@ export class SessionManager {
             .find((entry) => entry.provider === session.provider)
             ?.models.find((model) => model.id === session.model)?.hearsAudio,
         ),
+        canExport: true,
         consentGranted: session.consentGranted,
         policy: this.policy,
         sandboxRuntimeDir: this.projectManager.runtimeDir,
@@ -976,7 +984,8 @@ export class SessionManager {
           const allowed =
             toolName === 'listen_to_edit'
               ? this.projectManager.store.hasApprovedPermission(session.sessionId, toolName)
-              : this.autoApprovePermissions;
+              : // The window answers this one by the edit mode: only Full access allows it unasked.
+                toolName !== 'export_sequence' && this.autoApprovePermissions;
           if (allowed) {
             approvedPermissions.add(toolName);
             return true;

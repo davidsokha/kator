@@ -1152,6 +1152,7 @@ export const EN_MESSAGES = {
   'agent.toolNow.make_speech': 'Making speech',
   'agent.toolNow.dub_clip': 'Dubbing a clip',
   'agent.toolNow.listen_to_edit': 'Listening to the edit',
+  'agent.toolNow.export_sequence': 'Starting the export',
   'agent.toolNow.get_clip_page': 'Reading how a clip was made',
   'agent.toolNow.sample_ocr': 'Testing text on the picture',
   'agent.toolNow.extract_subtitles': 'Extracting the subtitles',
@@ -1188,6 +1189,7 @@ export const EN_MESSAGES = {
   'agent.tool.make_speech': 'Made speech',
   'agent.tool.dub_clip': 'Dubbed a clip',
   'agent.tool.listen_to_edit': 'Listened to the edit',
+  'agent.tool.export_sequence': 'Started the export',
   'agent.tool.get_clip_page': 'Read how a clip was made',
   'agent.tool.sample_ocr': 'Tested text on the picture',
   'agent.tool.extract_subtitles': 'Extracted the subtitles',
@@ -1416,7 +1418,7 @@ export const EN_MESSAGES = {
   'agent.autoHint':
     'Apply edits automatically when all checks pass. Pause for repairs or warnings.',
   'agent.fullHint':
-    'Apply edits without asking, also with repairs or warnings. The chat lists the warnings. Edits with errors or conflicts still wait for you.',
+    'Apply edits without asking, also with repairs or warnings, and start exports you ask for. The chat lists the warnings. Edits with errors or conflicts still wait for you.',
   'agent.modeGuard':
     'All modes respect locked clips, revision checks and media permissions. Full access grants no shell or filesystem privileges.',
   'agent.modeSaveFailed':
@@ -2236,6 +2238,9 @@ export const EN_MESSAGES = {
   'agent.permission.listenTitle': 'Let the agent hear this edit?',
   'agent.permission.listenHint':
     'Kator sends {provider} the sound of the parts the agent checks, including voices in your footage. Your original files are not sent. If you allow it, this covers the whole chat.',
+  'agent.permission.exportTitle': 'Allow the agent to export the video?',
+  'agent.permission.exportHint':
+    'Saves the current project as a new MP4 in your export folder. Edits waiting for your review are not included.',
   'agent.permission.decline': 'Decline',
   'agent.newSessionNote':
     'Your next message starts a new {provider} session. This thread’s tool history stays with {previous}.',
