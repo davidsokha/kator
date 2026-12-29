@@ -1340,7 +1340,11 @@ export function Segmented<T extends string>({
           onClick={() => onChange(option.value)}
         >
           {option.icon}
-          {option.label}
+          {option.label ? (
+            <span className="kator-segmented__label" data-label={option.label}>
+              {option.label}
+            </span>
+          ) : null}
         </button>
       ))}
     </div>
