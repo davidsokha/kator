@@ -14,6 +14,7 @@ import { SessionManager } from './agent/session-manager.js';
 import {
   DiagnosticsStore,
   TelemetryClient,
+  readTelemetryChannel,
   createDefaultServerConfig,
   createLoopbackCapabilityToken,
   startLocalServer,
@@ -244,6 +245,7 @@ async function main(): Promise<void> {
   const telemetry = new TelemetryClient({
     diagnosticsDir: path.join(stateDir, 'diagnostics'),
     diagnostics,
+    channel: () => readTelemetryChannel(stateDir),
     readHardware: async () => ({
       cudaInstalled:
         process.platform === 'win32' &&

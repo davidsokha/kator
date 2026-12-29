@@ -277,6 +277,7 @@ export {
   bucketVramBytes,
   formatUtcDay,
   isTelemetryLevel,
+  readTelemetryChannel,
   resolveTelemetryEnvLock,
   type TelemetryClientOptions,
   type TelemetryFetch,
