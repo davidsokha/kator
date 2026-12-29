@@ -800,6 +800,7 @@ export class ProjectManager {
     readonly compiled: CompiledEditResult;
     readonly now: string;
     readonly replaces?: string | undefined;
+    readonly allowCrossSessionReplace?: boolean | undefined;
   }): ProposalRecord {
     const proposalHash = sha256Hex(
       canonicalJson({
@@ -824,18 +825,21 @@ export class ProjectManager {
     };
     this.store.saveProposal(record);
     this.proposalTransitionListener?.('staged');
-    if (input.replaces) this.supersede(input.replaces, record);
+    if (input.replaces) {
+      this.supersede(input.replaces, record, input.allowCrossSessionReplace === true);
+    }
     return record;
   }
 
-  /** Only an edit of the same conversation that the user has not decided on can be replaced. */
-  private supersede(proposalId: string, by: ProposalRecord): void {
+  /** Only an edit of the same conversation (or an explicitly refined chat edit) can be replaced. */
+  private supersede(proposalId: string, by: ProposalRecord, allowCrossSession = false): void {
     const earlier = this.store.getProposal(proposalId);
     if (
       earlier?.status !== 'reviewable' ||
       earlier.sessionId === null ||
-      earlier.sessionId !== by.sessionId ||
-      earlier.projectId !== by.projectId
+      earlier.projectId !== by.projectId ||
+      (earlier.sessionId !== by.sessionId &&
+        (!allowCrossSession || earlier.agentName !== undefined))
     ) {
       return;
     }
@@ -993,6 +997,7 @@ export class ProjectManager {
     readonly request: EditRequest;
     readonly summary: string;
     readonly replaces?: string | undefined;
+    readonly allowCrossSessionReplace?: boolean | undefined;
   }): Promise<ProposalRecord> {
     return this.runSerialized(async () => {
       const { metadata: base, filmHtml } = this.readState();
@@ -1035,6 +1040,7 @@ export class ProjectManager {
           },
           now,
           replaces: input.replaces,
+          allowCrossSessionReplace: input.allowCrossSessionReplace,
         });
       } catch (err) {
         const code = err instanceof CoreValidationError ? err.code : 'UNSUPPORTED_MUTATION';
@@ -1082,6 +1088,7 @@ export class ProjectManager {
     readonly summary: string;
     readonly plan: AssembleRoughCutPlan;
     readonly replaces?: string | undefined;
+    readonly allowCrossSessionReplace?: boolean | undefined;
   }): Promise<{
     readonly proposal: ProposalRecord;
     readonly warnings: readonly DiagnosticEntry[];
@@ -1125,6 +1132,7 @@ export class ProjectManager {
         compiled: assembly.compiled,
         now,
         replaces: input.replaces,
+        allowCrossSessionReplace: input.allowCrossSessionReplace,
       });
       return { proposal, warnings: assembly.warnings, repair: assembly.repair };
     });

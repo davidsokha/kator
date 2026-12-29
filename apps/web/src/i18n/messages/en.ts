@@ -577,6 +577,14 @@ export const EN_MESSAGES = {
   'timeline.splitTitle': 'Split clip at playhead (S)',
   'timeline.split': 'Split',
   'timeline.previewingProposal': 'Previewing proposal',
+  'timeline.liveAgentPreview': 'Live agent preview',
+  'timeline.previewReadOnlyNotice':
+    "You're viewing the proposed edit. Switch to Before to edit the project.",
+  'timeline.changeStepperAria': 'Step through proposed changes',
+  'timeline.prevChangeAria': 'Previous change',
+  'timeline.nextChangeAria': 'Next change',
+  'timeline.changeOf': '{current} of {total}',
+  'timeline.removedInProposal': 'Removed in proposed edit',
   'timeline.panelsAria': 'Side panels',
   'timeline.zoomToolbarAria': 'Timeline zoom',
   'timeline.zoomOutAria': 'Zoom out timeline',
@@ -1223,6 +1231,7 @@ export const EN_MESSAGES = {
   'review.previewBefore': 'Before',
   'review.previewAfter': 'After',
   'review.loading': 'Loading revision comparison…',
+  'review.availableWhenFinished': 'Available when the agent finishes.',
   'review.comparisonUnavailable': 'Comparison unavailable{detail}',
   'review.approvalDisabledUntilLoad': 'Approval is disabled until the comparison loads.',
   'review.retryComparison': 'Retry comparison',
@@ -1388,6 +1397,10 @@ export const EN_MESSAGES = {
   'agent.staleProposal':
     'The project changed after this was proposed, so it can no longer be accepted as is.',
   'agent.proposeAgain': 'Propose again',
+  'agent.pendingEditNotice':
+    "Your next message won't include the pending edit. Accept it first to build on it.",
+  'agent.refiningChip': 'Refining: {summary}',
+  'agent.refiningDismissAria': 'Stop refining pending edit',
   'agent.proposeAgainMessage':
     'The project has changed. Propose this edit again for how it is now: {summary}',
   'agent.proposedEdit': 'Proposed edit',

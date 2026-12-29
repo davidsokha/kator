@@ -2353,6 +2353,9 @@ async function handleProjectApiRequest(
       consentGranted: body['consentGranted'] === true,
       ...(typeof body['sessionId'] === 'string' ? { sessionId: body['sessionId'] } : {}),
       ...(typeof body['uiClientId'] === 'string' ? { uiClientId: body['uiClientId'] } : {}),
+      ...(typeof body['refiningProposalId'] === 'string'
+        ? { refiningProposalId: body['refiningProposalId'] }
+        : {}),
     });
     writeJson(res, 201, session);
     return;
@@ -2368,6 +2371,9 @@ async function handleProjectApiRequest(
         : {}),
       consentGranted: body['consentGranted'] === true,
       ...(typeof body['uiClientId'] === 'string' ? { uiClientId: body['uiClientId'] } : {}),
+      ...(typeof body['refiningProposalId'] === 'string'
+        ? { refiningProposalId: body['refiningProposalId'] }
+        : {}),
     });
     writeJson(res, 200, resumed);
     return;
@@ -2460,14 +2466,31 @@ async function handleProjectApiRequest(
       return;
     }
     const state = projectManager.readState();
+    const proposalMeta = await projectManager.proposalMetadata(state.metadata, proposal);
     const { comparison } = buildProposalComparison({
       baseHtml: state.filmHtml,
-      metadata: await projectManager.proposalMetadata(state.metadata, proposal),
+      metadata: proposalMeta,
       currentRevision: state.metadata.activeRevision,
       proposal,
       baseShotFiles: readShotFiles(projectManager.projectDir, state.document),
     });
-    writeJson(res, 200, { proposal, comparison });
+    const baseAssetIds = new Set(state.metadata.assets.map((asset) => asset.assetId));
+    const stagedAssets = proposalMeta.assets.filter((asset) => !baseAssetIds.has(asset.assetId));
+    const signer = mediaSignerFor(runtime);
+    const stagedMediaGrants = stagedAssets.map((asset) => {
+      const { grant, expiresAt } = signer.issue(state.metadata.projectId, asset.assetId);
+      return {
+        assetId: asset.assetId,
+        path: `${encodedPrefix}/media/${encodeURIComponent(asset.assetId)}?grant=${grant}&proposalId=${encodeURIComponent(proposal.proposalId)}`,
+        expiresAt: new Date(expiresAt * 1000).toISOString(),
+        available: originalIsPresent(asset.locator),
+      };
+    });
+    writeJson(res, 200, {
+      proposal,
+      comparison,
+      ...(stagedAssets.length > 0 ? { stagedAssets, stagedMediaGrants } : {}),
+    });
     return;
   }
 
@@ -2682,6 +2705,64 @@ export function handleLocalRequest(
     }
   }
 
+  // Resolve staged proposal assets (sound effects, generated speech/clips) only AFTER verifying
+  // the per-asset signed grant so unauthorized requests never trigger proposal lookups.
+  const metadataForMediaRequest = async (
+    targetRuntime: ServerProjectRuntime,
+    mediaUrl: URL,
+    projectId: string,
+    assetId: string,
+  ): Promise<ReturnType<ProjectManager['readState']>['metadata']> => {
+    const base = targetRuntime.projectManager.readState().metadata;
+    const proposalId = mediaUrl.searchParams.get('proposalId');
+    if (
+      !proposalId ||
+      projectId !== base.projectId ||
+      !mediaSignerFor(targetRuntime).verify(mediaUrl.searchParams.get('grant'), projectId, assetId)
+    ) {
+      return base;
+    }
+    const proposal = targetRuntime.projectManager.store.getProposal(proposalId);
+    if (!proposal || proposal.projectId !== base.projectId) return base;
+    return targetRuntime.projectManager.proposalMetadata(base, proposal);
+  };
+  const withMediaMetadata = (
+    targetRuntime: ServerProjectRuntime,
+    mediaUrl: URL,
+    projectId: string,
+    assetId: string,
+    fn: (metadata: ReturnType<ProjectManager['readState']>['metadata']) => void,
+  ): void => {
+    const base = targetRuntime.projectManager.readState().metadata;
+    const proposalId = mediaUrl.searchParams.get('proposalId');
+    if (
+      !proposalId ||
+      projectId !== base.projectId ||
+      !mediaSignerFor(targetRuntime).verify(mediaUrl.searchParams.get('grant'), projectId, assetId)
+    ) {
+      fn(base);
+      return;
+    }
+    const proposal = targetRuntime.projectManager.store.getProposal(proposalId);
+    if (!proposal || proposal.projectId !== base.projectId) {
+      fn(base);
+      return;
+    }
+    void targetRuntime.projectManager.proposalMetadata(base, proposal).then(
+      (resolved) => {
+        try {
+          fn(resolved);
+        } catch {
+          if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+          else res.destroy();
+        }
+      },
+      () => {
+        if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+      },
+    );
+  };
+
   // 540p short-GOP editing proxy using the same per-asset grant as the media route.
   const proxyMatch = runtime ? MEDIA_PROXY_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && proxyMatch?.[1] && proxyMatch[2]) {
@@ -2694,26 +2775,27 @@ export function handleLocalRequest(
       return;
     }
     const url = new URL(req.url ?? '/', 'http://kator.invalid');
-    const metadata = runtime.projectManager.readState().metadata;
     const projectId = proxyMatch[1];
     const assetId = proxyMatch[2];
     const signer = mediaSignerFor(runtime);
+    const baseMetadata = runtime.projectManager.readState().metadata;
     if (
-      projectId !== metadata.projectId ||
+      projectId !== baseMetadata.projectId ||
       !signer.verify(url.searchParams.get('grant'), projectId, assetId)
     ) {
       writeJson(res, 401, { error: 'UNAUTHORIZED' });
-      return;
-    }
-    const asset = metadata.assets.find((item) => item.assetId === assetId);
-    if (!asset) {
-      writeJson(res, 404, { error: 'NOT_FOUND' });
       return;
     }
     const manager = proxyManagerFor(runtime, projectId);
     void (async () => {
       let releaseLease: (() => void) | undefined;
       try {
+        const metadata = await metadataForMediaRequest(runtime, url, projectId, assetId);
+        const asset = metadata.assets.find((item) => item.assetId === assetId);
+        if (!asset) {
+          writeJson(res, 404, { error: 'NOT_FOUND' });
+          return;
+        }
         // The proxy carries the audio the asset plays (ADR-M1-02); a Matroska original whose
         // audio is not chosen yet is refused with a clear code, never built from a guess.
         let request: ProxyPreparationRequest;
@@ -2909,13 +2991,18 @@ export function handleLocalRequest(
   const peaksMatch = runtime ? MEDIA_PEAKS_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && peaksMatch?.[1] && peaksMatch[2]) {
     try {
-      serveMediaPeaks(req, res, {
-        url: new URL(req.url ?? '/', 'http://kator.invalid'),
-        metadata: runtime.projectManager.readState().metadata,
-        projectId: peaksMatch[1],
-        assetId: peaksMatch[2],
-        signer: mediaSignerFor(runtime),
-        resolveAudio: (asset) => resolvePlaybackAudio(asset, streamInventoryFor(runtime)),
+      const peaksUrl = new URL(req.url ?? '/', 'http://kator.invalid');
+      const projectId = peaksMatch[1];
+      const assetId = peaksMatch[2];
+      withMediaMetadata(runtime, peaksUrl, projectId, assetId, (metadata) => {
+        serveMediaPeaks(req, res, {
+          url: peaksUrl,
+          metadata,
+          projectId,
+          assetId,
+          signer: mediaSignerFor(runtime),
+          resolveAudio: (asset) => resolvePlaybackAudio(asset, streamInventoryFor(runtime)),
+        });
       });
     } catch {
       if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
@@ -2965,16 +3052,21 @@ export function handleLocalRequest(
   const audioRoute = audioFileMatch ?? audioMatch;
   if (runtime && audioRoute?.[1] && audioRoute[2]) {
     try {
-      const input = {
-        url: new URL(req.url ?? '/', 'http://kator.invalid'),
-        metadata: runtime.projectManager.readState().metadata,
-        projectId: audioRoute[1],
-        assetId: audioRoute[2],
-        signer: mediaSignerFor(runtime),
-        store: audioExtractionFor(runtime),
-      };
-      if (audioFileMatch) serveMediaAudioFile(req, res, input);
-      else serveMediaAudio(req, res, input);
+      const audioUrl = new URL(req.url ?? '/', 'http://kator.invalid');
+      const projectId = audioRoute[1];
+      const assetId = audioRoute[2];
+      withMediaMetadata(runtime, audioUrl, projectId, assetId, (metadata) => {
+        const input = {
+          url: audioUrl,
+          metadata,
+          projectId,
+          assetId,
+          signer: mediaSignerFor(runtime),
+          store: audioExtractionFor(runtime),
+        };
+        if (audioFileMatch) serveMediaAudioFile(req, res, input);
+        else serveMediaAudio(req, res, input);
+      });
     } catch {
       if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
     }
@@ -2985,14 +3077,20 @@ export function handleLocalRequest(
   const framesMatch = runtime ? MEDIA_FRAMES_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && framesMatch?.[1] && framesMatch[2] && framesMatch[3]) {
     try {
-      serveMediaFrames(req, res, {
-        url: new URL(req.url ?? '/', 'http://kator.invalid'),
-        metadata: runtime.projectManager.readState().metadata,
-        projectId: framesMatch[1],
-        assetId: framesMatch[2],
-        kind: framesMatch[3] === 'thumbnail' ? 'thumbnail' : 'filmstrip',
-        signer: mediaSignerFor(runtime),
-        service: mediaFramesFor(runtime),
+      const framesUrl = new URL(req.url ?? '/', 'http://kator.invalid');
+      const projectId = framesMatch[1];
+      const assetId = framesMatch[2];
+      const kind = framesMatch[3] === 'thumbnail' ? 'thumbnail' : 'filmstrip';
+      withMediaMetadata(runtime, framesUrl, projectId, assetId, (metadata) => {
+        serveMediaFrames(req, res, {
+          url: framesUrl,
+          metadata,
+          projectId,
+          assetId,
+          kind,
+          signer: mediaSignerFor(runtime),
+          service: mediaFramesFor(runtime),
+        });
       });
     } catch {
       if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
@@ -3044,12 +3142,16 @@ export function handleLocalRequest(
       return;
     }
     try {
-      serveProjectMedia(req, res, {
-        url: mediaUrl,
-        metadata: runtime.projectManager.readState().metadata,
-        projectId: mediaMatch[1],
-        assetId: mediaMatch[2],
-        signer: mediaSignerFor(runtime),
+      const projectId = mediaMatch[1];
+      const assetId = mediaMatch[2];
+      withMediaMetadata(runtime, mediaUrl, projectId, assetId, (metadata) => {
+        serveProjectMedia(req, res, {
+          url: mediaUrl,
+          metadata,
+          projectId,
+          assetId,
+          signer: mediaSignerFor(runtime),
+        });
       });
     } catch {
       if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });

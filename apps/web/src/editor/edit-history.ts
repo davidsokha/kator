@@ -17,6 +17,8 @@ export type HistoryStep =
       readonly expectedRevision: string;
       readonly expectedStateId: string;
       readonly restoredStateId: string;
+      /** Set when this restore step reverses an applied proposal, so its chat receipt can offer Undo. */
+      readonly proposalId?: string | undefined;
     };
 
 export interface EditHistory {

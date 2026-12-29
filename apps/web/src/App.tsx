@@ -10,8 +10,10 @@ import type { SoundLibraryApi } from './editor/SoundLibrary.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   EditCommand,
+  LocalTaskStatus,
   ProjectMetadata,
   ProposalRecord,
+  RationalTime,
   UiCommandResult,
   ProviderCatalogEntry,
   ProviderKind,
@@ -25,6 +27,7 @@ import {
   canApproveProposal,
   validateLoopbackServerUrl,
   type LibraryResponse,
+  type MediaGrant,
   type MediaImportResponse,
   type MediaImportProgress,
   type MediaUploadProgress,
@@ -58,7 +61,19 @@ import {
 import type { ImportOutcome } from './editor/ImportDialog.js';
 import type { PreviewStorageApi } from './editor/PreviewStorageSettings.js';
 import type { LocalTasksApi } from './editor/LocalTasksIndicator.js';
-import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
+import {
+  ProposalReviewPanel,
+  type ProposalNavigateTarget,
+  type ReviewLoadState,
+} from './editor/ProposalReviewPanel.js';
+import {
+  buildProposalChangeStops,
+  effectiveProposalPreviewMode,
+  findFirstProposalChangeTime,
+  isProposalPreviewable,
+  selectActiveProposal,
+  type ProposalPreviewMode,
+} from './editor/proposal-preview.js';
 import {
   ConnectedAgents,
   useOutsideAgents,
@@ -1095,12 +1110,17 @@ export function App() {
       readonly media?: readonly ChatMediaRef[];
       /** Keeps the text in the composer, for a message that did not come from there. */
       readonly keepDraft?: boolean;
+      readonly refiningProposalId?: string;
       /** Sends this message of the thread again, in its place. */
       readonly retryId?: string;
     } = {},
   ) {
     const text = (overridePrompt ?? prompt).trim();
-    const context = options.context === undefined ? selectionContext : options.context;
+    const context =
+      options.context !== undefined
+        ? options.context
+        : [selectionContext, playheadContextRef.current?.() ?? null].filter(Boolean).join('\n') ||
+          null;
     const media =
       options.media ??
       (workspaceProject?.media ?? [])
@@ -1146,6 +1166,10 @@ export function App() {
     const request = withAttachedMedia(text, media);
     const agentPrompt = context ? `${request}\n\n${context}` : request;
     setRpcError(null);
+    setSelectedProposalId(null);
+    setPreferredPreviewMode('after');
+    setTurnBaselineProposalId(activeProposalId);
+    setTurnSeekKey((n) => n + 1);
     if (!options.keepDraft) {
       setPrompt('');
       setAttachedIds([]);
@@ -1184,6 +1208,7 @@ export function App() {
           ...(reasoningEffort ? { reasoningEffort } : {}),
           consentGranted: true,
           uiClientId,
+          ...(options.refiningProposalId ? { refiningProposalId: options.refiningProposalId } : {}),
         });
         const detail = await client.getSessionSnapshot(
           targetProjectId,
@@ -1212,6 +1237,7 @@ export function App() {
           handoff: selectChatHandoff(earlier),
           consentGranted: true,
           uiClientId,
+          ...(options.refiningProposalId ? { refiningProposalId: options.refiningProposalId } : {}),
         });
         const detail = await client.getSessionSnapshot(targetProjectId, sess.sessionId, 0);
         if (
@@ -1640,7 +1666,7 @@ export function App() {
   }
 
   /** Records a checkpoint restore or proposal approval; its undo restores `prevRevision`. */
-  function recordRestoreStep(prevRevision: string, result: unknown) {
+  function recordRestoreStep(prevRevision: string, result: unknown, proposalId?: string) {
     if (!isAcceptedMutation(result)) return;
     updateHistory({
       undo: pushHistoryStep(historyRef.current.undo, {
@@ -1649,6 +1675,7 @@ export function App() {
         expectedRevision: result.metadata.activeRevision,
         expectedStateId: result.metadata.activeRevision,
         restoredStateId: historyStateId(prevRevision),
+        ...(proposalId ? { proposalId } : {}),
       }),
       redo: [],
     });
@@ -1930,6 +1957,7 @@ export function App() {
             expectedRevision: newRevision,
             expectedStateId: step.restoredStateId,
             restoredStateId: step.expectedStateId,
+            ...(step.proposalId ? { proposalId: step.proposalId } : {}),
           }),
         } as EditHistory);
         applyAcceptedState(result);
@@ -2011,10 +2039,19 @@ export function App() {
     permission?: EditConsent,
     snap = projectSnap,
   ) {
+    // Manual decisions wait while the proposal's own chat turn is still running; automatic
+    // post-turn apply (`permission` set) and outside-agent edits remain unaffected.
+    const ownRunningSession =
+      !permission &&
+      (sessionSnap?.session.status === 'running' ||
+        sessionSnap?.session.status === 'awaiting_permission') &&
+      proposal.sessionId !== null &&
+      proposal.sessionId === sessionSnap.session.sessionId;
     if (
       !client ||
       !snap ||
       decisionInFlight.current ||
+      ownRunningSession ||
       proposal.projectId !== snap.metadata.projectId
     )
       return;
@@ -2066,11 +2103,11 @@ export function App() {
         }
         const result = await client.approveProposal(projectId, proposalId, activeRevision);
         if (chatHistoryOwnerRef.current !== projectId) return;
-        recordRestoreStep(activeRevision, result);
+        recordRestoreStep(activeRevision, result, proposalId);
         applyAcceptedState(result);
       }
       if (chatHistoryOwnerRef.current !== projectId) return;
-      setReviewPreviewMode('before');
+      setPreferredPreviewMode('after');
       await handleRefreshProject();
     } catch (error) {
       if (chatHistoryOwnerRef.current !== projectId) return;
@@ -2201,45 +2238,87 @@ export function App() {
     () => new Map(allProposals.flatMap((p) => (p.agentName ? [[p.proposalId, p.agentName]] : []))),
     [allProposals],
   );
-  // An outside agent can propose at any time, also after the chat's own edit was settled.
-  const waitingProposal = allProposals.find(
-    (p) =>
-      p.agentName !== undefined &&
-      p.status === 'reviewable' &&
-      p.baseRevision === projectSnap?.metadata.activeRevision,
-  );
-  const settled = (p: ProposalRecord | undefined) =>
-    waitingProposal && p?.status !== 'reviewable' ? undefined : p;
-  const activeProposal =
-    settled(
-      selectedProposalId
-        ? allProposals.find((p) => p.proposalId === selectedProposalId)
-        : undefined,
-    ) ??
-    settled(allProposals.find((p) => p.proposalId === sessionSnap?.proposals[0]?.proposalId)) ??
-    waitingProposal ??
-    projectSnap?.proposals[0] ??
-    null;
+  const activeProposal = selectActiveProposal({
+    allProposals,
+    selectedProposalId,
+    sessionProposals: sessionSnap?.proposals,
+    projectProposals: projectSnap?.proposals,
+    activeRevision: projectSnap?.metadata.activeRevision,
+  });
   const activeRevision = projectSnap?.metadata.activeRevision ?? 'none';
   const hasUnreconciled = (projectSnap?.unreconciledJournals.length ?? 0) > 0;
-  const [reviewPreviewMode, setReviewPreviewMode] = useState<'before' | 'after'>('before');
+  // Staged proposals preview as "after" immediately (including mid-turn) unless the user
+  // explicitly switches to "before".
+  const [preferredPreviewMode, setPreferredPreviewMode] = useState<ProposalPreviewMode>('after');
+  const [turnSeekKey, setTurnSeekKey] = useState(0);
+  const [turnBaselineProposalId, setTurnBaselineProposalId] = useState<string | null>(null);
+  const [changeStepIndex, setChangeStepIndex] = useState(0);
+  const [requestedFocus, setRequestedFocus] = useState<
+    | {
+        readonly seq: number;
+        readonly time?: RationalTime | undefined;
+        readonly clipId?: string | undefined;
+      }
+    | undefined
+  >(undefined);
+  const playheadContextRef = useRef<(() => string | null) | null>(null);
+  const [activeLocalTasks, setActiveLocalTasks] = useState<readonly LocalTaskStatus[]>([]);
   const [reviewLoadState, setReviewLoadState] = useState<ReviewLoadState>('idle');
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewRetryToken, setReviewRetryToken] = useState(0);
   const [proposalReview, setProposalReview] = useState<{
     readonly key: string;
+    readonly projectId: string;
+    readonly proposalId: string;
+    readonly baseRevision: string;
     readonly comparison: ProposalComparison;
+    readonly stagedAssets?: ProjectMetadata['assets'] | undefined;
+    readonly stagedMediaGrants?: readonly MediaGrant[] | undefined;
   } | null>(null);
-  const reviewKey = activeProposal ? `${activeProposal.proposalId}:${activeRevision}` : '';
+  const activeProposalId = activeProposal?.proposalId ?? null;
+  const activeProposalStatus = activeProposal?.status ?? null;
+  const reviewKey = activeProposalId ? `${activeProposalId}:${activeRevision}` : '';
   const activeComparison =
-    proposalReview && proposalReview.key === reviewKey ? proposalReview.comparison : null;
+    proposalReview &&
+    proposalReview.key === reviewKey &&
+    proposalReview.projectId === snapMetadata?.projectId
+      ? proposalReview.comparison
+      : null;
+  // While loading a replacement proposal for the same revision (e.g. mid-turn refinement), keep
+  // showing the prior staged review so the timeline and monitor update smoothly without flashing.
+  const previewReview =
+    proposalReview &&
+    proposalReview.projectId === snapMetadata?.projectId &&
+    (proposalReview.key === reviewKey ||
+      (reviewLoadState === 'loading' &&
+        activeProposalStatus === 'reviewable' &&
+        proposalReview.baseRevision === activeRevision))
+      ? proposalReview
+      : null;
+  const previewProposal =
+    previewReview && previewReview.proposalId === activeProposalId
+      ? activeProposal
+      : previewReview
+        ? (allProposals.find((p) => p.proposalId === previewReview.proposalId) ?? null)
+        : null;
+  const canPreviewActive = isProposalPreviewable(activeProposal, activeComparison, activeRevision);
+  const canPreviewDisplay =
+    canPreviewActive ||
+    Boolean(
+      previewReview &&
+      previewProposal &&
+      activeProposalStatus === 'reviewable' &&
+      activeProposal?.baseRevision === activeRevision &&
+      !previewReview.comparison.stale &&
+      previewReview.comparison.proposedDocument &&
+      previewReview.comparison.lockConflicts.length === 0 &&
+      previewReview.comparison.validationErrors.length === 0,
+    );
+  const reviewPreviewMode = effectiveProposalPreviewMode(preferredPreviewMode, canPreviewDisplay);
 
   useEffect(() => {
-    setReviewPreviewMode('before');
-  }, [reviewKey]);
-
-  useEffect(() => {
-    if (!client || !snapMetadata || !activeProposal) {
+    const projectId = snapMetadata?.projectId;
+    if (!client || !projectId || !activeProposalId) {
       setProposalReview(null);
       setReviewLoadState('idle');
       setReviewError(null);
@@ -2249,12 +2328,17 @@ export function App() {
     setReviewLoadState('loading');
     setReviewError(null);
     void client
-      .getProposalReview(snapMetadata.projectId, activeProposal.proposalId)
+      .getProposalReview(projectId, activeProposalId)
       .then((res) => {
         if (!cancelled) {
           setProposalReview({
-            key: `${activeProposal.proposalId}:${activeRevision}`,
+            key: `${activeProposalId}:${activeRevision}`,
+            projectId,
+            proposalId: activeProposalId,
+            baseRevision: activeRevision,
             comparison: res.comparison,
+            stagedAssets: res.stagedAssets,
+            stagedMediaGrants: res.stagedMediaGrants,
           });
           setReviewLoadState('loaded');
         }
@@ -2269,57 +2353,90 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [client, snapMetadata, activeProposal, activeRevision, reviewRetryToken]);
+  }, [
+    client,
+    snapMetadata?.projectId,
+    activeProposalId,
+    activeProposalStatus,
+    activeRevision,
+    reviewRetryToken,
+  ]);
 
-  const proposedWorkspaceProject = useMemo(() => {
+  // Built regardless of Before/After mode so change stops and clip names stay stable when toggling.
+  const stagedWorkspaceProject = useMemo(() => {
     if (
-      reviewPreviewMode !== 'after' ||
       !snapMetadata ||
-      !activeProposal ||
-      !activeComparison?.proposedDocument ||
-      activeComparison.stale
+      !previewReview?.comparison.proposedDocument ||
+      previewReview.comparison.stale
     ) {
       return null;
     }
+    const mergedMetadata =
+      previewReview.stagedAssets && previewReview.stagedAssets.length > 0
+        ? {
+            ...snapMetadata,
+            assets: [
+              ...snapMetadata.assets,
+              ...previewReview.stagedAssets.filter(
+                (asset) =>
+                  !snapMetadata.assets.some((existing) => existing.assetId === asset.assetId),
+              ),
+            ],
+          }
+        : snapMetadata;
+    const mergedMediaUrls =
+      previewReview.stagedMediaGrants && previewReview.stagedMediaGrants.length > 0
+        ? new Map([
+            ...serverMediaUrls,
+            ...previewReview.stagedMediaGrants
+              .filter((grant) => grant.available)
+              .map((grant): readonly [string, string] => [grant.assetId, grant.url]),
+          ])
+        : serverMediaUrls;
+    const mergedUnavailable =
+      previewReview.stagedMediaGrants && previewReview.stagedMediaGrants.some((g) => !g.available)
+        ? new Set([
+            ...unavailableMediaIds,
+            ...previewReview.stagedMediaGrants.filter((g) => !g.available).map((g) => g.assetId),
+          ])
+        : unavailableMediaIds;
     const baseView = markUnavailableMedia(
       enrichProjectWithDevMedia(
         applyServerMediaUrls(
           projectSnapshotToWorkspaceView({
-            metadata: snapMetadata,
-            document: activeComparison.proposedDocument,
+            metadata: mergedMetadata,
+            document: previewReview.comparison.proposedDocument,
             templateProps: {
               ...snapTemplateProps,
               ...Object.fromEntries(
-                activeComparison.templateChanges.flatMap(({ clipId, afterProps }) =>
+                previewReview.comparison.templateChanges.flatMap(({ clipId, afterProps }) =>
                   afterProps ? [[clipId, afterProps]] : [],
                 ),
               ),
             },
           }),
-          serverMediaUrls,
+          mergedMediaUrls,
         ),
         devMediaEntries,
       ),
-      unavailableMediaIds,
+      mergedUnavailable,
     );
     return {
       ...baseView,
       // Distinct cache identity so Before and After never collide on clipId@revision in TemplateOverlays.
-      revision: `${snapMetadata.activeRevision}#proposal-${activeProposal.proposalId}`,
+      revision: `${snapMetadata.activeRevision}#proposal-${previewReview.proposalId}`,
     };
   }, [
-    reviewPreviewMode,
     snapMetadata,
-    activeProposal,
-    activeComparison,
+    snapTemplateProps,
+    previewReview,
     serverMediaUrls,
     devMediaEntries,
     unavailableMediaIds,
   ]);
+  const proposedWorkspaceProject = reviewPreviewMode === 'after' ? stagedWorkspaceProject : null;
 
-  const handleRightTabChange = useCallback((tab: RightPanelTab) => {
-    if (tab !== 'review') setReviewPreviewMode('before');
-  }, []);
+  const handleRightTabChange = useCallback((_tab: RightPanelTab) => {}, []);
   const liveTurnEvents = sessionSnap
     ? sessionSnap.events.filter((e) => e.seq > lastProcessedSeqRef.current)
     : [];
@@ -2568,6 +2685,7 @@ export function App() {
         applyingProposalId={automatic?.proposal.proposalId}
         messages={shownMessages}
         liveEvents={liveTurnEvents}
+        activeLocalTasks={activeLocalTasks}
         turnStartedAtMs={turnStartedAtMs}
         rpcError={
           rpcError ??
@@ -2579,7 +2697,11 @@ export function App() {
         onReasoningChange={handleReasoningChange}
         onPromptChange={setPrompt}
         onRefreshProject={() => void handleRefreshProject()}
-        onSendMessage={() => void handleSendMessage()}
+        onSendMessage={(opts) =>
+          void handleSendMessage(undefined, {
+            ...(opts?.refiningProposalId ? { refiningProposalId: opts.refiningProposalId } : {}),
+          })
+        }
         queuedMessage={queuedMessage}
         onEditQueued={returnQueuedMessage}
         onRetry={() => {
@@ -2601,11 +2723,24 @@ export function App() {
         onCancelSession={handleCancelSession}
         onReviewProposal={(proposalId) => {
           setSelectedProposalId(proposalId);
+          setPreferredPreviewMode('after');
           setRequestedRightTab((prev) => ({ tab: 'review', seq: (prev?.seq ?? 0) + 1 }));
         }}
         editMode={editMode}
         onEditModeChange={changeEditMode}
         decisionBusy={deciding !== null || automatic !== null || pendingEdits > 0}
+        undoableProposalId={
+          Boolean(
+            client &&
+            projectSnap &&
+            !hasUnreconciled &&
+            reviewPreviewMode !== 'after' &&
+            history.undo.at(-1)?.kind === 'restore',
+          )
+            ? (history.undo.at(-1) as { readonly proposalId?: string })?.proposalId
+            : undefined
+        }
+        onUndoApplied={stableUndo}
         onAcceptProposal={(proposal) => void decideProposal(proposal)}
         onRejectProposal={(id) => {
           const proposal = allProposals.find((p) => p.proposalId === id);
@@ -2615,6 +2750,63 @@ export function App() {
       />
     </>
   );
+
+  const proposalChangeStops = useMemo(
+    () =>
+      previewReview && canPreviewDisplay
+        ? buildProposalChangeStops(
+            previewReview.comparison,
+            stagedWorkspaceProject,
+            workspaceProject,
+          )
+        : [],
+    [previewReview, canPreviewDisplay, stagedWorkspaceProject, workspaceProject],
+  );
+  const safeChangeStepIndex =
+    proposalChangeStops.length > 0 ? Math.min(changeStepIndex, proposalChangeStops.length - 1) : 0;
+  useEffect(() => {
+    setChangeStepIndex(0);
+  }, [reviewKey]);
+
+  const navigateProposalChange = useCallback((target: ProposalNavigateTarget) => {
+    setPreferredPreviewMode(target.mode);
+    setRequestedFocus((prev) => ({
+      seq: (prev?.seq ?? 0) + 1,
+      time: target.time,
+      clipId: target.clipId,
+    }));
+  }, []);
+
+  const handleStepProposalChange = useCallback(
+    (delta: -1 | 1) => {
+      if (proposalChangeStops.length < 2) return;
+      const nextIndex =
+        (safeChangeStepIndex + delta + proposalChangeStops.length) % proposalChangeStops.length;
+      setChangeStepIndex(nextIndex);
+      const stop = proposalChangeStops[nextIndex];
+      if (stop) {
+        navigateProposalChange({ mode: stop.mode, time: stop.time, clipId: stop.clipId });
+      }
+    },
+    [proposalChangeStops, safeChangeStepIndex, navigateProposalChange],
+  );
+
+  const proposalRemovedClipIds = useMemo(() => {
+    if (!canPreviewDisplay || !activeComparison || activeComparison.removedClips.length === 0) {
+      return undefined;
+    }
+    return new Set(activeComparison.removedClips.map((c) => c.clipId));
+  }, [canPreviewDisplay, activeComparison]);
+
+  const reviewClipNames = useMemo(() => {
+    const names = new Map(clipNames);
+    if (stagedWorkspaceProject) {
+      for (const clip of allClips(stagedWorkspaceProject)) {
+        if (!names.has(clip.id)) names.set(clip.id, clip.label);
+      }
+    }
+    return names;
+  }, [clipNames, stagedWorkspaceProject]);
 
   const reviewSlot = (
     <div className="kator-stack">
@@ -2662,13 +2854,18 @@ export function App() {
       <ProposalReviewPanel
         proposal={activeProposal}
         comparison={activeComparison}
+        clipNames={reviewClipNames}
         reviewLoadState={reviewLoadState}
         reviewError={reviewError}
         onRetryReview={() => setReviewRetryToken((n) => n + 1)}
         activeRevision={activeRevision}
         hasUnreconciled={hasUnreconciled}
-        previewMode={reviewPreviewMode}
-        onPreviewModeChange={setReviewPreviewMode}
+        turnRunning={Boolean(
+          agentRunning &&
+          activeProposal?.sessionId &&
+          activeProposal.sessionId === sessionSnap?.session.sessionId,
+        )}
+        onNavigateChange={canPreviewDisplay ? navigateProposalChange : undefined}
         disabled={!client || !projectSnap || deciding !== null || pendingEdits > 0}
         onApprove={() => {
           if (activeProposal) void decideProposal(activeProposal);
@@ -2833,18 +3030,23 @@ export function App() {
   const loadTemplateImage = useMemo<TemplateImageLoader | undefined>(
     () =>
       client && templateProjectId
-        ? (clipId, revision, signal) =>
-            revision.includes('#proposal-') && activeProposal && !activeComparison?.stale
-              ? client.getProposalTemplateImage(
-                  templateProjectId,
-                  activeProposal.proposalId,
-                  clipId,
-                  activeProposal.baseRevision,
-                  signal,
-                )
-              : client.getTemplateImage(templateProjectId, clipId, revision, signal)
+        ? (clipId, revision, signal) => {
+            const marker = '#proposal-';
+            const markerIndex = revision.indexOf(marker);
+            if (markerIndex >= 0 && previewReview && !previewReview.comparison.stale) {
+              const proposalId = revision.slice(markerIndex + marker.length);
+              return client.getProposalTemplateImage(
+                templateProjectId,
+                proposalId,
+                clipId,
+                previewReview.baseRevision,
+                signal,
+              );
+            }
+            return client.getTemplateImage(templateProjectId, clipId, revision, signal);
+          }
         : undefined,
-    [client, templateProjectId, activeProposal, activeComparison?.stale],
+    [client, templateProjectId, previewReview],
   );
 
   const loadCaptionImage = useMemo<CaptionImageLoader | undefined>(
@@ -2923,11 +3125,58 @@ export function App() {
     onReasoningChange: handleReasoningChange,
   };
 
+  const turnUsedUiSeek = liveTurnEvents.some(
+    (e) => e.type === 'tool.called' && e.payload['toolName'] === 'ui_seek',
+  );
+  const proposalAutoSeek = useMemo(() => {
+    if (
+      reviewPreviewMode !== 'after' ||
+      !proposedWorkspaceProject ||
+      !previewReview ||
+      turnSeekKey === 0 ||
+      turnUsedUiSeek ||
+      previewReview.proposalId === turnBaselineProposalId ||
+      !activeProposal?.sessionId ||
+      activeProposal.sessionId !== sessionSnap?.session.sessionId
+    ) {
+      return null;
+    }
+    const time = findFirstProposalChangeTime(previewReview.comparison, proposedWorkspaceProject);
+    return time ? { turnKey: String(turnSeekKey), time } : null;
+  }, [
+    reviewPreviewMode,
+    proposedWorkspaceProject,
+    previewReview,
+    turnSeekKey,
+    turnUsedUiSeek,
+    turnBaselineProposalId,
+    activeProposal?.sessionId,
+    sessionSnap?.session.sessionId,
+  ]);
+
   return (
     <>
       <EditorShell
         initialProject={workspaceProject}
         previewProject={proposedWorkspaceProject}
+        proposalPreview={
+          canPreviewDisplay
+            ? {
+                mode: reviewPreviewMode,
+                live: agentRunning,
+                onModeChange: setPreferredPreviewMode,
+                changeCount: proposalChangeStops.length,
+                changeIndex: safeChangeStepIndex,
+                onStepChange: handleStepProposalChange,
+              }
+            : undefined
+        }
+        proposalRemovedClipIds={proposalRemovedClipIds}
+        requestedFocus={requestedFocus}
+        playheadContextRef={playheadContextRef}
+        onLocalTasksChange={setActiveLocalTasks}
+        activeTurnKey={turnSeekKey > 0 ? String(turnSeekKey) : undefined}
+        proposalAutoSeek={proposalAutoSeek}
         onRightTabChange={handleRightTabChange}
         requestedRightTab={requestedRightTab}
         onSelectionSummaryChange={handleSelectionSummaryChange}

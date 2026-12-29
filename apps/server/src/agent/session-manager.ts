@@ -99,6 +99,23 @@ function diagnosticToolName(name: string | undefined): DiagnosticAllowedToolName
 /** How long the window may take to start an export before the agent is told it did not answer. */
 const EXPORT_START_WAIT_MS = 20_000;
 
+const MAX_REFINING_COMMANDS_CHARS = 6000;
+
+function withRefiningProposalContext(proposal: ProposalRecord, prompt: string): string {
+  const raw = JSON.stringify(proposal.commands);
+  const commandsText =
+    raw.length > MAX_REFINING_COMMANDS_CHARS
+      ? `${raw.slice(0, MAX_REFINING_COMMANDS_CHARS)}… (truncated, ${String(proposal.commands.length)} commands total)`
+      : raw;
+  return [
+    `The user is refining a pending unaccepted edit ("${proposal.summary}", ${String(proposal.commands.length)} commands, baseRevision ${proposal.baseRevision}).`,
+    'Every command in your new propose_revision must still be based on the accepted project revision (do not treat proposed clip IDs as already accepted); your new proposal will replace the pending edit completely once validated.',
+    `Pending edit commands: ${commandsText}`,
+    '',
+    prompt,
+  ].join('\n');
+}
+
 export class SessionManager {
   private readonly adapters = new Map<ProviderKind, ProviderAdapter>();
   private readonly toolRouter: ScopedProjectToolRouter;
@@ -109,6 +126,8 @@ export class SessionManager {
    * resumed the session. Tool arguments can never change it.
    */
   private readonly uiBindings = new Map<string, UiCommandTarget>();
+  /** Authorized pending proposal ID that a turn's first staged edit replaces across turns. */
+  private readonly refiningProposals = new Map<string, string>();
   private readonly activeTurns = new Map<string, RunningTurnHandle>();
   private readonly pendingPermissions = new Map<
     string,
@@ -449,6 +468,8 @@ export class SessionManager {
     readonly threadId?: string;
     /** The window that asked for the session; UI tools reach only this window. */
     readonly uiClientId?: string;
+    /** Pending reviewable chat proposal that this turn refines and supersedes upon validation. */
+    readonly refiningProposalId?: string;
   }): AgentSessionRecord {
     const adapter = this.assertAuthorizedProviderPolicy(input.provider);
     this.assertUiClientId(input.uiClientId);
@@ -525,7 +546,13 @@ export class SessionManager {
 
     const controller = new AbortController();
     const pids = new Set<number>();
-    const prompt = handoff ? withChatHandoff(handoff, input.prompt) : input.prompt;
+    const refining = this.resolveRefiningProposal(input.refiningProposalId, metadata);
+    if (refining) this.refiningProposals.set(sessionId, refining.proposalId);
+    const basePrompt = handoff ? withChatHandoff(handoff, input.prompt) : input.prompt;
+    const prompt =
+      refining && input.provider !== 'mock'
+        ? withRefiningProposalContext(refining, basePrompt)
+        : basePrompt;
     const turnPromise = this.executeTurn(adapter, record, prompt, controller.signal, pids);
     this.activeTurns.set(sessionId, { controller, pids, promise: turnPromise });
     return this.projectManager.store.getSession(sessionId) ?? record;
@@ -543,6 +570,7 @@ export class SessionManager {
       readonly reasoningEffort?: string;
       readonly consentGranted: boolean;
       readonly uiClientId?: string;
+      readonly refiningProposalId?: string;
     },
   ): AgentSessionRecord {
     this.assertUiClientId(input.uiClientId);
@@ -609,16 +637,40 @@ export class SessionManager {
 
     const controller = new AbortController();
     const pids = new Set<number>();
+    const refining = this.resolveRefiningProposal(input.refiningProposalId, metadata);
+    if (refining) this.refiningProposals.set(sessionId, refining.proposalId);
+    const prompt =
+      refining && existing.provider !== 'mock'
+        ? withRefiningProposalContext(refining, input.prompt)
+        : input.prompt;
     const turnPromise = this.executeTurn(
       adapter,
       resumedRecord,
-      input.prompt,
+      prompt,
       controller.signal,
       pids,
       existing.providerSessionRef,
     );
     this.activeTurns.set(sessionId, { controller, pids, promise: turnPromise });
     return this.projectManager.store.getSession(sessionId) ?? resumedRecord;
+  }
+
+  private resolveRefiningProposal(
+    refiningProposalId: string | undefined,
+    metadata: ReturnType<ProjectManager['readState']>['metadata'],
+  ): ProposalRecord | null {
+    if (!refiningProposalId) return null;
+    const proposal = this.projectManager.store.getProposal(refiningProposalId);
+    if (
+      !proposal ||
+      proposal.projectId !== metadata.projectId ||
+      proposal.status !== 'reviewable' ||
+      proposal.baseRevision !== metadata.activeRevision ||
+      proposal.agentName !== undefined
+    ) {
+      return null;
+    }
+    return proposal;
   }
 
   private assertUiClientId(uiClientId: string | undefined): void {
@@ -697,15 +749,30 @@ export class SessionManager {
     };
     const toolStartPerf = performance.now();
     const diagToolName = diagnosticToolName(toolName);
+    const isStagingTool = toolName === 'propose_revision' || toolName === 'assemble_rough_cut';
+    const authorizedRefiningId = isStagingTool
+      ? this.refiningProposals.get(caller.sessionId)
+      : undefined;
+    const effectiveArgs =
+      authorizedRefiningId && typeof args['replacesProposalId'] !== 'string'
+        ? { ...args, replacesProposalId: authorizedRefiningId }
+        : args;
+    const allowCrossSessionReplace = Boolean(
+      authorizedRefiningId && effectiveArgs['replacesProposalId'] === authorizedRefiningId,
+    );
     let out;
     try {
       out = await this.toolRouter.execute({
         sessionId: caller.sessionId,
         toolName,
-        args,
+        args: effectiveArgs,
         permissionApproved: permissionApproved,
+        allowCrossSessionReplace,
         signal,
       });
+      if (allowCrossSessionReplace && out.stagedProposal) {
+        this.refiningProposals.delete(caller.sessionId);
+      }
     } catch (toolErr) {
       finish(false);
       const errorCode: KatorErrorCode =
@@ -1155,6 +1222,7 @@ export class SessionManager {
         }
       }
     } finally {
+      this.refiningProposals.delete(session.sessionId);
       this.activeTurns.delete(session.sessionId);
     }
   }

@@ -270,4 +270,105 @@ describe('Gate 5 PR F: proposal review endpoints & stale refusal', () => {
       await srv.close();
     }
   });
+
+  it('returns staged media assets and signed preview grants for newly added library sounds', async () => {
+    const { pm } = createReviewServerFixture();
+    const sm = new SessionManager(pm, { adapters: [new MockProviderAdapter()] });
+    const config = createDefaultServerConfig(0);
+    const srv = await startLocalServer(config, { projectManager: pm, sessionManager: sm });
+    try {
+      const baseRevision = pm.readState().metadata.activeRevision;
+      const staged = await pm.stageProposal({
+        sessionId: 'sess-sfx',
+        summary: 'Add whoosh accent',
+        request: {
+          projectId: 'proj-rev',
+          baseRevision,
+          requestId: 'req-sfx-1',
+          actor: 'agent',
+          commands: [
+            { kind: 'addTrack', trackId: 'a1', trackKind: 'audio' },
+            {
+              kind: 'insertClip',
+              clipId: 'sfx-clip-1',
+              trackId: 'a1',
+              mediaId: 'sound-whoosh',
+              at: createRationalTime('0', 30, 1),
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('10', 30, 1),
+            },
+          ],
+        },
+      });
+      expect(staged.status).toBe('reviewable');
+
+      const reviewRes = await fetch(
+        `http://127.0.0.1:${String(srv.port)}/api/projects/proj-rev/proposals/${staged.proposalId}/review`,
+        { headers: { authorization: `Bearer ${config.capabilityToken}` } },
+      );
+      expect(reviewRes.status).toBe(200);
+      const body = (await reviewRes.json()) as {
+        comparison: ProposalComparison;
+        stagedAssets?: { assetId: string }[];
+        stagedMediaGrants?: { assetId: string; path: string; available: boolean }[];
+      };
+      expect(body.stagedAssets?.length).toBe(1);
+      expect(body.stagedMediaGrants?.length).toBe(1);
+      const grant = body.stagedMediaGrants![0]!;
+      expect(grant.available).toBe(true);
+      expect(grant.path).toContain(`proposalId=${staged.proposalId}`);
+
+      const mediaRes = await fetch(`http://127.0.0.1:${String(srv.port)}${grant.path}`);
+      expect(mediaRes.status).toBe(200);
+      const bytes = new Uint8Array(await mediaRes.arrayBuffer());
+      expect(bytes.byteLength).toBeGreaterThan(0);
+
+      // Without a valid grant, staged media and proxy routes are refused before proposal lookup.
+      const unauthUrl = grant.path.replace(/grant=[^&]+/, 'grant=invalid');
+      const refusedRes = await fetch(`http://127.0.0.1:${String(srv.port)}${unauthUrl}`);
+      expect(refusedRes.status).toBe(401);
+      const unauthProxyUrl = unauthUrl.replace('/media/', '/media-proxy/');
+      const refusedProxyRes = await fetch(`http://127.0.0.1:${String(srv.port)}${unauthProxyUrl}`);
+      expect(refusedProxyRes.status).toBe(401);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('supersedes a pending chat proposal across turns when refiningProposalId is authorized', async () => {
+    const { pm } = createReviewServerFixture();
+    const sm = new SessionManager(pm, {
+      adapters: [new MockProviderAdapter()],
+      autoApprovePermissions: true,
+    });
+    const baseRevision = pm.readState().metadata.activeRevision;
+    const first = await pm.stageProposal({
+      sessionId: 'sess-first',
+      summary: 'First draft',
+      request: {
+        projectId: 'proj-rev',
+        baseRevision,
+        requestId: 'req-first',
+        actor: 'agent',
+        commands: [{ kind: 'addTrack', trackId: 't-first', trackKind: 'overlay' }],
+      },
+    });
+    expect(first.status).toBe('reviewable');
+
+    const secondSession = sm.startSession({
+      provider: 'mock',
+      model: 'mock-v1',
+      prompt: 'trim the intro',
+      consentGranted: true,
+      refiningProposalId: first.proposalId,
+    });
+    await sm.waitForSessionSettled(secondSession.sessionId);
+
+    const updatedFirst = pm.store.getProposal(first.proposalId);
+    expect(updatedFirst?.status).toBe('superseded');
+    const secondProposals = pm.store
+      .listProposals('proj-rev')
+      .filter((p) => p.sessionId === secondSession.sessionId);
+    expect(secondProposals.some((p) => p.status === 'reviewable')).toBe(true);
+  });
 });

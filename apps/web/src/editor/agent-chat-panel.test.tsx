@@ -664,6 +664,132 @@ describe('conversation presentation', () => {
     expect(receipt.open).toBe(true);
     expect(receipt.textContent).toContain('rev-0003');
   });
+
+  it('hides the Accepted badge outside propose edits mode while keeping the receipt', () => {
+    for (const editMode of ['auto', 'full'] as const) {
+      renderPanel({
+        editMode,
+        messages: MESSAGES,
+        proposals: [proposal({ status: 'applied' })],
+      });
+      expect(screen.queryByText('Accepted')).toBeNull();
+      const receipt = screen.getByText('2 clips').closest('details')!;
+      fireEvent.click(receipt.querySelector('summary')!);
+      expect(receipt.textContent).toContain('rev-0003');
+      cleanup();
+    }
+  });
+
+  it('shows a removable Refining chip for a pending proposal and falls back to the notice when dismissed', () => {
+    const onSendMessage = vi.fn();
+    renderPanel({
+      messages: MESSAGES,
+      proposals: [proposal({ status: 'reviewable' })],
+      prompt: 'Make it punchier',
+      onSendMessage,
+    });
+    expect(screen.getByText('Refining: Tighten the intro')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSendMessage).toHaveBeenCalledWith({ refiningProposalId: 'prop-1' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop refining pending edit' }));
+    expect(screen.queryByText('Refining: Tighten the intro')).toBeNull();
+    expect(
+      screen.getByText(
+        "Your next message won't include the pending edit. Accept it first to build on it.",
+      ),
+    ).toBeTruthy();
+    cleanup();
+
+    renderPanel({ messages: MESSAGES, proposals: [proposal({ status: 'applied' })] });
+    expect(screen.queryByText(/Refining:/)).toBeNull();
+  });
+
+  it('shows Undo on the latest applied receipt only when undoableProposalId matches', () => {
+    const onUndoApplied = vi.fn();
+    renderPanel({
+      messages: MESSAGES,
+      proposals: [proposal({ status: 'applied' })],
+      undoableProposalId: 'prop-1',
+      onUndoApplied,
+    });
+    const receipt = screen.getByText('Accepted').closest('details')!;
+    fireEvent.click(receipt.querySelector('summary')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(onUndoApplied).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    renderPanel({
+      messages: MESSAGES,
+      proposals: [proposal({ status: 'applied' })],
+      undoableProposalId: 'prop-other',
+      onUndoApplied,
+    });
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('surfaces real local task progress in LiveWork only when reported by the server', () => {
+    renderPanel({
+      sessionSnap: {
+        session: {
+          sessionId: 'sess-live',
+          projectId: 'proj-1',
+          provider: 'mock',
+          model: 'mock-v1',
+          threadId: 'thread-1',
+          baseRevision: 'rev-0003',
+          status: 'running',
+          lastSeq: 1,
+          consentGranted: true,
+          providerResumable: false,
+          providerSessionRef: null,
+          usage: {
+            available: false,
+            inputTokens: null,
+            outputTokens: null,
+            estimatedCostUsd: null,
+            latencyMs: null,
+          },
+          createdAt: '2026-12-29T00:00:00.000Z',
+          updatedAt: '2026-12-29T00:00:00.000Z',
+        },
+        events: [
+          {
+            seq: 1,
+            sessionId: 'sess-live',
+            type: 'tool.called',
+            payload: { toolName: 'transcribe_asset' },
+            timestamp: '2026-12-29T00:00:01.000Z',
+          },
+        ],
+        proposals: [],
+      },
+      liveEvents: [
+        {
+          seq: 1,
+          sessionId: 'sess-live',
+          type: 'tool.called',
+          payload: { toolName: 'transcribe_asset' },
+          timestamp: '2026-12-29T00:00:01.000Z',
+        },
+      ],
+      activeLocalTasks: [
+        {
+          taskId: 'task-1',
+          assetId: 'asset-1',
+          kind: 'asr',
+          state: 'running',
+          progress: 0.42,
+          errorCode: null,
+          createdAt: '2026-12-29T00:00:01.000Z',
+          startedAt: '2026-12-29T00:00:01.000Z',
+          finishedAt: null,
+        },
+      ],
+      turnStartedAtMs: Date.now() - 2000,
+    });
+    expect(screen.getByRole('status').textContent).toContain('42%');
+  });
   it('pauses following while reading, then jumps to the newest turn', () => {
     renderPanel({ messages: MESSAGES });
     const log = screen.getByRole('log');

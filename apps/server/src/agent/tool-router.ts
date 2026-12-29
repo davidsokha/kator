@@ -302,6 +302,7 @@ export class ScopedProjectToolRouter {
     readonly toolName: string;
     readonly args: Readonly<Record<string, unknown>>;
     readonly permissionApproved?: boolean;
+    readonly allowCrossSessionReplace?: boolean | undefined;
     /** Ends a wait for a local job when the turn stops or the agent disconnects. */
     readonly signal?: AbortSignal | undefined;
   }): Promise<{ readonly result: unknown; readonly stagedProposal?: ProposalRecord }> {
@@ -1110,6 +1111,7 @@ export class ScopedProjectToolRouter {
         summary,
         request: validatedRequest,
         replaces: replacedProposal(args),
+        allowCrossSessionReplace: input.allowCrossSessionReplace,
       });
       return { result: proposal, stagedProposal: proposal };
     }
@@ -1386,6 +1388,7 @@ export class ScopedProjectToolRouter {
         summary,
         plan,
         replaces: replacedProposal(args),
+        allowCrossSessionReplace: input.allowCrossSessionReplace,
       });
 
       return {

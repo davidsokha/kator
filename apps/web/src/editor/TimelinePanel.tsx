@@ -19,6 +19,8 @@ import {
   AlertTriangleIcon,
   AudioWaveformIcon,
   CaptionsIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   FileTextIcon,
   MicrophoneIcon,
   CloseGapIcon,
@@ -52,7 +54,9 @@ import {
   ContextMenuTrigger,
   DropdownMenu,
   EmptyState,
+  IconButton,
   Popover,
+  Segmented,
   StatusBadge,
   ToggleButton,
   type ContextMenuEntry,
@@ -113,6 +117,19 @@ import {
 export interface TimelineProposalDiff {
   readonly addedIds: ReadonlySet<string>;
   readonly modifiedIds: ReadonlySet<string>;
+  readonly removedIds?: ReadonlySet<string> | undefined;
+}
+
+export interface TimelineProposalPreview {
+  readonly mode: 'before' | 'after';
+  /** True while an agent turn is still running and staging/refining edits live. */
+  readonly live?: boolean | undefined;
+  readonly onModeChange: (mode: 'before' | 'after') => void;
+  /** Number of grouped navigable changes (stepper only renders when >= 2). */
+  readonly changeCount?: number | undefined;
+  /** Zero-based index of the currently focused change stop. */
+  readonly changeIndex?: number | undefined;
+  readonly onStepChange?: ((delta: -1 | 1) => void) | undefined;
 }
 
 /** Panels opened from the timeline toolbar. They show beside the preview. */
@@ -141,6 +158,7 @@ export interface TimelinePanelProps {
   readonly isPlaying?: boolean | undefined;
   readonly selectedClipIds: readonly string[];
   readonly proposalDiff?: TimelineProposalDiff | null | undefined;
+  readonly proposalPreview?: TimelineProposalPreview | undefined;
   readonly onZoomStep: (delta: number) => void;
   readonly onZoomChange: (pxPerSecond: number) => void;
   readonly onZoomReset: () => void;
@@ -655,7 +673,7 @@ const TimelineClip = memo(function TimelineClip({
   readonly selected: boolean;
   /** Not selected itself, but linked to a clip that is: an edit of that one takes it along. */
   readonly linkedSelected: boolean;
-  readonly diffKind: 'added' | 'modified' | undefined;
+  readonly diffKind: 'added' | 'modified' | 'removed' | undefined;
   readonly lane?: number | undefined;
   readonly laneCount?: number | undefined;
   readonly ghosted?: boolean | undefined;
@@ -758,6 +776,7 @@ const TimelineClip = memo(function TimelineClip({
         data-movable={canMove ? 'true' : undefined}
         data-compact={compact ? 'true' : undefined}
         data-proposal-diff={diffKind}
+        aria-description={diffKind === 'removed' ? t('timeline.removedInProposal') : undefined}
         title={
           clip.caption?.speaker
             ? `${clip.caption.speaker}: ${clip.label}`
@@ -1997,7 +2016,9 @@ const TimelineTracks = memo(function TimelineTracks({
                             ? 'added'
                             : proposalDiff?.modifiedIds.has(clip.id)
                               ? 'modified'
-                              : undefined
+                              : proposalDiff?.removedIds?.has(clip.id)
+                                ? 'removed'
+                                : undefined
                         }
                         speakerColor={speakers.get(clip.caption?.speaker ?? '')}
                       />
@@ -2106,6 +2127,7 @@ export const TimelinePanel = memo(function TimelinePanel({
   isPlaying = false,
   selectedClipIds,
   proposalDiff,
+  proposalPreview,
   onZoomStep,
   onZoomChange,
   onZoomReset,
@@ -2368,22 +2390,6 @@ export const TimelinePanel = memo(function TimelinePanel({
     onZoomReset();
   }, [durationSeconds, onZoomChange, onZoomReset]);
 
-  // A proposal preview has a different length; fit it while previewing and restore the prior
-  // zoom when leaving, so a long project's proposed cut is not a tiny cluster at the left edge.
-  const previewing = Boolean(proposalDiff);
-  const previewZoomBeforeRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (previewing) {
-      if (previewZoomBeforeRef.current !== null) return;
-      previewZoomBeforeRef.current = zoomPxPerSecond;
-      handleFitToView();
-    } else if (previewZoomBeforeRef.current !== null) {
-      const saved = previewZoomBeforeRef.current;
-      previewZoomBeforeRef.current = null;
-      onZoomChange(saved);
-    }
-  }, [previewing, handleFitToView, zoomPxPerSecond, onZoomChange]);
-
   function seekFromClientX(clientX: number, rect: DOMRect, intent: SeekIntent = 'commit') {
     if (!project) return;
     const offsetPx = Math.max(0, clientX - rect.left - LANE_LEAD_PX);
@@ -2562,8 +2568,57 @@ export const TimelinePanel = memo(function TimelinePanel({
               ? `${formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)} · ${formatRulerTime(Math.round(durationSeconds))} · ${tPlural('timeline.clipCount', project.clips.length)}`
               : t('media.noProject')}
           </span>
-          {proposalDiff ? (
-            <StatusBadge tone="info" label={t('timeline.previewingProposal')} />
+          {proposalDiff && proposalPreview?.mode !== 'before' ? (
+            <StatusBadge
+              tone="info"
+              label={t(
+                proposalPreview?.live ? 'timeline.liveAgentPreview' : 'timeline.previewingProposal',
+              )}
+            />
+          ) : null}
+          {proposalPreview ? (
+            <Segmented
+              size="sm"
+              ariaLabel={t('review.previewComparisonAria')}
+              value={proposalPreview.mode}
+              options={[
+                { value: 'before', label: t('review.previewBefore') },
+                { value: 'after', label: t('review.previewAfter') },
+              ]}
+              onChange={proposalPreview.onModeChange}
+            />
+          ) : null}
+          {proposalPreview?.onStepChange && (proposalPreview.changeCount ?? 0) >= 2 ? (
+            <div
+              className="kator-timeline-proposal-stepper"
+              role="group"
+              aria-label={t('timeline.changeStepperAria')}
+            >
+              <IconButton
+                size="sm"
+                variant="ghost"
+                aria-label={t('timeline.prevChangeAria')}
+                title={t('timeline.prevChangeAria')}
+                onClick={() => proposalPreview.onStepChange?.(-1)}
+              >
+                <ChevronLeftIcon size={14} />
+              </IconButton>
+              <span className="kator-num kator-timeline-proposal-stepper__count">
+                {t('timeline.changeOf', {
+                  current: (proposalPreview.changeIndex ?? 0) + 1,
+                  total: proposalPreview.changeCount ?? 0,
+                })}
+              </span>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                aria-label={t('timeline.nextChangeAria')}
+                title={t('timeline.nextChangeAria')}
+                onClick={() => proposalPreview.onStepChange?.(1)}
+              >
+                <ChevronRightIcon size={14} />
+              </IconButton>
+            </div>
           ) : null}
         </div>
         {project && toolPanels?.length ? (

@@ -2786,6 +2786,33 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kator-status-info) 75%, transparent);
 }
 
+.kator-timeline-clip[data-proposal-diff='removed'] {
+  border-style: dashed;
+  border-color: var(--kator-status-danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kator-status-danger) 65%, transparent);
+  opacity: 0.72;
+}
+
+.kator-timeline-proposal-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 1;
+}
+
+.kator-timeline-proposal-stepper__count {
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-muted);
+  white-space: nowrap;
+  padding: 0 2px;
+}
+
+@media (max-width: 960px) {
+  .kator-timeline-proposal-stepper {
+    display: none;
+  }
+}
+
 .kator-timeline-clip[aria-selected='true'] .kator-timeline-clip__header {
   background-color: color-mix(in srgb, var(--kator-track-video) 22%, var(--kator-track-video-bg));
 }
@@ -3159,6 +3186,13 @@
 .kator-chat-proposal__note {
   font-size: var(--kator-size-base);
   color: var(--kator-status-warning);
+}
+
+.kator-chat-pending-note {
+  margin: 0;
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-muted);
+  line-height: 1.4;
 }
 
 .kator-chat-proposal__actions {
@@ -3957,6 +3991,30 @@
   background-color: var(--kator-surface-subtle);
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+.kator-proposal-change-btn {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kator-proposal-change-btn:hover {
+  color: var(--kator-text-primary);
+  text-decoration: underline;
+}
+
+.kator-proposal-change-btn:focus-visible {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--kator-radius-xs);
 }
 
 .kator-review__details > summary {

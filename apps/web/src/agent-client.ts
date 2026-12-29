@@ -506,11 +506,38 @@ export class KatorAgentRpcClient {
   async getProposalReview(
     projectId: string,
     proposalId: string,
-  ): Promise<{ readonly proposal: ProposalRecord; readonly comparison: ProposalComparison }> {
-    return this.request(
+  ): Promise<{
+    readonly proposal: ProposalRecord;
+    readonly comparison: ProposalComparison;
+    readonly stagedAssets?: ProjectMetadata['assets'];
+    readonly stagedMediaGrants?: readonly MediaGrant[];
+  }> {
+    const response = await this.request<{
+      readonly proposal: ProposalRecord;
+      readonly comparison: ProposalComparison;
+      readonly stagedAssets?: ProjectMetadata['assets'];
+      readonly stagedMediaGrants?: Array<
+        Omit<MediaGrant, 'url' | 'available'> & { path: string; available?: boolean }
+      >;
+    }>(
       'GET',
       `/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/review`,
     );
+    return {
+      proposal: response.proposal,
+      comparison: response.comparison,
+      ...(response.stagedAssets ? { stagedAssets: response.stagedAssets } : {}),
+      ...(response.stagedMediaGrants
+        ? {
+            stagedMediaGrants: response.stagedMediaGrants.map((grant) => ({
+              assetId: grant.assetId,
+              url: `${this.conn.baseUrl}${grant.path}`,
+              expiresAt: grant.expiresAt,
+              available: grant.available !== false,
+            })),
+          }
+        : {}),
+    };
   }
 
   startSession(input: {
@@ -525,6 +552,8 @@ export class KatorAgentRpcClient {
     readonly sessionId?: string;
     /** This window; the agent's UI tools reach only it. */
     readonly uiClientId?: string;
+    /** Pending reviewable proposal this turn refines and replaces upon validation. */
+    readonly refiningProposalId?: string;
   }): Promise<AgentSessionRecord> {
     return this.request('POST', `/api/projects/${encodeURIComponent(input.projectId)}/sessions`, {
       provider: input.provider,
@@ -535,6 +564,9 @@ export class KatorAgentRpcClient {
       consentGranted: input.consentGranted,
       ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
       ...(input.uiClientId !== undefined ? { uiClientId: input.uiClientId } : {}),
+      ...(input.refiningProposalId !== undefined
+        ? { refiningProposalId: input.refiningProposalId }
+        : {}),
     });
   }
 
@@ -546,6 +578,7 @@ export class KatorAgentRpcClient {
       readonly reasoningEffort?: string;
       readonly consentGranted: boolean;
       readonly uiClientId?: string;
+      readonly refiningProposalId?: string;
     },
   ): Promise<AgentSessionRecord> {
     return this.request(

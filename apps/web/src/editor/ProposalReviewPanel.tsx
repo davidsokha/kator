@@ -8,20 +8,29 @@ import {
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon, ChevronDownIcon } from '../ui/icons.js';
-import { Button, EmptyState, Segmented, StatusBadge } from '../ui/primitives.js';
+import { Button, EmptyState, StatusBadge } from '../ui/primitives.js';
 
 export type ReviewLoadState = 'idle' | 'loading' | 'loaded' | 'error';
+
+export interface ProposalNavigateTarget {
+  readonly mode: 'before' | 'after';
+  readonly clipId?: string | undefined;
+  readonly time?: RationalTime | undefined;
+}
 
 export interface ProposalReviewPanelProps {
   readonly proposal: ProposalRecord | null;
   readonly comparison: ProposalComparison | null;
+  /** Readable clip names by ID, so review rows avoid showing raw clip IDs when known. */
+  readonly clipNames?: ReadonlyMap<string, string> | undefined;
   readonly reviewLoadState?: ReviewLoadState | undefined;
   readonly reviewError?: string | null | undefined;
   readonly onRetryReview?: (() => void) | undefined;
   readonly activeRevision: string;
   readonly hasUnreconciled: boolean;
-  readonly previewMode: 'before' | 'after';
-  readonly onPreviewModeChange: (mode: 'before' | 'after') => void;
+  /** True while the proposal's own agent turn is still running; decisions wait until it finishes. */
+  readonly turnRunning?: boolean | undefined;
+  readonly onNavigateChange?: ((target: ProposalNavigateTarget) => void) | undefined;
   readonly onApprove: () => void;
   readonly onReject: (reason: string) => void;
   readonly disabled?: boolean | undefined;
@@ -146,18 +155,32 @@ function splitDiagnostics(diagnostics: readonly DiagnosticEntry[]) {
 export function ProposalReviewPanel({
   proposal,
   comparison,
+  clipNames,
   reviewLoadState = comparison ? 'loaded' : 'idle',
   reviewError = null,
   onRetryReview,
   activeRevision,
   hasUnreconciled,
-  previewMode,
-  onPreviewModeChange,
+  turnRunning = false,
+  onNavigateChange,
   onApprove,
   onReject,
   disabled = false,
 }: ProposalReviewPanelProps) {
   const { t, tPlural } = useI18n();
+  const clipLabel = (clipId: string) => clipNames?.get(clipId) || clipId;
+  const renderChangeRow = (content: ReactNode, target?: ProposalNavigateTarget): ReactNode =>
+    onNavigateChange && target ? (
+      <button
+        type="button"
+        className="kator-proposal-change-btn"
+        onClick={() => onNavigateChange(target)}
+      >
+        {content}
+      </button>
+    ) : (
+      content
+    );
   /** The kind of a drawn shape; titles go by the name of their design. */
   const templateName = (change: ProposalComparison['templateChanges'][number]) => {
     const kind = (change.afterProps ?? change.beforeProps)?.['shape'];
@@ -179,22 +202,16 @@ export function ProposalReviewPanel({
   const lockConflicts = comparison?.lockConflicts ?? [];
   const validationErrors = comparison?.validationErrors ?? [];
   const comparisonReady = reviewLoadState === 'loaded' && comparison !== null;
-  const canPreviewAfter =
-    comparisonReady &&
-    !isStale &&
-    proposal.status === 'reviewable' &&
-    Boolean(comparison.proposedDocument) &&
-    lockConflicts.length === 0 &&
-    validationErrors.length === 0;
   const canApprove =
     !disabled &&
+    !turnRunning &&
     comparisonReady &&
     !hasUnreconciled &&
     !isStale &&
     proposal.status === 'reviewable' &&
     lockConflicts.length === 0 &&
     validationErrors.length === 0;
-  const canReject = !disabled && proposal.status === 'reviewable';
+  const canReject = !disabled && !turnRunning && proposal.status === 'reviewable';
 
   // The comparison is against the current project, so once a proposal is settled its own diff is
   // the only record of what "before" was.
@@ -309,16 +326,11 @@ export function ProposalReviewPanel({
 
       {isOpen ? (
         <>
-          <Segmented
-            size="sm"
-            ariaLabel={t('review.previewComparisonAria')}
-            value={previewMode}
-            options={[
-              { value: 'before', label: t('review.previewBefore') },
-              { value: 'after', label: t('review.previewAfter'), disabled: !canPreviewAfter },
-            ]}
-            onChange={onPreviewModeChange}
-          />
+          {turnRunning ? (
+            <div className="kator-review__hint" role="status">
+              {t('review.availableWhenFinished')}
+            </div>
+          ) : null}
           <div className="kator-review__actions">
             <Button
               size="md"
@@ -355,57 +367,74 @@ export function ProposalReviewPanel({
             <ul className="kator-proposal-changes">
               {comparison.addedClips.map((c) => (
                 <li key={`add-${c.clipId}`} className="kator-num">
-                  {t('review.change.added', {
-                    clip: c.clipId,
-                    track: c.trackId,
-                    source: c.templateId ?? c.sourcePath,
-                    at: fmtSec(c.at),
-                    duration: fmtSec(c.duration),
-                  })}
+                  {renderChangeRow(
+                    t('review.change.added', {
+                      clip: clipLabel(c.clipId),
+                      track: c.trackId,
+                      source: c.templateId ?? c.sourcePath,
+                      at: fmtSec(c.at),
+                      duration: fmtSec(c.duration),
+                    }),
+                    { mode: 'after', clipId: c.clipId, time: c.at },
+                  )}
                 </li>
               ))}
               {comparison.removedClips.map((c) => (
                 <li key={`rem-${c.clipId}`} className="kator-num">
-                  {t('review.change.removed', {
-                    clip: c.clipId,
-                    track: c.trackId,
-                    source: c.templateId ?? c.sourcePath,
-                    at: fmtSec(c.at),
-                    duration: fmtSec(c.duration),
-                  })}
+                  {renderChangeRow(
+                    t('review.change.removed', {
+                      clip: clipLabel(c.clipId),
+                      track: c.trackId,
+                      source: c.templateId ?? c.sourcePath,
+                      at: fmtSec(c.at),
+                      duration: fmtSec(c.duration),
+                    }),
+                    { mode: 'before', clipId: c.clipId, time: c.at },
+                  )}
                 </li>
               ))}
               {comparison.movedClips.map((m) => (
                 <li key={`mov-${m.clipId}`} className="kator-num">
-                  {t('review.change.move', {
-                    clip: m.clipId,
-                    from: `${m.fromTrackId}@${fmtSec(m.beforeAt)}`,
-                    to: `${m.toTrackId}@${fmtSec(m.afterAt)}`,
-                  })}
+                  {renderChangeRow(
+                    t('review.change.move', {
+                      clip: clipLabel(m.clipId),
+                      from: `${m.fromTrackId}@${fmtSec(m.beforeAt)}`,
+                      to: `${m.toTrackId}@${fmtSec(m.afterAt)}`,
+                    }),
+                    { mode: 'after', clipId: m.clipId, time: m.afterAt },
+                  )}
                 </li>
               ))}
               {comparison.trimmedClips.map((trim) => (
                 <li key={`trm-${trim.clipId}`} className="kator-num">
-                  {t('review.change.trim', {
-                    clip: trim.clipId,
-                    before: `${fmtSec(trim.beforeSourceIn)}–${fmtSec(trim.beforeSourceOut)}`,
-                    after: `${fmtSec(trim.afterSourceIn)}–${fmtSec(trim.afterSourceOut)}`,
-                  })}
+                  {renderChangeRow(
+                    t('review.change.trim', {
+                      clip: clipLabel(trim.clipId),
+                      before: `${fmtSec(trim.beforeSourceIn)}–${fmtSec(trim.beforeSourceOut)}`,
+                      after: `${fmtSec(trim.afterSourceIn)}–${fmtSec(trim.afterSourceOut)}`,
+                    }),
+                    { mode: 'after', clipId: trim.clipId },
+                  )}
                 </li>
               ))}
               {comparison.templateChanges.map((tc) => (
                 <li key={`tpl-${tc.clipId}-${tc.kind}`} className="kator-num">
-                  {t(`review.change.template.${tc.kind}`, {
-                    template: templateName(tc),
-                    clip: tc.clipId,
-                  })}
-                  {tc.kind === 'updated' && tc.beforeProps
-                    ? ` [${fmtTemplateProps(tc.beforeProps)}] → [${fmtTemplateProps(tc.afterProps)}]`
-                    : tc.afterProps
-                      ? ` [${fmtTemplateProps(tc.afterProps)}]`
-                      : tc.beforeProps
-                        ? ` [${fmtTemplateProps(tc.beforeProps)}]`
-                        : ''}
+                  {renderChangeRow(
+                    <>
+                      {t(`review.change.template.${tc.kind}`, {
+                        template: templateName(tc),
+                        clip: clipLabel(tc.clipId),
+                      })}
+                      {tc.kind === 'updated' && tc.beforeProps
+                        ? ` [${fmtTemplateProps(tc.beforeProps)}] → [${fmtTemplateProps(tc.afterProps)}]`
+                        : tc.afterProps
+                          ? ` [${fmtTemplateProps(tc.afterProps)}]`
+                          : tc.beforeProps
+                            ? ` [${fmtTemplateProps(tc.beforeProps)}]`
+                            : ''}
+                    </>,
+                    { mode: tc.kind === 'removed' ? 'before' : 'after', clipId: tc.clipId },
+                  )}
                 </li>
               ))}
               {comparison.trackChanges.map((tr) => (
@@ -429,36 +458,58 @@ export function ProposalReviewPanel({
               ))}
               {comparison.settingChanges.map((sc) => (
                 <li key={`set-${sc.clipId}-${sc.setting}`} className="kator-num">
-                  {t('review.change.setting', {
-                    setting: t(SETTING_LABEL_KEYS[sc.setting]),
-                    clip: sc.clipId,
-                    before: sc.before,
-                    after: sc.after,
-                  })}
+                  {renderChangeRow(
+                    t('review.change.setting', {
+                      setting: t(SETTING_LABEL_KEYS[sc.setting]),
+                      clip: clipLabel(sc.clipId),
+                      before: sc.before,
+                      after: sc.after,
+                    }),
+                    { mode: 'after', clipId: sc.clipId },
+                  )}
                 </li>
               ))}
-              {comparison.captionChanges.slice(0, MAX_CAPTION_CHANGES).map((cc) => (
-                <li key={`cap-${cc.clipId}`}>
-                  {cc.before && cc.after
-                    ? t('review.change.captionChanged', {
-                        before: cc.before.text,
-                        beforeSpan: captionSpan(cc.before),
-                        after: cc.after.text,
-                        afterSpan: captionSpan(cc.after),
-                      })
-                    : cc.after
-                      ? t('review.change.captionAdded', {
-                          text: cc.after.text,
-                          span: captionSpan(cc.after),
-                        })
-                      : cc.before
-                        ? t('review.change.captionRemoved', {
-                            text: cc.before.text,
-                            span: captionSpan(cc.before),
+              {comparison.captionChanges.slice(0, MAX_CAPTION_CHANGES).map((cc) => {
+                const targetCue = cc.after ?? cc.before;
+                const targetTime: RationalTime | undefined = targetCue
+                  ? {
+                      ticks: String(Math.round(targetCue.startMs)),
+                      rateNumerator: 1000,
+                      rateDenominator: 1,
+                    }
+                  : undefined;
+                return (
+                  <li key={`cap-${cc.clipId}`}>
+                    {renderChangeRow(
+                      cc.before && cc.after
+                        ? t('review.change.captionChanged', {
+                            before: cc.before.text,
+                            beforeSpan: captionSpan(cc.before),
+                            after: cc.after.text,
+                            afterSpan: captionSpan(cc.after),
                           })
-                        : null}
-                </li>
-              ))}
+                        : cc.after
+                          ? t('review.change.captionAdded', {
+                              text: cc.after.text,
+                              span: captionSpan(cc.after),
+                            })
+                          : cc.before
+                            ? t('review.change.captionRemoved', {
+                                text: cc.before.text,
+                                span: captionSpan(cc.before),
+                              })
+                            : null,
+                      targetTime
+                        ? {
+                            mode: cc.after ? 'after' : 'before',
+                            clipId: cc.clipId,
+                            time: targetTime,
+                          }
+                        : undefined,
+                    )}
+                  </li>
+                );
+              })}
               {comparison.captionChanges.length > MAX_CAPTION_CHANGES ? (
                 <li className="kator-muted">
                   {t('review.change.moreCaptions', {

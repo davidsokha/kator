@@ -130,7 +130,12 @@ import {
   type SettingsSectionId,
 } from './SettingsDialog.js';
 import type { OutsideAgentsState } from './OutsideAgents.js';
-import { TimelinePanel, toolPanelButtonId, type ToolPanelId } from './TimelinePanel.js';
+import {
+  TimelinePanel,
+  toolPanelButtonId,
+  type TimelineProposalPreview,
+  type ToolPanelId,
+} from './TimelinePanel.js';
 import {
   isPlayPauseKey,
   resolveClipboardShortcut,
@@ -204,7 +209,8 @@ import {
   type WorkspaceProjectView,
   clipCoversTime,
 } from './workspace-store.js';
-import { selectionReference } from './selection-reference.js';
+import { playheadContext, selectionReference } from './selection-reference.js';
+import type { LocalTaskStatus } from '@kator/contracts';
 
 export interface EditorShellProps {
   readonly initialProject?: WorkspaceProjectView | null | undefined;
@@ -249,6 +255,27 @@ export interface EditorShellProps {
   readonly onCancelExport?: (() => void) | undefined;
   /** Non-destructive override project shown in PreviewMonitor (e.g. proposal "After" preview). */
   readonly previewProject?: WorkspaceProjectView | null | undefined;
+  /** Direct Before/After toggle shown on the timeline whenever a staged proposal can be previewed. */
+  readonly proposalPreview?: TimelineProposalPreview | undefined;
+  /** Clip IDs removed by the open proposal, highlighted when viewing Before. */
+  readonly proposalRemovedClipIds?: ReadonlySet<string> | undefined;
+  /** Explicit navigation target from Review rows or the timeline change stepper. */
+  readonly requestedFocus?:
+    | {
+        readonly seq: number;
+        readonly time?: RationalTime | undefined;
+        readonly clipId?: string | undefined;
+      }
+    | undefined;
+  /** Synchronous getter for playhead context at prompt send time (no playback re-renders). */
+  readonly playheadContextRef?: { current: (() => string | null) | null } | undefined;
+  /** Shares the header's polled local task list with AgentChatPanel's LiveWork. */
+  readonly onLocalTasksChange?: ((tasks: readonly LocalTaskStatus[]) => void) | undefined;
+  /** Current chat turn identity, used to guard one-time proposal auto-seek against user interaction. */
+  readonly activeTurnKey?: string | undefined;
+  /** One-time playhead target for the first previewable proposal of a turn. */
+  readonly proposalAutoSeek?:
+    { readonly turnKey: string; readonly time: RationalTime } | null | undefined;
   readonly onRightTabChange?: ((tab: RightPanelTab) => void) | undefined;
   readonly requestedRightTab?: { readonly tab: RightPanelTab; readonly seq: number } | undefined;
   /** Fetches a template clip's PNG for the preview. */
@@ -503,6 +530,7 @@ interface EditorHeaderProps extends Pick<
   | 'onRedo'
   | 'agentBusy'
   | 'localTasksApi'
+  | 'onLocalTasksChange'
   | 'exportState'
   | 'onExport'
   | 'onCancelExport'
@@ -554,6 +582,7 @@ const EditorHeader = memo(function EditorHeader({
   sidebarOpen,
   agentBusy,
   localTasksApi,
+  onLocalTasksChange,
   onOpenDubTask,
   inspectorOpen,
   exportState,
@@ -744,7 +773,11 @@ const EditorHeader = memo(function EditorHeader({
           </div>
 
           <div className="kator-editor-header__right">
-            <LocalTasksIndicator api={localTasksApi} onOpenDub={onOpenDubTask} />
+            <LocalTasksIndicator
+              api={localTasksApi}
+              onOpenDub={onOpenDubTask}
+              onTasksChange={onLocalTasksChange}
+            />
             {localAiApi ? <ModelDownloadButton api={localAiApi} onOpen={onOpenLocalAi} /> : null}
             {updateStatus && onDownloadUpdate && onInstallUpdate ? (
               <UpdateButton
@@ -907,6 +940,13 @@ export function EditorShell({
   onExport,
   onCancelExport,
   previewProject,
+  proposalPreview,
+  proposalRemovedClipIds,
+  requestedFocus,
+  playheadContextRef,
+  onLocalTasksChange,
+  activeTurnKey,
+  proposalAutoSeek,
   onRightTabChange,
   requestedRightTab,
   loadTemplateImage,
@@ -1146,6 +1186,7 @@ export function EditorShell({
       mode: 'replace' | 'toggle' | 'range' | 'clear',
       orderedIds: readonly string[],
     ) => {
+      if (activeTurnKeyRef.current) userInteractedTurnRef.current = activeTurnKeyRef.current;
       if (id) setSourceMediaId(null);
       dispatch({ type: 'select_timeline', id, mode, orderedIds });
       if (!id || mode !== 'replace') return;
@@ -1211,8 +1252,65 @@ export function EditorShell({
   isPlayingRef.current = state.isPlaying;
   const wasPlayingBeforeScrubRef = useRef(false);
 
+  const activeTurnKeyRef = useRef(activeTurnKey);
+  activeTurnKeyRef.current = activeTurnKey;
+  const userInteractedTurnRef = useRef<string | null>(null);
+  const autoSoughtTurnRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!proposalAutoSeek || !previewProject) return;
+    const { turnKey, time } = proposalAutoSeek;
+    if (autoSoughtTurnRef.current === turnKey) return;
+    if (userInteractedTurnRef.current === turnKey) return;
+    if (isPlayingRef.current || isScrubbingRef.current) return;
+    autoSoughtTurnRef.current = turnKey;
+    dispatch({ type: 'set_playhead', time });
+    playbackClock.set(time);
+    setSeekIntent('commit');
+    setSeekVersion((prev) => prev + 1);
+  }, [proposalAutoSeek, previewProject, playbackClock]);
+
+  const lastAppliedFocusSeqRef = useRef(0);
+  useEffect(() => {
+    if (!requestedFocus || requestedFocus.seq === lastAppliedFocusSeqRef.current) return;
+    lastAppliedFocusSeqRef.current = requestedFocus.seq;
+    const targetProject = activePreviewProject;
+    const directClip = requestedFocus.clipId
+      ? targetProject?.clips.find((c) => c.id === requestedFocus.clipId)
+      : undefined;
+    const parentGroup =
+      !directClip && requestedFocus.clipId
+        ? targetProject?.groups?.find((g) => g.clips.some((c) => c.id === requestedFocus.clipId))
+        : undefined;
+    const clip =
+      directClip ??
+      (parentGroup ? targetProject?.clips.find((c) => c.id === parentGroup.id) : undefined);
+    const selectId = clip?.id;
+    const targetTime = requestedFocus.time ?? clip?.startTime;
+    if (targetTime) {
+      dispatch({ type: 'set_playhead', time: targetTime });
+      playbackClock.set(targetTime);
+      setSeekIntent('commit');
+      setSeekVersion((prev) => prev + 1);
+    }
+    if (selectId) {
+      dispatch({
+        type: 'select_timeline',
+        id: selectId,
+        mode: 'replace',
+        orderedIds: [selectId],
+      });
+    }
+  }, [requestedFocus, activePreviewProject, playbackClock]);
+
+  if (playheadContextRef) {
+    playheadContextRef.current = () =>
+      playheadContext(activePreviewProject, playheadRef.current, Boolean(previewProject));
+  }
+
   const handleUserSeek = useCallback(
     (time: RationalTime, intent: SeekIntent = 'commit') => {
+      if (activeTurnKeyRef.current) userInteractedTurnRef.current = activeTurnKeyRef.current;
       if (intent === 'scrub') {
         if (isPlayingRef.current && !wasPlayingBeforeScrubRef.current) {
           wasPlayingBeforeScrubRef.current = true;
@@ -1527,7 +1625,15 @@ export function EditorShell({
   }, [project]);
 
   const proposalDiff = useMemo(() => {
-    if (!project || !previewProject) return null;
+    if (!project) return null;
+    if (!previewProject) {
+      if (!proposalRemovedClipIds || proposalRemovedClipIds.size === 0) return null;
+      return {
+        addedIds: new Set<string>(),
+        modifiedIds: new Set<string>(),
+        removedIds: proposalRemovedClipIds,
+      };
+    }
     const baseById = new Map(allClips(project).map((c) => [c.id, c]));
     const addedIds = new Set<string>();
     const modifiedIds = new Set<string>();
@@ -1575,7 +1681,7 @@ export function EditorShell({
       if (before && !same) modifiedIds.add(id);
     }
     return { addedIds, modifiedIds };
-  }, [project, previewProject]);
+  }, [project, previewProject, proposalRemovedClipIds]);
 
   const { t, locale } = useI18n();
   useEffect(() => {
@@ -1973,7 +2079,10 @@ export function EditorShell({
   );
   const handleInsertMediaById = useCallback(
     (mediaId: string, parts: MediaParts = 'both', range?: SourceRange) => {
-      if (!project || !canSubmitEdits) return;
+      if (!project || !canSubmitEdits) {
+        if (previewProject) setEditNotice(t('timeline.previewReadOnlyNotice'));
+        return;
+      }
       const media = project.media.find((item) => item.id === mediaId);
       if (!media) return;
       const plan = planPlaceMedia(
@@ -2385,7 +2494,12 @@ export function EditorShell({
   const canRunClipboardRef = useRef(canRunClipboard);
   canRunClipboardRef.current = canRunClipboard;
   const runClipboard = (kind: ClipboardIntent['kind']) => {
-    if (!project || !canRunClipboard(kind)) return;
+    if (!project) return;
+    if (previewProject && kind !== 'copy') {
+      setEditNotice(t('timeline.previewReadOnlyNotice'));
+      return;
+    }
+    if (!canRunClipboard(kind)) return;
     if (kind === 'paste_settings') {
       const plan = planPasteSettings(project, clipboard!, state.timelineSelection);
       if (plan.ok) void submitEdit(plan);
@@ -2451,7 +2565,12 @@ export function EditorShell({
     submitPlan(plan);
   };
   const runGroupIntent = (kind: 'group' | 'ungroup' | 'open_group') => {
-    if (!project || !canRunGroupRef.current) return;
+    if (!project) return;
+    if (previewProject && kind !== 'open_group') {
+      setEditNotice(t('timeline.previewReadOnlyNotice'));
+      return;
+    }
+    if (!canRunGroupRef.current) return;
     const chosen = project.clips.filter((clip) => state.timelineSelection.includes(clip.id));
     if (kind === 'open_group') {
       if (chosen.length === 1 && chosen[0]!.group) handleOpenGroup(chosen[0]!.id);
@@ -2494,7 +2613,10 @@ export function EditorShell({
       runGroupIntent(intent.kind);
       return;
     }
-    if (!project || !canSubmitEdits) return;
+    if (!project || !canSubmitEdits) {
+      if (previewProject) setEditNotice(t('timeline.previewReadOnlyNotice'));
+      return;
+    }
     if (intent.kind === 'add_marker') {
       // While a source is open, the timeline and its playhead are out of sight.
       if (sourceMedia) return;
@@ -2870,6 +2992,7 @@ export function EditorShell({
             : undefined
         }
         localTasksApi={localTasksApi}
+        onLocalTasksChange={onLocalTasksChange}
         inspectorOpen={!state.inspectorCollapsed}
         reviewOpen={openPanel === 'review'}
         reviewPending={Boolean(hasReviewableProposal)}
@@ -3370,6 +3493,7 @@ export function EditorShell({
                     isPlaying={state.isPlaying}
                     selectedClipIds={state.timelineSelection}
                     proposalDiff={proposalDiff}
+                    proposalPreview={proposalPreview}
                     onZoomStep={handleTimelineZoomStep}
                     onZoomChange={handleTimelineZoomChange}
                     onZoomReset={handleTimelineZoomReset}
