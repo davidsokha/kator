@@ -945,3 +945,64 @@ it('uses the CPU voice worker when there is no build for the graphics card', asy
     run.mockRestore();
   }
 });
+
+it('emits local_ai.task diagnostics for completed and failed TTS tasks without leaking text or paths', async () => {
+  const root = tempDir('voice-diagnostics');
+  fs.mkdirSync(path.join(root, 'cpu'));
+  fs.writeFileSync(path.join(root, 'cpu', 'worker'), '');
+  fs.writeFileSync(path.join(root, 'pipe-v1'), '1');
+  const modelPath = path.join(root, 'voxpocket-v6.3-Q8_0.gguf');
+  fs.writeFileSync(modelPath, '1');
+  const events: unknown[] = [];
+  const tasks = new LocalTaskSupervisor({
+    taskDir: path.join(root, 'tasks'),
+    voxpocketBin: path.join(root, 'cpu', 'worker'),
+    speechWorkerBin: path.join(root, 'missing'),
+    onDiagnostic: (event) => events.push(event),
+  });
+  const run = vi
+    .spyOn(VoiceSession.prototype, 'run')
+    .mockImplementationOnce(async (job) => {
+      fs.writeFileSync(job.fields[3]!, 'audio');
+      return 0;
+    })
+    .mockImplementationOnce(async () => 12);
+  try {
+    const okResult = await tasks.submitTts({
+      assetId: 'secret-asset-id',
+      text: 'private spoken prompt text',
+      modelPath,
+    }).settled;
+    expect(okResult.ok).toBe(true);
+
+    const failResult = await tasks.submitTts({
+      assetId: 'secret-asset-id',
+      text: 'another private prompt',
+      modelPath,
+    }).settled;
+    expect(failResult.ok).toBe(false);
+
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({
+      type: 'local_ai.task.completed',
+      taskKind: 'tts',
+      modelId: 'voxpocket-v6.3',
+      backend: 'cpu',
+      outcome: 'success',
+    });
+    expect(events[1]).toMatchObject({
+      type: 'local_ai.task.failed',
+      taskKind: 'tts',
+      modelId: 'voxpocket-v6.3',
+      backend: 'cpu',
+      outcome: 'failure',
+      localTaskErrorCode: 'LOCAL_TASK_WORKER_FAILED',
+    });
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain('private spoken prompt text');
+    expect(serialized).not.toContain('secret-asset-id');
+    expect(serialized).not.toContain(root);
+  } finally {
+    run.mockRestore();
+  }
+});

@@ -551,4 +551,53 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
       await server.close();
     }
   });
+
+  it('ignores local-only Slice 2 task events and extra export metadata in kator.telemetry.v1', async () => {
+    const dir = makeTempDir('kator-telemetry-slice2-');
+    const now = Date.parse('2026-12-29T12:00:00.000Z');
+    const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir, now: () => now });
+    diagnostics.record({
+      type: 'local_ai.task.completed',
+      taskKind: 'ocr',
+      modelId: 'pp-ocrv6-small',
+      backend: 'cpu',
+      outcome: 'success',
+      durationMs: 420,
+    });
+    diagnostics.record({
+      type: 'local_ai.task.failed',
+      taskKind: 'generated_clip',
+      modelId: 'clip-browser',
+      outcome: 'failure',
+      localTaskErrorCode: 'CLIP_BROWSER_UNAVAILABLE',
+      durationMs: 0,
+    });
+    diagnostics.record({
+      type: 'export.completed',
+      outcome: 'success',
+      durationMs: 2500,
+      exportEncoder: 'libx264_fallback',
+      exportResolutionBucket: '1080p',
+      exportAspectBucket: 'landscape',
+      exportSplit: true,
+      exportHasCaptions: true,
+      exportLoudnessWarning: true,
+    });
+    await diagnostics.flush();
+
+    const client = new TelemetryClient({
+      diagnosticsDir: dir,
+      diagnostics,
+      now: () => now,
+      fetchImpl: async () => ({ ok: true, status: 202 }),
+    });
+    const batch = await client.buildBatch('full');
+    expect(batch.counts.exports).toEqual({ completed: 1, failed: 0, cancelled: 0 });
+    expect(batch.counts.errorsByCode).toEqual({});
+    const serialized = JSON.stringify(batch);
+    expect(serialized).not.toContain('CLIP_BROWSER_UNAVAILABLE');
+    expect(serialized).not.toContain('libx264_fallback');
+    expect(serialized).not.toContain('local_ai.task');
+    expect(serialized).not.toContain('exportLoudnessWarning');
+  });
 });

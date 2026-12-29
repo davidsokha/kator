@@ -4507,7 +4507,11 @@ export async function startLocalServer(
         diagnostics: appDiagnostics,
       }))
     : undefined;
-  const generatedClips = new GeneratedClipMaker(localModels);
+  const generatedClips = new GeneratedClipMaker(
+    localModels,
+    undefined,
+    appDiagnostics ? (event) => appDiagnostics.record(event) : undefined,
+  );
   const voiceHere = { stateDir: resolveStateDir(), models: localModels, tasks: localTasks };
   const speech = localSpeech(voiceHere);
   const dubber = new AgentDubber({

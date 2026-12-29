@@ -7,6 +7,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  type DiagnosticLocalTaskBackend,
+  type LocalModelId,
   type LocalModelUnavailable,
   type AsrMode,
   type AsrRange,
@@ -19,6 +21,7 @@ import {
   type OcrWorkerProblem,
   type TtsWorkerProblem,
 } from '@kator/contracts';
+import type { DiagnosticEventInput } from './diagnostics/diagnostics-store.js';
 import {
   parseGpuDevicesReport,
   selectWhisperVulkanDevice,
@@ -257,6 +260,7 @@ export interface LocalTaskSupervisorOptions {
   readonly timeoutMs?: number | undefined;
   readonly cancelGraceMs?: number | undefined;
   readonly now?: (() => Date) | undefined;
+  readonly onDiagnostic?: ((event: DiagnosticEventInput) => void) | undefined;
 }
 
 interface ResolvedWorker {
@@ -280,6 +284,8 @@ interface TaskRecord {
   readonly id: string;
   readonly kind: LocalTaskKind;
   readonly assetId: string;
+  readonly modelId?: LocalModelId | undefined;
+  backend?: DiagnosticLocalTaskBackend | undefined;
   readonly request?: OcrWorkerRequest;
   readonly controller: AbortController;
   readonly createdAt: string;
@@ -709,6 +715,7 @@ export class LocalTaskSupervisor {
   readonly #timeoutMs: number | undefined;
   readonly #cancelGraceMs: number;
   readonly #now: () => Date;
+  readonly #onDiagnostic: ((event: DiagnosticEventInput) => void) | undefined;
   readonly #tasks = new Map<string, TaskRecord>();
   readonly #active = new Set<string>();
 
@@ -734,6 +741,7 @@ export class LocalTaskSupervisor {
     this.#timeoutMs = options.timeoutMs;
     this.#cancelGraceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
     this.#now = options.now ?? (() => new Date());
+    this.#onDiagnostic = options.onDiagnostic;
     fs.mkdirSync(this.taskDir, { recursive: true, mode: 0o700 });
     this.#sweepStaleTasks();
   }
@@ -834,6 +842,7 @@ export class LocalTaskSupervisor {
       id: taskId,
       kind: 'ocr',
       assetId: normalized.assetId,
+      modelId: 'pp-ocrv6-small',
       request: normalized,
       controller: new AbortController(),
       createdAt: this.#now().toISOString(),
@@ -887,6 +896,7 @@ export class LocalTaskSupervisor {
       id: taskId,
       kind: 'asr',
       assetId: normalized.assetId,
+      ...(normalized.model.id !== 'sensevoice-small' ? { modelId: normalized.model.id } : {}),
       controller: new AbortController(),
       createdAt: this.#now().toISOString(),
       settled,
@@ -949,10 +959,17 @@ export class LocalTaskSupervisor {
     const settled = new Promise<TtsTaskOutcome>((resolve) => {
       resolveSettled = resolve;
     });
+    const modelBaseName = path.basename(request.modelPath).toLowerCase();
+    const ttsModelId: LocalModelId | undefined = modelBaseName.includes('voxcpm2')
+      ? 'voxcpm2'
+      : modelBaseName.includes('voxpocket')
+        ? 'voxpocket-v6.3'
+        : undefined;
     const record: TaskRecord = {
       id: taskId,
       kind: 'tts',
       assetId: request.assetId,
+      ...(ttsModelId ? { modelId: ttsModelId } : {}),
       controller: new AbortController(),
       createdAt: this.#now().toISOString(),
       settled,
@@ -1013,6 +1030,7 @@ export class LocalTaskSupervisor {
       id: taskId,
       kind: 'tts',
       assetId: request.assetId,
+      modelId: 'kokoro-82m',
       controller: new AbortController(),
       createdAt: this.#now().toISOString(),
       settled,
@@ -1118,7 +1136,9 @@ export class LocalTaskSupervisor {
       let exit: SpawnResult | null = null;
       for (let i = 0; i < attempts.length; i++) {
         const attempt = attempts[i]!;
-        request.onBackend?.(i > 0 ? 'cpu-fallback' : attempt.backend);
+        const backend: DiagnosticLocalTaskBackend = i > 0 ? 'cpu-fallback' : attempt.backend;
+        record.backend = backend;
+        request.onBackend?.(backend);
         const args = [
           '--backend',
           'kokoro',
@@ -1408,15 +1428,16 @@ export class LocalTaskSupervisor {
           const env = workerEnvironment();
           if (request.referenceOnly) env['KATOR_REFERENCE_ONLY'] = '1';
           if (backend === 'vulkan') env['GGML_VK_VISIBLE_DEVICES'] = String(gpu?.index);
-          request.onBackend?.(
+          const chosenBackend: DiagnosticLocalTaskBackend =
             backend === 'cuda' || backend === 'vulkan'
               ? backend
               : this.#now().getTime() < this.#voiceRetryAt ||
                   this.#now().getTime() < this.#probeRetryAt ||
                   (hasCuda && !hasVulkan && this.#now().getTime() < this.#cudaRetryAt)
                 ? 'cpu-fallback'
-                : 'cpu',
-          );
+                : 'cpu';
+          record.backend = chosenBackend;
+          request.onBackend?.(chosenBackend);
           const bin = backend === 'cuda' ? cuda : backend === 'vulkan' ? vulkan : worker.bin;
           const maxConcurrency =
             backend !== 'cpu' && gpu?.parallelVoiceEligible && request.text.length <= 160 ? 2 : 1;
@@ -1464,6 +1485,7 @@ export class LocalTaskSupervisor {
       } else {
         // Flags as accepted by VoxCPM.cpp's voxcpm_tts (see its --help) and used by the
         // VoxPocket benchmark for legacy CPU-only workers.
+        record.backend = 'cpu';
         request.onBackend?.('cpu');
         const args = [
           ...worker.prefixArgs,
@@ -1972,7 +1994,16 @@ export class LocalTaskSupervisor {
       }
 
       let exit: SpawnResult | null = null;
+      let hadVulkanAttempt = false;
       for (const attempt of attempts.length > 0 ? attempts : [null]) {
+        if (attempt) {
+          if (attempt.backend === 'vulkan') {
+            hadVulkanAttempt = true;
+            record.backend = 'vulkan';
+          } else {
+            record.backend = hadVulkanAttempt ? 'cpu-fallback' : 'cpu';
+          }
+        }
         const args = [...workerArgs];
         if (attempt && subcommand === 'cohere') {
           args.push(
@@ -2342,6 +2373,26 @@ export class LocalTaskSupervisor {
     record.workDir = null;
     record.cancelFile = null;
     this.#active.delete(record.id);
+    const startMs = Date.parse(record.startedAt ?? record.createdAt);
+    const endMs = Date.parse(record.finishedAt);
+    const durationMs =
+      Number.isFinite(startMs) && Number.isFinite(endMs)
+        ? Math.max(0, Math.round(endMs - startMs))
+        : 0;
+    const cancelled = !outcome.ok && outcome.errorCode === 'LOCAL_TASK_CANCELLED';
+    this.#onDiagnostic?.({
+      type: outcome.ok
+        ? 'local_ai.task.completed'
+        : cancelled
+          ? 'local_ai.task.cancelled'
+          : 'local_ai.task.failed',
+      taskKind: record.kind,
+      ...(record.modelId ? { modelId: record.modelId } : {}),
+      ...(record.backend ? { backend: record.backend } : {}),
+      outcome: outcome.ok ? 'success' : cancelled ? 'cancelled' : 'failure',
+      ...(!outcome.ok && !cancelled ? { localTaskErrorCode: outcome.errorCode } : {}),
+      durationMs,
+    });
   }
 
   #status(record: TaskRecord): LocalTaskStatus {
