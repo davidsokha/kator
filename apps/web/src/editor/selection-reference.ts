@@ -23,6 +23,8 @@ export function playheadContext(
 ): string | null {
   if (!project || !playhead) return null;
   const playheadSec = rationalTimeToSeconds(playhead);
+  // Skip the untouched 00:00:00.000 default on the accepted project so routine prompts stay clean.
+  if (!viewingProposal && playheadSec <= 0) return null;
   const under = project.clips
     .filter((clip) => {
       const start = rationalTimeToSeconds(clip.startTime);
