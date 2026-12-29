@@ -121,8 +121,7 @@ const BASE_COMPARISON: ProposalComparison = {
 };
 
 describe('ProposalReviewPanel', () => {
-  it('renders changes, warnings, automatic repairs, and before/after preview toggle', () => {
-    const onPreviewModeChange = vi.fn();
+  it('renders changes, warnings, automatic repairs, and approve/reject actions', () => {
     const onApprove = vi.fn();
     const onReject = vi.fn();
 
@@ -132,8 +131,6 @@ describe('ProposalReviewPanel', () => {
         comparison={BASE_COMPARISON}
         activeRevision="rev-1"
         hasUnreconciled={false}
-        previewMode="before"
-        onPreviewModeChange={onPreviewModeChange}
         onApprove={onApprove}
         onReject={onReject}
       />,
@@ -153,9 +150,6 @@ describe('ProposalReviewPanel', () => {
     expect(details?.open).toBe(false);
     expect(details?.textContent).toContain('Clamped segment 1');
 
-    fireEvent.click(screen.getByRole('button', { name: 'After' }));
-    expect(onPreviewModeChange).toHaveBeenCalledWith('after');
-
     fireEvent.click(screen.getByRole('button', { name: 'Approve changes' }));
     expect(onApprove).toHaveBeenCalledTimes(1);
 
@@ -163,7 +157,64 @@ describe('ProposalReviewPanel', () => {
     expect(onReject).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks approval and after-preview on stale revisions and lock conflicts', () => {
+  it('uses readable clip names and navigates added rows in After and removed rows in Before', () => {
+    const onNavigateChange = vi.fn();
+    render(
+      <ProposalReviewPanel
+        proposal={BASE_PROPOSAL}
+        comparison={BASE_COMPARISON}
+        clipNames={
+          new Map([
+            ['seg-1', 'Opening Hook'],
+            ['old-1', 'Unused Take'],
+          ])
+        }
+        activeRevision="rev-1"
+        hasUnreconciled={false}
+        onNavigateChange={onNavigateChange}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /\+ Opening Hook on v1/ }));
+    expect(onNavigateChange).toHaveBeenCalledWith({
+      mode: 'after',
+      clipId: 'seg-1',
+      time: f(0),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /− Unused Take from v1/ }));
+    expect(onNavigateChange).toHaveBeenCalledWith({
+      mode: 'before',
+      clipId: 'old-1',
+      time: f(0),
+    });
+  });
+
+  it('disables Approve and Reject while the proposal turn is still running', () => {
+    render(
+      <ProposalReviewPanel
+        proposal={BASE_PROPOSAL}
+        comparison={BASE_COMPARISON}
+        activeRevision="rev-1"
+        hasUnreconciled={false}
+        turnRunning
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Available when the agent finishes.')).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Approve changes' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect((screen.getByRole('button', { name: 'Reject' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it('blocks approval on stale revisions and lock conflicts', () => {
     render(
       <ProposalReviewPanel
         proposal={BASE_PROPOSAL}
@@ -176,8 +227,6 @@ describe('ProposalReviewPanel', () => {
         }}
         activeRevision="rev-2"
         hasUnreconciled={false}
-        previewMode="before"
-        onPreviewModeChange={vi.fn()}
         onApprove={vi.fn()}
         onReject={vi.fn()}
       />,
@@ -186,9 +235,6 @@ describe('ProposalReviewPanel', () => {
     expect(screen.getByText('Out of date')).toBeTruthy();
     expect(screen.getByText(/Lock conflicts \(1\)/)).toBeTruthy();
     expect(screen.getByText('Clip keep-1 is locked')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'After' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
     expect(
       (screen.getByRole('button', { name: 'Approve changes' }) as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -211,8 +257,6 @@ describe('ProposalReviewPanel', () => {
         }}
         activeRevision="rev-4"
         hasUnreconciled={false}
-        previewMode="before"
-        onPreviewModeChange={vi.fn()}
         onApprove={vi.fn()}
         onReject={vi.fn()}
       />,
@@ -236,8 +280,6 @@ describe('ProposalReviewPanel', () => {
         reviewLoadState="loading"
         activeRevision="rev-1"
         hasUnreconciled={false}
-        previewMode="before"
-        onPreviewModeChange={vi.fn()}
         onApprove={vi.fn()}
         onReject={vi.fn()}
       />,
@@ -257,8 +299,6 @@ describe('ProposalReviewPanel', () => {
         onRetryReview={onRetry}
         activeRevision="rev-1"
         hasUnreconciled={false}
-        previewMode="before"
-        onPreviewModeChange={vi.fn()}
         onApprove={vi.fn()}
         onReject={vi.fn()}
       />,

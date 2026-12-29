@@ -23,6 +23,7 @@ import type {
   AgentUsageMetrics,
   ChatHandoffReceipt,
   DiagnosticEntry,
+  LocalTaskStatus,
   ProposalRecord,
   ProviderKind,
   ProviderModelOption,
@@ -152,6 +153,8 @@ export interface AgentChatPanelProps {
   readonly applyingProposalId?: string | undefined;
   readonly messages: readonly ChatTurnMessage[];
   readonly liveEvents: readonly AgentEventRecord[];
+  /** Shared server-backed local task list for real progress on ASR/OCR/TTS/separation tools. */
+  readonly activeLocalTasks?: readonly LocalTaskStatus[] | undefined;
   readonly turnStartedAtMs: number | null;
   readonly rpcError: string | null;
   readonly onProviderChange: (provider: ProviderKind) => void;
@@ -162,7 +165,7 @@ export interface AgentChatPanelProps {
   readonly onProjectIdChange?: ((id: string) => void) | undefined;
   readonly onTokenChange?: ((token: string) => void) | undefined;
   readonly onRefreshProject?: (() => void) | undefined;
-  readonly onSendMessage: () => void;
+  readonly onSendMessage: (options?: { readonly refiningProposalId?: string }) => void;
   /** Written while the agent works, waiting for the turn to end. */
   readonly queuedMessage?:
     { readonly text: string; readonly media: readonly ChatMediaRef[] } | null | undefined;
@@ -181,6 +184,9 @@ export interface AgentChatPanelProps {
   readonly editMode?: EditMode;
   readonly onEditModeChange?: ((mode: EditMode) => void) | undefined;
   readonly decisionBusy?: boolean;
+  /** Applied proposal ID currently at the top of the guarded undo stack. */
+  readonly undoableProposalId?: string | undefined;
+  readonly onUndoApplied?: (() => void) | undefined;
   readonly onReviewProposal: (proposalId: string) => void;
   readonly onRejectProposal: (proposalId: string) => void;
 }
@@ -312,8 +318,10 @@ function ProposalCard({
   proposal,
   activeRevision,
   hasUnreconciled,
+  editMode,
   onAccept,
   busy,
+  onUndo,
   onReview,
   onReject,
   onProposeAgain,
@@ -322,8 +330,10 @@ function ProposalCard({
   readonly proposal: ProposalRecord;
   readonly activeRevision: string;
   readonly hasUnreconciled: boolean;
+  readonly editMode: EditMode;
   readonly onAccept: ((proposal: ProposalRecord) => void) | undefined;
   readonly busy: boolean;
+  readonly onUndo?: (() => void) | undefined;
   readonly onReview: () => void;
   readonly onReject: () => void;
   readonly onProposeAgain: (() => void) | undefined;
@@ -359,13 +369,16 @@ function ProposalCard({
     </Button>
   );
   if (status === 'applied' || status === 'rejected' || status === 'superseded') {
+    const showStatusBadge = status !== 'applied' || editMode === 'propose';
     return (
       <details className="chat-receipt">
         <summary>
-          <StatusBadge
-            tone={status === 'applied' ? 'success' : 'neutral'}
-            label={t(PROPOSAL_STATUS_KEYS[status])}
-          />
+          {showStatusBadge ? (
+            <StatusBadge
+              tone={status === 'applied' ? 'success' : 'neutral'}
+              label={t(PROPOSAL_STATUS_KEYS[status])}
+            />
+          ) : null}
           {tPlural('agent.clipCount', clipCount)}
           {status === 'applied' && warnings > 0
             ? ` · ${tPlural('agent.warningCount', warnings)}`
@@ -377,6 +390,19 @@ function ProposalCard({
           ? warned.map((d, index) => <p key={index}>{diagnosticText(d, locale)}</p>)
           : null}
         <p>{t('agent.basedOn', { revision: proposal.baseRevision })}</p>
+        {status === 'applied' && onUndo ? (
+          <div className="kator-chat-proposal__actions">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              data-agent-confirm="Reverses the last edit and creates a new project revision"
+              onClick={onUndo}
+            >
+              {t('header.undo')}
+            </Button>
+          </div>
+        ) : null}
       </details>
     );
   }
@@ -510,13 +536,35 @@ function WorkTrace({
 
 const WRITING_PAUSE_MS = 1200;
 
+function matchingTaskProgress(
+  toolName: string,
+  tasks: readonly LocalTaskStatus[] | undefined,
+): number | null {
+  if (!tasks || tasks.length === 0) return null;
+  const kinds: readonly LocalTaskStatus['kind'][] =
+    toolName === 'transcribe_asset'
+      ? ['asr']
+      : toolName === 'ocr_subtitles' || toolName === 'sample_ocr'
+        ? ['ocr']
+        : toolName === 'make_speech' || toolName === 'dub_clip'
+          ? ['tts', 'separation']
+          : [];
+  if (kinds.length === 0) return null;
+  const active = tasks.find((task) => task.state === 'running' && kinds.includes(task.kind));
+  return active && typeof active.progress === 'number' && Number.isFinite(active.progress)
+    ? Math.max(0, Math.min(100, Math.round(active.progress * 100)))
+    : null;
+}
+
 /** The turn in progress. The last line says what is happening now, and light passes over it. */
 function LiveWork({
   events,
+  activeLocalTasks,
   startedAtMs,
   waiting,
 }: {
   readonly events: readonly AgentEventRecord[];
+  readonly activeLocalTasks?: readonly LocalTaskStatus[] | undefined;
   readonly startedAtMs: number | null;
   /** Shown in place of the work when the agent is stopping or needs the person. */
   readonly waiting: string | null;
@@ -546,7 +594,12 @@ function LiveWork({
     .flatMap((block) => (block.kind === 'tools' ? block.calls : []))
     .filter(({ state }) => state === 'running')
     .at(-1);
-  const current = running ? toolLabel(running.name, 'now', locale) : t('agent.thinking');
+  const progressPct = running ? matchingTaskProgress(running.name, activeLocalTasks) : null;
+  const current = running
+    ? progressPct !== null
+      ? `${toolLabel(running.name, 'now', locale)} · ${String(progressPct)}%`
+      : toolLabel(running.name, 'now', locale)
+    : t('agent.thinking');
   const elapsedMs = startedAtMs === null ? undefined : Math.max(0, now - startedAtMs);
   return (
     <div className="kator-chat-reply kator-chat-work">
@@ -639,6 +692,7 @@ export function AgentChatPanel({
   applyingProposalId,
   messages,
   liveEvents,
+  activeLocalTasks,
   turnStartedAtMs,
   rpcError,
   onProviderChange,
@@ -657,6 +711,8 @@ export function AgentChatPanel({
   editMode = 'propose',
   onEditModeChange,
   decisionBusy = false,
+  undoableProposalId,
+  onUndoApplied,
   onReviewProposal,
   onRejectProposal,
   allProvidersDisabled,
@@ -723,6 +779,25 @@ export function AgentChatPanel({
   }, [messages.length, connectionReady, provider, isRunning]);
 
   const proposalById = new Map(proposals.map((p) => [p.proposalId, p]));
+  const [dismissedRefiningId, setDismissedRefiningId] = useState<string | null>(null);
+  const pendingProposal = !working
+    ? (messages
+        .map((msg) =>
+          msg.proposalId && msg.proposalId !== applyingProposalId
+            ? proposalById.get(msg.proposalId)
+            : undefined,
+        )
+        .findLast(
+          (prop): prop is ProposalRecord =>
+            Boolean(prop) &&
+            prop?.status === 'reviewable' &&
+            prop.baseRevision === activeRevision &&
+            prop.agentName === undefined,
+        ) ?? null)
+    : null;
+  const refiningProposal =
+    pendingProposal && dismissedRefiningId !== pendingProposal.proposalId ? pendingProposal : null;
+  const hasDismissedPendingEdit = Boolean(pendingProposal && !refiningProposal);
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
   const usageText = sessionSnap ? formatUsage(sessionSnap.session.usage, locale) : null;
 
@@ -741,7 +816,11 @@ export function AgentChatPanel({
   }
 
   function send() {
-    if (canSend) onSendMessage();
+    if (canSend) {
+      onSendMessage(
+        refiningProposal ? { refiningProposalId: refiningProposal.proposalId } : undefined,
+      );
+    }
   }
 
   async function copyReply(message: ChatTurnMessage) {
@@ -934,8 +1013,14 @@ export function AgentChatPanel({
                         proposal={proposal}
                         activeRevision={activeRevision}
                         hasUnreconciled={hasUnreconciled}
+                        editMode={editMode}
                         onAccept={onAcceptProposal}
                         busy={decisionBusy || !connected || isRunning || starting}
+                        onUndo={
+                          onUndoApplied && proposal.proposalId === undoableProposalId
+                            ? onUndoApplied
+                            : undefined
+                        }
                         onReview={() => onReviewProposal(proposal.proposalId)}
                         onReject={() => onRejectProposal(proposal.proposalId)}
                         onProposeAgain={
@@ -1000,6 +1085,7 @@ export function AgentChatPanel({
             {isRunning || starting ? (
               <LiveWork
                 events={liveEvents}
+                activeLocalTasks={activeLocalTasks}
                 startedAtMs={turnStartedAtMs}
                 waiting={
                   stopping
@@ -1058,7 +1144,29 @@ export function AgentChatPanel({
 
       {showComposer ? (
         <div className="kator-chat-composer">
+          {hasDismissedPendingEdit ? (
+            <p className="kator-chat-pending-note">{t('agent.pendingEditNotice')}</p>
+          ) : null}
           <div className="kator-chat-input">
+            {refiningProposal ? (
+              <span
+                className={chipClassName('caption', 'info', 'kator-chat-context-pill')}
+                title={t('agent.refiningChip', { summary: refiningProposal.summary })}
+              >
+                <span className="kator-chat-context-pill__label">
+                  {t('agent.refiningChip', { summary: refiningProposal.summary })}
+                </span>
+                <IconButton
+                  aria-label={t('agent.refiningDismissAria')}
+                  title={t('common.remove')}
+                  variant="ghost"
+                  className="kator-chat-attachment__remove"
+                  onClick={() => setDismissedRefiningId(refiningProposal.proposalId)}
+                >
+                  <CloseIcon size={12} />
+                </IconButton>
+              </span>
+            ) : null}
             {selectionContextLabel ? (
               <Chip
                 variant="caption"

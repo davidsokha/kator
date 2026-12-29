@@ -93,9 +93,11 @@ function taskDetail(task: LocalTaskStatus, nowMs: number): string {
 export function LocalTasksIndicator({
   api,
   onOpenDub,
+  onTasksChange,
 }: {
   readonly onOpenDub?: (() => void) | undefined;
   readonly api?: LocalTasksApi | undefined;
+  readonly onTasksChange?: ((tasks: readonly LocalTaskStatus[]) => void) | undefined;
 }) {
   const [tasks, setTasks] = useState<readonly LocalTaskStatus[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -103,6 +105,10 @@ export function LocalTasksIndicator({
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [listError, setListError] = useState(false);
+
+  useEffect(() => {
+    onTasksChange?.(tasks);
+  }, [tasks, onTasksChange]);
 
   useEffect(() => {
     if (!api) {
