@@ -134,11 +134,7 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
       env: {},
       now: () => nowMs,
       fetchImpl: fetchSpy,
-      readHardware: async () => ({
-        gpuVendor: 'nvidia',
-        vramBucket: '6-8gb',
-        cudaInstalled: true,
-      }),
+      readHardware: async () => ({ computer: null, cudaInstalled: true }),
     });
 
     client.setLevel('basic');
@@ -154,7 +150,7 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     expect(day1.dailyId).toMatch(/^[0-9a-f]{32}$/);
     expect(day1.level).toBe('basic');
     expect(day1.fullOnly).toBeUndefined();
-    expect(day1.env.gpuVendor).toBe('nvidia');
+    expect(day1.env.gpuVendor).toBe('unknown');
     expect(day1.env.cudaInstalled).toBe(true);
     expect(day1.counts.exports.failed).toBe(1);
     expect(day1.counts.modelDownloads.completed).toBe(1);

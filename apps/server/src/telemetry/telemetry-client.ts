@@ -10,6 +10,7 @@ import {
   TELEMETRY_SCHEMA_VERSION,
   projectTelemetryBatch,
   type DiagnosticRecord,
+  type HardwareInfo,
   type KatorErrorCode,
   type LocalModelId,
   type ProviderKind,
@@ -20,17 +21,17 @@ import {
   type TelemetryDurationHistogram,
   type TelemetryEnvLockReason,
   type TelemetryEnvironment,
-  type TelemetryGpuVendor,
+  type TelemetryHardware,
   type TelemetryLevel,
   type TelemetryLocale,
   type TelemetryOsKind,
   type TelemetryRamBucket,
   type TelemetrySettingsResponse,
   type TelemetryStatusResponse,
-  type TelemetryVramBucket,
 } from '@kator/contracts';
 import type { DiagnosticsStore } from '../diagnostics/diagnostics-store.js';
 import { appVersion, isPackagedRuntime } from '../runtime-tools.js';
+import { graphicsGroups, hardwareDetails } from './telemetry-hardware.js';
 
 const TELEMETRY_FLUSH_TIMEOUT_MS = 5_000;
 /** Soon enough for a short session, late enough to undo a choice made by mistake. */
@@ -55,9 +56,9 @@ interface PersistedTelemetryConfig {
 }
 
 export interface TelemetryHardwareSnapshot {
-  readonly gpuVendor?: TelemetryGpuVendor;
-  readonly vramBucket?: TelemetryVramBucket;
-  readonly cudaInstalled?: boolean;
+  /** Null when Kator could not read the computer. */
+  readonly computer: HardwareInfo | null;
+  readonly cudaInstalled: boolean;
 }
 
 export type TelemetryFetch = (
@@ -94,29 +95,6 @@ export function bucketRamBytes(totalBytes: number): TelemetryRamBucket {
   if (gib <= 10) return '<=8gb';
   if (gib <= 24) return '16gb';
   return '32gb+';
-}
-
-export function bucketVramBytes(bytes: number | null | undefined): TelemetryVramBucket {
-  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
-    return 'unknown';
-  }
-  if (bytes === 0) return 'none';
-  const gib = bytes / 1024 ** 3;
-  if (gib <= 4.5) return '<=4gb';
-  if (gib <= 10) return '6-8gb';
-  return '12gb+';
-}
-
-export function bucketGpuVendor(names: readonly string[]): TelemetryGpuVendor {
-  if (names.length === 0) return 'none';
-  const joined = names.join(' ').toLowerCase();
-  if (joined.includes('nvidia') || joined.includes('geforce') || joined.includes('rtx')) {
-    return 'nvidia';
-  }
-  if (joined.includes('amd') || joined.includes('radeon')) return 'amd';
-  if (joined.includes('apple')) return 'apple';
-  if (joined.includes('intel')) return 'intel';
-  return 'unknown';
 }
 
 export function bucketOs(platform: NodeJS.Platform, release: string): TelemetryOsKind {
@@ -369,11 +347,13 @@ export class TelemetryClient {
     day: { readonly utcDay: string; readonly id: string } = this.currentDay(),
   ): Promise<TelemetryBatch> {
     const bundle = await this.diagnostics.exportBundle();
+    const { env, hardware } = await this.collectEnvironment();
     const batch = aggregateRecordsIntoBatch({
       utcDay: day.utcDay,
       dailyId: day.id,
       level: targetLevel,
-      env: await this.collectEnvironment(),
+      env,
+      hardware,
       records: bundle.events.filter((record) => record.timestamp.startsWith(day.utcDay)),
     });
 
@@ -506,26 +486,28 @@ export class TelemetryClient {
     this.days = stored.days ?? [];
   }
 
-  private async collectEnvironment(): Promise<TelemetryEnvironment> {
-    let hw: TelemetryHardwareSnapshot = {};
-    if (this.readHardware) {
-      try {
-        hw = await this.readHardware();
-      } catch {
-        hw = {};
-      }
+  private async collectEnvironment(): Promise<{
+    readonly env: TelemetryEnvironment;
+    readonly hardware: TelemetryHardware | null;
+  }> {
+    let snapshot: TelemetryHardwareSnapshot = { computer: null, cudaInstalled: false };
+    try {
+      snapshot = (await this.readHardware?.()) ?? snapshot;
+    } catch {
+      // The batch says that the hardware is unknown.
     }
-    return {
+    const { computer } = snapshot;
+    const env: TelemetryEnvironment = {
       appVersion: this.appVersion,
       channel: this.readChannel(),
       os: bucketOs(process.platform, os.release()),
       arch: bucketArch(process.arch),
       locale: this.locale,
       ramBucket: bucketRamBytes(os.totalmem()),
-      gpuVendor: hw.gpuVendor ?? 'unknown',
-      vramBucket: hw.vramBucket ?? 'unknown',
-      cudaInstalled: hw.cudaInstalled ?? false,
+      ...graphicsGroups(computer?.graphics ?? null),
+      cudaInstalled: snapshot.cudaInstalled,
     };
+    return { env, hardware: computer ? hardwareDetails(computer) : null };
   }
 
   private readConfigFromDisk(): PersistedTelemetryConfig {
@@ -572,6 +554,7 @@ function aggregateRecordsIntoBatch(input: {
   readonly dailyId: string;
   readonly level: Exclude<TelemetryLevel, 'off'>;
   readonly env: TelemetryEnvironment;
+  readonly hardware: TelemetryHardware | null;
   readonly records: readonly DiagnosticRecord[];
 }): TelemetryBatch {
   const exports = { completed: 0, failed: 0, cancelled: 0 };
@@ -692,6 +675,7 @@ function aggregateRecordsIntoBatch(input: {
               exports: exportDur as TelemetryDurationHistogram,
               turns: turnDur as TelemetryDurationHistogram,
             },
+            ...(input.hardware ? { hardware: input.hardware } : {}),
           },
         }
       : {}),

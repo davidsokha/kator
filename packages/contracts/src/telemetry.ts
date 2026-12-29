@@ -48,6 +48,51 @@ export const TELEMETRY_CRASH_CODES = [
 ] as const;
 export type TelemetryCrashCode = (typeof TELEMETRY_CRASH_CODES)[number];
 
+export const TELEMETRY_MAX_GRAPHICS = 4;
+export const TELEMETRY_GRAPHICS_KINDS = ['discrete', 'integrated', 'unknown'] as const;
+export type TelemetryGraphicsKind = (typeof TELEMETRY_GRAPHICS_KINDS)[number];
+
+/** Sizes that computers are sold with. Only these are sent, never a measured size. */
+export const TELEMETRY_MEMORY_GB: readonly number[] = [
+  2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512, 1024,
+];
+export const TELEMETRY_GRAPHICS_MEMORY_GB: readonly number[] = [
+  1, 2, 3, 4, 6, 8, 10, 11, 12, 16, 20, 24, 32, 48, 64, 80, 96, 128,
+];
+export const TELEMETRY_STORAGE_GB: readonly number[] = [
+  64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384,
+];
+export const TELEMETRY_STORAGE_FREE = [
+  '<10gb',
+  '10-50gb',
+  '50-100gb',
+  '100-250gb',
+  '250gb+',
+  'unknown',
+] as const;
+export type TelemetryStorageFree = (typeof TELEMETRY_STORAGE_FREE)[number];
+
+export const TELEMETRY_WINDOWS_EDITIONS = [
+  'home',
+  'pro',
+  'enterprise',
+  'education',
+  'other',
+  'none',
+] as const;
+export type TelemetryWindowsEdition = (typeof TELEMETRY_WINDOWS_EDITIONS)[number];
+
+const MODEL_NAME_RE =
+  /^(?:Intel|AMD|Apple|Qualcomm|Snapdragon|NVIDIA|GeForce|Quadro|Tesla|Radeon)(?: [A-Za-z0-9.+/-]+)*$/;
+
+/** A product name that starts with a known maker, or `other` / `unknown`. */
+export function isTelemetryModelName(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    (value === 'other' || value === 'unknown' || (value.length <= 64 && MODEL_NAME_RE.test(value)))
+  );
+}
+
 export interface TelemetryEnvironment {
   readonly appVersion: string;
   readonly channel: TelemetryChannel;
@@ -94,6 +139,22 @@ export interface TelemetryCounts {
 
 export type TelemetryDurationHistogram = Readonly<Record<TelemetryDurationBucket, number>>;
 
+/** Model names and rounded sizes of the computer. Sent with Full only. */
+export interface TelemetryHardware {
+  readonly processor: string;
+  readonly threads: number;
+  readonly graphics: readonly {
+    readonly model: string;
+    readonly kind: TelemetryGraphicsKind;
+    readonly memoryGb: number | null;
+    readonly driverMajor: number | null;
+  }[];
+  readonly memoryGb: number;
+  readonly storageGb: number | null;
+  readonly storageFree: TelemetryStorageFree;
+  readonly windowsEdition: TelemetryWindowsEdition;
+}
+
 export interface TelemetryFullDetails {
   readonly crashes: readonly {
     readonly code: TelemetryCrashCode;
@@ -103,6 +164,8 @@ export interface TelemetryFullDetails {
     readonly exports: TelemetryDurationHistogram;
     readonly turns: TelemetryDurationHistogram;
   };
+  /** Missing when Kator could not read the computer in time. */
+  readonly hardware?: TelemetryHardware;
 }
 
 /**
@@ -113,7 +176,7 @@ export interface TelemetryFullDetails {
 export interface TelemetryBatch {
   readonly schemaVersion: typeof TELEMETRY_SCHEMA_VERSION;
   readonly utcDay: string;
-  /** Random 16-byte hex token rotated every UTC day and never persisted across days. */
+  /** Random 16-byte hex token rotated every UTC day, saved only until the day's final totals are sent. */
   readonly dailyId: string;
   readonly level: Exclude<TelemetryLevel, 'off'>;
   readonly env: TelemetryEnvironment;
@@ -179,7 +242,17 @@ const ALLOWED_TURNS_KEYS = new Set(['total', 'byProvider', 'byOrigin']);
 const ALLOWED_ORIGIN_KEYS = new Set(['builtin', 'mcp']);
 const ALLOWED_PROPOSAL_KEYS = new Set(['staged', 'applied', 'rejected', 'stale']);
 const ALLOWED_TOOL_KEYS = new Set(['total', 'failed']);
-const ALLOWED_FULL_KEYS = new Set(['crashes', 'durationBuckets']);
+const ALLOWED_FULL_KEYS = new Set(['crashes', 'durationBuckets', 'hardware']);
+const HARDWARE_KEYS = new Set([
+  'processor',
+  'threads',
+  'graphics',
+  'memoryGb',
+  'storageGb',
+  'storageFree',
+  'windowsEdition',
+]);
+const GRAPHICS_KEYS = new Set(['model', 'kind', 'memoryGb', 'driverMajor']);
 const ALLOWED_CRASH_ENTRY_KEYS = new Set(['code', 'count']);
 const ALLOWED_DURATION_GROUP_KEYS = new Set(['exports', 'turns']);
 
@@ -236,6 +309,64 @@ function projectHistogram(raw: unknown): TelemetryDurationHistogram | null {
     out[bucket] = count;
   }
   return out;
+}
+
+function isIntWithin(value: unknown, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max;
+}
+
+function isOneOf<T>(value: unknown, allowed: readonly T[]): value is T {
+  return (allowed as readonly unknown[]).includes(value);
+}
+
+function projectHardware(raw: unknown): TelemetryHardware | null {
+  const obj = asPlainObject(raw, HARDWARE_KEYS);
+  if (!obj) return null;
+  const {
+    processor,
+    threads,
+    graphics: rawGraphics,
+    memoryGb,
+    storageGb,
+    storageFree,
+    windowsEdition,
+  } = obj;
+  if (
+    !isTelemetryModelName(processor) ||
+    !isIntWithin(threads, 1024) ||
+    !Array.isArray(rawGraphics) ||
+    rawGraphics.length > TELEMETRY_MAX_GRAPHICS ||
+    !isOneOf(memoryGb, TELEMETRY_MEMORY_GB) ||
+    !(storageGb === null || isOneOf(storageGb, TELEMETRY_STORAGE_GB)) ||
+    !isOneOf(storageFree, TELEMETRY_STORAGE_FREE) ||
+    !isOneOf(windowsEdition, TELEMETRY_WINDOWS_EDITIONS)
+  ) {
+    return null;
+  }
+  const graphics: TelemetryHardware['graphics'][number][] = [];
+  for (const entry of rawGraphics) {
+    const item = asPlainObject(entry, GRAPHICS_KEYS);
+    if (!item) return null;
+    const { model, kind, memoryGb: cardGb, driverMajor } = item;
+    if (
+      !isTelemetryModelName(model) ||
+      !isOneOf(kind, TELEMETRY_GRAPHICS_KINDS) ||
+      !(cardGb === null || isOneOf(cardGb, TELEMETRY_GRAPHICS_MEMORY_GB)) ||
+      !(driverMajor === null || isIntWithin(driverMajor, 9999))
+    ) {
+      return null;
+    }
+    graphics.push({ model, kind, memoryGb: cardGb, driverMajor });
+  }
+  return {
+    processor,
+    threads,
+    graphics,
+    memoryGb,
+    storageGb,
+    storageFree,
+    windowsEdition,
+  };
 }
 
 /**
@@ -356,9 +487,13 @@ export function projectTelemetryBatch(raw: unknown): TelemetryBatch | null {
     const exportHist = projectHistogram(durObj['exports']);
     const turnHist = projectHistogram(durObj['turns']);
     if (!exportHist || !turnHist) return null;
+    const hardware =
+      fullObj['hardware'] === undefined ? undefined : projectHardware(fullObj['hardware']);
+    if (hardware === null) return null;
     fullOnly = {
       crashes,
       durationBuckets: { exports: exportHist, turns: turnHist },
+      ...(hardware ? { hardware } : {}),
     };
   }
 

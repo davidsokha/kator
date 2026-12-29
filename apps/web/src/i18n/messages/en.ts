@@ -1904,7 +1904,7 @@ export const EN_MESSAGES = {
   'settings.diagnostics.telemetryBasicHint':
     'Sends daily totals of coarse environment buckets, feature counts and error codes with a daily-rotating random ID, updated up to once an hour.',
   'settings.diagnostics.telemetryFullHint':
-    'Adds coarse duration buckets and closed crash exit codes. Never sends prompts, files, paths, transcripts or stack traces.',
+    'Adds duration buckets, crash exit codes, processor and graphics card models, and rounded memory and storage sizes. Never sends prompts, files, paths, transcripts or stack traces.',
   'settings.diagnostics.telemetryLocked': 'Disabled by environment variable ({env}).',
   'settings.diagnostics.telemetryPreviewLabel': 'Shared telemetry payload',
   'settings.diagnostics.telemetryPreviewHint':
