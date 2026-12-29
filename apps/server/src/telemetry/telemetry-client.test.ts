@@ -974,4 +974,71 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     expect(aborted).toBe(true);
     expect(Date.now() - start).toBeLessThan(1_000);
   });
+
+  it('sends nothing on shutdown while a new choice or unanswered notice has its first delay', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      const open = (dir: string) => {
+        const fetchSpy = vi.fn<TelemetryFetch>(async () => ({ ok: true, status: 202 }));
+        const client = new TelemetryClient({
+          diagnosticsDir: dir,
+          diagnostics: new DiagnosticsStore({ diagnosticsDir: dir }),
+          env: {},
+          fetchImpl: fetchSpy,
+        });
+        client.startPeriodicFlush();
+        return { client, fetchSpy };
+      };
+      const dir = makeTempDir('kator-telemetry-quick-quit-');
+      const first = open(dir);
+      first.client.markNoticeShown();
+      expect(await first.client.flushBeforeClose()).toBe(false);
+      first.client.close();
+      // Still unanswered at the next start, which is as short.
+      const second = open(dir);
+      expect(await second.client.flushBeforeClose()).toBe(false);
+      second.client.setLevel('basic');
+      expect(await second.client.flushBeforeClose()).toBe(false);
+      second.client.close();
+      expect(first.fetchSpy).not.toHaveBeenCalled();
+      expect(second.fetchSpy).not.toHaveBeenCalled();
+      // The choice is settled, so a short session counts.
+      const third = open(dir);
+      expect(await third.client.flushBeforeClose()).toBe(true);
+      expect(third.fetchSpy).toHaveBeenCalledTimes(1);
+      third.client.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps an Off saved by another Kator when the locale changes', () => {
+    const dir = makeTempDir('kator-telemetry-locale-off-');
+    const open = () =>
+      new TelemetryClient({
+        diagnosticsDir: dir,
+        diagnostics: new DiagnosticsStore({ diagnosticsDir: dir }),
+        env: {},
+      });
+    const one = open();
+    one.setLevel('basic');
+    const two = open();
+    one.setLevel('off');
+    two.setLocale('km');
+    expect(two.getLevel()).toBe('off');
+    expect(open().getLevel()).toBe('off');
+  });
+
+  it('removes crash records after 30 days', async () => {
+    const dir = makeTempDir('kator-telemetry-crash-age-');
+    const file = path.join(dir, 'crashes.ndjson');
+    const fresh = '{"utcDay":"2026-12-20","code":"shell_panic"}\n';
+    fs.writeFileSync(file, `{"utcDay":"2026-11-01","code":"unknown"}\n${fresh}`);
+    const store = new DiagnosticsStore({
+      diagnosticsDir: dir,
+      now: () => Date.parse('2026-12-29T10:00:00.000Z'),
+    });
+    await store.flush();
+    expect(fs.readFileSync(file, 'utf8')).toBe(fresh);
+  });
 });

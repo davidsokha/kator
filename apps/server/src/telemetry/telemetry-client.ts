@@ -252,6 +252,9 @@ export class TelemetryClient {
   private inFlight: AbortController | null = null;
   private periodicTimer: ReturnType<typeof setInterval> | null = null;
   private firstTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The user saw the notice or turned telemetry on less than the first-send delay ago. */
+  private choiceIsNew = false;
+  private closed = false;
 
   constructor(options: TelemetryClientOptions) {
     this.diagnosticsDir = options.diagnosticsDir;
@@ -303,6 +306,7 @@ export class TelemetryClient {
   markNoticeShown(): void {
     if (!this.isNoticePending() || this.noticeShown) return;
     this.noticeShown = true;
+    this.choiceIsNew = true;
     this.persisted = this.writeConfigToDisk();
     if (this.periodicTimer) this.scheduleFirstFlush();
   }
@@ -333,6 +337,7 @@ export class TelemetryClient {
     if (this.firstTimer) clearTimeout(this.firstTimer);
     this.firstTimer = setTimeout(() => {
       this.firstTimer = null;
+      this.choiceIsNew = false;
       void this.flushIfDue();
     }, TELEMETRY_FIRST_SEND_DELAY_MS);
     this.firstTimer.unref();
@@ -349,6 +354,8 @@ export class TelemetryClient {
     if (!isTelemetryLocale(locale)) {
       return { locale: this.locale, persisted: false };
     }
+    // Writing the file must not undo a choice that another Kator saved.
+    this.readSharedConfig();
     this.locale = locale;
     this.chosenLocale = locale;
     this.persisted = this.writeConfigToDisk();
@@ -367,6 +374,7 @@ export class TelemetryClient {
       this.nextId = null;
       this.sentPayloads.clear();
     } else if (this.periodicTimer) {
+      this.choiceIsNew = true;
       this.scheduleFirstFlush();
     }
     this.persisted = this.writeConfigToDisk();
@@ -487,7 +495,9 @@ export class TelemetryClient {
     if (Buffer.byteLength(payload, 'utf8') > TELEMETRY_MAX_PAYLOAD_BYTES) return 'failed';
     if (this.sentPayloads.get(day.id) === payload) return 'unchanged';
     // Telemetry may have been turned off, which drops the day, while the batch was built.
-    if (this.getEffectiveLevel() === 'off' || !this.days.includes(day)) return 'failed';
+    if (this.closed || this.getEffectiveLevel() === 'off' || !this.days.includes(day)) {
+      return 'failed';
+    }
 
     const controller = new AbortController();
     this.inFlight = controller;
@@ -518,7 +528,8 @@ export class TelemetryClient {
   /**
    * Attempts a bounded flush on graceful shutdown so short sessions do not lose dirty daily
    * totals. Resolves immediately with `false` when telemetry is off, env-locked, or waiting for
-   * the first-run notice, and never throws or blocks shutdown past `timeoutMs`.
+   * the first-run notice, and while a new choice or an unanswered notice still has its first-send
+   * delay, so quitting right after the notice sends nothing. Never throws or blocks shutdown past `timeoutMs`.
    */
   async flushBeforeClose(timeoutMs = 1_500): Promise<boolean> {
     try {
@@ -526,6 +537,7 @@ export class TelemetryClient {
       if (this.getEffectiveLevel() === 'off') return false;
       if (resolveTelemetryEnvLock(this.env) !== null) return false;
       if (this.chosenLevel === null && !this.noticeShown) return false;
+      if (this.firstTimer && (this.choiceIsNew || this.chosenLevel === null)) return false;
       if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
 
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -534,6 +546,7 @@ export class TelemetryClient {
           this.flushIfDue(),
           new Promise<boolean>((resolve) => {
             timer = setTimeout(() => {
+              this.closed = true;
               this.abortInFlight();
               resolve(false);
             }, timeoutMs);
@@ -550,6 +563,7 @@ export class TelemetryClient {
 
   /** Aborts any in-flight request and stops periodic timers on server shutdown. */
   close(): void {
+    this.closed = true;
     this.stopPeriodicFlush();
     this.abortInFlight();
   }

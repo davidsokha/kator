@@ -39,15 +39,27 @@ fn is_allowed_crash_code(code: &str) -> bool {
     )
 }
 
+/// The server keeps the choice in `config.json` (`DiagnosticsStore`); no file means on.
+fn diagnostics_disabled(diagnostics_dir: &Path) -> bool {
+    std::fs::read(diagnostics_dir.join("config.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .is_some_and(|config| config["enabled"] == serde_json::Value::Bool(false))
+}
+
 /// Appends one closed-allowlist crash record (`{"utcDay":"YYYY-MM-DD","code":"..."}`) to
 /// `<state_dir>/diagnostics/crashes.ndjson`. Never records messages, stderr, stack traces, or
-/// paths, and never panics or exceeds the bounded file cap.
+/// paths, and never panics or exceeds the bounded file cap. Records nothing while the user has
+/// local diagnostics turned off.
 pub(crate) fn record_crash_code(state_dir: &Path, code: &str) -> bool {
     if !is_allowed_crash_code(code) {
         return false;
     }
     let diagnostics_dir = state_dir.join("diagnostics");
     if std::fs::create_dir_all(&diagnostics_dir).is_err() {
+        return false;
+    }
+    if diagnostics_disabled(&diagnostics_dir) {
         return false;
     }
     let file_path = diagnostics_dir.join("crashes.ndjson");
@@ -731,7 +743,12 @@ mod tests {
 
         let directory = scratch_dir("crash-codes");
         assert!(!record_crash_code(&directory, "arbitrary_error"));
-        assert!(!directory.join("diagnostics").join("crashes.ndjson").exists());
+        assert!(
+            !directory
+                .join("diagnostics")
+                .join("crashes.ndjson")
+                .exists()
+        );
 
         for code in [
             "server_exit_nonzero",
@@ -760,8 +777,17 @@ mod tests {
             assert_eq!(day.len(), 10);
         }
 
-        fs::write(&file_path, vec![b'x'; usize::try_from(CRASH_MAX_BYTES).unwrap()])
-            .expect("fill crash file");
+        let config = directory.join("diagnostics").join("config.json");
+        fs::write(&config, r#"{"enabled": false}"#).expect("turn diagnostics off");
+        assert!(!record_crash_code(&directory, "server_timeout"));
+        fs::write(&config, r#"{"enabled": true}"#).expect("turn diagnostics on");
+        assert!(record_crash_code(&directory, "server_timeout"));
+
+        fs::write(
+            &file_path,
+            vec![b'x'; usize::try_from(CRASH_MAX_BYTES).unwrap()],
+        )
+        .expect("fill crash file");
         assert!(!record_crash_code(&directory, "server_timeout"));
 
         fs::remove_dir_all(directory).expect("cleanup scratch directory");

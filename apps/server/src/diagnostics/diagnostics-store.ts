@@ -36,6 +36,7 @@ import {
   type LocalModelId,
   type ProviderKind,
 } from '@kator/contracts';
+import { pruneCrashRecords } from '../telemetry/crash-store.js';
 
 const ALLOWED_PROVIDERS = new Set<ProviderKind>(PROVIDER_KINDS);
 const ALLOWED_AGENT_ORIGINS = new Set<DiagnosticAgentOrigin>(DIAGNOSTIC_AGENT_ORIGINS);
@@ -904,6 +905,7 @@ export class DiagnosticsStore {
   private async pruneAsync(): Promise<void> {
     this.writesSincePrune = 0;
     const nowMs = this.now();
+    pruneCrashRecords(this.diagnosticsDir, this.maxRetentionDays, nowMs);
     try {
       if (this.onBeforeIo) {
         await this.onBeforeIo('prune');

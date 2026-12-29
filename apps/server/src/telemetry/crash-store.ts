@@ -111,6 +111,26 @@ export function appendCrashRecord(
   }
 }
 
+/** Removes crash records past the retention limit. A record from another process may be added
+ * meanwhile, so the file is only rewritten when something expired. Never throws. */
+export function pruneCrashRecords(diagnosticsDir: string, maxDays: number, nowMs: number): void {
+  const file = crashFilePath(diagnosticsDir);
+  try {
+    if (!fs.existsSync(file)) return;
+    const raw = fs.readFileSync(file, 'utf8');
+    const cutoffUtcDay = new Date(nowMs - maxDays * DAY_MS).toISOString().slice(0, 10);
+    const retained = parseLines(raw, cutoffUtcDay)
+      .map((record) => `${JSON.stringify(record)}\n`)
+      .join('');
+    if (retained === raw) return;
+    const tmpFile = path.join(diagnosticsDir, CRASH_TMP_FILE_NAME);
+    fs.writeFileSync(tmpFile, retained, 'utf8');
+    fs.renameSync(tmpFile, file);
+  } catch {
+    // The next prune tries again.
+  }
+}
+
 /**
  * Reads closed-allowlist crash counts for a single UTC day, ordered stably by
  * `TELEMETRY_CRASH_CODES`, omitting zero-count entries.
