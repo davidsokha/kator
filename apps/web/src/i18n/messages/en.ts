@@ -1895,6 +1895,28 @@ export const EN_MESSAGES = {
   'settings.diagnostics.clearKeepNotice':
     'Projects, media files, chats and recovery checkpoints are not changed.',
   'settings.diagnostics.confirmClearBtn': 'Clear logs',
+  'settings.diagnostics.telemetryLabel': 'Usage and reliability stats',
+  'settings.diagnostics.telemetryOff': 'Off',
+  'settings.diagnostics.telemetryBasic': 'Basic',
+  'settings.diagnostics.telemetryFull': 'Full',
+  'settings.diagnostics.telemetryOffHint':
+    'Off by default. Kator sends nothing when set to Off, not even an opt-out signal.',
+  'settings.diagnostics.telemetryBasicHint':
+    'Sends one daily aggregate of coarse environment buckets, feature counts and error codes with a daily-rotating random ID.',
+  'settings.diagnostics.telemetryFullHint':
+    'Adds coarse duration buckets and closed crash exit codes. Never sends prompts, files, paths, transcripts or stack traces.',
+  'settings.diagnostics.telemetryLocked': 'Disabled by environment variable ({env}).',
+  'settings.diagnostics.telemetryPreviewLabel': 'Shared telemetry payload',
+  'settings.diagnostics.telemetryPreviewHint':
+    'Only sent to {endpoint} when Basic or Full is selected.',
+  'settings.diagnostics.telemetryPreviewBtn': 'Preview sent data',
+  'settings.diagnostics.telemetryPreviewTitle': 'Telemetry payload preview',
+  'settings.diagnostics.telemetryPreviewDesc':
+    'Exact daily JSON sent to {endpoint} if you opt in. Daily IDs rotate every UTC day and are never stored across days.',
+  'settings.diagnostics.telemetryPreviewOffNotice':
+    'Telemetry is currently Off — nothing is being sent. This is what Basic would send today.',
+  'settings.diagnostics.telemetryPreviewOnNotice':
+    'Kator sends at most one batch per UTC day and never includes prompts, media, transcripts, paths or custom names.',
   'settings.localAi.whisperAbout': 'Turns speech in many languages into text.',
   'settings.localAi.kramaAbout':
     'Turns Khmer speech into text. In Transcript, choose Accurate and Khmer.',

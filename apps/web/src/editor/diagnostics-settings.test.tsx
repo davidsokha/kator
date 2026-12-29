@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createAgent } from '@ui-sdk/react/agent';
-import { DIAGNOSTIC_BUNDLE_SCHEMA_VERSION, type DiagnosticBundle } from '@kator/contracts';
+import {
+  DEFAULT_TELEMETRY_ENDPOINT,
+  DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
+  TELEMETRY_SCHEMA_VERSION,
+  type DiagnosticBundle,
+  type TelemetryLevel,
+  type TelemetryStatusResponse,
+} from '@kator/contracts';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DiagnosticsSettings, type DiagnosticsApi } from './DiagnosticsSettings.js';
 
@@ -68,6 +75,47 @@ function makeBundle(overrides: Partial<DiagnosticBundle> = {}): DiagnosticBundle
 
 let approveConfirm = false;
 const agent = createAgent({ allow: (step) => !step.confirm || approveConfirm });
+
+function makeTelemetryStatus(
+  level: TelemetryLevel = 'off',
+  overrides: Partial<TelemetryStatusResponse> = {},
+): TelemetryStatusResponse {
+  const effectiveLevel = overrides.lockedByEnv ? 'off' : level;
+  return {
+    level,
+    effectiveLevel,
+    lockedByEnv: false,
+    envReason: null,
+    endpoint: DEFAULT_TELEMETRY_ENDPOINT,
+    lastSentUtcDay: null,
+    preview: {
+      schemaVersion: TELEMETRY_SCHEMA_VERSION,
+      utcDay: '2026-12-29',
+      dailyId: 'b'.repeat(32),
+      level: effectiveLevel === 'full' ? 'full' : 'basic',
+      env: {
+        appVersion: '0.1.0-alpha.9',
+        channel: 'stable',
+        os: 'win11',
+        arch: 'x64',
+        locale: 'en',
+        ramBucket: '16gb',
+        gpuVendor: 'nvidia',
+        vramBucket: '6-8gb',
+        cudaInstalled: true,
+      },
+      counts: {
+        exports: { completed: 1, failed: 0, cancelled: 0 },
+        modelDownloads: { completed: 0, failed: 0, cancelled: 0, byModel: {} },
+        agentTurns: { total: 1, byProvider: { claude: 1 }, byOrigin: { builtin: 1, mcp: 0 } },
+        proposals: { staged: 0, applied: 0, rejected: 0, stale: 0 },
+        toolCalls: { total: 1, failed: 0 },
+        errorsByCode: {},
+      },
+    },
+    ...overrides,
+  };
+}
 
 describe('DiagnosticsSettings', () => {
   it('toggles local diagnostics, inspects the sanitized report, and clears logs after confirmation', async () => {
@@ -177,5 +225,61 @@ describe('DiagnosticsSettings', () => {
     });
     expect(approved.ok, approved.error?.message).toBe(true);
     await waitFor(() => expect(api.clear).toHaveBeenCalledTimes(1));
+  });
+
+  it('switches telemetry between Off, Basic, and Full, previews payload, and respects env lock', async () => {
+    let level: TelemetryLevel = 'off';
+    const api: DiagnosticsApi = {
+      read: vi.fn(async () => makeBundle()),
+      setEnabled: vi.fn(async (enabled) => ({ enabled, persisted: true })),
+      clear: vi.fn(async () => ({
+        cleared: true,
+        bundle: makeBundle({ events: [], diskStorageBytes: 0 }),
+      })),
+      readTelemetry: vi.fn(async () => makeTelemetryStatus(level)),
+      setTelemetryLevel: vi.fn(async (next) => {
+        level = next;
+        return { level, effectiveLevel: level, lockedByEnv: false, persisted: true };
+      }),
+    };
+
+    render(<DiagnosticsSettings api={api} />);
+    await screen.findByText('Usage and reliability stats');
+
+    const components = agent
+      .snapshot()
+      .filter((entry) => !entry.offPage && entry.component !== 'more');
+    for (const entry of components) {
+      expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
+    }
+    const labels = components.map((entry) => entry.label);
+    expect(labels).toContain('Preview sent data');
+
+    // Preview while still Off shows the notice that nothing is currently sent.
+    fireEvent.click(screen.getByRole('button', { name: 'Preview sent data' }));
+    const previewModal = await screen.findByRole('dialog', { hidden: true });
+    expect(previewModal.textContent).toContain('Telemetry is currently Off');
+    expect(previewModal.textContent).toContain('"kator.telemetry.v1"');
+    fireEvent.click(within(previewModal).getByRole('button', { name: 'Close', hidden: true }));
+
+    // Opt in to Basic via the Segmented control.
+    fireEvent.click(screen.getByRole('button', { name: 'Basic' }));
+    await waitFor(() => expect(api.setTelemetryLevel).toHaveBeenCalledWith('basic'));
+    await screen.findByText(/daily-rotating random ID/);
+
+    cleanup();
+
+    // Locked by DO_NOT_TRACK disables the segmented control and shows the env reason.
+    const lockedApi: DiagnosticsApi = {
+      ...api,
+      readTelemetry: vi.fn(async () =>
+        makeTelemetryStatus('full', { lockedByEnv: true, envReason: 'DO_NOT_TRACK' }),
+      ),
+    };
+    render(<DiagnosticsSettings api={lockedApi} />);
+    await screen.findByText('Disabled by environment variable (DO_NOT_TRACK).');
+    expect((screen.getByRole('button', { name: 'Basic' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 });

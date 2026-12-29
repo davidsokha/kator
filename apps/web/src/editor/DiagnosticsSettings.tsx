@@ -4,14 +4,19 @@ import type {
   DiagnosticBundle,
   DiagnosticClearResponse,
   DiagnosticSettingsResponse,
+  TelemetryLevel,
+  TelemetrySettingsResponse,
+  TelemetryStatusResponse,
 } from '@kator/contracts';
 import { useI18n } from '../i18n/index.js';
-import { Button, InlineError, Modal, Notice, SwitchField } from '../ui/primitives.js';
+import { Button, InlineError, Modal, Notice, Segmented, SwitchField } from '../ui/primitives.js';
 
 export interface DiagnosticsApi {
   readonly read: () => Promise<DiagnosticBundle>;
   readonly setEnabled: (enabled: boolean) => Promise<DiagnosticSettingsResponse>;
   readonly clear: () => Promise<DiagnosticClearResponse>;
+  readonly readTelemetry?: () => Promise<TelemetryStatusResponse>;
+  readonly setTelemetryLevel?: (level: TelemetryLevel) => Promise<TelemetrySettingsResponse>;
 }
 
 const errorMessage = (err: unknown) =>
@@ -32,9 +37,11 @@ function downloadBundleJson(json: string) {
 export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
   const { t, tPlural, formatBytes } = useI18n();
   const [bundle, setBundle] = useState<DiagnosticBundle | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryStatusResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inspectOpen, setInspectOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -44,6 +51,14 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
       (next) => active && setBundle(next),
       (err: unknown) => active && setError(errorMessage(err)),
     );
+    if (api.readTelemetry) {
+      api.readTelemetry().then(
+        (next) => active && setTelemetry(next),
+        () => {
+          // Older servers without /api/telemetry keep local diagnostics working.
+        },
+      );
+    }
     return () => {
       active = false;
     };
@@ -63,6 +78,34 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
     }
   }
 
+  async function changeTelemetryLevel(nextLevel: TelemetryLevel) {
+    if (busy || !api.setTelemetryLevel || !telemetry || telemetry.lockedByEnv) return;
+    if (nextLevel === telemetry.level) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.setTelemetryLevel(nextLevel);
+      if (api.readTelemetry) {
+        setTelemetry(await api.readTelemetry());
+      } else {
+        setTelemetry((prev) =>
+          prev
+            ? {
+                ...prev,
+                level: updated.level,
+                effectiveLevel: updated.effectiveLevel,
+                lockedByEnv: updated.lockedByEnv,
+              }
+            : prev,
+        );
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openInspect() {
     setBusy(true);
     setError(null);
@@ -70,6 +113,20 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
     try {
       setBundle(await api.read());
       setInspectOpen(true);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openTelemetryPreview() {
+    if (!api.readTelemetry) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setTelemetry(await api.readTelemetry());
+      setPreviewOpen(true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -92,6 +149,7 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
   }
 
   const formattedJson = bundle ? JSON.stringify(bundle, null, 2) : '';
+  const formattedTelemetryJson = telemetry ? JSON.stringify(telemetry.preview, null, 2) : '';
 
   async function copyReport() {
     if (!formattedJson || !navigator.clipboard) return;
@@ -110,6 +168,16 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
         days: bundle.retentionPolicy.maxDays,
       })
     : t('settings.diagnostics.hint');
+
+  const telemetryHint = telemetry?.lockedByEnv
+    ? t('settings.diagnostics.telemetryLocked', {
+        env: telemetry.envReason ?? 'DO_NOT_TRACK',
+      })
+    : telemetry?.effectiveLevel === 'full'
+      ? t('settings.diagnostics.telemetryFullHint')
+      : telemetry?.effectiveLevel === 'basic'
+        ? t('settings.diagnostics.telemetryBasicHint')
+        : t('settings.diagnostics.telemetryOffHint');
 
   return (
     <div className="kator-settings__group">
@@ -151,6 +219,53 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
           </Button>
         </div>
       </div>
+
+      {telemetry && api.setTelemetryLevel ? (
+        <>
+          <div className="kator-settings__row">
+            <div className="kator-settings__row-copy">
+              <span className="kator-settings__row-label">
+                {t('settings.diagnostics.telemetryLabel')}
+              </span>
+              <span className="kator-muted">{telemetryHint}</span>
+            </div>
+            <Segmented
+              ariaLabel={t('settings.diagnostics.telemetryLabel')}
+              size="lg"
+              fit="content"
+              value={telemetry.effectiveLevel}
+              disabled={busy || telemetry.lockedByEnv}
+              options={[
+                { value: 'off' as const, label: t('settings.diagnostics.telemetryOff') },
+                { value: 'basic' as const, label: t('settings.diagnostics.telemetryBasic') },
+                { value: 'full' as const, label: t('settings.diagnostics.telemetryFull') },
+              ]}
+              onChange={(next) => void changeTelemetryLevel(next)}
+            />
+          </div>
+          <div className="kator-settings__row">
+            <div className="kator-settings__row-copy">
+              <span className="kator-settings__row-label">
+                {t('settings.diagnostics.telemetryPreviewLabel')}
+              </span>
+              <span className="kator-muted">
+                {t('settings.diagnostics.telemetryPreviewHint', {
+                  endpoint: telemetry.endpoint,
+                })}
+              </span>
+            </div>
+            <Button
+              size="md"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void openTelemetryPreview()}
+            >
+              {t('settings.diagnostics.telemetryPreviewBtn')}
+            </Button>
+          </div>
+        </>
+      ) : null}
+
       {error !== null ? <InlineError>{error}</InlineError> : null}
 
       {/* Outside the settings dialog, whose own layout rules would apply to this one. */}
@@ -177,6 +292,28 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
             >
               <Notice tone="info">{t('settings.diagnostics.reviewNotice')}</Notice>
               <pre className="kator-diagnostics__preview">{formattedJson}</pre>
+            </Modal>,
+            document.body,
+          )
+        : null}
+
+      {previewOpen && telemetry
+        ? createPortal(
+            <Modal
+              open
+              onClose={() => setPreviewOpen(false)}
+              title={t('settings.diagnostics.telemetryPreviewTitle')}
+              description={t('settings.diagnostics.telemetryPreviewDesc', {
+                endpoint: telemetry.endpoint,
+              })}
+              size="lg"
+            >
+              <Notice tone="info">
+                {telemetry.effectiveLevel === 'off'
+                  ? t('settings.diagnostics.telemetryPreviewOffNotice')
+                  : t('settings.diagnostics.telemetryPreviewOnNotice')}
+              </Notice>
+              <pre className="kator-diagnostics__preview">{formattedTelemetryJson}</pre>
             </Modal>,
             document.body,
           )

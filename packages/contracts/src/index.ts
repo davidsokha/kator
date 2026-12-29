@@ -11,54 +11,7 @@ export const PHASE_0_PROJECT_SCHEMA_VERSION = 1 as const;
  */
 export const DATA_FORMAT_VERSION = 3 as const;
 
-export const KATOR_ERROR_CODES = [
-  'SOURCE_RANGE_OUT_OF_BOUNDS',
-  'STALE_REVISION',
-  'LOCKED_PROPERTY',
-  'MISSING_ASSET',
-  'ASSET_FINGERPRINT_MISMATCH',
-  'TEMPLATE_PROPS_INVALID',
-  'UNSUPPORTED_SCHEMA_VERSION',
-  'UNSUPPORTED_MUTATION',
-  'INVALID_TIME_BASE',
-  'UNRECONCILED_RECOVERY_STATE',
-  'PERMISSION_DENIED',
-  'PROVIDER_UNAVAILABLE',
-  'PROVIDER_CONSENT_REQUIRED',
-  'IDEMPOTENCY_MISMATCH',
-  'SESSION_CANCELLED',
-  'PROVIDER_RESUMPTION_UNSUPPORTED',
-  'UI_CLIENT_UNAVAILABLE',
-  'UI_COMMAND_REJECTED',
-  'TIMELINE_OVERLAP',
-  'DURATION_MISMATCH',
-  'TIMELINE_GAP',
-  'VERY_SHORT_CLIP',
-  'DUPLICATE_SHOT_USE',
-  'TEMPLATE_OUTSIDE_COMPOSITION',
-  'REPAIR_APPLIED',
-  'FRAME_NOT_FILLED',
-  'SHAPE_MISSING',
-  'BLENDS_WITH_NOTHING',
-  'SPEECH_CUT_OFF',
-  'SPEECH_OVERLAPS',
-  'TEXT_TOO_SMALL',
-  'MODEL_NOT_FOUND',
-  'MODEL_UNAVAILABLE',
-  'MODEL_INVALID',
-  'MODEL_HASH_MISMATCH',
-  'MODEL_BUSY',
-  'MODEL_UNOWNED',
-  'MODEL_CANCELLED',
-  'EXPORT_FFMPEG_FAILED',
-  'EXPORT_FILE_EXISTS',
-  'EXPORT_OUTPUT_VALIDATION_FAILED',
-  'EXPORT_FAILED',
-  'PROJECT_IN_USE',
-  'AGENT_DISCONNECTED',
-] as const;
-
-export type KatorErrorCode = (typeof KATOR_ERROR_CODES)[number];
+export { KATOR_ERROR_CODES, type KatorErrorCode } from './error-codes.js';
 
 /** Rational time expressed as integer ticks * rateDenominator / rateNumerator seconds. */
 export interface RationalTime {
@@ -77,6 +30,7 @@ export interface ServerHealth {
 }
 
 export * from './diagnostics.js';
+export * from './telemetry.js';
 export * from './gate3.js';
 export * from './source-transcript.js';
 export * from './stream-inventory.js';
