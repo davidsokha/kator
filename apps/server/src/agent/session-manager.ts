@@ -678,7 +678,9 @@ export class SessionManager {
     recordToolMetric: boolean,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    const by = caller.provider ? { provider: caller.provider } : {};
+    const by = caller.provider
+      ? { provider: caller.provider, agentOrigin: 'builtin' as const }
+      : { agentOrigin: 'mcp' as const };
     const callSeq = this.emit(caller.sessionId, 'tool.called', { toolName });
     const finish = (ok: boolean) => {
       // A tool can outlive a cancelled turn; the settled session gets no more events from it.

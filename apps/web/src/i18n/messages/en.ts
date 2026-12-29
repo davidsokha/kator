@@ -1871,6 +1871,30 @@ export const EN_MESSAGES = {
   'settings.uploads.confirmMissing':
     'If you moved {names} or it is on a disconnected drive, it will lose this media.',
   'settings.uploads.confirmBtn': 'Remove',
+  'settings.diagnostics.title': 'Privacy and diagnostics',
+  'settings.diagnostics.localLabel': 'Local diagnostics',
+  'settings.diagnostics.localDesc':
+    'Saves allowlisted error codes, counts and timings on this computer only. Never logs prompts, media, transcripts, paths or credentials, and sends nothing automatically.',
+  'settings.diagnostics.reportLabel': 'Diagnostic report',
+  'settings.diagnostics.hint': 'Kept on this computer only. Inspect before sharing.',
+  'settings.diagnostics.storage.one': '{count} event · {used} of {max} · kept up to {days} days',
+  'settings.diagnostics.storage.other': '{count} events · {used} of {max} · kept up to {days} days',
+  'settings.diagnostics.inspectBtn': 'Inspect report',
+  'settings.diagnostics.clearBtn': 'Clear diagnostics',
+  'settings.diagnostics.inspectTitle': 'Local diagnostic report',
+  'settings.diagnostics.inspectDesc':
+    'Sanitized local events from this installation. Nothing is sent unless you save and share it yourself.',
+  'settings.diagnostics.reviewNotice':
+    'Review this report before posting it publicly. Kator never uploads diagnostic reports automatically.',
+  'settings.diagnostics.copyBtn': 'Copy report',
+  'settings.diagnostics.copiedBtn': 'Copied',
+  'settings.diagnostics.copyFailed': 'Could not copy the diagnostic report.',
+  'settings.diagnostics.saveBtn': 'Save report',
+  'settings.diagnostics.clearTitle': 'Clear local diagnostics?',
+  'settings.diagnostics.clearDesc': 'Deletes the local diagnostic log from this computer.',
+  'settings.diagnostics.clearKeepNotice':
+    'Projects, media files, chats and recovery checkpoints are not changed.',
+  'settings.diagnostics.confirmClearBtn': 'Clear logs',
   'settings.localAi.whisperAbout': 'Turns speech in many languages into text.',
   'settings.localAi.kramaAbout':
     'Turns Khmer speech into text. In Transcript, choose Accurate and Khmer.',

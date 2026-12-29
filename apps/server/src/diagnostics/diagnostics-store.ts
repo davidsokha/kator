@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  DIAGNOSTIC_AGENT_ORIGINS,
   DIAGNOSTIC_ALLOWED_TOOL_NAMES,
   DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
   DIAGNOSTIC_EVENT_TYPES,
@@ -8,6 +9,9 @@ import {
   DIAGNOSTIC_MAX_STORAGE_BYTES,
   DIAGNOSTIC_OUTCOMES,
   KATOR_ERROR_CODES,
+  LOCAL_MODEL_IDS,
+  PROVIDER_KINDS,
+  type DiagnosticAgentOrigin,
   type DiagnosticAllowedToolName,
   type DiagnosticBundle,
   type DiagnosticCostProvenance,
@@ -17,13 +21,16 @@ import {
   type DiagnosticRecord,
   type DiagnosticUsageSummary,
   type KatorErrorCode,
+  type LocalModelId,
   type ProviderKind,
 } from '@kator/contracts';
 
-const ALLOWED_PROVIDERS = new Set<ProviderKind>(['codex', 'claude', 'mock']);
+const ALLOWED_PROVIDERS = new Set<ProviderKind>(PROVIDER_KINDS);
+const ALLOWED_AGENT_ORIGINS = new Set<DiagnosticAgentOrigin>(DIAGNOSTIC_AGENT_ORIGINS);
 const ALLOWED_EVENT_TYPES = new Set<DiagnosticEventType>(DIAGNOSTIC_EVENT_TYPES);
 const ALLOWED_OUTCOMES = new Set<DiagnosticOutcome>(DIAGNOSTIC_OUTCOMES);
 const ALLOWED_TOOL_NAMES = new Set<DiagnosticAllowedToolName>(DIAGNOSTIC_ALLOWED_TOOL_NAMES);
+const ALLOWED_MODEL_IDS = new Set<LocalModelId>(LOCAL_MODEL_IDS);
 const ALLOWED_ERROR_CODES = new Set<KatorErrorCode>(KATOR_ERROR_CODES);
 
 const ALLOWED_RECORD_KEYS = new Set<string>([
@@ -31,7 +38,9 @@ const ALLOWED_RECORD_KEYS = new Set<string>([
   'timestamp',
   'type',
   'provider',
+  'agentOrigin',
   'toolName',
+  'modelId',
   'outcome',
   'errorCode',
   'durationMs',
@@ -61,7 +70,9 @@ export interface DiagnosticEventInput {
   readonly timestamp?: string;
   readonly type: DiagnosticEventType;
   readonly provider?: ProviderKind;
+  readonly agentOrigin?: DiagnosticAgentOrigin;
   readonly toolName?: DiagnosticAllowedToolName;
+  readonly modelId?: LocalModelId;
   readonly outcome?: DiagnosticOutcome;
   readonly errorCode?: KatorErrorCode;
   readonly durationMs?: number;
@@ -176,7 +187,9 @@ export function projectDiagnosticRecord(
     timestamp: string;
     type: DiagnosticEventType;
     provider?: ProviderKind;
+    agentOrigin?: DiagnosticAgentOrigin;
     toolName?: DiagnosticAllowedToolName;
+    modelId?: LocalModelId;
     outcome?: DiagnosticOutcome;
     errorCode?: KatorErrorCode;
     durationMs?: number;
@@ -202,6 +215,16 @@ export function projectDiagnosticRecord(
     record.provider = obj['provider'] as ProviderKind;
   }
 
+  if (obj['agentOrigin'] !== undefined) {
+    if (
+      typeof obj['agentOrigin'] !== 'string' ||
+      !ALLOWED_AGENT_ORIGINS.has(obj['agentOrigin'] as DiagnosticAgentOrigin)
+    ) {
+      return null;
+    }
+    record.agentOrigin = obj['agentOrigin'] as DiagnosticAgentOrigin;
+  }
+
   if (obj['toolName'] !== undefined) {
     if (
       typeof obj['toolName'] !== 'string' ||
@@ -210,6 +233,16 @@ export function projectDiagnosticRecord(
       return null;
     }
     record.toolName = obj['toolName'] as DiagnosticAllowedToolName;
+  }
+
+  if (obj['modelId'] !== undefined) {
+    if (
+      typeof obj['modelId'] !== 'string' ||
+      !ALLOWED_MODEL_IDS.has(obj['modelId'] as LocalModelId)
+    ) {
+      return null;
+    }
+    record.modelId = obj['modelId'] as LocalModelId;
   }
 
   if (obj['outcome'] !== undefined) {
@@ -282,6 +315,12 @@ export function summarizeDiagnosticRecords(
   let proposalsStale = 0;
   let contactSheetCount = 0;
   let contactSheetBytes = 0;
+  let exportsCompleted = 0;
+  let exportsFailed = 0;
+  let exportsCancelled = 0;
+  let modelDownloadsCompleted = 0;
+  let modelDownloadsFailed = 0;
+  let modelDownloadsCancelled = 0;
 
   let providerTokensAvailable = false;
   let inputTokensSum = 0;
@@ -358,6 +397,31 @@ export function summarizeDiagnosticRecords(
       else if (record.outcome === 'applied') proposalsApplied += 1;
       else if (record.outcome === 'rejected') proposalsRejected += 1;
       else if (record.outcome === 'stale') proposalsStale += 1;
+      continue;
+    }
+
+    if (record.type === 'export.completed') {
+      exportsCompleted += 1;
+      continue;
+    }
+    if (record.type === 'export.failed') {
+      exportsFailed += 1;
+      continue;
+    }
+    if (record.type === 'export.cancelled') {
+      exportsCancelled += 1;
+      continue;
+    }
+    if (record.type === 'local_ai.download.completed') {
+      modelDownloadsCompleted += 1;
+      continue;
+    }
+    if (record.type === 'local_ai.download.failed') {
+      modelDownloadsFailed += 1;
+      continue;
+    }
+    if (record.type === 'local_ai.download.cancelled') {
+      modelDownloadsCancelled += 1;
     }
   }
 
@@ -388,6 +452,12 @@ export function summarizeDiagnosticRecords(
     outputTokens: hasOutputTokens ? outputTokensSum : null,
     estimatedCostUsd: hasEstimatedCost ? Number(estimatedCostSum.toFixed(6)) : null,
     costProvenance,
+    exportsCompleted,
+    exportsFailed,
+    exportsCancelled,
+    modelDownloadsCompleted,
+    modelDownloadsFailed,
+    modelDownloadsCancelled,
   };
 }
 

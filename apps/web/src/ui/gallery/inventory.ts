@@ -827,6 +827,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Settings section that lists uploaded media and removes copies no project uses.',
   },
   {
+    name: 'DiagnosticsSettings',
+    displayName: 'DiagnosticsSettings',
+    source: 'apps/web/src/editor/DiagnosticsSettings.tsx',
+    group: 'dialogs',
+    summary: 'Settings section to toggle, inspect, save and clear local diagnostic logs.',
+  },
+  {
     name: 'PreviewStorageSettings',
     displayName: 'PreviewStorageSettings',
     source: 'apps/web/src/editor/PreviewStorageSettings.tsx',

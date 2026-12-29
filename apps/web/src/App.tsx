@@ -87,6 +87,7 @@ import { PROVIDER_OPTIONS } from './editor/provider-options.js';
 import { activityNotes, buildTurnActivity, settleTurnActivity } from './editor/turn-activity.js';
 import type {
   AgentSettingsConfig,
+  DiagnosticsApi,
   HardwareApi,
   LocalAiApi,
   UploadsApi,
@@ -650,6 +651,18 @@ export function App() {
 
   const hardwareApi = useMemo<HardwareApi | undefined>(
     () => (client ? { read: () => client.getHardware() } : undefined),
+    [client],
+  );
+
+  const diagnosticsApi = useMemo<DiagnosticsApi | undefined>(
+    () =>
+      client
+        ? {
+            read: () => client.getDiagnostics(),
+            setEnabled: (enabled) => client.setDiagnosticsEnabled(enabled),
+            clear: () => client.clearDiagnostics(),
+          }
+        : undefined,
     [client],
   );
 
@@ -2914,6 +2927,7 @@ export function App() {
       uploadsApi={uploadsApi}
       hardwareApi={hardwareApi}
       previewStorageApi={previewStorageApi}
+      diagnosticsApi={diagnosticsApi}
       audioTracks={audioTrackApi}
       proxyPreparation={proxyPreparationApi}
       localTasksApi={localTasksApi}

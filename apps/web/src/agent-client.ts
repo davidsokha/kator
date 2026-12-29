@@ -8,6 +8,9 @@ import type {
   CaptionStyle,
   CheckpointRecord,
   CueReviewEdit,
+  DiagnosticBundle,
+  DiagnosticClearResponse,
+  DiagnosticSettingsResponse,
   EditRequest,
   HardwareInfo,
   LocalModelsResponse,
@@ -761,6 +764,18 @@ export class KatorAgentRpcClient {
 
   getHardware(): Promise<HardwareInfo> {
     return this.request('GET', '/api/hardware');
+  }
+
+  getDiagnostics(): Promise<DiagnosticBundle> {
+    return this.request('GET', '/api/diagnostics');
+  }
+
+  setDiagnosticsEnabled(enabled: boolean): Promise<DiagnosticSettingsResponse> {
+    return this.request('POST', '/api/diagnostics/settings', { enabled });
+  }
+
+  clearDiagnostics(): Promise<DiagnosticClearResponse> {
+    return this.request('POST', '/api/diagnostics/clear');
   }
 
   listLocalModels(): Promise<LocalModelsResponse> {
