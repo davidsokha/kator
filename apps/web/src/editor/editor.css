@@ -3333,6 +3333,10 @@
 
 .kator-chat-textarea::placeholder {
   color: var(--kator-text-muted);
+  /* One line, so a narrow sidebar never shows half of a second one. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .kator-chat-input__footer {

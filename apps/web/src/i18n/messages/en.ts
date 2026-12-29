@@ -147,7 +147,7 @@ export const EN_MESSAGES = {
   'start.emptyFormat.portrait': 'Feed post — Instagram',
   'start.emptyFormat.square': 'Square',
   'start.tasksHeading': 'Or start with a task',
-  'start.tasksHint': 'Choose a task to pick your files and open that tool after import.',
+  'start.tasksHint': 'Pick a task, then choose your files.',
   'start.task.subtitles.title': 'Add subtitles',
   'start.task.subtitles.desc': 'Turn speech into Khmer or English captions.',
   'start.task.subtitles.setup': 'Needs a one-time setup.',
@@ -214,20 +214,18 @@ export const EN_MESSAGES = {
   'browser.emptyMedia': 'No video, sound or pictures in this folder.',
   'browser.emptySubtitle': 'No subtitle files (.srt, .vtt or .ass) in this folder.',
   'browser.emptyProject': 'No folders in here.',
-  'browser.truncated':
-    'Only the first {count} items are listed. Open a smaller folder to see the rest.',
+  'browser.truncated': 'Showing the first {count} items. Open a smaller folder for the rest.',
 
   // Import & export dialogs
   'import.title': 'Import media',
-  'import.description':
-    'Link video, audio, and images from your computer. Originals stay in place.',
+  'import.description': 'Originals stay in place.',
   'import.placeOnTimeline': 'Place on the timeline, in the order chosen',
   'import.readingProgress': 'Reading {name} ({done} of {total})',
   'import.importing': 'Importing…',
   'import.chooseFiles': 'Choose files',
   'import.action': 'Import',
   'import.descriptionUpload':
-    'Import links a file where it is. Upload saves a copy in Kator’s storage on this computer. Originals are never changed.',
+    'Import links the original file. Upload saves a copy on this computer.',
   'import.upload': 'Upload from this computer…',
   'import.uploadingAria': 'Uploading media',
   'import.uploadingOne': 'Uploading {name}',
@@ -490,8 +488,7 @@ export const EN_MESSAGES = {
   'sounds.item.typing': 'Keyboard typing',
   'assets.libraryUnavailableTitle': '{category} library is not available yet',
   'assets.libraryUnavailableDesc': 'Built-in {category} assets are not part of this build.',
-  'assets.mediaLibraryUnavailableDesc':
-    'Built-in stock media is not part of this build. Project media lives under Import.',
+  'assets.mediaLibraryUnavailableDesc': 'Your media is under Import.',
   'assets.favoritesUnavailableTitle': 'No favorite {category} yet',
   'assets.favoritesUnavailableDesc': 'Favorites appear here once {category} assets are available.',
   'assets.importUnavailableTitle': 'No imported {category} yet',
@@ -746,8 +743,7 @@ export const EN_MESSAGES = {
   'inspector.alignTop': 'Align top',
   'inspector.alignMiddle': 'Align middle',
   'inspector.alignBottom': 'Align bottom',
-  'inspector.alignHint':
-    'A picture that fits the frame exactly cannot be aligned in that direction. Change its zoom first.',
+  'inspector.alignHint': 'The picture already fills the frame this way. Change its zoom first.',
   'inspector.appearance': 'Appearance',
   'inspector.color': 'Color',
   'inspector.timing': 'Timing',
@@ -800,8 +796,7 @@ export const EN_MESSAGES = {
   'group.back': 'Back to film',
   'group.ungroup': 'Ungroup',
   'group.ungroupTitle': 'Ungroup this?',
-  'group.ungroupHint':
-    'The pieces go back on the timeline as they are inside. How the group itself was moved, resized, masked, faded or animated is lost.',
+  'group.ungroupHint': 'Clips return to the timeline. Changes made to the group itself are lost.',
   'mask.title': 'Mask',
   'mask.kindAria': 'Mask shape',
   'mask.none': 'None',
@@ -897,9 +892,9 @@ export const EN_MESSAGES = {
   'transition.lengthAria': 'Transition length, seconds',
   'transition.noCut': 'Needs a clip right before this one.',
   'transition.shortens':
-    'There is not enough unused footage at this cut. Every transition except Fade through black moves what follows earlier, and the film gets {seconds} s shorter.',
+    'Not enough unused footage here. Any transition except Fade through black makes the film {seconds} s shorter.',
   'transition.longerShortens':
-    'There is no more unused footage at this cut. A longer transition makes the film shorter.',
+    'No unused footage left here. A longer transition shortens the film.',
   'transition.about.none': 'The second clip starts at once.',
   'transition.about.dissolve': 'One picture blends into the next.',
   'transition.about.fade_black': 'The picture goes dark, then the next one appears.',
@@ -945,8 +940,7 @@ export const EN_MESSAGES = {
   'audio.reading': 'Reading the audio tracks…',
   'audio.noAudio': 'This file has no audio.',
   'audio.chooseTrack': 'Choose a track…',
-  'audio.choiceRequired':
-    'This file has several audio tracks and none is chosen, so it plays without sound until you choose one. Language is not used to guess.',
+  'audio.choiceRequired': 'This file has several audio tracks. Choose one to hear sound.',
   'audio.invalidChoice': 'The chosen track no longer matches this file. Choose a track again.',
   'audio.trackAria': 'Audio track',
   'audio.trackItem': 'Track {num}',
@@ -1046,8 +1040,7 @@ export const EN_MESSAGES = {
   'template.free.colorAria': 'Title color',
   'template.free.customColor': 'Another color',
   'template.free.more': 'Spacing and shadow',
-  'template.free.textNotice':
-    'Titles can draw Khmer and Latin letters, digits and punctuation, but not emoji, { } or \\.',
+  'template.free.textNotice': 'Use Khmer or Latin text, without emoji, { } or \\.',
   'template.latinNotice': 'Titles can only draw Latin letters, digits and punctuation.',
   'template.pack.broadsheet_news': 'Broadsheet news',
   'template.pack.broadsheet_correspondent': 'Broadsheet correspondent',
@@ -1356,8 +1349,7 @@ export const EN_MESSAGES = {
   'header.exportingPercent': 'Exporting {pct}%',
   'media.noMatchesFilterType': 'No {kind} items in project.',
   'media.listItemsAria': 'Project media items',
-  'media.cardTitle':
-    'Double-click to preview. Drag to the timeline, or select and press I to add it.',
+  'media.cardTitle': 'Double-click to preview. Drag or press I to add.',
   'media.insertNamedAria': 'Insert {name} at playhead',
   'media.addTimelineTitle': 'Add to timeline (I)',
   'right.panelAria': 'Inspector panel',
@@ -1412,15 +1404,13 @@ export const EN_MESSAGES = {
   'agent.autoEdit': 'Auto edit',
   'agent.fullAccess': 'Full access',
   'agent.allProjects': 'Applies to all projects',
-  'agent.modeScope':
-    'Choose how the agent’s edits are handled across all projects on this device. A change also covers the request in progress. Your choice is saved automatically.',
-  'agent.proposeHint': 'Review each proposed edit in chat and choose Accept or Reject.',
-  'agent.autoHint':
-    'Apply edits automatically when all checks pass. Pause for repairs or warnings.',
+  'agent.modeScope': 'Applies to all projects on this device, including the request in progress.',
+  'agent.proposeHint': 'Accept or reject each edit in chat.',
+  'agent.autoHint': 'Apply clean edits. Ask about repairs or warnings.',
   'agent.fullHint':
-    'Apply edits without asking, also with repairs or warnings, and start exports you ask for. The chat lists the warnings. Edits with errors or conflicts still wait for you.',
+    'Apply edits, even with warnings, and start exports you ask for. Errors and conflicts still wait for you.',
   'agent.modeGuard':
-    'All modes respect locked clips, revision checks and media permissions. Full access grants no shell or filesystem privileges.',
+    'All modes respect locks and media permissions. None gives shell or file access.',
   'agent.modeSaveFailed':
     'Could not save the edit mode. Check local storage before changing projects.',
   'agent.accept': 'Accept',
@@ -1433,8 +1423,7 @@ export const EN_MESSAGES = {
   'agent.noProviders': 'No agent providers available',
   'agent.allProvidersOff': 'All providers are turned off',
   'agent.allProvidersOffDesc': 'Turn on a provider in Settings to chat or translate subtitles.',
-  'agent.emptyDesc':
-    'Describe the cut or pacing you want. The agent proposes it, and you accept or reject.',
+  'agent.emptyDesc': 'Describe the cut or pacing you want.',
   'agent.manualEditFallback': 'You can keep editing manually.',
   'agent.notConnectedProject': 'Not connected to a project.',
   'agent.awaitingPermission': 'Waiting for permission',
@@ -1443,7 +1432,7 @@ export const EN_MESSAGES = {
   'agent.allow': 'Allow',
   'agent.messageAria': 'Message the agent',
   'agent.connectFirst': 'Connect to a project first',
-  'agent.describeChange': 'Describe what to change…',
+  'agent.describeChange': 'Describe a change…',
   'agent.providerAria': 'Agent provider',
   'agent.modelTooltip': 'Model (change in Settings → Agents)',
   'agent.stopping': 'Stopping…',
@@ -1633,8 +1622,7 @@ export const EN_MESSAGES = {
   'settings.previewQuality.original': 'Full quality',
   'settings.previewStorage': 'Preview storage',
   'settings.previewStorage.standardHint': 'For videos up to about 25 minutes.',
-  'settings.previewStorage.extendedHint':
-    'For videos up to about 1 hour 45 minutes. Uses up to 2 GB for each project.',
+  'settings.previewStorage.extendedHint': 'Videos up to about 1 h 45 min. Up to 2 GB per project.',
   'proxy.openStorage': 'Change preview storage',
   'proxy.err.tooLargeRefused': 'This video is too long for preview storage.{hint}',
   'start.recentDamaged':
@@ -1749,8 +1737,7 @@ export const EN_MESSAGES = {
   'transcript.readThisTrack': 'Read this track',
   'transcript.readingSubtitles': 'Reading subtitles…',
   'transcript.pickerTitle': 'Choose a subtitle file',
-  'transcript.pickerDesc':
-    "Kator reads the file and never changes it. The video's own picture is not touched.",
+  'transcript.pickerDesc': 'Kator reads the file and never changes it.',
   'transcript.readingShort': 'Reading…',
   'transcript.readSubtitlesBtn': 'Read subtitles',
   'transcript.languageOptional': 'Language (optional)',
@@ -1764,9 +1751,9 @@ export const EN_MESSAGES = {
   'transcript.linesCount.one': '{count} line',
   'transcript.linesCount.other': '{count} lines',
   'transcript.staleAssetNotice':
-    'The video changed or was removed since this was read. Your review is kept, but nothing more can be changed or added until you read it again.',
+    'The video changed or was removed. Read it again to continue; your review is kept.',
   'transcript.staleFileNotice':
-    'The subtitle file changed or moved since this was read. Your review is kept, but nothing more can be changed or added until you read it again.',
+    'The subtitle file changed or moved. Read it again to continue; your review is kept.',
   'transcript.reviewProgress': '{reviewed} of {total} reviewed',
   'transcript.reviewProgressSkipped': '{reviewed} of {total} reviewed · {skipped} skipped',
   'transcript.filterAll': 'All {count}',
@@ -1790,8 +1777,7 @@ export const EN_MESSAGES = {
   'transcript.showMore': 'Show {shown} more of {remaining}',
   'transcript.nothingHere': 'Nothing here.',
   'transcript.readAgainToAdd': 'Read the transcript again to add its lines.',
-  'transcript.putVideoOnTimeline':
-    'Put this video on the timeline to add its lines as subtitles. Lines map to where the video plays.',
+  'transcript.putVideoOnTimeline': 'Put this video on the timeline to add its subtitles.',
   'transcript.whereItPlays': 'Where it plays',
   'transcript.placementFrom': '{label} · from {time}',
   'transcript.summaryAdd.one': '{count} subtitle would be added',
@@ -1810,14 +1796,12 @@ export const EN_MESSAGES = {
   'transcript.summaryAutoSkipped.one': '{count} line will be skipped to fit timing',
   'transcript.summaryAutoSkipped.other': '{count} lines will be skipped to fit timing',
   'transcript.summarySkipped': '{count} skipped in review',
-  'transcript.reviewedHint':
-    'Review is optional. Lines are added as read unless you mark them Skip.',
-  'transcript.roundingHint':
-    "Times are rounded outward to whole frames. Some lines were cut to the clip's edges or lengthened to 0.1 s.",
+  'transcript.reviewedHint': 'Lines are added as read unless marked Skip.',
+  'transcript.roundingHint': 'Some times were adjusted to fit the clip and its frames.',
   'transcript.leftOut.one':
-    '{count} line is left out because the subtitle font cannot draw its text (for example Chinese) or it cannot be used as it is. Write the text in the review above to include it.',
+    '{count} line can’t be shown as subtitles, such as Chinese text. Rewrite it in the review above.',
   'transcript.leftOut.other':
-    '{count} lines are left out because the subtitle font cannot draw their text (for example Chinese) or it cannot be used as it is. Write the text in the review above to include them.',
+    '{count} lines can’t be shown as subtitles, such as Chinese text. Rewrite them in the review above.',
   'transcript.overlapLegend': 'Two lines overlap',
   'transcript.alreadyInSubtitles': ' (already in your subtitles)',
   'transcript.resolveOverlapAria': 'How to resolve the overlap at {time}',
@@ -1860,7 +1844,7 @@ export const EN_MESSAGES = {
   'settings.uploads.total.one': '{count} uploaded file, {size}',
   'settings.uploads.total.other': '{count} uploaded files, {size}',
   'settings.uploads.hint':
-    'Files added through the browser are copied to this computer. You can remove copies that no project uses.',
+    'Copies of files added through the browser. Remove any that no project uses.',
   'settings.uploads.usedBy': 'Used by {names}',
   'settings.uploads.unused': 'Not used by any project',
   'settings.uploads.projectMissing': 'Used by {names}, which Kator can no longer find',
@@ -1929,7 +1913,7 @@ export const EN_MESSAGES = {
   'settings.localAi.kramaAbout':
     'Turns Khmer speech into text. In Transcript, choose Accurate and Khmer.',
   'settings.localAi.cohereNanoAbout':
-    'Fast 14-language transcription with word timestamps (including Chinese, English, Japanese, Korean and Vietnamese). Not for Khmer.',
+    'Fast transcription in 14 languages, with word timestamps. Not for Khmer.',
   'settings.localAi.ocrAbout': 'Reads subtitles that are part of the picture.',
   'settings.localAi.speakersAbout': 'Groups dialogue by who is speaking.',
   'settings.localAi.voxCpmAbout': 'The best Khmer voice quality. Used for Quality and dubbing.',
@@ -1994,7 +1978,7 @@ export const EN_MESSAGES = {
   'settings.localAi.cuda': 'Speeds up Khmer voices',
   'settings.localAi.clips': 'Draws clips that an agent writes',
   'settings.localAi.clipsAbout':
-    'Lets agents make animated footage. The pages they write are drawn in a sandbox without internet or access to your files.',
+    'Lets agents make animated footage, in a sandbox without internet or access to your files.',
   'settings.localAi.separation': 'Separates voices from music',
   'settings.localAi.notEnoughSpace': 'Not enough space. Needs {size} free.',
   'settings.localAi.fact.model': 'Model',
@@ -2027,8 +2011,7 @@ export const EN_MESSAGES = {
   'settings.localAi.kramaReady': 'Ready',
   'settings.localAi.unresolvedRights':
     'Not available for installation while distribution rights are unresolved.',
-  'settings.localAi.cudaVoiceHint':
-    'Optional. Generates Khmer voice faster on this NVIDIA GPU. Without it, Kator uses Vulkan or the CPU.',
+  'settings.localAi.cudaVoiceHint': 'Optional. Faster Khmer voice on this NVIDIA GPU.',
   'settings.localAi.verifyingFiles': 'Verifying installed files.',
   'settings.localAi.installingFiles': 'Installing and verifying.',
   'settings.localAi.downloadingAria': 'Downloading {model}',
@@ -2044,12 +2027,12 @@ export const EN_MESSAGES = {
   'settings.localAi.installFromFolderBtn': 'Install from folder…',
   'settings.localAi.installModalTitle': 'Install {model}',
   'settings.localAi.installModalDesc':
-    "Choose the folder containing the downloaded model files. Kator verifies every file's size and SHA-256 hash before installing a copy.",
+    'Choose the folder with the downloaded model. Kator verifies every file before installing a copy.',
   'settings.localAi.folderStatus': 'Folder: {folder}',
   'settings.localAi.installAndVerifyBtn': 'Install and verify',
   'settings.localAi.chooseAnotherFolderBtn': 'Choose another folder…',
   'settings.localAi.nativeFolderHint':
-    'Choose the folder that contains the model package files. The desktop picker can open any location on this computer; Kator copies and verifies the files into its model folder.',
+    'Choose the folder with the model files. Kator verifies and copies them.',
   'settings.localAi.removeModalTitle': 'Remove {model}?',
 
   'settings.group.connections': 'Connections',
@@ -2073,7 +2056,7 @@ export const EN_MESSAGES = {
   'settings.connect.disconnectAria': 'Disconnect {name}',
   'settings.connect.disconnectFailed': 'Could not disconnect the agent. Try again.',
   'settings.connect.disconnectHint':
-    'A disconnected agent stays away until it is restarted. To remove it for good, delete the command from its MCP settings.',
+    'It can reconnect after a restart. To remove it for good, delete the command from its MCP settings.',
   'settings.section.about': 'About',
   'settings.about.appGroup': 'App',
   'settings.about.appTitle': 'Kator',
@@ -2092,8 +2075,7 @@ export const EN_MESSAGES = {
   'settings.update.availableHint': 'Download size: {size}.',
   'settings.update.downloading': 'Downloading version {version}',
   'settings.update.ready': 'Version {version} is ready to install',
-  'settings.update.readyHint':
-    'Kator closes, updates and opens again. Your projects stay as they are.',
+  'settings.update.readyHint': 'Kator restarts to update. Your projects stay as they are.',
   'settings.update.auto': 'Download updates automatically',
   'settings.update.autoHint':
     'Kator checks GitHub when it starts and downloads new versions. It installs only when you restart. GitHub sees your IP address; Kator sends no project data.',
@@ -2108,7 +2090,7 @@ export const EN_MESSAGES = {
   'settings.update.headerFailed': 'Update failed',
   'settings.update.testChannel': 'Get test versions early',
   'settings.update.testChannelHint':
-    'Test versions arrive before everyone gets them and may have problems. You can go back after an update.',
+    'Get new versions early. They may have problems, but you can go back.',
   'settings.update.progress': 'Update download',
   'settings.update.progressBytes': '{received} of {total}',
   'settings.update.blocked': 'Finish or stop this first: {work}.',
@@ -2234,7 +2216,7 @@ export const EN_MESSAGES = {
   'agent.copyFailed': 'Copy failed',
   'agent.permission.aria': 'Agent permission request',
   'agent.permission.title': 'Allow the agent to stage this edit?',
-  'agent.permission.hint': 'Staged edits still need your review before they change the project.',
+  'agent.permission.hint': 'You still review edits before they apply.',
   'agent.permission.listenTitle': 'Let the agent hear this edit?',
   'agent.permission.listenHint':
     'Kator sends {provider} the sound of the parts the agent checks, including voices in your footage. Your original files are not sent. If you allow it, this covers the whole chat.',
@@ -2299,9 +2281,9 @@ export const EN_MESSAGES = {
   'review.lengthUnknown': 'unknown',
   'review.sameLength': 'same length',
   'review.changedSinceOpen':
-    'The project has changed since this was proposed, so it can’t be accepted. Reject it and ask the agent again.',
+    'The project changed since this was proposed. Reject it and ask again.',
   'review.changedSinceClosed':
-    'The project has changed since this was proposed, so it can’t be accepted. Ask the agent for a new one.',
+    'The project changed since this was proposed. Ask the agent for a new one.',
   'review.details': 'Details',
   'review.autoFixCount.one': '{count} automatic fix',
   'review.autoFixCount.other': '{count} automatic fixes',
@@ -2357,8 +2339,7 @@ export const EN_MESSAGES = {
   'transcript.ocr.areaLabel': 'Subtitle area',
   'transcript.ocr.setAreaBtn': 'Set area',
   'transcript.ocr.doneAreaBtn': 'Done',
-  'transcript.fileHint':
-    'Read subtitles from a file on this computer, or from a track inside the video.',
+  'transcript.fileHint': 'From a file, or a track inside the video.',
   'transcript.ocr.languagePlaceholder': 'Auto (optional: zh, en, km)',
   'transcript.ocr.languageAria': 'OCR language',
   'transcript.ocr.testSampleBtn': 'Test at playhead',
@@ -2386,8 +2367,7 @@ export const EN_MESSAGES = {
   'preview.ocrRegionAria': 'Subtitle OCR area',
   'preview.ocrRegionLabel': 'Subtitles',
   'preview.ocrRegionTitle': 'Drag to move · corner handle or Shift+arrows to resize · arrows move',
-  'transcript.readingOcr':
-    'Reading burned-in subtitles in the chosen area. You can keep working while this runs.',
+  'transcript.readingOcr': 'Reading burned-in subtitles. You can keep working.',
   'transcript.error.OCR_MODEL_NOT_INSTALLED':
     'Install PP-OCRv6 Small in Settings → Local AI first.',
   'transcript.error.OCR_SOURCE_UNSUPPORTED': 'This video cannot be read for burned-in subtitles.',

@@ -113,7 +113,7 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
     // Review is optional: every line is eligible by default; only an explicit skip is left out.
     const section = page.getByRole('region', { name: 'Add to subtitles' });
     await expect(section.getByText(/3 subtitles would be added/)).toBeVisible();
-    await expect(section.getByText(/1 line is left out/)).toBeVisible();
+    await expect(section.getByText(/1 line can’t be shown as subtitles/)).toBeVisible();
     await expect(section.getByRole('button', { name: 'Add 3 subtitles' })).toBeEnabled();
 
     // Review may still be opened to correct one line or mark lines reviewed.
@@ -133,7 +133,7 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
     // Overlaps are fitted automatically; the person is not asked per pair.
     await expect(section.getByText(/1 overlap will be fitted automatically/)).toBeVisible();
     // The Chinese line cannot be drawn, so it is reported rather than changed.
-    await expect(section.getByText(/1 line is left out/)).toBeVisible();
+    await expect(section.getByText(/1 line can’t be shown as subtitles/)).toBeVisible();
     const add = section.getByRole('button', { name: 'Add 3 subtitles' });
     await expect(add).toBeEnabled();
     await add.click();

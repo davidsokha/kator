@@ -107,7 +107,7 @@ describe('Short-Drama to Reel UX workflow', () => {
     const first = render(form({ initialMotion: 'words_rise' }));
     const text = screen.getByLabelText('Title or subtitle text');
     fireEvent.change(text, { target: { value: 'Fire 🔥' } });
-    expect(screen.getByRole('status').textContent).toContain('not emoji');
+    expect(screen.getByRole('status').textContent).toContain('without emoji');
     fireEvent.change(text, { target: { value: 'សួស្តី\nKator' } });
     expect(screen.queryByRole('status')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Heavy' }));
