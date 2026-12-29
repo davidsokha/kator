@@ -3215,6 +3215,16 @@ export function handleLocalRequest(
     return;
   }
 
+  if (telemetry && url.pathname === '/api/telemetry/notice') {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    if (req.method === 'POST') telemetry.markNoticeShown();
+    writeJson(res, 200, { pending: telemetry.isNoticePending() });
+    return;
+  }
+
   if (telemetry && url.pathname === '/api/telemetry/settings' && req.method === 'POST') {
     void readJsonBody(req)
       .then((body) => {
@@ -4061,7 +4071,7 @@ export interface LibraryOptions {
   readonly providerAccounts?: ProviderAccountManager | undefined;
   /** App-profile diagnostic store; defaults to `<stateDir>/diagnostics` when library mode is enabled. */
   readonly diagnostics?: DiagnosticsStore | undefined;
-  /** Opt-in remote telemetry client (off by default); defaults to app-profile store when library mode is enabled. */
+  /** Remote telemetry client (`basic` by default, after the first-run notice); defaults to app-profile store when library mode is enabled. */
   readonly telemetry?: TelemetryClient | undefined;
 }
 

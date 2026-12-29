@@ -37,7 +37,7 @@ function makeTempDir(prefix: string): string {
 }
 
 describe('TelemetryClient (ADR-T01 PR 2)', () => {
-  it('defaults to off and sends zero network requests', async () => {
+  it('defaults to basic but sends nothing before the notice was shown', async () => {
     const dir = makeTempDir('kator-telemetry-off-');
     const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir });
     diagnostics.record({ type: 'export.completed', outcome: 'success', durationMs: 1200 });
@@ -51,10 +51,56 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
       fetchImpl: fetchSpy,
     });
 
-    expect(client.getLevel()).toBe('off');
-    expect(client.getEffectiveLevel()).toBe('off');
+    expect(client.getEffectiveLevel()).toBe('basic');
+    expect(client.isNoticePending()).toBe(true);
     expect(await client.flushIfDue()).toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(dir, 'telemetry.json'))).toBe(false);
+
+    client.markNoticeShown();
+    expect(await client.flushIfDue()).toBe(true);
+    expect(JSON.parse(String(fetchSpy.mock.calls[0]![1]?.body))).toMatchObject({ level: 'basic' });
+    // The notice stays until it is answered, also after a restart.
+    const restarted = new TelemetryClient({ diagnosticsDir: dir, diagnostics, env: {} });
+    expect(restarted.isNoticePending()).toBe(true);
+    client.setLevel('off');
+    expect(restarted.isNoticePending()).toBe(false);
+    restarted.markNoticeShown();
+    expect(restarted.getLevel()).toBe('off');
+    expect(await client.flushIfDue()).toBe(false);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['{"level":"off"}', '{"level":"everything"}', 'not json', 'null'])(
+    'stays off with the settings file %s',
+    async (stored) => {
+      const dir = makeTempDir('kator-telemetry-stored-');
+      fs.writeFileSync(path.join(dir, 'telemetry.json'), stored);
+      const fetchSpy = vi.fn<TelemetryFetch>(async () => ({ ok: true, status: 202 }));
+      const client = new TelemetryClient({
+        diagnosticsDir: dir,
+        diagnostics: new DiagnosticsStore({ diagnosticsDir: dir }),
+        env: {},
+        fetchImpl: fetchSpy,
+      });
+      expect(client.getLevel()).toBe('off');
+      expect(client.isNoticePending()).toBe(false);
+      client.markNoticeShown();
+      expect(await client.flushIfDue()).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it('shows no notice when the environment turns telemetry off', () => {
+    const dir = makeTempDir('kator-telemetry-locked-');
+    const client = new TelemetryClient({
+      diagnosticsDir: dir,
+      diagnostics: new DiagnosticsStore({ diagnosticsDir: dir }),
+      env: { DO_NOT_TRACK: '1' },
+    });
+    expect(client.isNoticePending()).toBe(false);
+    client.markNoticeShown();
+    expect(fs.existsSync(path.join(dir, 'telemetry.json'))).toBe(false);
   });
 
   it('enforces DO_NOT_TRACK=1 and KATOR_TELEMETRY_ENABLED=false even when persisted as full', async () => {
@@ -469,9 +515,15 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
         effectiveLevel: string;
         preview: TelemetryBatch;
       };
-      expect(status.level).toBe('off');
-      expect(status.effectiveLevel).toBe('off');
+      expect(status.level).toBe('basic');
+      expect(status.effectiveLevel).toBe('basic');
       expect(status.preview.schemaVersion).toBe(TELEMETRY_SCHEMA_VERSION);
+
+      expect((await fetch(`${server.url}/api/telemetry/notice`)).status).toBe(401);
+      for (const method of ['GET', 'POST']) {
+        const notice = await fetch(`${server.url}/api/telemetry/notice`, { method, headers });
+        expect(await notice.json()).toEqual({ pending: true });
+      }
 
       const badRes = await fetch(`${server.url}/api/telemetry/settings`, {
         method: 'POST',
@@ -492,6 +544,8 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
         lockedByEnv: false,
         persisted: true,
       });
+      const answered = await fetch(`${server.url}/api/telemetry/notice`, { headers });
+      expect(await answered.json()).toEqual({ pending: false });
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       await server.close();

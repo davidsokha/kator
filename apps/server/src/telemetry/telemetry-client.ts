@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   DEFAULT_TELEMETRY_ENDPOINT,
+  DEFAULT_TELEMETRY_LEVEL,
   TELEMETRY_DURATION_BUCKETS,
   TELEMETRY_LEVELS,
   TELEMETRY_MAX_PAYLOAD_BYTES,
@@ -50,7 +51,10 @@ interface TelemetryDay {
 }
 
 interface PersistedTelemetryConfig {
-  readonly level: TelemetryLevel;
+  /** Absent until the user chooses; the default level then applies. */
+  readonly level?: TelemetryLevel;
+  /** The user has seen that telemetry is on by default. */
+  readonly noticeShown?: boolean;
   readonly lastSentUtcDay?: string;
   readonly days?: readonly TelemetryDay[];
 }
@@ -194,9 +198,10 @@ function isTelemetryDay(value: unknown): value is TelemetryDay {
 }
 
 /**
- * Server-owned opt-in remote telemetry client (ADR-T01 PR 2).
+ * Server-owned remote telemetry client (ADR-T01).
  *
- * Strictly `off` by default. Sends the totals of the current UTC day soon after start and then
+ * `basic` by default, but nothing is sent until the editor has shown the first-run notice or the
+ * user has chosen a level. A settings file that cannot be read means `off`. Sends the totals of the current UTC day soon after start and then
  * every hour while they change; the collector replaces the row of the same day and ID. The random
  * ID is new every UTC day. It is saved only while telemetry is on, so a restart updates the same
  * row, and it is deleted once the day's final totals are sent, after two days, or on `off`.
@@ -217,7 +222,9 @@ export class TelemetryClient {
   private readonly readHardware: (() => Promise<TelemetryHardwareSnapshot>) | undefined;
   private readonly allowLoopbackEndpoint: boolean;
 
-  private level: TelemetryLevel;
+  /** Null until the user chooses. */
+  private chosenLevel: TelemetryLevel | null;
+  private noticeShown: boolean;
   private lastSentUtcDay: string | null;
   private days: readonly TelemetryDay[];
   /** ID for a day that has not been sent yet, so the preview shows the ID a first send will use. */
@@ -252,7 +259,8 @@ export class TelemetryClient {
     this.readHardware = options.readHardware;
 
     const stored = this.readConfigFromDisk();
-    this.level = stored.level;
+    this.chosenLevel = stored.level ?? null;
+    this.noticeShown = stored.noticeShown ?? false;
     this.lastSentUtcDay = stored.lastSentUtcDay ?? null;
     this.days = stored.days ?? [];
     if (this.days.length > 0 && this.getEffectiveLevel() === 'off') {
@@ -262,12 +270,26 @@ export class TelemetryClient {
   }
 
   getLevel(): TelemetryLevel {
-    return this.level;
+    return this.chosenLevel ?? DEFAULT_TELEMETRY_LEVEL;
+  }
+
+  /** Whether the editor still has to tell the user that telemetry is on by default. */
+  isNoticePending(): boolean {
+    this.readSharedConfig();
+    return this.chosenLevel === null && resolveTelemetryEnvLock(this.env) === null;
+  }
+
+  /** The notice is on screen, so the default level may send after the usual first delay. */
+  markNoticeShown(): void {
+    if (!this.isNoticePending() || this.noticeShown) return;
+    this.noticeShown = true;
+    this.persisted = this.writeConfigToDisk();
+    if (this.periodicTimer) this.scheduleFirstFlush();
   }
 
   getEffectiveLevel(): TelemetryLevel {
     if (resolveTelemetryEnvLock(this.env) !== null) return 'off';
-    return this.level;
+    return this.getLevel();
   }
 
   /** Starts the send checks; each one does nothing while telemetry is off. */
@@ -301,7 +323,7 @@ export class TelemetryClient {
    * immediately aborts any in-flight request, and discards every daily ID.
    */
   setLevel(level: TelemetryLevel): TelemetrySettingsResponse {
-    this.level = level;
+    this.chosenLevel = level;
     if (level === 'off') {
       this.abortInFlight();
       this.days = [];
@@ -313,7 +335,7 @@ export class TelemetryClient {
     this.persisted = this.writeConfigToDisk();
     const lockedByEnv = resolveTelemetryEnvLock(this.env) !== null;
     return {
-      level: this.level,
+      level,
       effectiveLevel: this.getEffectiveLevel(),
       lockedByEnv,
       persisted: this.persisted,
@@ -328,7 +350,7 @@ export class TelemetryClient {
       effectiveLevel === 'full' ? 'full' : 'basic';
     const preview = await this.buildBatch(previewLevel);
     return {
-      level: this.level,
+      level: this.getLevel(),
       effectiveLevel,
       lockedByEnv,
       envReason,
@@ -366,7 +388,8 @@ export class TelemetryClient {
 
   /**
    * Sends the final totals of earlier days that are still open, then the totals of today when they
-   * changed. Returns whether anything was sent; sends 0 bytes while the effective level is `off`.
+   * changed. Returns whether anything was sent; sends 0 bytes while the effective level is `off`
+   * and before the user has seen the notice or chosen a level.
    */
   async flushIfDue(): Promise<boolean> {
     if (this.flushing) return false;
@@ -375,6 +398,7 @@ export class TelemetryClient {
       this.readSharedConfig();
       const effectiveLevel = this.getEffectiveLevel();
       if (effectiveLevel === 'off') return false;
+      if (this.chosenLevel === null && !this.noticeShown) return false;
       const now = this.now();
       const today = formatUtcDay(now);
       const oldest = formatUtcDay(now - TELEMETRY_MAX_DAY_AGE * DAY_MS);
@@ -481,7 +505,8 @@ export class TelemetryClient {
   private readSharedConfig(): void {
     if (!this.persisted) return;
     const stored = this.readConfigFromDisk();
-    this.level = stored.level;
+    this.chosenLevel = stored.level ?? null;
+    this.noticeShown = stored.noticeShown ?? false;
     this.lastSentUtcDay = stored.lastSentUtcDay ?? null;
     this.days = stored.days ?? [];
   }
@@ -513,21 +538,31 @@ export class TelemetryClient {
   private readConfigFromDisk(): PersistedTelemetryConfig {
     try {
       if (!fs.existsSync(this.configFilePath)) {
-        return { level: 'off' };
+        return {};
       }
       const parsed = JSON.parse(fs.readFileSync(this.configFilePath, 'utf8')) as {
         level?: unknown;
+        noticeShown?: unknown;
         lastSentUtcDay?: unknown;
         days?: unknown;
       };
-      const level = isTelemetryLevel(parsed.level) ? parsed.level : 'off';
+      const level = isTelemetryLevel(parsed.level)
+        ? parsed.level
+        : parsed.level === undefined
+          ? undefined
+          : 'off';
       const lastSentUtcDay =
         typeof parsed.lastSentUtcDay === 'string' &&
         /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastSentUtcDay)
           ? parsed.lastSentUtcDay
           : undefined;
       const days = Array.isArray(parsed.days) ? parsed.days.filter(isTelemetryDay) : [];
-      return { level, days, ...(lastSentUtcDay ? { lastSentUtcDay } : {}) };
+      return {
+        days,
+        noticeShown: parsed.noticeShown === true,
+        ...(level ? { level } : {}),
+        ...(lastSentUtcDay ? { lastSentUtcDay } : {}),
+      };
     } catch {
       return { level: 'off' };
     }
@@ -537,7 +572,8 @@ export class TelemetryClient {
     try {
       fs.mkdirSync(this.diagnosticsDir, { recursive: true });
       const data: PersistedTelemetryConfig = {
-        level: this.level,
+        ...(this.chosenLevel ? { level: this.chosenLevel } : {}),
+        ...(this.noticeShown ? { noticeShown: true } : {}),
         ...(this.lastSentUtcDay ? { lastSentUtcDay: this.lastSentUtcDay } : {}),
         ...(this.days.length > 0 ? { days: this.days } : {}),
       };

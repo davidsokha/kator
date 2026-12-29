@@ -1844,12 +1844,17 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.diagnostics.clearDesc': 'លុបកំណត់ហេតុវិនិច្ឆ័យក្នុងម៉ាស៊ីនចេញពីកុំព្យូទ័រនេះ។',
   'settings.diagnostics.clearKeepNotice': 'គម្រោង ឯកសារមេឌៀ ការជជែក និងចំណុចស្តារឡើងវិញមិនត្រូវបានកែប្រែទេ។',
   'settings.diagnostics.confirmClearBtn': 'សម្អាតកំណត់ហេតុ',
+  'telemetryNotice.title': 'Kator ចែករំលែកស្ថិតិប្រើប្រាស់មូលដ្ឋាន',
+  'telemetryNotice.body':
+    'ចំនួនប្រចាំថ្ងៃ លេខកូដកំហុស និងព័ត៌មានទូទៅអំពីកុំព្យូទ័រ ជួយកែលម្អ Kator។ សំណួរ ឯកសារ និងឈ្មោះគម្រោងរបស់អ្នកមិនត្រូវបានផ្ញើឡើយ។ អ្នកអាចមើលទិន្នន័យ ឬប្តូរជម្រើសនេះក្នុង ការកំណត់ → ទូទៅ។',
+  'telemetryNotice.failed': 'Kator មិនអាចរក្សាទុកជម្រើសរបស់អ្នកបានទេ។ សូមព្យាយាមម្តងទៀត។',
+  'telemetryNotice.turnOff': 'បិទ',
+  'telemetryNotice.ok': 'យល់ព្រម',
   'settings.diagnostics.telemetryLabel': 'ស្ថិតិការប្រើប្រាស់ និងភាពទុកចិត្តបាន',
   'settings.diagnostics.telemetryOff': 'បិទ',
   'settings.diagnostics.telemetryBasic': 'មូលដ្ឋាន',
   'settings.diagnostics.telemetryFull': 'ពេញលេញ',
-  'settings.diagnostics.telemetryOffHint':
-    'បិទតាមលំនាំដើម។ Kator មិនផ្ញើអ្វីឡើយនៅពេលបិទ សូម្បីតែសញ្ញាឈប់ប្រើក៏ដោយ។',
+  'settings.diagnostics.telemetryOffHint': 'Kator មិនផ្ញើអ្វីឡើយនៅពេលបិទ សូម្បីតែសញ្ញាឈប់ប្រើក៏ដោយ។',
   'settings.diagnostics.telemetryBasicHint':
     'ផ្ញើចំនួនសរុបប្រចាំថ្ងៃនៃក្រុមផ្នែករឹង ចំនួនមុខងារ និងលេខកូដកំហុស ដោយប្រើលេខសម្គាល់ចៃដន្យប្តូររៀងរាល់ថ្ងៃ ហើយធ្វើបច្ចុប្បន្នភាពច្រើនបំផុតម្តងក្នុងមួយម៉ោង។',
   'settings.diagnostics.telemetryFullHint':
@@ -1861,7 +1866,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.diagnostics.telemetryPreviewBtn': 'មើលទិន្នន័យដែលផ្ញើជាមុន',
   'settings.diagnostics.telemetryPreviewTitle': 'ការមើលទិន្នន័យតេឡេម៉េទ្រីជាមុន',
   'settings.diagnostics.telemetryPreviewDesc':
-    'JSON ប្រចាំថ្ងៃពិតប្រាកដដែលផ្ញើទៅ {endpoint} ប្រសិនបើអ្នកយល់ព្រម។ លេខសម្គាល់ប្តូររៀងរាល់ថ្ងៃ UTC ហើយរក្សាទុកក្នុងកុំព្យូទ័រនេះតែរហូតដល់ផ្ញើចំនួនសរុបចុងក្រោយនៃថ្ងៃនោះ យូរបំផុតពីរថ្ងៃ។',
+    'JSON ប្រចាំថ្ងៃពិតប្រាកដដែលផ្ញើទៅ {endpoint} លុះត្រាតែអ្នកជ្រើស បិទ។ លេខសម្គាល់ប្តូររៀងរាល់ថ្ងៃ UTC ហើយរក្សាទុកក្នុងកុំព្យូទ័រនេះតែរហូតដល់ផ្ញើចំនួនសរុបចុងក្រោយនៃថ្ងៃនោះ យូរបំផុតពីរថ្ងៃ។',
   'settings.diagnostics.telemetryPreviewOffNotice':
     'តេឡេម៉េទ្រីកំពុងបិទ — គ្មានអ្វីកំពុងត្រូវបានផ្ញើទេ។ នេះជាអ្វីដែលកម្រិតមូលដ្ឋាននឹងផ្ញើថ្ងៃនេះ។',
   'settings.diagnostics.telemetryPreviewOnNotice':

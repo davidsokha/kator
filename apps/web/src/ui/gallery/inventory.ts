@@ -834,6 +834,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Settings section to toggle, inspect, save and clear local diagnostic logs.',
   },
   {
+    name: 'TelemetryNotice',
+    displayName: 'TelemetryNotice',
+    source: 'apps/web/src/editor/TelemetryNotice.tsx',
+    group: 'dialogs',
+    summary: 'First-run notice that basic usage stats are on, with a way to turn them off.',
+  },
+  {
     name: 'PreviewStorageSettings',
     displayName: 'PreviewStorageSettings',
     source: 'apps/web/src/editor/PreviewStorageSettings.tsx',
