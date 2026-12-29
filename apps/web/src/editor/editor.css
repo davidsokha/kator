@@ -234,19 +234,6 @@
   max-inline-size: 0;
 }
 
-/* Protect the center preview stage on narrow viewports (e.g. 900x670) identically in EN and KM. */
-@media (max-width: 1024px) {
-  .kator-editor-columns > .kator-sidebar-pane:not(.kator-sidebar-pane--closed) {
-    flex-basis: clamp(216px, 25vw, 232px) !important;
-    max-inline-size: clamp(216px, 25vw, 232px) !important;
-  }
-
-  .kator-editor-top-row > .kator-resizable-pane:last-child:not(:first-child) {
-    flex-basis: clamp(216px, 25vw, 232px) !important;
-    max-inline-size: clamp(216px, 25vw, 232px) !important;
-  }
-}
-
 .kator-workspace-sidebar {
   display: flex;
   flex-direction: column;

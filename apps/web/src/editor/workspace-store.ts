@@ -68,6 +68,8 @@ export const LAYOUT_LIMITS = {
   inspectorWidth: { default: 320, min: 240, max: 480 },
   /** The same panel while it holds the script table. */
   scriptWidth: { default: 640, min: 400, max: 1100 },
+  /** Both side panels in a small window, where they start narrow to keep the preview usable. */
+  smallWindowPanel: { default: 224, min: 216, max: 320 },
   timelineHeight: { default: 300, min: 140, max: 480 },
   timelineZoom: { default: 48, min: 0.01, sliderMin: 12, max: 240 },
 } as const;

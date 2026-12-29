@@ -104,6 +104,7 @@ import type { ListFolder } from './FileBrowser.js';
 import { ImportDialog, type ImportDialogProps } from './ImportDialog.js';
 import type { InitialMedia } from './media-files.js';
 import { LocalTasksIndicator, type LocalTasksApi } from './LocalTasksIndicator.js';
+import { useMediaQuery } from './local-ai/responsive.js';
 import { MediaPanel } from './MediaPanel.js';
 import { useMediaTimelineDrag } from './media-timeline-drag.js';
 import type { ClipEditHandlers } from './PreviewTransform.js';
@@ -2283,7 +2284,13 @@ export function EditorShell({
   );
   const scriptTable = state.scriptTable && state.activeRightTab === 'captions';
   const newLineRef = useRef<NewLineDraft | null>(null);
-  const panelLimits = scriptTable ? LAYOUT_LIMITS.scriptWidth : LAYOUT_LIMITS.inspectorWidth;
+  const smallWindow = useMediaQuery('(max-width: 1024px)');
+  const sidebarLimits = smallWindow ? LAYOUT_LIMITS.smallWindowPanel : LAYOUT_LIMITS.mediaWidth;
+  const panelLimits = scriptTable
+    ? LAYOUT_LIMITS.scriptWidth
+    : smallWindow
+      ? LAYOUT_LIMITS.smallWindowPanel
+      : LAYOUT_LIMITS.inspectorWidth;
   const openImport = importing && projects ? () => setOpenDialog('import') : undefined;
   const openImportRef = useRef(openImport);
   openImportRef.current = openImport;
@@ -2913,9 +2920,9 @@ export function EditorShell({
         >
           <ResizablePane
             id="kator-left"
-            defaultSize={`${LAYOUT_LIMITS.mediaWidth.default}px`}
-            minSize={`${LAYOUT_LIMITS.mediaWidth.min}px`}
-            maxSize={`${LAYOUT_LIMITS.mediaWidth.max}px`}
+            defaultSize={`${sidebarLimits.default}px`}
+            minSize={`${sidebarLimits.min}px`}
+            maxSize={`${sidebarLimits.max}px`}
             className={`kator-resizable-pane kator-sidebar-pane${sidebarOpen ? '' : ' kator-sidebar-pane--closed'}`}
           >
             <div
