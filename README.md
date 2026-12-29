@@ -45,13 +45,13 @@ Ask an agent to dub a clip into Khmer. It translates what is said, gives each sp
 
 Switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Speech you add goes straight onto the timeline, and **Ctrl+Z** takes it off again. Approve a dub in **Version history** (the clock button in the title bar).
 
-**Export** saves an MP4 in `Kator Projects/Exports` in your home folder unless you choose another folder. Kator remembers your choice and tells you when the finished sound is too loud.
+**Export** saves an MP4 in `Kator Projects/Exports` in your home folder unless you choose another folder. Kator remembers your choice and tells you when the finished sound is too loud. You can also ask the agent in Kator's chat to export: it saves the whole project to the same folder, and the chat shows the progress and the finished file. Outside Full access, Kator asks you first.
 
 In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Review** opens the detailed comparison and Before/After preview. **Propose edits** is the default. Choose an edit mode in the model menu of the message box or **Settings → Agents → Edit mode**. Kator saves the choice locally for all projects in this app profile. It applies to new requests and the one in progress, and stays in effect after you restart. Existing proposals still need your decision.
 
 - **Propose edits** waits for your approval.
 - **Auto edit** applies a single clean edit from a completed request.
-- **Full access** also approves staging requests for edits and rough cuts and applies edits with repairs or warnings. The chat lists the warnings. It grants no extra shell, filesystem or media access.
+- **Full access** also approves staging requests for edits and rough cuts, applies edits with repairs or warnings, and starts exports you ask for. The chat lists the warnings. It grants no extra shell, filesystem or media access.
 
 Conflicts and errors always wait for you, and so do warnings outside Full access. Undo restores the preceding revision. A project can have several chats: **Chats** opens, renames or deletes one, and **New chat** starts another. While the agent works in one chat, the others can only be read. Chats are kept on this computer, not in the project folder. Expand a work summary for tool activity or an accepted edit for its revision. **Jump to latest** resumes following replies.
 

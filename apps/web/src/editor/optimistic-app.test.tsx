@@ -143,6 +143,31 @@ class FakeServer {
     this.endTurn('completed', proposalId);
   }
 
+  /** The agent asks to export and waits for the answer; allowed, the window gets the request. */
+  askToExport() {
+    const { session, events } = this.session!;
+    const seq = session.lastSeq + 1;
+    this.session = {
+      ...this.session!,
+      session: { ...session, status: 'awaiting_permission', lastSeq: seq },
+      events: [
+        ...events,
+        {
+          seq,
+          sessionId: session.sessionId,
+          type: 'permission.requested',
+          payload: { permissionId: 'perm-1', toolName: 'export_sequence', scope: 'propose' },
+          timestamp: session.updatedAt,
+        },
+      ],
+    };
+  }
+
+  readonly exports: Record<string, unknown>[] = [];
+  readonly exportAnswers: unknown[] = [];
+  exportDone = false;
+  private exportAsked = false;
+
   /** Holds the review of an edit back until it resolves. */
   reviewGate: Promise<void> = Promise.resolve();
 
@@ -298,8 +323,43 @@ class FakeServer {
     if (url.endsWith('/media-grants')) return json({ grants: [] });
     if (/\/ui-clients$/.test(url)) return json({});
     const poll = /\/ui-clients\/([^/]+)\/commands$/.exec(url);
+    if (/\/permissions\/perm-1/.test(url)) {
+      const { session } = this.session!;
+      this.session = { ...this.session!, session: { ...session, status: 'running' } };
+      this.exportAsked = true;
+      return json({});
+    }
+    if (url.endsWith('/commands/uic-export/result')) {
+      this.exportAnswers.push((JSON.parse(String(init?.body)) as { result: unknown }).result);
+      return json({});
+    }
+    if (/\/export(\/exp-1)?$/.test(url)) {
+      if (init?.method === 'POST') {
+        this.exports.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      }
+      return json({
+        ...{ jobId: 'exp-1', projectId: 'proj-1', revision: this.rev, startedAt: '' },
+        ...(this.exportDone
+          ? { status: 'completed', progress: 1, outputPath: '/videos/Film.mp4' }
+          : { status: 'running', progress: 0.4 }),
+      });
+    }
     if (poll) {
       await new Promise((resolve) => setTimeout(resolve, 5));
+      if (this.exportAsked) {
+        this.exportAsked = false;
+        return json({
+          commands: [
+            {
+              commandId: 'uic-export',
+              clientId: poll[1],
+              projectId: 'proj-1',
+              command: { tool: 'start_export' },
+              expiresAt: new Date(Date.now() + 5_000).toISOString(),
+            },
+          ],
+        });
+      }
       return json({
         commands: this.notices.splice(0).map((proposalId) => ({
           commandId: `uic-${proposalId}`,
@@ -643,6 +703,34 @@ describe('edits of a turn in this chat', () => {
     if (applied) await waitFor(() => expect(clip('clip-02')).toBeNull());
     else await waitFor(() => expect(card()).not.toBeNull());
     expect(server.rev).toBe(applied ? 'rev-0002' : 'rev-0001');
+  });
+
+  it.each(['full', 'propose'] as const)('exports from the chat in %s mode', async (mode) => {
+    await startTurn(mode);
+    localStorage.setItem('kator.export.location', '/videos');
+    const asked = vi.fn();
+    const watch = new MutationObserver(() => {
+      if (screen.queryByRole('group', { name: 'Agent permission request' })) asked();
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    server.askToExport();
+    if (mode === 'propose') {
+      await screen.findByText('Allow the agent to export the video?');
+      expect(server.exports).toEqual([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    }
+    const shown = await screen.findByRole('region', { name: 'Export MP4' });
+    watch.disconnect();
+    expect(asked.mock.calls.length > 0).toBe(mode === 'propose');
+    await within(shown).findByText('40%');
+    expect(server.exports).toMatchObject([
+      { baseRevision: 'rev-0001', outputDirectory: '/videos' },
+    ]);
+    await waitFor(() => expect(server.exportAnswers).toHaveLength(1));
+    expect(server.exportAnswers[0]).toMatchObject({ ok: true, state: { revision: 'rev-0001' } });
+    expect(JSON.stringify(server.exportAnswers)).not.toContain('videos');
+    server.exportDone = true;
+    await within(shown).findByText('/videos/Film.mp4');
   });
 
   it('leaves an edit that already waits when the mode changes', async () => {

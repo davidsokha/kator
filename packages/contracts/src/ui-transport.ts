@@ -44,12 +44,20 @@ export interface ProposalStagedNotice {
   readonly proposalId: string;
 }
 
+/**
+ * Asks the window of a chat to export the saved project, once the user or Full access allowed it.
+ * It names no file or folder: the window uses the user's own export folder.
+ */
+export interface StartExportRequest {
+  readonly tool: 'start_export';
+}
+
 /** One command addressed by the server to exactly one registered window. */
 export interface UiCommandEnvelope {
   readonly commandId: string;
   readonly clientId: string;
   readonly projectId: string;
-  readonly command: UiCommand | ProposalStagedNotice;
+  readonly command: UiCommand | ProposalStagedNotice | StartExportRequest;
   /** ISO time after which the window must not run the command. */
   readonly expiresAt: string;
 }

@@ -9,7 +9,7 @@ import { definedFields, evaluateAcpPermissionRequest } from './acp-permissions.j
 import { KATOR_MCP_RELAY_SOURCE, startKatorMcpSocket } from './claude-mcp-socket.js';
 import {
   KATOR_CHAT_INSTRUCTIONS,
-  KATOR_NATIVE_TOOLS,
+  nativeTools,
   DEFAULT_MAX_LINE_BYTES,
   DEFAULT_MAX_STDOUT_BYTES,
   DEFAULT_TURN_TIMEOUT_MS,
@@ -674,7 +674,7 @@ export class AcpCliAdapter implements ProviderAdapter {
         : ['acp'];
 
     // A translation only turns text into text, so it gets no tools and may approve none.
-    const tools = ctx.translationOnly ? [] : KATOR_NATIVE_TOOLS;
+    const tools = ctx.translationOnly ? [] : nativeTools();
     if (this.kind === 'opencode') {
       const cfgPath = path.join(turnDir, 'opencode.json');
       fs.writeFileSync(

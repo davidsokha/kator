@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   type ProposalStagedNotice,
+  type StartExportRequest,
   UI_AGENT_TOOL_NAMES,
   UI_CLIENT_ID_RE,
   UI_PANEL_TABS,
@@ -183,7 +184,7 @@ export class UiClientHub {
   /** Sends one command to one window and waits for its answer or the deadline. */
   dispatch(
     target: UiCommandTarget,
-    command: UiCommand | ProposalStagedNotice,
+    command: UiCommand | ProposalStagedNotice | StartExportRequest,
     timeoutMs = this.commandTimeoutMs,
   ): Promise<UiCommandResult> {
     if (this.closed) return Promise.resolve(unavailable('Kator is shutting down.'));

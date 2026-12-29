@@ -1,6 +1,8 @@
 import { summarizeCalls, ToolIcon, toolLabel } from './agent-tools.js';
 import { buildTurnActivity, type TurnActivity } from './turn-activity.js';
 import { ChatMediaThumb, type AttachableMedia, type ChatMediaRef } from './ChatMedia.js';
+import { AgentExportCard } from './AgentExportCard.js';
+import type { ExportState } from './ExportDialog.js';
 import { EditModeMenu } from './EditModePicker.js';
 import type { EditMode } from './auto-edit.js';
 import { ChatMarkdown, closeMarkdown } from './ChatMarkdown.js';
@@ -121,6 +123,9 @@ export interface AgentChatPanelProps {
   readonly onOpenAgentSettings?: (() => void) | undefined;
   /** A tool waiting for the person's explicit allow or decline. */
   readonly pendingPermission?: PendingPermissionRequest | null | undefined;
+  /** The export this chat's agent started. */
+  readonly agentExport?: ExportState | undefined;
+  readonly onCancelExport?: (() => void) | undefined;
   readonly onResolvePermission?: ((permissionId: string, approved: boolean) => void) | undefined;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
   /** Providers are installed, but the person turned all of them off in Settings. */
@@ -613,6 +618,8 @@ export function AgentChatPanel({
   onOpenAgentSettings,
   pendingPermission,
   onResolvePermission,
+  agentExport,
+  onCancelExport,
   providerOptions,
   provider,
   model,
@@ -668,11 +675,15 @@ export function AgentChatPanel({
   const isRunning =
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
-  const awaitingPermission = sessionSnap?.session.status === 'awaiting_permission';
   // Sound leaves the computer only after this question, in every edit mode.
   const asksToListen = pendingPermission?.toolName === 'listen_to_edit';
+  const asksToExport = pendingPermission?.toolName === 'export_sequence';
   const permissionTitle = t(
-    asksToListen ? 'agent.permission.listenTitle' : 'agent.permission.title',
+    asksToListen
+      ? 'agent.permission.listenTitle'
+      : asksToExport
+        ? 'agent.permission.exportTitle'
+        : 'agent.permission.title',
   );
 
   useEffect(
@@ -947,7 +958,7 @@ export function AgentChatPanel({
                 aria-label={t('agent.permission.aria')}
               >
                 <p className="kator-chat-permission__title">{permissionTitle}</p>
-                {asksToListen ? null : (
+                {asksToListen || asksToExport ? null : (
                   <p className="kator-chat-permission__summary">{pendingPermission.summary}</p>
                 )}
                 <p className="kator-chat-permission__hint">
@@ -956,11 +967,13 @@ export function AgentChatPanel({
                         provider: providerLabel(sessionSnap?.session.provider),
                       })
                     : t(
-                        editMode === 'full'
-                          ? 'agent.fullHint'
-                          : editMode === 'auto'
-                            ? 'agent.autoHint'
-                            : 'agent.permission.hint',
+                        asksToExport
+                          ? 'agent.permission.exportHint'
+                          : editMode === 'full'
+                            ? 'agent.fullHint'
+                            : editMode === 'auto'
+                              ? 'agent.autoHint'
+                              : 'agent.permission.hint',
                       )}
                 </p>
                 <div className="kator-chat-permission__actions">
@@ -991,12 +1004,14 @@ export function AgentChatPanel({
                 waiting={
                   stopping
                     ? t('agent.stopping')
-                    : awaitingPermission
+                    : pendingPermission
                       ? t('agent.awaitingPermission')
                       : null
                 }
               />
             ) : null}
+
+            {agentExport ? <AgentExportCard state={agentExport} onCancel={onCancelExport} /> : null}
 
             {queuedMessage ? (
               <div className="kator-chat-queued" role="group" aria-label={t('agent.queued')}>

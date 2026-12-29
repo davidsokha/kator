@@ -782,6 +782,7 @@ await input.next();
         'ui_select_clip',
         'ui_select_media',
         'ui_open_tab',
+        'export_sequence',
       ]);
       const turnStart = codexEntries.find((entry) => entry['in']?.method === 'turn/start');
       expect(turnStart!['in'].params).toMatchObject({ model: 'gpt-test', effort: 'high' });
@@ -879,6 +880,7 @@ await input.next();
         'ui_select_clip',
         'ui_select_media',
         'ui_open_tab',
+        'export_sequence',
       ]);
       const calls = claudeEntries.filter((entry) => entry['call']).map((entry) => entry['call']);
       expect(calls.map((call) => call.result.isError)).toEqual([false, false, false, true]);

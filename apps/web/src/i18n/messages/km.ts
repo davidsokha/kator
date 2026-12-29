@@ -1134,6 +1134,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.toolNow.make_speech': 'កំពុងបង្កើតសំឡេងនិយាយ',
   'agent.toolNow.dub_clip': 'កំពុងបញ្ចូលសំឡេងខ្មែរលើឃ្លីប',
   'agent.toolNow.listen_to_edit': 'កំពុងស្ដាប់ការកែសម្រួល',
+  'agent.toolNow.export_sequence': 'កំពុងចាប់ផ្ដើមការនាំចេញ',
   'agent.toolNow.get_clip_page': 'កំពុងអានរបៀបបង្កើតឃ្លីប',
   'agent.toolNow.sample_ocr': 'កំពុងសាកអានអក្សរលើរូប',
   'agent.toolNow.extract_subtitles': 'កំពុងស្រង់អត្ថបទរត់',
@@ -1170,6 +1171,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.tool.make_speech': 'បានបង្កើតសំឡេងនិយាយ',
   'agent.tool.dub_clip': 'បានបញ្ចូលសំឡេងខ្មែរលើឃ្លីប',
   'agent.tool.listen_to_edit': 'បានស្ដាប់ការកែសម្រួល',
+  'agent.tool.export_sequence': 'បានចាប់ផ្ដើមការនាំចេញ',
   'agent.tool.get_clip_page': 'បានអានរបៀបបង្កើតឃ្លីប',
   'agent.tool.sample_ocr': 'បានសាកអានអក្សរលើរូប',
   'agent.tool.extract_subtitles': 'បានស្រង់អត្ថបទរត់',
@@ -1381,7 +1383,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.proposeHint': 'ពិនិត្យសំណើនីមួយៗក្នុងការសន្ទនា រួចទទួលយក ឬបដិសេធ។',
   'agent.autoHint': 'អនុវត្តដោយស្វ័យប្រវត្តិពេលការត្រួតពិនិត្យទាំងអស់ជោគជ័យ។ ផ្អាកពេលមានការកែតម្រូវ ឬការព្រមាន។',
   'agent.fullHint':
-    'អនុវត្តការកែសម្រួលដោយមិនសួរ ទោះមានការកែតម្រូវ ឬការព្រមានក៏ដោយ។ ការព្រមានបង្ហាញក្នុងការសន្ទនា។ ការកែសម្រួលដែលមានកំហុស ឬទំនាស់ នៅតែរង់ចាំអ្នក។',
+    'អនុវត្តការកែសម្រួលដោយមិនសួរ ទោះមានការកែតម្រូវ ឬការព្រមានក៏ដោយ។ និងចាប់ផ្ដើមការនាំចេញដែលអ្នកស្នើ។ ការព្រមានបង្ហាញក្នុងការសន្ទនា។ ការកែសម្រួលដែលមានកំហុស ឬទំនាស់ នៅតែរង់ចាំអ្នក។',
   'agent.modeGuard': 'គ្រប់របៀបគោរពការចាក់សោ ការត្រួតពិនិត្យកំណែ និងសិទ្ធិមេឌៀ។ មិនបន្ថែមសិទ្ធិលើឯកសារ ឬពាក្យបញ្ជាទេ។',
   'agent.modeSaveFailed': 'មិនអាចរក្សាទុករបៀបកែសម្រួលបានទេ។ សូមពិនិត្យកន្លែងផ្ទុកមុនប្ដូរគម្រោង។',
   'agent.accept': 'ទទួលយក',
@@ -2174,6 +2176,9 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'agent.permission.listenTitle': 'អនុញ្ញាតឱ្យភ្នាក់ងារស្ដាប់ការកែសម្រួលនេះឬ?',
   'agent.permission.listenHint':
     'Kator ផ្ញើសំឡេងនៃផ្នែកដែលភ្នាក់ងារពិនិត្យទៅ {provider} រួមទាំងសំឡេងមនុស្សនៅក្នុងវីដេអូរបស់អ្នក។ ឯកសារដើមរបស់អ្នកមិនត្រូវបានផ្ញើទេ។ បើអ្នកអនុញ្ញាត វាមានប្រសិទ្ធភាពសម្រាប់ការសន្ទនានេះទាំងមូល។',
+  'agent.permission.exportTitle': 'អនុញ្ញាតឱ្យភ្នាក់ងារនាំចេញវីដេអូឬ?',
+  'agent.permission.exportHint':
+    'រក្សាទុកគម្រោងបច្ចុប្បន្នជា MP4 ថ្មីក្នុងថតនាំចេញរបស់អ្នក។ មិនរួមបញ្ចូលការកែសម្រួលដែលកំពុងរង់ចាំការពិនិត្យរបស់អ្នកទេ។',
   'agent.permission.decline': 'មិនអនុញ្ញាត',
   'agent.newSessionNote':
     'សារបន្ទាប់របស់អ្នកនឹងចាប់ផ្ដើមសម័យ {provider} ថ្មី។ ប្រវត្តិឧបករណ៍នៃការសន្ទនានេះនៅជាមួយ {previous}។',

@@ -40,7 +40,7 @@ export interface ExportState {
 }
 
 /** Peaks a little over 0 dB are common in finished music; from here on the limit is audible. */
-const LOUD_PEAK_DB = 1;
+export const LOUD_PEAK_DB = 1;
 
 export interface ExportOptions {
   readonly outputFilename?: string | undefined;
@@ -68,7 +68,8 @@ export interface ExportDialogProps {
 
 export const EXPORT_LOCATION_STORAGE_KEY = 'kator.export.location';
 
-function readStoredExportLocation(): string {
+/** The folder the user last chose to export to; empty for the default one. */
+export function readStoredExportLocation(): string {
   try {
     return window.localStorage.getItem(EXPORT_LOCATION_STORAGE_KEY)?.trim() ?? '';
   } catch {
@@ -269,6 +270,7 @@ export function ExportDialog({
           return;
         }
         setName(outputFilename);
+        rememberExportLocation(outputDirectory, defaultExportDirectory);
         setEditingAgain(false);
         onExport?.({ outputFilename, outputDirectory, range, ...split });
       } catch (err) {

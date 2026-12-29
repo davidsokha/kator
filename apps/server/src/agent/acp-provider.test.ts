@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AcpCliAdapter, assertSafeAcpCwd, runAcpTurn } from './acp-provider.js';
-import { KATOR_NATIVE_TOOLS } from './cli-runner.js';
+import { nativeTools } from './cli-runner.js';
 import { evaluateAcpPermissionRequest } from './acp-permissions.js';
 
 const tempDirs: string[] = [];
@@ -284,7 +284,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       expect(editing).toMatchObject({ decision: 'allow-once', mcpServers: [{ name: 'kator' }] });
       expect(Object.entries(editing.permission)).toEqual([
         ['*', 'deny'],
-        ...KATOR_NATIVE_TOOLS.map(({ name }) => [`kator_${name}`, 'ask']),
+        ...nativeTools().map(({ name }) => [`kator_${name}`, 'ask']),
       ]);
 
       // It also refuses to continue a conversation from another folder.

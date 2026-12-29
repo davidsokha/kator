@@ -805,6 +805,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Small picture or kind icon of media attached to a chat message.',
   },
   {
+    name: 'AgentExportCard',
+    displayName: 'AgentExportCard',
+    source: 'apps/web/src/editor/AgentExportCard.tsx',
+    group: 'agent',
+    summary: 'Progress, Cancel and the finished file of an export the agent started.',
+  },
+  {
     name: 'EditModePicker',
     displayName: 'EditModePicker',
     source: 'apps/web/src/editor/EditModePicker.tsx',

@@ -12,6 +12,7 @@ import type {
   EditCommand,
   ProjectMetadata,
   ProposalRecord,
+  UiCommandResult,
   ProviderCatalogEntry,
   ProviderKind,
   TranslationProviderKind,
@@ -48,7 +49,12 @@ import { isImportableName } from './editor/media-files.js';
 import type { AudioTrackApi } from './editor/AudioTrackSection.js';
 import type { ProxyPreparationApi } from './editor/proxy-preparation.js';
 import type { TranscriptApi } from './editor/TranscriptPanel.js';
-import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
+import {
+  exportFilename,
+  readStoredExportLocation,
+  type ExportOptions,
+  type ExportState,
+} from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
 import type { PreviewStorageApi } from './editor/PreviewStorageSettings.js';
 import type { LocalTasksApi } from './editor/LocalTasksIndicator.js';
@@ -331,6 +337,8 @@ export function App() {
   const uploadAbortRef = useRef<AbortController | null>(null);
   const [exportJobId, setExportJobId] = useState<string | null>(null);
   const [exportState, setExportState] = useState<ExportState>({ status: 'idle', progress: 0 });
+  /** The chat whose agent started the export, which then shows it. */
+  const [exportChatId, setExportChatId] = useState<string | null>(null);
   const [serverMediaUrls, setServerMediaUrls] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
@@ -806,6 +814,9 @@ export function App() {
     window.addEventListener('pageshow', onPageShow);
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
+  const startAgentExport = useRef<() => Promise<UiCommandResult>>(() =>
+    Promise.resolve({ ok: false, error: { code: 'UNAVAILABLE', message: 'Not ready' } }),
+  );
   const applyOutsideEdit = useRef<(proposalId: string) => Promise<void>>(() => Promise.resolve());
   useEffect(() => {
     if (!client || !uiProjectId) return undefined;
@@ -815,6 +826,7 @@ export function App() {
       projectId: uiProjectId,
       clientId: uiClientId,
       onProposalStaged: (proposalId) => applyOutsideEdit.current(proposalId),
+      onStartExport: () => startAgentExport.current(),
     });
     window.addEventListener('pagehide', stop);
     return () => {
@@ -1120,6 +1132,7 @@ export function App() {
     // The thread shows what was typed; the agent also gets what is selected in the editor.
     const revision = projectSnap?.metadata.activeRevision;
     ownTurn.current = null;
+    if (exportState.status !== 'running') setExportChatId(null);
     function bindTurn(detail: SessionSnapshotResponse) {
       if (revision && chatProjectId === detail.session.projectId) {
         ownTurn.current = {
@@ -2331,6 +2344,17 @@ export function App() {
     return requests[requests.length - 1] ?? null;
   }, [sessionSnap]);
 
+  /** A question whose automatic answer failed, so that the user can still give it. */
+  const [failedAnswer, setFailedAnswer] = useState<string | null>(null);
+  // Full access answers this one below, so the chat does not ask it.
+  const askedPermission =
+    pendingPermission &&
+    sessionSnap &&
+    failedAnswer !== pendingPermission.permissionId &&
+    mayStage(authorizedTurn(), sessionSnap, pendingPermission.permissionId)
+      ? null
+      : pendingPermission;
+
   async function handleResolvePermission(permissionId: string, approved: boolean) {
     if (!client || !projectId.trim() || !sessionSnap) return;
     setRpcError(null);
@@ -2346,6 +2370,7 @@ export function App() {
         appendSettledTurnMessage(detail);
       }
     } catch (err) {
+      setFailedAnswer(permissionId);
       setRpcError(err instanceof Error ? err.message : String(err));
     }
   }
@@ -2467,6 +2492,32 @@ export function App() {
     });
   }, [queuedMessage, agentRunning, automatic, deciding, pendingEdits, chatMessages]);
 
+  const handleCancelExport = useCallback(() => {
+    if (!client || !projectSnap || !exportJobId) return;
+    void client
+      .cancelExport(projectSnap.metadata.projectId, exportJobId)
+      .then((res) => {
+        if (res.job.status !== 'running') {
+          setExportJobId(null);
+          setExportState({
+            status:
+              res.job.status === 'completed' ||
+              res.job.status === 'cancelled' ||
+              res.job.status === 'failed'
+                ? res.job.status
+                : 'cancelled',
+            progress: 0,
+          });
+        }
+      })
+      .catch((err) => {
+        setExportState((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+      });
+  }, [client, projectSnap, exportJobId]);
+
   // A chat shown only to read has no turn, session or waiting message of its own.
   const reading: Partial<AgentChatPanelProps> = readingChat
     ? {
@@ -2477,7 +2528,7 @@ export function App() {
         pendingPermission: null,
         decisionBusy: true,
         elsewhere: {
-          needsPermission: pendingPermission !== null,
+          needsPermission: askedPermission !== null,
           onReturn: () => setReadingChat(null),
         },
       }
@@ -2489,7 +2540,11 @@ export function App() {
       <AgentChatPanel
         key={JSON.stringify([chatProjectId, shownChatId])}
         onOpenAgentSettings={openAgentProviders}
-        pendingPermission={pendingPermission}
+        pendingPermission={askedPermission}
+        agentExport={
+          exportChatId !== null && exportChatId === shownChatId ? exportState : undefined
+        }
+        onCancelExport={exportJobId ? handleCancelExport : undefined}
         onResolvePermission={(permissionId, approved) =>
           void handleResolvePermission(permissionId, approved)
         }
@@ -2686,70 +2741,93 @@ export function App() {
     void refreshLibrary();
   }, [pendingEdits, exportState.status, exportJobId, refreshLibrary]);
 
-  const handleStartExport = useCallback(
-    (options: ExportOptions = {}) => {
-      if (!client || !projectSnap || pendingEdits > 0 || hasUnreconciled) return;
+  /** Starts an export of the saved project. A refusal is shown as a failed export and thrown. */
+  const beginExport = useCallback(
+    async (options: ExportOptions): Promise<void> => {
+      if (!client || !projectSnap) return;
       setExportState({ status: 'running', progress: 0 });
       const outputFilename =
         options.outputFilename ?? exportFilename(projectSnap.metadata.name) ?? undefined;
-      void client
-        .startExport(projectSnap.metadata.projectId, projectSnap.metadata.activeRevision, {
-          ...(outputFilename ? { outputFilename } : {}),
-          ...(options.outputDirectory ? { outputDirectory: options.outputDirectory } : {}),
-          ...(options.range ? { range: options.range } : {}),
-          ...(options.splitSec ? { splitSec: options.splitSec } : {}),
-        })
-        .then((job) => {
-          setExportJobId(job.jobId);
-          setExportState({
-            status: job.status,
-            progress: job.progress,
-            outputPath: job.outputPath,
-            outputPaths: job.outputPaths,
-            partCount: job.partCount,
-            currentPart: job.currentPart,
-            peakDb: job.peakDb,
-            error: job.error,
-            fileUrl: job.downloadPath ? client.signedUrl(job.downloadPath) : undefined,
-          });
-        })
-        .catch((err) => {
-          setExportJobId(null);
-          setExportState({
-            status: 'failed',
-            progress: 0,
-            error: err instanceof Error ? err.message : String(err),
-          });
+      try {
+        const job = await client.startExport(
+          projectSnap.metadata.projectId,
+          projectSnap.metadata.activeRevision,
+          {
+            ...(outputFilename ? { outputFilename } : {}),
+            ...(options.outputDirectory ? { outputDirectory: options.outputDirectory } : {}),
+            ...(options.range ? { range: options.range } : {}),
+            ...(options.splitSec ? { splitSec: options.splitSec } : {}),
+          },
+        );
+        setExportJobId(job.jobId);
+        setExportState({
+          status: job.status,
+          progress: job.progress,
+          outputPath: job.outputPath,
+          outputPaths: job.outputPaths,
+          partCount: job.partCount,
+          currentPart: job.currentPart,
+          peakDb: job.peakDb,
+          error: job.error,
+          fileUrl: job.downloadPath ? client.signedUrl(job.downloadPath) : undefined,
         });
+      } catch (err) {
+        setExportJobId(null);
+        setExportState({
+          status: 'failed',
+          progress: 0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw err;
+      }
     },
-    [client, projectSnap, pendingEdits, hasUnreconciled],
+    [client, projectSnap],
   );
 
-  const handleCancelExport = useCallback(() => {
-    if (!client || !projectSnap || !exportJobId) return;
-    void client
-      .cancelExport(projectSnap.metadata.projectId, exportJobId)
-      .then((res) => {
-        if (res.job.status !== 'running') {
-          setExportJobId(null);
-          setExportState({
-            status:
-              res.job.status === 'completed' ||
-              res.job.status === 'cancelled' ||
-              res.job.status === 'failed'
-                ? res.job.status
-                : 'cancelled',
-            progress: 0,
-          });
-        }
-      })
-      .catch((err) => {
-        setExportState((prev) => ({
-          ...prev,
-          error: err instanceof Error ? err.message : String(err),
-        }));
-      });
-  }, [client, projectSnap, exportJobId]);
+  const handleStartExport = useCallback(
+    (options: ExportOptions = {}) => {
+      if (!client || !projectSnap || pendingEdits > 0 || hasUnreconciled) return;
+      setExportChatId(null);
+      beginExport(options).catch(() => {});
+    },
+    [client, projectSnap, pendingEdits, hasUnreconciled, beginExport],
+  );
+
+  // The agent only asks; what is exported, and to which folder, is decided here.
+  startAgentExport.current = async () => {
+    const refuse = (message: string): UiCommandResult => ({
+      ok: false,
+      error: { code: 'UNAVAILABLE', message },
+    });
+    if (!client || !projectSnap) return refuse('No project is open in this window.');
+    if (hasUnreconciled) return refuse('The project needs recovery before it can be exported.');
+    if (exportState.status === 'running' || exportJobId) {
+      return refuse('An export is already running. The user can cancel it in Kator.');
+    }
+    if (pendingEdits > 0 || deciding !== null || mutationInFlightRef.current) {
+      return refuse('Kator is saving a change. Try the export again in a moment.');
+    }
+    setExportChatId(openChat?.id ?? null);
+    const outputDirectory = readStoredExportLocation();
+    try {
+      await beginExport(outputDirectory ? { outputDirectory } : {});
+    } catch (err) {
+      // Only the code: the rest can name files, and this goes to the provider.
+      const code = /[A-Z][A-Z_]{5,}/.exec(err instanceof Error ? err.message : '')?.[0];
+      return refuse(`The export could not start (${code ?? 'EXPORT_FAILED'}). Kator shows why.`);
+    }
+    return {
+      ok: true,
+      state: {
+        started: true,
+        revision: projectSnap.metadata.activeRevision,
+        editsWaitingForReview: allProposals.filter(
+          (p) =>
+            p.status === 'reviewable' && p.baseRevision === projectSnap.metadata.activeRevision,
+        ).length,
+      },
+    };
+  };
 
   const templateProjectId = projectSnap?.metadata.projectId ?? null;
   const loadTemplateImage = useMemo<TemplateImageLoader | undefined>(
