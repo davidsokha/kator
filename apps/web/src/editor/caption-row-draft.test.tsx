@@ -424,4 +424,62 @@ describe('CueRow dirty draft preservation through real App refresh', () => {
       'Write times as minutes and seconds, such as 1:24.50.',
     );
   });
+
+  it('settles sub-10ms timing input after optimistic rejection so it does not stay stale or resubmit on blur', async () => {
+    const server = setupServer();
+    server.html = compileCaptionHtml('Hello world', 'rev-0001', false, {
+      startMs: 0,
+      endMs: 2000,
+    });
+    render(<App />);
+
+    await openSubtitles();
+    const start = (await screen.findByLabelText('Subtitle 1 start')) as HTMLInputElement;
+    expect(start.value).toBe('0:00.00');
+
+    start.focus();
+    fireEvent.change(start, { target: { value: '0:00.004' } });
+    fireEvent.blur(start);
+
+    await waitFor(() => expect(server.commands).toHaveLength(1));
+    await waitFor(() => expect(start.value).toBe('0:00.00'));
+
+    // Focusing and blurring again must not resubmit the rejected 4ms value.
+    start.focus();
+    fireEvent.blur(start);
+    expect(server.commands).toHaveLength(1);
+  });
+
+  it('detects a sub-10ms external timing change as a conflict while dirty', async () => {
+    const server = setupServer();
+    server.html = compileCaptionHtml('Hello world', 'rev-0001', false, {
+      startMs: 0,
+      endMs: 2000,
+    });
+    render(<App />);
+
+    await openSubtitles();
+    const start = (await screen.findByLabelText('Subtitle 1 start')) as HTMLInputElement;
+    start.focus();
+    fireEvent.change(start, { target: { value: '0:00.50' } });
+
+    server.rev = 'rev-0002';
+    server.html = compileCaptionHtml('Hello world', 'rev-0002', false, {
+      startMs: 4,
+      endMs: 2000,
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    fireEvent.blur(start);
+    expect(server.commands).toHaveLength(0);
+    expect(start.value).toBe('0:00.50');
+    expect(await screen.findByRole('alert')).toBeTruthy();
+
+    fireEvent.keyDown(start, { key: 'Escape' });
+    await waitFor(() => expect(start.value).toBe('0:00.00'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

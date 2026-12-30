@@ -148,12 +148,11 @@ function useCueFieldDraft<T>(
   const baseRef = useRef<T | null>(null);
   useEffect(() => {
     if (baseRef.current === null) setValue(shown);
-  }, [shown]);
+  }, [shown, serverValue]);
 
   return {
     value,
     shown,
-    setValue,
     isConflicted: () => baseRef.current !== null && !Object.is(baseRef.current, serverValue),
     change: (next: string): boolean => {
       if (matchesServer(next, serverValue)) {
@@ -170,6 +169,10 @@ function useCueFieldDraft<T>(
       baseRef.current = null;
       setValue(shown);
       return wasDirty;
+    },
+    settle: (next: string) => {
+      baseRef.current = null;
+      setValue(next);
     },
     clearBase: () => {
       baseRef.current = null;
@@ -260,7 +263,7 @@ const CueRow = memo(function CueRow({
     const problem = onChange({ ...cue, [edge]: ms });
     setError(problem);
     if (problem) field.reset();
-    else field.clearBase();
+    else field.settle(formatCueClock(ms));
   };
   const commitSpeaker = () => {
     if (disabled) return;
