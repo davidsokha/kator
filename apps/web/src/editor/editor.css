@@ -2065,7 +2065,8 @@
   background-color: var(--kator-stage-canvas);
 }
 
-.kator-preview-group {
+.kator-preview-group,
+.kator-preview-held {
   position: absolute;
   inset: 0;
   pointer-events: none;

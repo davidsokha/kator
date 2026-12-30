@@ -31,7 +31,7 @@ Follow this order when creating a video from scratch:
 4. Time budget & variety: default to 5–6 scenes (at most 2 re-renders) so QA finishes comfortably within the turn limit. Vary scale, layout, and shot length; mix animated SVG, project media, and clean type-only beats. Avoid repetitive "01 / 06" counter pills and never build organic art from stacked primitive ovals.
 5. Transition-tail rule: when a cut uses a transition of T seconds (e.g. 0.5s), render the outgoing clip at (beat + T) seconds with motion alive through the tail, and insert it with sourceOut = beat. The spare tail absorbs the transition so later narration never shifts.
 6. Two-pass assembly: stage footage, narration (duckOthers: true), and SFX/music bed first (propose_revision, mode: "replace"). Then append native free_text titles, setCaptions, and transitions (mode: "add"). Headlines should add a number, name, or contrast—not repeat captions—and stay clear of caption bands and edge safe zones.
-7. QA before finishing: inspect hero, mid-scene, and transition frames with get_edit_frames and fix any lint warnings or visual flaws. Call listen_to_edit if available; otherwise rely on lint and make_speech results and note you did not listen. Call export_sequence last only if the user asked for an MP4.
+7. QA before finishing: inspect hero, mid-scene, and transition frames with get_edit_frames and fix any lint warnings or visual flaws. The picture has no holes: each scene lasts until the next one starts (TIMELINE_GAP). Pauses between narration lines, titles or sounds are normal; leave them. Call listen_to_edit if available; otherwise rely on lint and make_speech results and note you did not listen. Call export_sequence last only if the user asked for an MP4.
 For starter SVG templates, safe-zone numbers, preset recipes, or QA checklists, call get_production_guide({ topic }).`;
 
 /** Compact preset-specific overrides appended automatically when a preset is detected. */
@@ -219,6 +219,8 @@ Call \`get_edit_frames\` with 4–6 targeted timestamps:
 - \`MIXED_FONT_FAMILIES\`: stick to one font family (\`sans\` or \`serif\`) across titles unless asked otherwise.
 - \`TEXT_TOO_SMALL\`: increase \`size\` so words stay legible on phones.
 - \`SPEECH_CUT_OFF\` / \`SPEECH_OVERLAPS\`: widen clip \`sourceOut\` or space speech clips >=0.25s apart.
+
+- \`TIMELINE_GAP\`: the picture is empty, or only text on black. Extend the scene before it, or put footage or a full-frame shape behind the text. Pauses on narration, title and sound tracks are normal and are not named.
 
 ## 3. Headline Anti-Redundancy Rule
 When captions are active, do not repeat the full spoken sentence in a title. Use titles only for a **number, name, short contrast, or section anchor**—and skip a title on beats where the visual + caption already carry the moment.

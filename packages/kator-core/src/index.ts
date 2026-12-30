@@ -15,7 +15,7 @@ export {
   type TitlePackTone,
 } from './title-packs.js';
 
-export { lintEdit } from './edit-lint.js';
+export { closeSlips, lintEdit } from './edit-lint.js';
 
 export {
   CoreValidationError,

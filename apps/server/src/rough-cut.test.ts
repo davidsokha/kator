@@ -670,6 +670,38 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     expect(pm.readState().filmHtml).toMatch(/id="clip-02"[^>]* at="1"/);
   });
 
+  it('closes a one-frame gap an agent left, in the staged edit itself', async () => {
+    const { pm } = createRoughCutFixture();
+    const rev = pm.readState().metadata.activeRevision;
+    const time = (frames: string) => createRationalTime(frames, 30, 1);
+    const proposal = await pm.stageProposal({
+      sessionId: 'sess-slip',
+      summary: 'Two scenes',
+      request: {
+        projectId: 'proj-rc',
+        baseRevision: rev,
+        requestId: 'slip',
+        actor: 'agent',
+        commands: [
+          { kind: 'trim', clipId: 'clip-01', sourceIn: time('0'), sourceOut: time('30') },
+          {
+            kind: 'insertClip',
+            clipId: 'clip-02',
+            mediaId: 'asset-b',
+            trackId: 'v1',
+            at: time('31'),
+            sourceIn: time('0'),
+            sourceOut: time('60'),
+          },
+        ],
+      },
+    });
+    expect(proposal.diff.diagnostics).toEqual([]);
+    expect(proposal.commands.at(-1)).toMatchObject({ kind: 'trim', clipId: 'clip-01' });
+    await pm.approveProposal(proposal.proposalId, rev);
+    expect(pm.readState().filmHtml).toMatch(/id="clip-01"[^>]*#t=0,1\.03/);
+  });
+
   it('tells the agent why its first edit was refused', async () => {
     const { pm, router } = createRoughCutFixture();
     const state: NativeTurnState = { toolCalls: 0 };
