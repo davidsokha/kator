@@ -58,6 +58,7 @@ import {
   Modal,
   Popover,
   ResizableDivider,
+  createResizableController,
   ResizableGroup,
   ResizablePane,
   Segmented,
@@ -109,6 +110,7 @@ import { MediaPanel } from './MediaPanel.js';
 import { useMediaTimelineDrag } from './media-timeline-drag.js';
 import type { ClipEditHandlers } from './PreviewTransform.js';
 import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
+import { useKeepPanelWidths } from './panel-widths.js';
 import { ProjectsSidebar } from './ProjectsSidebar.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import { SourceMonitor, type SourceControls } from './SourceMonitor.js';
@@ -1823,6 +1825,9 @@ export function EditorShell({
       // Storage unavailable: kept until the page closes.
     }
   }, [onHome, editorProjectsOpen]);
+  const [columnsController] = useState(createResizableController);
+  const [topController] = useState(createResizableController);
+  useKeepPanelWidths(Boolean(projects) && projectsSidebarOpen, columnsController, topController);
   const [doneProjectPaths, setDoneProjectPaths] = useState<ReadonlySet<string>>(() => new Set());
   const prevAgentBusyRef = useRef<{ busy: boolean; path: string | null }>({
     busy: false,
@@ -3256,6 +3261,7 @@ export function EditorShell({
             orientation="horizontal"
             ariaLabel={t('shell.sidebarLayoutAria')}
             autoSaveId="kator-layout-columns"
+            controller={columnsController}
             className="kator-editor-columns"
           >
             <ResizablePane
@@ -3355,6 +3361,7 @@ export function EditorShell({
                     orientation="horizontal"
                     ariaLabel={t('shell.panelsLayoutAria')}
                     autoSaveId="kator-layout-top"
+                    controller={topController}
                     className="kator-editor-top-row"
                   >
                     <ResizablePane

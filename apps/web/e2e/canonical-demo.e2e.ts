@@ -163,12 +163,13 @@ test.describe('Canonical 30-second demonstration (offline validation)', () => {
       await page.getByRole('button', { name: 'Version history', exact: true }).click();
 
       const reviewRegion = page.getByRole('region', { name: 'Staged proposal review' });
+      const comparison = page.getByRole('group', { name: 'Preview comparison' });
       await expect(reviewRegion).toBeVisible();
       await expect(reviewRegion.getByText('Ready to review')).toBeVisible();
 
-      await reviewRegion.getByRole('button', { name: 'After' }).click();
+      await comparison.getByRole('button', { name: 'After' }).click();
       expect(await project.revision()).toBe(revBeforeReject);
-      await reviewRegion.getByRole('button', { name: 'Before' }).click();
+      await comparison.getByRole('button', { name: 'Before' }).click();
 
       await reviewRegion.getByRole('button', { name: 'Reject' }).click();
       expect(await project.revision()).toBe(revBeforeReject);

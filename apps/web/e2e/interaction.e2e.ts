@@ -194,11 +194,14 @@ test.describe('focus', () => {
         header[i - 1]!.x,
       );
     }
-    // The sidebar trigger comes first (Undo and Redo have nothing to do yet), then Home, then the
-    // project menu.
-    expect(header[0]!.name).toBe('Toggle sidebar');
-    expect(header[1]!.name).toBe('Home');
-    expect(header[2]!.name).toContain('rev-0001');
+    // Projects and Home come first, then the sidebar trigger (Undo and Redo have nothing to do
+    // yet) and the project menu.
+    expect(header.slice(0, 3).map((stop) => stop.name)).toEqual([
+      'Projects',
+      'Home',
+      'Toggle sidebar',
+    ]);
+    expect(header[3]!.name).toContain('rev-0001');
     // Moving focus is transient.
     expect(await project.revision()).toBe('rev-0001');
   });
@@ -215,10 +218,10 @@ test('collapses the sidebar without leaving space or remounting the preview', as
   const trigger = page.getByRole('button', { name: 'Toggle sidebar' });
   const divider = page.getByRole('separator', { name: 'Resize sidebar' });
   const headerOrder = [
+    page.locator('.kator-header-brand'),
     trigger,
     page.getByRole('button', { name: 'Undo', exact: true }),
     page.getByRole('button', { name: 'Redo', exact: true }),
-    page.locator('.kator-header-brand'),
   ];
   const headerPositions = await Promise.all(
     headerOrder.map(async (item) => (await center(item)).x),
@@ -622,8 +625,9 @@ test('accepts a staged edit directly in chat with one revision', async ({ page, 
   await page.keyboard.press('Escape');
   await expectNoRevision(project, before);
   await accept.click();
+  // Its receipt; the Accepted badge is only for Propose edits.
   await expect(
-    page.getByRole('log', { name: 'Agent chat' }).getByText('Accepted', { exact: true }),
+    page.getByRole('log', { name: 'Agent chat' }).locator('.chat-receipt'),
   ).toBeVisible();
   await expectExactlyOneRevision(project, before);
   await expect(page.getByRole('region', { name: 'Staged proposal review' })).toBeHidden();
@@ -645,9 +649,7 @@ test('auto edit applies only new turns and persists on reload', async ({ page, p
   await page.keyboard.press('Escape');
   await page.getByRole('textbox', { name: 'Message the agent' }).fill('Trim clip-04');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  const accepted = page
-    .getByRole('log', { name: 'Agent chat' })
-    .getByText('Accepted', { exact: true });
+  const accepted = page.getByRole('log', { name: 'Agent chat' }).locator('.chat-receipt');
   const allow = page.getByRole('button', { name: 'Allow', exact: true });
   await expect(accepted.or(allow).first()).toBeVisible();
   if (await allow.isVisible()) await allow.click();

@@ -19,6 +19,7 @@ import { formatLength } from './clock.js';
 import {
   ProjectQuestionDialog,
   errorText,
+  ProjectMenu,
   projectMenuItems,
   showProjectFolder,
   type ProjectQuestion,
@@ -288,6 +289,12 @@ export function ProjectsSidebar({
     });
   }
 
+  const menuActions = (item: LibraryProject) => ({
+    canDelete: Boolean(onDelete),
+    onAsk: (question: ProjectQuestion) => setAsking({ question, project: item }),
+    onDuplicate: () => duplicate(item),
+    onShowFolder: (path: string) => void run(() => showProjectFolder(path)),
+  });
   const canManageProjects = Boolean(onRename && onDuplicate && onRemove);
   const sortLabel = t(COLUMNS.find((column) => column.id === preferences.sort)!.labelKey);
 
@@ -393,10 +400,7 @@ export function ProjectsSidebar({
                       project: item,
                       isOpen: isOpen(item),
                       disabled: busy,
-                      canDelete: Boolean(onDelete),
-                      onAsk: (question) => setAsking({ question, project: item }),
-                      onDuplicate: () => duplicate(item),
-                      onShowFolder: (path) => void run(() => showProjectFolder(path)),
+                      ...menuActions(item),
                       t,
                     })
                   : []
@@ -436,6 +440,7 @@ export function ProjectsSidebar({
                         className="kator-start__project"
                         disabled={busy || !item.available}
                         title={item.path}
+                        aria-current={isOpen(item) || undefined}
                         onClick={() => {
                           clearHover();
                           open(item);
@@ -448,12 +453,12 @@ export function ProjectsSidebar({
                             {agentStatusByPath?.[item.path] === 'working' ? (
                               <span className="kator-start__agent-status" data-status="working">
                                 <span className="kator-start__spinner" aria-hidden="true" />
-                                <span>Working</span>
+                                <span>{t('start.agentWorking')}</span>
                               </span>
                             ) : agentStatusByPath?.[item.path] === 'done' ? (
                               <span className="kator-start__agent-status" data-status="done">
                                 <CheckIcon size={12} />
-                                <span>Done</span>
+                                <span>{t('start.agentDone')}</span>
                               </span>
                             ) : null}
                           </span>
@@ -467,6 +472,14 @@ export function ProjectsSidebar({
                           </span>
                         </span>
                       </button>
+                      {canManageProjects ? (
+                        <ProjectMenu
+                          project={item}
+                          isOpen={isOpen(item)}
+                          disabled={busy}
+                          {...menuActions(item)}
+                        />
+                      ) : null}
                     </li>
                   </ContextMenuTrigger>
                 ))}

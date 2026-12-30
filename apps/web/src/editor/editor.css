@@ -2107,15 +2107,12 @@
   background-color: var(--kator-surface-base);
 }
 
-/* A row of its own: floated over the viewport, the button covered the picture's corner. */
+/* A row of its own: floated over the viewport, the buttons covered the picture's corner. */
 .kator-preview-region__corner {
-  position: absolute;
-  top: var(--kator-space-2);
-  right: var(--kator-space-2);
-  z-index: 5;
   display: flex;
-  flex-direction: column;
+  align-self: flex-end;
   gap: var(--kator-space-1);
+  margin: var(--kator-space-2) var(--kator-space-2) 0;
 }
 
 /* The panel trigger is only its icon: open shows the panel shape, closed crosses it out. */

@@ -110,7 +110,7 @@ test('plays a Matroska file through its proxy, asks for the audio track, and pla
     const video = page.locator('video.kator-preview-video');
     // With two tracks and no default, the inspector says so instead of guessing.
     await clip.click();
-    await expect(page.getByText(/plays without sound until you choose one/i)).toBeVisible();
+    await expect(page.getByText(/Choose one to hear sound/i)).toBeVisible();
     const chooser = page.getByRole('combobox', { name: 'Audio track' });
     await expect(chooser).toContainText('Choose a track');
     await evidence(page, 'inspector-choice-required');
@@ -123,7 +123,7 @@ test('plays a Matroska file through its proxy, asks for the audio track, and pla
       metadata: { assets: { selectedAudioStream?: { streamIndex: number } }[] };
     };
     expect(after.metadata.assets[0]?.selectedAudioStream?.streamIndex).toBe(2);
-    await expect(page.getByText(/plays without sound until you choose one/i)).toBeHidden();
+    await expect(page.getByText(/Choose one to hear sound/i)).toBeHidden();
     await expect
       .poll(async () => (await video.getAttribute('src')) ?? '', { timeout: 20_000 })
       .toMatch(/\/media\/asset-01\/proxy\?grant=.+&audio=2$/);
@@ -147,7 +147,7 @@ test('plays a Matroska file through its proxy, asks for the audio track, and pla
       metadata: { assets: { selectedAudioStream?: unknown }[] };
     };
     expect(undone.metadata.assets[0]?.selectedAudioStream).toBeUndefined();
-    await expect(page.getByText(/plays without sound until you choose one/i)).toBeVisible();
+    await expect(page.getByText(/Choose one to hear sound/i)).toBeVisible();
 
     // The original was never requested by the page, only the proxy and the other derived routes.
     expect(requested.length).toBeGreaterThan(0);

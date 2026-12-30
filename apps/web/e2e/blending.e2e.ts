@@ -251,5 +251,7 @@ test('blends a clip from the Inspector', async ({ page, project }) => {
   await page.locator('.kator-timeline-toolbar__summary').click();
   await page.keyboard.press('Control+z');
   await expect.poll(revision).toBe(start + 2);
+  // Without the outline of the selected clip, which is drawn over the picture's edges.
+  await page.keyboard.press('Escape');
   await expect.poll(async () => difference(await seen(page), plain)).toBeLessThan(1);
 });
