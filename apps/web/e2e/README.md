@@ -11,7 +11,7 @@ pnpm --filter @kator/web test:smoke --grep "visible focus|editing shortcuts"
 pnpm --filter @kator/web test:smoke
 ```
 
-Run a specific spec with the standard configuration for risks outside that selection. Reserve the full suite for release qualification, broad browser changes or an explicit request. Report unrelated failures separately. Do not rerun the entire suite on a clean checkout or regenerate screenshots as routine PR preparation. Keep the pinned environment and owner review for intentional baseline changes.
+Run a specific spec with the standard configuration for risks outside that selection. Reserve the full suite for release qualification, broad browser changes or an explicit request. For release qualification, run both `pnpm --filter @kator/web test:e2e` and `pnpm build && pnpm --filter @kator/web test:e2e:production` (the default config excludes `production-runtime.e2e.ts`). Report unrelated failures separately. Do not rerun the entire suite on a clean checkout or regenerate screenshots as routine PR preparation. Keep the pinned environment and owner review for intentional baseline changes.
 
 ## Setup
 
@@ -129,7 +129,7 @@ On `origin/main` at `7e3761c` (Linux, Playwright Chromium 1243, `updateSnapshots
 - **Reproducible harness issues found and fixed:**
   - `playwright.config.ts` matched `**/*.e2e.ts` without excluding `production-runtime.e2e.ts`, while `global-setup.ts` only builds `@kator/server...`. Running `test:e2e` on a clean checkout failed both tests with `Build the workspace with "pnpm build" before running the production E2E test`. After `pnpm build`, `test:e2e:production` passed (2/2 in 5.8s). `playwright.config.ts` now ignores `production-runtime.e2e.ts` so the two harnesses stay separate.
   - `playwright.smoke.config.ts` kept the stale grep pattern `/pending agent launch/`, which matched zero tests after commit `1020ddf` renamed it to `a message sent while the agent starts waits for its turn`. Updating the pattern restores all 18 smoke tests.
-- **Smoke run timing:** Before the renamed-pattern fix, `pnpm --filter @kator/web test:smoke` passed 17/17 in 2.2m (under the 3-minute target).
+- **Smoke run timing:** After restoring the renamed test pattern, `pnpm --filter @kator/web test:smoke` passed **18/18 in 2.3m** (`2m21s`, under the 3-minute target).
 
 ## Sidebar verification
 
