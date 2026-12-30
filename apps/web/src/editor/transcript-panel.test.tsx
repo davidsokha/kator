@@ -880,8 +880,9 @@ describe('TranscriptPanel', () => {
           trackId: 'v1',
           label: 'Part 3 fast',
           startTime: frames(600),
-          durationTime: frames(300), // 10s timeline @ 2x -> 20s source (28:20..28:40)
+          durationTime: frames(300), // 10s timeline @ 2x playing source 28:20..28:40
           sourceIn: frames(51_000),
+          sourceOut: frames(51_600),
           speed: 2,
           locked: false,
           missing: false,

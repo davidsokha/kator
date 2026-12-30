@@ -144,38 +144,15 @@ describe('transcriptPlacements', () => {
     expect(placement!.sourceOut).toEqual(expect.objectContaining({ ticks: '90' }));
   });
 
-  it('scales duration by speed when sourceOut is absent, and preserves explicit sourceOut', () => {
+  it('uses explicit source bounds for speed-adjusted clips and preserves fixture fallback', () => {
     const p = project({
       clips: [
         {
-          id: 'fast-no-out',
+          id: 'fast-explicit',
           mediaId: 'm1',
           trackId: 'v1',
           label: 'Fast',
           startTime: frames(0),
-          durationTime: frames(300), // 10s on timeline at 2x = 20s of source
-          sourceIn: frames(60),
-          speed: 2,
-          locked: false,
-          missing: false,
-        },
-        {
-          id: 'slow-no-out',
-          mediaId: 'm1',
-          trackId: 'v1',
-          label: 'Slow',
-          startTime: frames(300),
-          durationTime: frames(300), // 10s on timeline at 0.5x = 5s of source
-          speed: 0.5,
-          locked: false,
-          missing: false,
-        },
-        {
-          id: 'fast-explicit-out',
-          mediaId: 'm1',
-          trackId: 'v1',
-          label: 'Explicit',
-          startTime: frames(600),
           durationTime: frames(150), // 5s on timeline at 2x playing source 10s..20s
           sourceIn: frames(300),
           sourceOut: frames(600),
@@ -183,15 +160,61 @@ describe('transcriptPlacements', () => {
           locked: false,
           missing: false,
         },
+        {
+          id: 'slow-explicit',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Slow',
+          startTime: frames(150),
+          durationTime: frames(300), // 10s on timeline at 0.5x playing source 30s..35s
+          sourceIn: frames(900),
+          sourceOut: frames(1050),
+          speed: 0.5,
+          locked: false,
+          missing: false,
+        },
+        {
+          id: 'fixture-no-source-out',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Fixture',
+          startTime: frames(450),
+          durationTime: frames(300), // canonical film.html always sets #t=start,end; fallback stays durationTime
+          speed: 2,
+          locked: false,
+          missing: false,
+        },
       ],
     });
-    const [fast, slow, explicit] = transcriptPlacements(p, 'm1');
-    expect(cueIntersectsPlacements(ms(21_900), ms(22_000), [fast!])).toBe(true);
-    expect(cueIntersectsPlacements(ms(22_000), ms(22_500), [fast!])).toBe(false);
-    expect(cueIntersectsPlacements(ms(4_900), ms(5_000), [slow!])).toBe(true);
-    expect(cueIntersectsPlacements(ms(5_000), ms(5_500), [slow!])).toBe(false);
-    expect(cueIntersectsPlacements(ms(19_000), ms(20_000), [explicit!])).toBe(true);
-    expect(cueIntersectsPlacements(ms(20_000), ms(21_000), [explicit!])).toBe(false);
+    const [fast, slow, fixture] = transcriptPlacements(p, 'm1');
+    // Fast clip covers source 10s..20s (not 10s..15s).
+    expect(cueIntersectsPlacements(ms(19_000), ms(20_000), [fast!])).toBe(true);
+    expect(cueIntersectsPlacements(ms(20_000), ms(21_000), [fast!])).toBe(false);
+    // Slow clip covers source 30s..35s (not 30s..40s).
+    expect(cueIntersectsPlacements(ms(34_900), ms(35_000), [slow!])).toBe(true);
+    expect(cueIntersectsPlacements(ms(35_000), ms(35_500), [slow!])).toBe(false);
+    // Persistent caption application and fixture fallback remain unchanged.
+    expect(fixture!.sourceOut).toEqual(expect.objectContaining({ ticks: '300' }));
+    const fastApp = apply(
+      p,
+      [
+        effective('in-fast', 14_000, 16_000, 'inside 2x'),
+        effective('after-fast', 20_000, 21_000, 'outside 2x'),
+      ],
+      ['fast-explicit'],
+    );
+    expect(fastApp.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['inside 2x', 2000, 3000],
+    ]);
+    const fixtureApp = apply(
+      p,
+      [
+        effective('in-fixture', 8_000, 9_000, 'in fixture'),
+        effective('after-fixture', 11_000, 12_000, 'past durationTime'),
+      ],
+      ['fixture-no-source-out'],
+    );
+    expect(fixtureApp.result.cues?.map((cue) => cue.text)).toEqual(['in fixture']);
   });
 });
 

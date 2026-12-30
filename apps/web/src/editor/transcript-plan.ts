@@ -25,33 +25,6 @@ export interface PlacementChoice extends ApplyPlacement {
   readonly startSeconds: number;
 }
 
-function gcdBigInt(a: bigint, b: bigint): bigint {
-  let x = a < 0n ? -a : a;
-  let y = b < 0n ? -b : b;
-  while (y > 0n) [x, y] = [y, x % y];
-  return x || 1n;
-}
-
-// `durationTime` is already scaled by clip speed; recover source duration when sourceOut is absent.
-function sourceSpanForClip(duration: RationalTime, speed?: number): RationalTime {
-  if (speed === undefined || speed === 1 || !Number.isFinite(speed) || speed <= 0) {
-    return duration;
-  }
-  const scale = BigInt(Math.round(speed * 1_000_000));
-  if (scale <= 0n) return duration;
-  const rawTicks = BigInt(duration.ticks) * scale;
-  const rawDen = 1_000_000n;
-  const g1 = gcdBigInt(rawTicks, rawDen);
-  const numFactor = rawDen / g1;
-  const g2 = gcdBigInt(numFactor, BigInt(duration.rateDenominator));
-  const rateNum = BigInt(duration.rateNumerator) * (numFactor / g2);
-  const rateDen = BigInt(duration.rateDenominator) / g2;
-  if (rateNum > BigInt(Number.MAX_SAFE_INTEGER) || rateDen > BigInt(Number.MAX_SAFE_INTEGER)) {
-    return duration;
-  }
-  return createRationalTime(rawTicks / g1, Number(rateNum), Number(rateDen));
-}
-
 /** Returns true when a half-open cue `[cueStart, cueEnd)` overlaps any placed clip's source range. */
 export function cueIntersectsPlacements(
   cueStart: RationalTime,
@@ -68,7 +41,7 @@ export function cueIntersectsPlacements(
 /**
  * Clips that place `assetId`: on video tracks for a video, on sound tracks for a sound. Title and
  * subtitle clips are never placements. A clip without a recorded source range starts at source
- * zero and spans its timeline length scaled by speed.
+ * zero and runs for its length on the timeline.
  */
 export function transcriptPlacements(
   project: WorkspaceProjectView,
@@ -93,9 +66,7 @@ export function transcriptPlacements(
       return {
         clipId: clip.id,
         sourceIn,
-        sourceOut:
-          clip.sourceOut ??
-          addRationalTime(sourceIn, sourceSpanForClip(clip.durationTime, clip.speed)),
+        sourceOut: clip.sourceOut ?? addRationalTime(sourceIn, clip.durationTime),
         at: clip.startTime,
         ...(clip.speed ? { speed: clip.speed } : {}),
         label: clip.label,
