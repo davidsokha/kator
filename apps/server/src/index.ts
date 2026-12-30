@@ -415,6 +415,12 @@ export interface ServerProjectRuntime {
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
+function assertServerOpen(isClosing?: () => boolean): void {
+  if (isClosing?.()) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
+  }
+}
+
 function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -1413,14 +1419,9 @@ async function handleLibraryRequest(
   }
   const action = /^\/api\/library\/(create|open)$/.exec(url.pathname)?.[1];
   if (action && req.method === 'POST') {
-    const assertOpen = () => {
-      if (switcher.isClosing?.()) {
-        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
-      }
-    };
-    assertOpen();
+    assertServerOpen(switcher.isClosing);
     const body = await readJsonBody(req);
-    assertOpen();
+    assertServerOpen(switcher.isClosing);
     const running = switcher.current();
     if (running && mediaExportManagers.get(running)?.hasRunningJob()) {
       throw new ServerOperationError(
@@ -1448,7 +1449,7 @@ async function handleLibraryRequest(
         return;
       }
     }
-    assertOpen();
+    assertServerOpen(switcher.isClosing);
     const opened =
       action === 'open'
         ? library.open(typeof body['path'] === 'string' ? body['path'] : '')
@@ -2460,14 +2461,9 @@ async function handleProjectApiRequest(
   }
 
   if (subPath === '/sessions' && req.method === 'POST') {
-    const assertOpen = () => {
-      if (isClosing?.()) {
-        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
-      }
-    };
-    assertOpen();
+    assertServerOpen(isClosing);
     const body = await readJsonBody(req);
-    assertOpen();
+    assertServerOpen(isClosing);
     const session = sessionManager.startSession({
       provider: (body['provider'] as ProviderKind) ?? 'mock',
       model: typeof body['model'] === 'string' ? body['model'] : 'mock-default',
@@ -2489,14 +2485,9 @@ async function handleProjectApiRequest(
 
   const resumeMatch = /^\/sessions\/([^/]+)\/resume$/.exec(subPath);
   if (resumeMatch?.[1] && req.method === 'POST') {
-    const assertOpen = () => {
-      if (isClosing?.()) {
-        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
-      }
-    };
-    assertOpen();
+    assertServerOpen(isClosing);
     const body = await readJsonBody(req);
-    assertOpen();
+    assertServerOpen(isClosing);
     const resumed = sessionManager.resumeSession(decodeRouteSegment(resumeMatch[1]), {
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       ...(typeof body['reasoningEffort'] === 'string'
@@ -4933,12 +4924,6 @@ export async function startLocalServer(
   let closing = false;
   let closePromise: Promise<void> | undefined;
 
-  const assertNotClosing = () => {
-    if (closing) {
-      throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
-    }
-  };
-
   async function closeRuntime(left: ServerProjectRuntime): Promise<void> {
     const others = [...(runtime ? [runtime] : []), ...background.values()];
     // These are shared, so stopping them would also stop the work of another project's agent.
@@ -5002,10 +4987,10 @@ export async function startLocalServer(
         backgroundRuntime: (projectDir) => background.get(projectDir),
         isClosing: () => closing,
         resume: async (projectDir) => {
-          assertNotClosing();
+          assertServerOpen(() => closing);
           // Its turn has just ended: once it is closed, it opens like any other project.
           await ending.get(projectDir);
-          assertNotClosing();
+          assertServerOpen(() => closing);
           const next = background.get(projectDir);
           if (!next) return null;
           background.delete(projectDir);
@@ -5018,7 +5003,7 @@ export async function startLocalServer(
         activate: async (opened) => {
           if (closing) {
             opened.manager.close();
-            throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
+            assertServerOpen(() => true);
           }
           const previous = runtime;
           let next: ServerProjectRuntime;
