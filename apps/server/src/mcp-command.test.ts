@@ -268,6 +268,7 @@ it('gives the key nothing but the tools', async () => {
   const clipId = await readClipId(agent);
   const staged = await agent.call('propose_revision', volume(clipId, 50));
   const { proposalId } = JSON.parse(staged.text) as { proposalId: string };
+  expect((await agent.call('export_sequence')).isError).toBe(true);
   const own = `/api/projects/${kator.projectId}`;
   for (const [method, route] of [
     ['GET', own],

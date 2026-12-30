@@ -1393,3 +1393,11 @@ The fourth and last step of [speech for agents](#speech-for-agents-2026-12-28).
   - **Amendment (owner-approved 2026-12-29):** wire `env.locale`, `fullOnly.crashes` (closed desktop sidecar/panic/UI boundary codes in `<stateDir>/diagnostics/crashes.ndjson`), `recordToolAttempt` origin attribution, and bounded shutdown flushing; extend `kator.diagnostics.v1` and optional `kator.telemetry.v1` `counts.localAiTasks` and `counts.exportBreakdown` rollups (collector-first in `davidsokha/kator-telemetry`) to observe local AI execution backends/errors and export encoder/fallback breakdowns without any content or path leakage.
   - **Payload & collector:** send only a strict closed-allowlist subset (coarse version/OS/locale/RAM/GPU-vendor/VRAM buckets, catalog provider/model names, rolled-up feature counts, and error codes; **Full** adds sanitized crash codes and performance/RTF buckets). Route to a Kator-owned first-party endpoint (`telemetry.kator.app`) with no third-party analytics SDK, discarding IP/User-Agent before storage, and publish exact fields, retention, and IP transport disclosure in `PRIVACY.md` before shipping.
 
+
+## Amendment 2026-12-30 — Creating and exporting a video in one turn
+
+A complete edit can exceed the earlier command budget. Allow 500 commands per edit, 12 successful stages and 400 regular tool calls per turn. Chat can append to its current proposal by validating the combined commands against the same base. This keeps one review decision and one canonical composition.
+
+Chat may defer an approved export until the matching final edit is applied. A subsequent stage clears that intent. MCP has no shared turn and uses complete proposals. Its argument-free export request goes to the active editor under Full access only after the agent has no waiting proposal. The editor retains the export token and destination.
+
+`kator create` initializes a locked new or empty project folder, optionally links a media folder and records the project in Recents. The library reports available providers and the model catalog before a project opens so a user can begin from an empty workspace.

@@ -528,6 +528,58 @@ function clampTrackHeight(height: number): number {
   return Math.round(Math.min(TRACK_HEIGHT_MAX, Math.max(TRACK_HEIGHT_MIN, height)));
 }
 
+/**
+ * Scales track row heights proportionally to fit `availableHeight` without shrinking below
+ * `TRACK_HEIGHT_MIN` or stretching past each track kind's default height.
+ */
+export function computeFitTrackHeights(
+  tracks: readonly TimelineTrackView[],
+  availableHeight: number,
+): Record<string, number> | null {
+  if (tracks.length === 0 || !Number.isFinite(availableHeight) || availableHeight <= 0) return null;
+  const defaults = tracks.map((track) => TRACK_HEIGHT_DEFAULT[track.kind]);
+  const heights = defaults.slice();
+  // Reserve 1px per row for borders/subpixel rounding so the vertical scrollbar clears.
+  const budget = Math.max(0, Math.floor(availableHeight) - tracks.length);
+  const defaultTotal = defaults.reduce((sum, h) => sum + h, 0);
+  if (defaultTotal > budget) {
+    const minTotal = tracks.length * TRACK_HEIGHT_MIN;
+    if (budget <= minTotal) {
+      heights.fill(TRACK_HEIGHT_MIN);
+    } else {
+      let remainingBudget = budget;
+      const flex = new Set(tracks.map((_, i) => i));
+      while (flex.size > 0) {
+        const flexDefaultSum = [...flex].reduce((sum, i) => sum + defaults[i]!, 0);
+        let clampedAny = false;
+        for (const i of [...flex]) {
+          const share = (defaults[i]! / flexDefaultSum) * remainingBudget;
+          if (share <= TRACK_HEIGHT_MIN) {
+            heights[i] = TRACK_HEIGHT_MIN;
+            remainingBudget -= TRACK_HEIGHT_MIN;
+            flex.delete(i);
+            clampedAny = true;
+          }
+        }
+        if (!clampedAny) {
+          for (const i of flex) {
+            heights[i] = Math.max(
+              TRACK_HEIGHT_MIN,
+              Math.floor((defaults[i]! / flexDefaultSum) * remainingBudget),
+            );
+          }
+          break;
+        }
+      }
+    }
+  }
+  const fitted: Record<string, number> = {};
+  for (let i = 0; i < tracks.length; i += 1) {
+    fitted[tracks[i]!.id] = clampTrackHeight(heights[i]!);
+  }
+  return fitted;
+}
+
 function readTrackHeights(): Record<string, number> {
   try {
     const raw: unknown = JSON.parse(window.localStorage.getItem(TRACK_HEIGHTS_KEY) ?? '{}');
@@ -991,10 +1043,14 @@ const TimelineTracks = memo(function TimelineTracks({
   onFindBeats,
   canPaste,
   mediaDropTrackId,
+  trackHeights,
+  setTrackHeight,
 }: {
   /** Read during a drag or from the menu only, so a moving playhead does not redraw the tracks. */
   readonly playheadFrameRef: { readonly current: number };
   readonly mediaDropTrackId?: string | null | undefined;
+  readonly trackHeights: Readonly<Record<string, number>>;
+  readonly setTrackHeight: (trackId: string, height: number | null) => void;
   readonly playheadRef: { readonly current: RationalTime };
   readonly snapping: boolean;
   readonly rippleTrim: boolean;
@@ -1045,18 +1101,6 @@ const TimelineTracks = memo(function TimelineTracks({
   } | null>(null);
   const [, setWaveformRevision] = useState(0);
   const canEdit = Boolean(onSubmitEdit) && !editingDisabled;
-  const [trackHeights, setTrackHeights] = useState<Record<string, number>>(readTrackHeights);
-
-  // Row height is a per-viewer layout preference: it never touches the project.
-  const setTrackHeight = useCallback((trackId: string, height: number | null) => {
-    setTrackHeights((prev) => {
-      const next = { ...prev };
-      if (height === null) delete next[trackId];
-      else next[trackId] = clampTrackHeight(height);
-      writeTrackHeights(next);
-      return next;
-    });
-  }, []);
 
   const startRowResize = useCallback(
     (event: PointerEvent<HTMLDivElement>, trackId: string, startHeight: number) => {
@@ -2082,8 +2126,8 @@ const SnapToggle = memo(function SnapToggle({
   return (
     <ToggleButton
       size="sm"
-      variant={on ? 'export' : 'ghost'}
-      className="kator-btn--icon"
+      variant="ghost"
+      className="kator-btn--icon kator-timeline-toggle"
       pressed={on}
       aria-label={t('timeline.snappingAria')}
       title={t('timeline.snappingTitle')}
@@ -2105,8 +2149,8 @@ const RippleTrimToggle = memo(function RippleTrimToggle({
   return (
     <ToggleButton
       size="sm"
-      variant={on ? 'export' : 'ghost'}
-      className="kator-btn--icon"
+      variant="ghost"
+      className="kator-btn--icon kator-timeline-toggle"
       pressed={on}
       aria-label={t('timeline.rippleTrimAria')}
       title={t('timeline.rippleTrimTitle')}
@@ -2371,24 +2415,52 @@ export const TimelinePanel = memo(function TimelinePanel({
   usePlaybackTicks(playbackClock, following, (time) => {
     playheadRef.current = time;
     playheadFrameRef.current = project ? toFrames(time, project) : 0;
+    // Read scroll geometry before writing marker transforms to avoid forced reflows every frame.
+    followPlayhead(time);
     const px = Math.max(0, rationalTimeToSeconds(time) * zoomPxPerSecond) + LANE_LEAD_PX;
     const transform = `translate3d(${String(px)}px, 0, 0)`;
     for (const marker of playheadMarkerRefs.current) {
       if (marker) marker.style.transform = transform;
     }
-    followPlayhead(time);
   });
 
+  const [trackHeights, setTrackHeights] = useState<Record<string, number>>(readTrackHeights);
+
+  // Row height is a per-viewer layout preference: it never touches the project.
+  const setTrackHeight = useCallback((trackId: string, height: number | null) => {
+    setTrackHeights((prev) => {
+      const next = { ...prev };
+      if (height === null) delete next[trackId];
+      else next[trackId] = clampTrackHeight(height);
+      writeTrackHeights(next);
+      return next;
+    });
+  }, []);
+
   const handleFitToView = useCallback(() => {
-    const width = bodyRef.current?.clientWidth ?? 0;
+    const body = bodyRef.current;
+    const width = body?.clientWidth ?? 0;
     setBodyWidth(width);
     const fitted = computeFitTimelineZoom(durationSeconds, width);
     if (fitted !== null) {
       onZoomChange(fitted);
-      return;
+    } else {
+      onZoomReset();
     }
-    onZoomReset();
-  }, [durationSeconds, onZoomChange, onZoomReset]);
+    if (body && rows.length > 0) {
+      const ruler = body.querySelector<HTMLElement>('.kator-timeline-ruler');
+      const availableHeight = body.clientHeight - (ruler?.offsetHeight ?? 29);
+      const fittedHeights = computeFitTrackHeights(rows, availableHeight);
+      if (fittedHeights) {
+        setTrackHeights((prev) => {
+          const next = { ...prev, ...fittedHeights };
+          writeTrackHeights(next);
+          return next;
+        });
+        body.scrollTop = 0;
+      }
+    }
+  }, [durationSeconds, onZoomChange, onZoomReset, rows]);
 
   function seekFromClientX(clientX: number, rect: DOMRect, intent: SeekIntent = 'commit') {
     if (!project) return;
@@ -2579,6 +2651,7 @@ export const TimelinePanel = memo(function TimelinePanel({
           {proposalPreview ? (
             <Segmented
               size="sm"
+              fit="content"
               ariaLabel={t('review.previewComparisonAria')}
               value={proposalPreview.mode}
               options={[
@@ -2894,6 +2967,8 @@ export const TimelinePanel = memo(function TimelinePanel({
               onSubmitEdit={onSubmitEdit}
               editingDisabled={editingDisabled}
               tracks={rows}
+              trackHeights={trackHeights}
+              setTrackHeight={setTrackHeight}
               mediaDropTrackId={mediaDropTrackId}
               clipsByTrackId={clipsByTrackId}
               mediaById={mediaById}

@@ -137,3 +137,11 @@ PRIVACY.md, the README and [05 — Security and reliability](05-security-reliabi
 
 - Users ask for remote agents.
 - A real agent causes harm that a prompt or limit would have prevented.
+
+## Amendment 2026-12-30 — Creating and exporting a video in one turn
+
+A complete edit can exceed the earlier command budget. Allow 500 commands per edit, 12 successful stages and 400 regular tool calls per turn. Chat can append to its current proposal by validating the combined commands against the same base. This keeps one review decision and one canonical composition.
+
+Chat may defer an approved export until the matching final edit is applied. A subsequent stage clears that intent. MCP has no shared turn and uses complete proposals. Its argument-free export request goes to the active editor under Full access only after the agent has no waiting proposal. The editor retains the export token and destination.
+
+`kator create` initializes a locked new or empty project folder, optionally links a media folder and records the project in Recents. The library reports available providers and the model catalog before a project opens so a user can begin from an empty workspace.

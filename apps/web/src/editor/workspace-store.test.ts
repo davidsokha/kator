@@ -92,7 +92,7 @@ function createFixtureProject(): WorkspaceProjectView {
 describe('workspaceReducer layout and preferences', () => {
   it('clamps panel sizes and zoom within documented bounds', () => {
     let state = createInitialWorkspaceState('client-1');
-    state = workspaceReducer(state, { type: 'set_media_width', width: 999 });
+    state = workspaceReducer(state, { type: 'set_media_width', width: 9999 });
     expect(state.mediaWidth).toBe(LAYOUT_LIMITS.mediaWidth.max);
 
     state = workspaceReducer(state, { type: 'set_media_width', width: 10 });

@@ -13,6 +13,7 @@ import type {
   DiagnosticSettingsResponse,
   EditRequest,
   HardwareInfo,
+  LibraryProviders,
   LocalModelsResponse,
   ProviderAccountsResponse,
   TelemetryCrashCode,
@@ -203,7 +204,8 @@ export interface ProjectCover {
   readonly image: string | null;
 }
 
-export interface LibraryResponse {
+/** An older server leaves the providers out; none are then offered on Home. */
+export interface LibraryResponse extends Partial<LibraryProviders> {
   readonly projectId: string | null;
   readonly projectPath: string | null;
   /** Where new projects are created. */
@@ -742,6 +744,10 @@ export class KatorAgentRpcClient {
     return this.request('GET', `/api/library/cover?${new URLSearchParams({ path }).toString()}`);
   }
 
+  getMediaThumb(path: string): Promise<ProjectCover> {
+    return this.request('GET', `/api/library/thumb?${new URLSearchParams({ path }).toString()}`);
+  }
+
   /** The open project, where new ones go, and the ones opened before. */
   getLibrary(): Promise<LibraryResponse> {
     return this.request('GET', '/api/library');
@@ -1016,6 +1022,11 @@ export class KatorAgentRpcClient {
   /** Takes a project off the recent list; its folder is not touched. */
   async removeProjectFromList(path: string): Promise<void> {
     await this.request('POST', '/api/library/remove', { path });
+  }
+
+  /** Permanently deletes a project folder from disk and removes it from the list. */
+  async deleteProject(path: string): Promise<void> {
+    await this.request('POST', '/api/library/delete', { path });
   }
 
   /** Registers files in place (they are read, never copied or changed). */

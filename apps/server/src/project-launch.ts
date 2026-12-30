@@ -1,3 +1,4 @@
+import { toStageSide } from '@kator/core';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -97,12 +98,20 @@ export interface CreatedProject {
   readonly skipped: number;
 }
 
-/** Creates a project from the media directly inside `mediaDir`, linking originals in place. */
-export function createProjectFromMedia(input: {
+interface CreationOptions {
   readonly projectDir: string;
-  readonly mediaDir: string;
   readonly stateDir: string;
-}): CreatedProject {
+  readonly name?: string;
+  readonly stage?: { width: number; height: number };
+}
+export function createEmptyProject(input: CreationOptions): CreatedProject {
+  return initializeProject(input, { assets: [], skipped: 0 });
+}
+
+/** Links originals from the top level of the media folder. */
+export function createProjectFromMedia(
+  input: CreationOptions & { readonly mediaDir: string },
+): CreatedProject {
   assertNewProjectTarget(input.projectDir);
   if (!fs.existsSync(input.mediaDir) || !fs.statSync(input.mediaDir).isDirectory()) {
     throw new ProjectLaunchError('The media folder does not exist');
@@ -116,22 +125,43 @@ export function createProjectFromMedia(input: {
     );
   }
 
+  return initializeProject(input, scan);
+}
+function initializeProject(
+  input: CreationOptions,
+  scan: Pick<ReturnType<typeof scanMediaFolder>, 'assets' | 'skipped'>,
+): CreatedProject {
+  assertNewProjectTarget(input.projectDir);
+  if (
+    input.stage &&
+    [input.stage.width, input.stage.height].some(
+      (n) => !Number.isInteger(n) || toStageSide(n) !== n,
+    )
+  )
+    throw new ProjectLaunchError('Stage dimensions must be even integers from 16 to 7680');
+  const name = input.name?.trim() ?? projectNameFor(input.projectDir);
+  if (input.name !== undefined && (!name || [...name].length > 80))
+    throw new ProjectLaunchError('A project name needs 1 to 80 characters');
   const projectId = `proj-${crypto.randomBytes(6).toString('hex')}`;
   const { metadata, filmHtml } = buildInitialProject({
     projectId,
-    name: projectNameFor(input.projectDir),
+    name,
+    ...(input.stage ? { stage: input.stage } : {}),
     assets: scan.assets,
   });
   fs.mkdirSync(input.projectDir, { recursive: true });
   const runtimeDir = runtimeDirFor(input.stateDir, projectId, input.projectDir);
-  const { manager, lock } = openLocked(input, () => ({
-    manager: ProjectManager.initialize({
-      projectDir: input.projectDir,
-      runtimeDir,
-      metadata,
-      initialFilmHtml: filmHtml,
-    }),
-  }));
+  const { manager, lock } = openLocked(input, () => {
+    assertNewProjectTarget(input.projectDir);
+    return {
+      manager: ProjectManager.initialize({
+        projectDir: input.projectDir,
+        runtimeDir,
+        metadata,
+        initialFilmHtml: filmHtml,
+      }),
+    };
+  });
   return { manager, lock, metadata, runtimeDir, skipped: scan.skipped };
 }
 

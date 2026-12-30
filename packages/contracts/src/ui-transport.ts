@@ -45,11 +45,13 @@ export interface ProposalStagedNotice {
 }
 
 /**
- * Asks the window of a chat to export the saved project, once the user or Full access allowed it.
- * It names no file or folder: the window uses the user's own export folder.
+ * Asks the window of a chat (or an outside MCP agent in Full access) to export the saved project,
+ * once the user or Full access allowed it. It names no file or folder: the window uses the user's
+ * own export folder.
  */
 export interface StartExportRequest {
   readonly tool: 'start_export';
+  readonly source: 'chat' | 'outside';
 }
 
 /** One command addressed by the server to exactly one registered window. */

@@ -1,3 +1,4 @@
+import { MAX_EDIT_COMMANDS } from '@kator/contracts';
 import type {
   ClipLook,
   DiagnosticEntry,
@@ -793,10 +794,14 @@ export function validateEditRequest(raw: unknown): EditRequest {
     );
   }
   const rawCommands = raw['commands'];
-  if (!Array.isArray(rawCommands) || rawCommands.length === 0 || rawCommands.length > 100) {
+  if (
+    !Array.isArray(rawCommands) ||
+    rawCommands.length === 0 ||
+    rawCommands.length > MAX_EDIT_COMMANDS
+  ) {
     throw new CoreValidationError(
       'UNSUPPORTED_MUTATION',
-      'EditRequest.commands must contain between 1 and 100 commands',
+      `EditRequest.commands must contain between 1 and ${MAX_EDIT_COMMANDS} commands`,
     );
   }
   const commands = rawCommands.map((item) => {

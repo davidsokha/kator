@@ -596,7 +596,7 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     const second = await moveTo('90');
     expect(second.isError).toBe(false);
     expect(read(second).warnings).toMatchObject([{ code: 'TIMELINE_GAP' }]);
-    expect(read(second).note).toContain('nothing is kept');
+    expect(read(second).note).toContain('Updated the staged edit');
     expect(statusOf(read(cut).proposalId)).toBe('superseded');
     expect(pm.store.getProposal(read(second).proposalId)?.diff.diagnostics).toHaveLength(1);
     await expect(pm.approveProposal(read(cut).proposalId, rev)).rejects.toThrow('replaced');
@@ -614,6 +614,7 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     expect(statusOf(read(second).proposalId)).toBe('reviewable');
     expect(pm.store.listProposals('proj-rc')).toHaveLength(count);
 
+    for (let i = 0; i < 9; i++) expect((await moveTo(String(i + 1))).isError).toBe(false);
     const third = await moveTo('0');
     expect(read(third).warnings).toEqual([]);
     expect(state.stagedProposal?.proposalId).toBe(read(third).proposalId);

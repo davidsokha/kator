@@ -41,13 +41,14 @@ function show(projects = [item('Mine'), item('Other'), item('Gone', false)]) {
 }
 
 async function openMenu(name: string) {
-  fireEvent.click(screen.getByRole('button', { name: `Actions for ${name}` }));
+  const row = screen.getByRole('button', { name: new RegExp(`^${name}`) }).closest('li')!;
+  fireEvent.contextMenu(row, { clientX: 20, clientY: 20 });
   const menu = await screen.findByRole('menu', { hidden: true });
   return within(menu).getAllByRole('menuitem', { hidden: true });
 }
 const labels = (entries: HTMLElement[]) => entries.map((entry) => entry.textContent);
 
-it('offers only what applies to a project, in both views', async () => {
+it('offers only what applies to a project', async () => {
   show();
   expect(labels(await openMenu('Mine'))).toEqual(['Rename…', 'Duplicate']);
   cleanup();
@@ -55,7 +56,6 @@ it('offers only what applies to a project, in both views', async () => {
   expect(labels(await openMenu('Other'))).toEqual(['Rename…', 'Duplicate', 'Remove from list…']);
   cleanup();
   show();
-  fireEvent.click(screen.getByRole('button', { name: 'List' }));
   expect(labels(await openMenu('Gone'))).toEqual(['Remove from list…']);
 });
 
@@ -119,6 +119,43 @@ it('says that removing deletes nothing, and removes only after the answer', asyn
   dialog = await screen.findByRole('dialog', { hidden: true });
   fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Remove' }));
   await waitFor(() => expect(onRemove).toHaveBeenCalledWith('/p/Other'));
+});
+
+it('deletes a project only after confirmation and keeps the open project undeletable', async () => {
+  const onDelete = vi.fn(async () => {});
+  const renderWithDelete = () =>
+    render(
+      <ProjectStart
+        library={{
+          projectId: 'p',
+          projectPath: '/p/Mine',
+          projectsDir: '/p',
+          projects: [item('Mine'), item('Other')],
+        }}
+        listFolder={vi.fn()}
+        onCreate={vi.fn(async () => {})}
+        onCreateWithMedia={vi.fn(async () => {})}
+        onOpen={vi.fn(async () => {})}
+        onRename={vi.fn(async () => {})}
+        onDuplicate={vi.fn(async () => {})}
+        onRemove={vi.fn(async () => {})}
+        onDelete={onDelete}
+      />,
+    );
+  renderWithDelete();
+  expect(labels(await openMenu('Mine'))).not.toContain('Delete project…');
+  cleanup();
+  renderWithDelete();
+  const entries = await openMenu('Other');
+  const del = entries.find((e) => e.textContent === 'Delete project…')!;
+  expect(del).toBeTruthy();
+  expect(del.getAttribute('data-agent-confirm')).toBeTruthy();
+  fireEvent.click(del);
+  const dialog = await screen.findByRole('dialog', { hidden: true });
+  expect(dialog.textContent).toContain('Delete “Other”?');
+  expect(dialog.textContent).toContain('Original media files outside it are not touched.');
+  fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Delete project' }));
+  await waitFor(() => expect(onDelete).toHaveBeenCalledWith('/p/Other'));
 });
 
 it('opens the folder from the desktop app', async () => {

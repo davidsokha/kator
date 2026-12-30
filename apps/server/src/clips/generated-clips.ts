@@ -2,12 +2,15 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   DiagnosticLocalTaskErrorCode,
   MediaAssetRecord,
   ProjectMetadata,
 } from '@kator/contracts';
+import { editFrameGrid, joinFrames } from '../agent/edit-frames.js';
+import type { ContactSheetResult } from '../agent/media-context.js';
 import type { DiagnosticEventInput } from '../diagnostics/diagnostics-store.js';
 import { WaitingJobs } from '../agent/waiting-jobs.js';
 import type { LocalModelManager } from '../local-models.js';
@@ -24,7 +27,9 @@ export const GENERATED_CLIPS_DIR = 'generated-clips';
 /** An agent must be able to read a page back in one reply of its tools. */
 export const MAX_CLIP_PAGE_BYTES = 24 * 1024;
 export const MAX_CLIP_SECONDS = 30;
+export const MAX_CLIP_PREVIEW_FRAMES = 6;
 const MIN_CLIP_SECONDS = 0.1;
+const PREVIEW_TIMEOUT_MS = 60_000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGES_BYTES = 24 * 1024 * 1024;
 /** Larger frames are drawn with this many pixels and enlarged by the exporter. */
@@ -83,6 +88,11 @@ export interface ClipRequest {
   readonly html: string;
   readonly name: string;
   readonly seconds: number;
+  readonly previewAt?: readonly number[];
+}
+
+export interface ClipPreviewResult extends ContactSheetResult {
+  readonly preview: true;
 }
 
 export function parseClipRequest(args: Readonly<Record<string, unknown>>): ClipRequest {
@@ -99,6 +109,24 @@ export function parseClipRequest(args: Readonly<Record<string, unknown>>): ClipR
   }
   const name = clipName(args['name']);
   if (!name) throw refuse('make_clip needs a short name');
+  const rawPreview = args['previewAt'];
+  if (rawPreview !== undefined) {
+    if (
+      !Array.isArray(rawPreview) ||
+      rawPreview.length < 1 ||
+      rawPreview.length > MAX_CLIP_PREVIEW_FRAMES ||
+      !rawPreview.every(
+        (item): item is number =>
+          typeof item === 'number' && Number.isFinite(item) && item >= 0 && item <= seconds,
+      )
+    ) {
+      throw refuse(
+        `previewAt must be 1 to ${String(MAX_CLIP_PREVIEW_FRAMES)} times in seconds between 0 and ${String(seconds)}`,
+      );
+    }
+    const sorted = [...new Set(rawPreview.map((t) => Number(t.toFixed(3))))].sort((a, b) => a - b);
+    return { html, name, seconds, previewAt: sorted };
+  }
   return { html, name, seconds };
 }
 
@@ -143,6 +171,7 @@ async function encodeFrames(
 ): Promise<void> {
   const colour = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'];
   const rate = `${String(timebase.rateNumerator)}/${String(timebase.rateDenominator)}`;
+  const gop = String(Math.max(1, Math.round(timebase.rateNumerator / timebase.rateDenominator)));
   const child = spawn(
     resolveRuntimeTool('ffmpeg'),
     [
@@ -150,7 +179,21 @@ async function encodeFrames(
       ...['-i', 'pipe:0', '-an', '-map_metadata', '-1', '-fflags', '+bitexact'],
       '-vf',
       `scale=${String(size.width)}:${String(size.height)}:out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p`,
-      ...['-c:v', 'libx264', '-preset', 'medium', '-crf', '14', ...colour, '-color_range', 'tv'],
+      ...[
+        '-c:v',
+        'libx264',
+        '-preset',
+        'medium',
+        '-crf',
+        '14',
+        '-g',
+        gop,
+        '-bf',
+        '0',
+        ...colour,
+        '-color_range',
+        'tv',
+      ],
       ...['-movflags', '+faststart', '-f', 'mp4', target],
     ],
     { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true },
@@ -231,6 +274,43 @@ export class GeneratedClipMaker {
     return file;
   }
 
+  /** Downloads and verifies the sandboxed browser used by `make_clip`, once user consent is granted. */
+  async install(): Promise<{
+    readonly status: 'already_installed' | 'installed';
+    readonly downloadMb?: number;
+  }> {
+    if (await this.browser()) {
+      return { status: 'already_installed' };
+    }
+    const offered = clipBrowserPackage();
+    if (!offered) {
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        'Generated clips are not available on this kind of computer. Tell the user.',
+        503,
+      );
+    }
+    if (!this.models) {
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        'Generated clips cannot be installed in this runtime. Tell the user to open Settings -> Local AI -> Generated clips.',
+        503,
+      );
+    }
+    await this.models.installDownload(CLIP_BROWSER_ID, true);
+    if (!(await this.browser())) {
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        'Generated clips finished downloading, but the browser could not be verified.',
+        503,
+      );
+    }
+    return {
+      status: 'installed',
+      downloadMb: Math.round((offered.downloadBytes ?? offered.totalBytes) / 1e6),
+    };
+  }
+
   async make(input: {
     readonly request: ClipRequest;
     readonly metadata: ProjectMetadata;
@@ -253,7 +333,7 @@ export class GeneratedClipMaker {
       throw new ServerOperationError(
         'PROVIDER_UNAVAILABLE',
         offered
-          ? `Generated clips need a browser that is not installed yet. Tell the user to open Settings → Local AI → Generated clips and download it (about ${String(Math.round((offered.downloadBytes ?? offered.totalBytes) / 1e6))} MB, from Google), then ask again.`
+          ? `Generated clips need a browser that is not installed yet (about ${String(Math.round((offered.downloadBytes ?? offered.totalBytes) / 1e6))} MB, from Google). In Kator's chat you can call install_local_model with modelId "clip-browser" to download it with user approval, or tell the user to install it in Settings → Local AI → Generated clips.`
           : 'Generated clips are not available on this kind of computer. Tell the user.',
         503,
       );
@@ -277,6 +357,94 @@ export class GeneratedClipMaker {
         ),
       input.signal,
     );
+  }
+
+  /** Renders only the requested `previewAt` timestamps as a fast JPEG contact sheet without saving a clip. */
+  async preview(input: {
+    readonly request: ClipRequest;
+    readonly metadata: ProjectMetadata;
+    readonly stage: { readonly width: number; readonly height: number };
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<ClipPreviewResult> {
+    const { request, metadata } = input;
+    const previewAt = request.previewAt;
+    if (!previewAt || previewAt.length === 0) {
+      throw refuse('previewAt must contain at least one timestamp');
+    }
+    const executable = await this.browser();
+    if (!executable) {
+      const offered = clipBrowserPackage();
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        offered
+          ? `Generated clips need a browser that is not installed yet (about ${String(Math.round((offered.downloadBytes ?? offered.totalBytes) / 1e6))} MB, from Google). In Kator's chat you can call install_local_model with modelId "clip-browser" to download it with user approval, or tell the user to install it in Settings → Local AI → Generated clips.`
+          : 'Generated clips are not available on this kind of computer. Tell the user.',
+        503,
+      );
+    }
+    const { width, height } = input.stage;
+    const html = withProjectImages(request.html, metadata.assets);
+    const grid = editFrameGrid(previewAt.length, { width, height });
+    const scale = Math.min(1, grid.tileWidth / width, grid.tileHeight / height);
+    const timeout = AbortSignal.timeout(PREVIEW_TIMEOUT_MS);
+    const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-clip-preview-'));
+    try {
+      const pictures = new Set<string>();
+      let notes: readonly string[] = [];
+      const tiles: Record<string, unknown>[] = [];
+      await withClipPage(
+        {
+          html,
+          executable,
+          width,
+          height,
+          scale,
+          signal,
+          fontScript: pageFontScript(request.html),
+        },
+        async (page) => {
+          for (let index = 0; index < previewAt.length; index += 1) {
+            const seconds = previewAt[index]!;
+            const png = await page.frame(seconds * 1000);
+            if (pictures.size < 2) pictures.add(createHash('sha1').update(png).digest('hex'));
+            fs.writeFileSync(path.join(work, `${String(index).padStart(2, '0')}.png`), png);
+            tiles.push({
+              cell: index,
+              row: Math.floor(index / grid.cols),
+              col: index % grid.cols,
+              seconds,
+            });
+          }
+          notes = page.messages();
+        },
+      );
+      const image = await joinFrames(work, grid, signal);
+      const still =
+        previewAt.length > 1 && pictures.size === 1
+          ? ['Nothing moves: every previewed frame is the same']
+          : [];
+      const allNotes = [...still, ...notes];
+      return {
+        preview: true,
+        legend: {
+          preview: true,
+          name: request.name,
+          seconds: request.seconds,
+          grid: { ...grid, order: 'row-major, left to right then top to bottom' },
+          tiles,
+          ...(allNotes.length ? { notes: allNotes } : {}),
+          note: 'Still preview only — no video clip was saved. Inspect framing, colors, contrast, and motion across timestamps, fix any issues, then call make_clip without previewAt to render the full clip.',
+        },
+        image: { mimeType: 'image/jpeg', base64: image.toString('base64') },
+      };
+    } catch (error) {
+      throw clipFailure(error);
+    } finally {
+      await fs.promises
+        .rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+        .catch(() => undefined);
+    }
   }
 
   /** Waits for a clip that an earlier call left running. */

@@ -73,6 +73,7 @@ export function buildProjectSummary(input: {
   readonly projectDir: string;
   readonly metadata: ProjectMetadata;
   readonly document: ParsedFilmDocument;
+  readonly shotFiles?: Readonly<Record<string, string>> | undefined;
   readonly cursor?: unknown;
 }) {
   const { metadata, document } = input;
@@ -89,7 +90,7 @@ export function buildProjectSummary(input: {
       ),
     )
     .sort((a, b) => compareRationalTime(a.clip.at, b.clip.at));
-  const templateProps = readTemplateProps(input.projectDir, document);
+  const templateProps = readTemplateProps(input.projectDir, document, input.shotFiles);
 
   const describe = ({ scope, trackId, clip }: (typeof ordered)[number]) => {
     const asset = metadata.assets.find(

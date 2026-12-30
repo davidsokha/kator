@@ -3,8 +3,10 @@ import {
   mayStage,
   automaticProposal,
   outsideProposal,
+  queuedExportProposalId,
   type EditMode,
   type AuthorizedTurn,
+  type SentTurn,
 } from './editor/auto-edit.js';
 import type { SoundLibraryApi } from './editor/SoundLibrary.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -17,6 +19,7 @@ import type {
   UiCommandResult,
   ProviderCatalogEntry,
   ProviderKind,
+  StartExportRequest,
   TranslationProviderKind,
   SoundEffectId,
 } from '@kator/contracts';
@@ -207,6 +210,24 @@ function defaultModelForProvider(provider: ProviderKind): string {
   return provider === 'mock' ? 'mock-v1' : '';
 }
 
+/** A prompt from Home, on its way to the chat of the project created for it. */
+interface PendingStart {
+  readonly projectId: string;
+  readonly prompt: string;
+  /** It is in the chat's composer, where it stays if it is not sent. */
+  readonly drafted: boolean;
+  /** `held` leaves it for the person to send, because some of its media did not come in. */
+  readonly state: 'importing' | 'ready' | 'held';
+  readonly mediaIds: readonly string[];
+}
+
+/** An export the agent asked for with an edit, started when that edit is accepted. */
+interface QueuedExport {
+  readonly proposalId: string;
+  readonly projectId: string;
+  readonly chatId: string | null;
+}
+
 /** About a second of status checks. */
 const POLL_FAILURES_SHOWN = 5;
 
@@ -242,9 +263,12 @@ export function App() {
   const [token, setToken] = useState('');
   const [projectId, setProjectId] = useState('');
   const [projectSnap, setProjectSnap] = useState<ProjectSnapshotResponse | null>(null);
+  const [library, setLibrary] = useState<LibraryResponse | null>(null);
+  // Home needs the providers before there is a project.
+  const providerSource = projectSnap ?? library;
   const [disabledProviders, setDisabledProviders] = useState(readDisabledProviders);
   const installedProviders = PROVIDER_OPTIONS.filter((option) =>
-    projectSnap?.availableProviders?.includes(option.value),
+    providerSource?.availableProviders?.includes(option.value),
   );
   const providerOptions = installedProviders.filter(
     (option) => !disabledProviders.includes(option.value),
@@ -253,7 +277,7 @@ export function App() {
     providerOptions.find((option) => option.value === providerChoice)?.value ??
     providerOptions[0]?.value ??
     null;
-  const providerCatalog: readonly ProviderCatalogEntry[] = projectSnap?.providerCatalog ?? [];
+  const providerCatalog: readonly ProviderCatalogEntry[] = providerSource?.providerCatalog ?? [];
   const providerModelOptions = useMemo(
     () =>
       provider ? (providerCatalog.find((entry) => entry.provider === provider)?.models ?? []) : [],
@@ -346,7 +370,6 @@ export function App() {
   const [devMediaEntries, setDevMediaEntries] = useState<readonly DevLocalMediaEntry[]>([]);
   const [localFixture, setLocalFixture] = useState<WorkspaceProjectView | null>(null);
   const [rpcError, setRpcError] = useState<string | null>(null);
-  const [library, setLibrary] = useState<LibraryResponse | null>(null);
   const [importProgress, setImportProgress] = useState<MediaImportProgress | null>(null);
   const [uploadProgress, setUploadProgress] = useState<MediaUploadProgress | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
@@ -367,11 +390,12 @@ export function App() {
   const lastGrantRetryRef = useRef(0);
   const lastProcessedSeqRef = useRef(0);
   const turnStartedAtRef = useRef<number | null>(null);
-  /** Written while the agent worked; sent when the turn ends. */
+  /** Written while the agent worked; sent when the turn ends (or immediately on steer). */
   const [queuedMessage, setQueuedMessage] = useState<{
     readonly text: string;
     readonly context: string | null;
     readonly media: readonly ChatMediaRef[];
+    readonly steering?: boolean;
   } | null>(null);
   const [attachedIds, setAttachedIds] = useState<readonly string[]>([]);
   /** Status checks that failed in a row, and the error they put on screen. */
@@ -484,6 +508,48 @@ export function App() {
         : null,
     [token, serverUrl],
   );
+  const waitingForCatalog =
+    Boolean(client) && installedProviders.length > 0 && providerCatalog.length === 0;
+  useEffect(() => {
+    if (!waitingForCatalog || !client) return;
+    let cancelled = false;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts += 1;
+      if (cancelled || attempts > 8) {
+        window.clearInterval(timer);
+        return;
+      }
+      if (projectSnap) {
+        void client
+          .getProjectSnapshot(projectSnap.metadata.projectId)
+          .then((snap) => {
+            const nextCatalog = snap.providerCatalog;
+            if (!cancelled && nextCatalog && nextCatalog.length > 0) {
+              setProjectSnap((current) =>
+                current && current.metadata.projectId === snap.metadata.projectId
+                  ? { ...current, providerCatalog: nextCatalog }
+                  : current,
+              );
+            }
+          })
+          .catch(() => {});
+      } else {
+        void client
+          .getLibrary()
+          .then((next) => {
+            if (!cancelled && (next.providerCatalog?.length ?? 0) > 0) {
+              setLibrary(next);
+            }
+          })
+          .catch(() => {});
+      }
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [waitingForCatalog, client, projectSnap?.metadata.projectId]);
   const dubbingClient = useMemo(
     () => (token && serverUrl ? new DubbingClient({ baseUrl: serverUrl, token }) : undefined),
     [token, serverUrl],
@@ -493,10 +559,18 @@ export function App() {
   type EditConsent = { mode: 'auto' | 'full' };
   const consent = useRef<EditConsent | null>(editMode === 'propose' ? null : { mode: editMode });
   /** The turn sent from this window. The edit mode in effect when it needs a decision applies. */
-  const ownTurn = useRef<Omit<AuthorizedTurn, 'mode'> | null>(null);
+  const ownTurn = useRef<SentTurn | null>(null);
   function authorizedTurn(): AuthorizedTurn | null {
     return ownTurn.current && consent.current && { ...ownTurn.current, ...consent.current };
   }
+  /** In memory only, so a reload or another chat never starts an export by itself. */
+  const queuedExportRef = useRef<QueuedExport | null>(null);
+  const [queuedExport, setQueuedExportState] = useState<QueuedExport | null>(null);
+  function setQueuedExport(next: QueuedExport | null) {
+    queuedExportRef.current = next;
+    setQueuedExportState(next);
+  }
+  const [pendingStart, setPendingStart] = useState<PendingStart | null>(null);
   const [automatic, setAutomatic] = useState<{
     proposal: ProposalRecord;
     consent: EditConsent;
@@ -536,6 +610,7 @@ export function App() {
     savedMessagesRef.current = messages;
     lastProcessedSeqRef.current = 0;
     ownTurn.current = null;
+    setQueuedExport(null);
     setChats(saved);
     setOpenChat({ projectId: ownerId, id });
     setReadingChat(null);
@@ -629,6 +704,10 @@ export function App() {
 
   const refreshProjectRef = useRef<typeof handleRefreshProject>(() => Promise.resolve(undefined));
   refreshProjectRef.current = handleRefreshProject;
+  const refreshLibraryRef = useRef(refreshLibrary);
+  refreshLibraryRef.current = refreshLibrary;
+  const hasProjectRef = useRef(false);
+  hasProjectRef.current = projectSnap !== null;
   const providerAccountsApi = useMemo<ProviderAccountsApi | undefined>(
     () =>
       client
@@ -643,7 +722,10 @@ export function App() {
             install: (kind) => client.changeProviderAccount(kind, 'install'),
             cancelInstall: (kind) => client.changeProviderAccount(kind, 'cancel-install'),
             signOut: (kind) => client.changeProviderAccount(kind, 'sign-out'),
-            onChanged: () => void refreshProjectRef.current({ background: true }),
+            onChanged: () => {
+              if (hasProjectRef.current) void refreshProjectRef.current({ background: true });
+              else void refreshLibraryRef.current();
+            },
           }
         : undefined,
     [client],
@@ -829,9 +911,9 @@ export function App() {
     window.addEventListener('pageshow', onPageShow);
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
-  const startAgentExport = useRef<() => Promise<UiCommandResult>>(() =>
-    Promise.resolve({ ok: false, error: { code: 'UNAVAILABLE', message: 'Not ready' } }),
-  );
+  const startAgentExport = useRef<
+    (source: StartExportRequest['source']) => Promise<UiCommandResult>
+  >(() => Promise.resolve({ ok: false, error: { code: 'UNAVAILABLE', message: 'Not ready' } }));
   const applyOutsideEdit = useRef<(proposalId: string) => Promise<void>>(() => Promise.resolve());
   useEffect(() => {
     if (!client || !uiProjectId) return undefined;
@@ -841,7 +923,7 @@ export function App() {
       projectId: uiProjectId,
       clientId: uiClientId,
       onProposalStaged: (proposalId) => applyOutsideEdit.current(proposalId),
-      onStartExport: () => startAgentExport.current(),
+      onStartExport: (source) => startAgentExport.current(source),
     });
     window.addEventListener('pagehide', stop);
     return () => {
@@ -925,6 +1007,21 @@ export function App() {
 
     if (ownTurn.current?.sessionId === detail.session.sessionId) {
       const authorized = authorizedTurn();
+      const exportAfter = queuedExportProposalId(ownTurn.current, detail);
+      // A turn with a new edit replaces the one an earlier export waited for.
+      if (exportAfter) {
+        setQueuedExport({
+          proposalId: exportAfter,
+          projectId: detail.session.projectId,
+          chatId: openChat?.id ?? null,
+        });
+      } else if (
+        detail.events.some(
+          (e) => e.seq > lastProcessedSeqRef.current && e.type === 'proposal.staged',
+        )
+      ) {
+        setQueuedExport(null);
+      }
       ownTurn.current = null;
       const proposal = authorized && automaticProposal(authorized, detail);
       if (proposal && consent.current) setAutomatic({ proposal, consent: consent.current });
@@ -1292,6 +1389,8 @@ export function App() {
     setQueuedMessage(null);
     setAttachedIds([]);
     ownTurn.current = null;
+    setQueuedExport(null);
+    setPendingStart(null);
     setAutomatic(null);
     setSessionSnap(null);
     setChatMessages([]);
@@ -1406,8 +1505,9 @@ export function App() {
         refusedLogos: imported.refusedLogos,
         logosWithText: imported.logosWithText,
         alreadyThere: imported.existingIds.length,
+        mediaIds: [...imported.importedIds, ...imported.existingIds],
       };
-      placeIds = [...imported.importedIds, ...imported.existingIds];
+      placeIds = outcome.mediaIds ?? [];
       const state = imported.result ?? displayRef.current;
       if (imported.result) {
         // The timeline is unchanged, so steps that undo by restoring still apply to it.
@@ -1586,7 +1686,14 @@ export function App() {
     } else {
       void handleRefreshProject();
     }
-    return { unreadable, refusedLogos, logosWithText, alreadyThere, cancelled };
+    return {
+      unreadable,
+      refusedLogos,
+      logosWithText,
+      alreadyThere,
+      mediaIds: placeIds,
+      cancelled,
+    };
   }
 
   /**
@@ -1643,6 +1750,7 @@ export function App() {
 
   async function handleCancelSession() {
     ownTurn.current = null;
+    setQueuedExport(null);
     if (!client || !projectSnap || !sessionSnap) return;
     setRpcError(null);
     try {
@@ -2130,8 +2238,15 @@ export function App() {
     decisionInFlight.current = true;
     setDeciding(proposalId);
     setRpcError(null);
+    const queued =
+      queuedExportRef.current?.proposalId === proposalId &&
+      queuedExportRef.current.projectId === projectId
+        ? queuedExportRef.current
+        : null;
+    let exportRefused = false;
     try {
       if (rejection !== undefined) {
+        if (queued) setQueuedExport(null);
         await client.rejectProposal(projectId, proposalId, rejection);
       } else {
         const { proposal: fresh, comparison } = await client.getProposalReview(
@@ -2170,12 +2285,31 @@ export function App() {
         if (chatHistoryOwnerRef.current !== projectId) return;
         recordRestoreStep(activeRevision, result, proposalId, beforeApprove);
         applyAcceptedState(result);
+        // Taken first, so that it starts at most one export.
+        if (queued && queuedExportRef.current === queued) {
+          setQueuedExport(null);
+          if (exportRunningRef.current) exportRefused = true;
+          else if (isAcceptedMutation(result)) {
+            const outputDirectory = readStoredExportLocation();
+            setExportChatId(queued.chatId);
+            // A refusal is shown as a failed export.
+            void beginExport({
+              ...(outputDirectory ? { outputDirectory } : {}),
+              projectId,
+              expectedRevision: result.metadata.activeRevision,
+            }).catch(() => {});
+          }
+        }
       }
       if (chatHistoryOwnerRef.current !== projectId) return;
       setPreferredPreviewMode('after');
       await handleRefreshProject();
+      if (exportRefused && chatHistoryOwnerRef.current === projectId) {
+        setRpcError(t('agent.exportQueuedBusy'));
+      }
     } catch (error) {
       if (chatHistoryOwnerRef.current !== projectId) return;
+      if (queued && queuedExportRef.current === queued) setQueuedExport(null);
       setRpcError(error instanceof Error ? error.message : String(error));
       await handleRefreshProject({ background: true });
     } finally {
@@ -2656,23 +2790,100 @@ export function App() {
     setQueuedMessage(null);
   }
 
-  // The waiting message follows a finished turn. After a stop or a failure it may no longer fit,
-  // so it goes back to the composer instead.
+  function steerQueuedMessage() {
+    if (!queuedMessage || queuedMessage.steering) return;
+    setQueuedMessage((current) => (current ? { ...current, steering: true } : null));
+    setQueuedExport(null);
+    void handleCancelSession();
+  }
+
+  // The waiting message follows a finished turn (or interrupts and redirects it when steering).
+  // After an unprompted stop or failure it goes back to the composer instead.
   useEffect(() => {
     if (!queuedMessage || agentRunning || automatic || deciding !== null || pendingEdits > 0)
       return;
     const last = chatMessages.at(-1);
-    if (last?.failed || last?.notice === 'agent.sessionCancelled') {
+    if (last?.failed || (!queuedMessage.steering && last?.notice === 'agent.sessionCancelled')) {
       returnQueuedMessage();
       return;
     }
+    const activeRev = projectSnap?.metadata.activeRevision;
+    const refining =
+      activeRev &&
+      activeProposal?.status === 'reviewable' &&
+      activeProposal.baseRevision === activeRev
+        ? activeProposal.proposalId
+        : undefined;
     setQueuedMessage(null);
     void handleSendMessage(queuedMessage.text, {
       context: queuedMessage.context,
       media: queuedMessage.media,
       keepDraft: true,
+      ...(refining ? { refiningProposalId: refining } : {}),
     });
-  }, [queuedMessage, agentRunning, automatic, deciding, pendingEdits, chatMessages]);
+  }, [
+    queuedMessage,
+    agentRunning,
+    automatic,
+    deciding,
+    pendingEdits,
+    chatMessages,
+    activeProposal,
+    projectSnap?.metadata.activeRevision,
+  ]);
+
+  const promptStarted = useRef<string | null>(null);
+  // A prompt from Home waits in the composer of its new chat and is sent once the project, the
+  // chat and the media are there. Whatever stops it leaves it there to be sent by hand.
+  useEffect(() => {
+    if (
+      !pendingStart ||
+      chatProjectId !== pendingStart.projectId ||
+      openChat?.projectId !== pendingStart.projectId
+    )
+      return;
+    if (!pendingStart.drafted) {
+      setPrompt(pendingStart.prompt);
+      setPendingStart({ ...pendingStart, drafted: true });
+      return;
+    }
+    // Changed or sent by hand meanwhile.
+    if (prompt !== pendingStart.prompt || agentRunning) {
+      setPendingStart(null);
+      return;
+    }
+    if (pendingStart.state === 'importing') return;
+    if (pendingStart.state === 'held' || !provider) {
+      setAttachedIds(pendingStart.mediaIds);
+      setPendingStart(null);
+      return;
+    }
+    const media = (workspaceProject?.media ?? [])
+      .filter(({ id }) => pendingStart.mediaIds.includes(id))
+      .map(({ id, name }) => ({ id, name }));
+    if (
+      media.length < pendingStart.mediaIds.length ||
+      pendingEdits > 0 ||
+      automatic ||
+      deciding !== null
+    )
+      return;
+    setPendingStart(null);
+    if (promptStarted.current === pendingStart.projectId) return;
+    promptStarted.current = pendingStart.projectId;
+    void handleSendMessage(pendingStart.prompt, { context: null, media });
+  }, [
+    pendingStart,
+    chatProjectId,
+    openChat,
+    prompt,
+    agentRunning,
+    provider,
+    workspaceProject,
+    pendingEdits,
+    automatic,
+    deciding,
+  ]);
 
   const handleCancelExport = useCallback(() => {
     if (!client || !projectSnap || !exportJobId) return;
@@ -2709,6 +2920,7 @@ export function App() {
         queuedMessage: null,
         pendingPermission: null,
         decisionBusy: true,
+        queuedExportProposalId: undefined,
         elsewhere: {
           needsPermission: askedPermission !== null,
           onReturn: () => setReadingChat(null),
@@ -2727,6 +2939,7 @@ export function App() {
           exportChatId !== null && exportChatId === shownChatId ? exportState : undefined
         }
         onCancelExport={exportJobId ? handleCancelExport : undefined}
+        queuedExportProposalId={queuedExport?.proposalId}
         onResolvePermission={(permissionId, approved) =>
           void handleResolvePermission(permissionId, approved)
         }
@@ -2769,6 +2982,7 @@ export function App() {
         }
         queuedMessage={queuedMessage}
         onEditQueued={returnQueuedMessage}
+        onSteerQueued={steerQueuedMessage}
         onRetry={() => {
           const last = chatMessages.findLast(({ role }) => role === 'user');
           if (last)
@@ -3003,17 +3217,27 @@ export function App() {
     void refreshLibrary();
   }, [pendingEdits, exportState.status, exportJobId, refreshLibrary]);
 
-  /** Starts an export of the saved project. A refusal is shown as a failed export and thrown. */
+  const exportRunningRef = useRef(false);
+  exportRunningRef.current = exportState.status === 'running' || Boolean(exportJobId);
+  /**
+   * Starts an export of the saved project. A refusal is shown as a failed export and thrown.
+   * `expectedRevision` names a revision accepted since the last render.
+   */
   const beginExport = useCallback(
-    async (options: ExportOptions): Promise<void> => {
+    async (
+      options: ExportOptions & {
+        readonly projectId?: string;
+        readonly expectedRevision?: string;
+      },
+    ): Promise<void> => {
       if (!client || !projectSnap) return;
       setExportState({ status: 'running', progress: 0 });
       const outputFilename =
         options.outputFilename ?? exportFilename(projectSnap.metadata.name) ?? undefined;
       try {
         const job = await client.startExport(
-          projectSnap.metadata.projectId,
-          projectSnap.metadata.activeRevision,
+          options.projectId ?? projectSnap.metadata.projectId,
+          options.expectedRevision ?? projectSnap.metadata.activeRevision,
           {
             ...(outputFilename ? { outputFilename } : {}),
             ...(options.outputDirectory ? { outputDirectory: options.outputDirectory } : {}),
@@ -3056,11 +3280,14 @@ export function App() {
   );
 
   // The agent only asks; what is exported, and to which folder, is decided here.
-  startAgentExport.current = async () => {
+  startAgentExport.current = async (source) => {
     const refuse = (message: string): UiCommandResult => ({
       ok: false,
       error: { code: 'UNAVAILABLE', message },
     });
+    if (source === 'outside' && consent.current?.mode !== 'full') {
+      return refuse('Ask the user to export, or choose Full access in Kator.');
+    }
     if (!client || !projectSnap) return refuse('No project is open in this window.');
     if (hasUnreconciled) return refuse('The project needs recovery before it can be exported.');
     if (exportState.status === 'running' || exportJobId) {
@@ -3069,7 +3296,7 @@ export function App() {
     if (pendingEdits > 0 || deciding !== null || mutationInFlightRef.current) {
       return refuse('Kator is saving a change. Try the export again in a moment.');
     }
-    setExportChatId(openChat?.id ?? null);
+    setExportChatId(source === 'chat' ? (openChat?.id ?? null) : null);
     const outputDirectory = readStoredExportLocation();
     try {
       await beginExport(outputDirectory ? { outputDirectory } : {});
@@ -3316,9 +3543,35 @@ export function App() {
                 library,
                 listFolder: (dir, files) => client.listFolder(dir, files),
                 loadCover: (path) => client.getProjectCover(path),
+                loadThumb: (path) => client.getMediaThumb(path),
                 onCreate: async (input) => {
                   assertCanSwitchProject();
                   await showOpenedProject((await client.createProject(input)).projectId);
+                },
+                onStartPrompt: async (input, startPrompt, hasMedia) => {
+                  assertCanSwitchProject();
+                  const { projectId: startedId } = await client.createProject(input);
+                  await showOpenedProject(startedId);
+                  setPendingStart({
+                    projectId: startedId,
+                    prompt: startPrompt,
+                    drafted: false,
+                    state: hasMedia ? 'importing' : 'ready',
+                    mediaIds: [],
+                  });
+                },
+                onStartMedia: (outcome) => {
+                  const mediaIds = [...new Set(outcome?.mediaIds ?? [])];
+                  const complete =
+                    outcome !== null &&
+                    !outcome.cancelled &&
+                    outcome.unreadable.length === 0 &&
+                    !outcome.refusedLogos?.length &&
+                    mediaIds.length > 0;
+                  setPendingStart(
+                    (current) =>
+                      current && { ...current, state: complete ? 'ready' : 'held', mediaIds },
+                  );
                 },
                 onOpen: async (path) => {
                   assertCanSwitchProject();
@@ -3335,6 +3588,10 @@ export function App() {
                 },
                 onRemove: async (path) => {
                   await client.removeProjectFromList(path);
+                  await refreshLibrary();
+                },
+                onDelete: async (path) => {
+                  await client.deleteProject(path);
                   await refreshLibrary();
                 },
                 onRefresh: () => void refreshLibrary(),

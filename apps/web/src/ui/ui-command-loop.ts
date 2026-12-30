@@ -1,5 +1,6 @@
 import {
   UI_PANEL_TABS,
+  type StartExportRequest,
   type UiCommand,
   type UiCommandResult,
   type UiPanelTab,
@@ -38,8 +39,8 @@ export interface UiCommandLoopOptions {
   readonly clientId: string;
   /** Handles an edit an outside agent staged, by the user's edit mode (ADR-P1-MCP). */
   readonly onProposalStaged?: (proposalId: string) => Promise<void>;
-  /** Starts the export the agent of this window's chat was allowed to start. */
-  readonly onStartExport?: () => Promise<UiCommandResult>;
+  /** Starts an export an agent was allowed to start: this window's chat, or an outside agent. */
+  readonly onStartExport?: (source: StartExportRequest['source']) => Promise<UiCommandResult>;
   /** Delay before retrying after a failed request; doubled up to `maxRetryMs`. */
   readonly retryMs?: number;
   readonly maxRetryMs?: number;
@@ -108,9 +109,13 @@ function parseProposalStaged(raw: unknown): string | null {
   return parseId(value['proposalId']) ?? null;
 }
 
-function isStartExport(raw: unknown): boolean {
-  const value = raw as Record<string, unknown> | null;
-  return value?.['tool'] === 'start_export' && Object.keys(value).length === 1;
+/** Who asks for the export in a well-formed request; `null` for anything else. */
+function parseStartExport(raw: unknown): StartExportRequest['source'] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  if (value['tool'] !== 'start_export' || Object.keys(value).length !== 2) return null;
+  const source = value['source'];
+  return source === 'chat' || source === 'outside' ? source : null;
 }
 
 function isUnknownClientError(err: unknown): boolean {
@@ -169,6 +174,7 @@ export function startUiCommandLoop(options: UiCommandLoopOptions): () => void {
     let result: UiCommandResult;
     const command = parseUiCommand(envelope['command']);
     const proposalId = parseProposalStaged(envelope['command']);
+    const exportSource = parseStartExport(envelope['command']);
     if (envelope['clientId'] !== clientId || envelope['projectId'] !== projectId) {
       result = {
         ok: false,
@@ -178,8 +184,15 @@ export function startUiCommandLoop(options: UiCommandLoopOptions): () => void {
       // One at a time, so the second of two edits meets the project the first one left.
       await options.onProposalStaged(proposalId).catch(() => {});
       result = { ok: true, state: {} };
-    } else if (options.onStartExport && isStartExport(envelope['command'])) {
-      result = await options.onStartExport();
+    } else if (exportSource && options.onStartExport) {
+      try {
+        result = await options.onStartExport(exportSource);
+      } catch {
+        result = {
+          ok: false,
+          error: { code: 'UNAVAILABLE', message: 'Export could not start.' },
+        };
+      }
     } else if (!command) {
       result = {
         ok: false,

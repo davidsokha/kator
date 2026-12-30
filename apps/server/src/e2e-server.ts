@@ -40,6 +40,49 @@ const TRIM_LAST: EditCommand = {
   sourceOut: createRationalTime('60', 30, 1),
 };
 
+/** Builds a 3-second title card video from scratch for one-shot creation E2E tests. */
+const CREATE_VIDEO_COMMANDS: readonly EditCommand[] = [
+  { kind: 'addTrack', trackId: 't1', trackKind: 'overlay' },
+  {
+    kind: 'applyTemplate',
+    clipId: 'bg-card',
+    trackId: 't1',
+    at: createRationalTime('0', 30, 1),
+    duration: createRationalTime('90', 30, 1),
+    templateId: 'shape',
+    version: 1,
+    props: {
+      shape: 'rectangle',
+      x: 50,
+      y: 50,
+      width: 1000,
+      height: 1000,
+      color: '171916',
+      filled: true,
+    },
+  },
+  { kind: 'addTrack', trackId: 't2', trackKind: 'overlay' },
+  {
+    kind: 'applyTemplate',
+    clipId: 'title-main',
+    trackId: 't2',
+    at: createRationalTime('0', 30, 1),
+    duration: createRationalTime('90', 30, 1),
+    templateId: 'free_text',
+    version: 1,
+    props: {
+      text: 'One-Shot Video',
+      font: 'sans',
+      weight: 'bold',
+      size: 12,
+      x: 50,
+      y: 50,
+      align: 'center',
+      color: 'F0F2E9',
+    },
+  },
+];
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
@@ -84,6 +127,13 @@ async function main(): Promise<void> {
           if (uiCalls.length > 0) return { mode: 'ui_navigate', uiCalls };
           if (/\bhold\b/i.test(ctx.prompt)) return { mode: 'slow_cancellable', delayMs: 120_000 };
           if (/\bunsafe\b/i.test(ctx.prompt)) return { mode: 'attempt_unsafe_write' };
+          if (/\bcreate\b.*\bvideo\b/i.test(ctx.prompt)) {
+            return {
+              mode: 'propose_trim',
+              commands: CREATE_VIDEO_COMMANDS,
+              exportAfterStage: /\bexport\b/i.test(ctx.prompt),
+            };
+          }
           if (/\bclip-04\b/i.test(ctx.prompt))
             return { mode: 'propose_trim', commands: [TRIM_LAST] };
           return { mode: 'propose_trim' };
@@ -103,6 +153,7 @@ async function main(): Promise<void> {
     { projectManager: manager, sessionManager: createSessionManager(manager) },
     {
       library,
+      providers: () => ({ availableProviders: ['mock'], providerCatalog: [] }),
       createSessionManager,
       // `kator` always has this service, and the header says so when it is missing. The empty
       // folder lists keep local AI builds of this computer out of the tests.

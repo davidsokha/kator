@@ -10,6 +10,7 @@ import { keepSoundEffect } from './sound-effects.js';
 import {
   ProjectLaunchError,
   assertNewProjectTarget,
+  createEmptyProject,
   createProjectFromMedia,
   openExistingProject,
   resolveStateDir,
@@ -261,7 +262,7 @@ describe.skipIf(!hasFfmpeg())('creating and reopening a project from real media'
     // The same name alone proves nothing.
     expect(locateMedia(projectDir, '/gone/Videos/clip.mp4')).toBe('/gone/Videos/clip.mp4');
     fs.writeFileSync(path.join(scratch, 'secret.mp4'), 'x');
-    fs.symlinkSync(scratch, inProject('out'));
+    fs.symlinkSync(scratch, inProject('out'), process.platform === 'win32' ? 'junction' : 'dir');
     expect(locateMedia(projectDir, '/gone/out/secret.mp4')).toBe('/gone/out/secret.mp4');
     expect(locateMedia(projectDir, '/gone/x/../secret.mp4')).toBe('/gone/x/../secret.mp4');
     const present = path.join(mediaDir, 'b_second.mp4');
@@ -289,4 +290,23 @@ describe.skipIf(!hasFfmpeg())('creating and reopening a project from real media'
     ).toThrow(/No supported video or image/);
     expect(fs.existsSync(path.join(scratch, 'Other'))).toBe(false);
   });
+});
+
+it('creates an empty 1080p project at 30 fps', () => {
+  const created = createEmptyProject({
+    stateDir: path.join(scratch, 'state'),
+    projectDir: path.join(scratch, 'Empty.kator'),
+  });
+  try {
+    expect(created.manager.readState()).toMatchObject({
+      metadata: {
+        name: 'Empty',
+        assets: [],
+        defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+      },
+      document: { width: 1920, height: 1080 },
+    });
+  } finally {
+    created.manager.close();
+  }
 });

@@ -10,6 +10,9 @@ export interface AuthorizedTurn {
   readonly afterSeq: number;
 }
 
+/** A turn this window sent, before the edit mode says what it may do. */
+export type SentTurn = Omit<AuthorizedTurn, 'mode'>;
+
 /** Auto edit takes only clean edits. Full access also takes repairs and warnings, never errors. */
 export function eligibleDiagnostics(proposal: ProposalRecord, mode: EditMode) {
   return (
@@ -42,8 +45,34 @@ export function mayStage(
       e.payload['scope'] === 'propose' &&
       (e.payload['toolName'] === 'propose_revision' ||
         e.payload['toolName'] === 'assemble_rough_cut' ||
-        e.payload['toolName'] === 'export_sequence'),
+        e.payload['toolName'] === 'export_sequence' ||
+        e.payload['toolName'] === 'install_local_model'),
   );
+}
+
+/**
+ * The edit whose acceptance starts the export this turn asked for. Only for a turn sent from this
+ * window, so opening a saved chat again never exports.
+ */
+export function queuedExportProposalId(
+  turn: SentTurn,
+  detail: SessionSnapshotResponse,
+): string | null {
+  const { session, events } = detail;
+  if (
+    session.status !== 'completed' ||
+    session.sessionId !== turn.sessionId ||
+    session.projectId !== turn.projectId
+  )
+    return null;
+  const current = events.filter((e) => e.seq > turn.afterSeq);
+  const completed = current.filter((e) => e.type === 'session.completed');
+  const id = completed[0]?.payload['exportRequestedForProposalId'];
+  if (completed.length !== 1 || typeof id !== 'string' || !id) return null;
+  const staged = current.findLast((e) => e.type === 'proposal.staged');
+  return completed[0]?.payload['proposalId'] === id && staged?.payload['proposalId'] === id
+    ? id
+    : null;
 }
 
 /** The edit an outside agent just staged, if the edit mode lets Kator apply it unasked. */

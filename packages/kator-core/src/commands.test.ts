@@ -432,3 +432,21 @@ describe('@kator/core composition & command compiler', () => {
     }
   });
 });
+
+it('accepts 500 commands and refuses 501', () => {
+  const commands = Array.from({ length: 501 }, (_, i) => ({
+    kind: 'removeClip',
+    clipId: 'clip-' + String(i),
+  }));
+  const request = {
+    projectId: 'proj-1',
+    baseRevision: 'rev-0001',
+    requestId: 'req-valid',
+    actor: 'agent',
+    commands,
+  };
+  expect(() => validateEditRequest(request)).toThrow('500 commands');
+  expect(validateEditRequest({ ...request, commands: commands.slice(1) }).commands).toHaveLength(
+    500,
+  );
+});

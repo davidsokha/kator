@@ -109,7 +109,20 @@ describe('get_project_summary', () => {
         ],
       },
     });
+    const waiting = () =>
+      router.execute({
+        sessionId: 'sess-1',
+        toolName: 'get_project_summary',
+        args: { edit: 'waiting' },
+      });
+    expect((await waiting()).result).toMatchObject({
+      clips: expect.arrayContaining([
+        expect.objectContaining({ id: 'bar', props: expect.objectContaining(props) }),
+      ]),
+    });
+    expect((await summaryOf(router)).clips.some((c) => c.id === 'bar')).toBe(false);
     await pm.approveProposal(staged.stagedProposal!.proposalId, 'rev-0001');
+    await expect(waiting()).rejects.toThrow('No edit');
     expect((await summaryOf(router)).clips).toContainEqual(
       expect.objectContaining({
         id: 'bar',
@@ -313,12 +326,12 @@ describe('get_project_summary', () => {
   });
 
   it('says how to make an edit with too many commands fit', () => {
-    const commands = Array.from({ length: 101 }, (_, i) => ({
+    const commands = Array.from({ length: 501 }, (_, i) => ({
       kind: 'removeClip',
       clipId: `c${String(i)}`,
     }));
     expect(() => validateProposalPayload({ summary: 'Clear', commands })).toThrow(
-      /up to 100 commands, and this one has 101/,
+      /up to 500 commands, and this one has 501/,
     );
   });
 
@@ -426,4 +439,34 @@ describe('get_project_summary', () => {
       args: { cursor: '42' },
     });
   });
+});
+
+it('adds only to a current chat proposal and preserves it on failure', async () => {
+  const { router, pm } = fixture();
+  const ctx = {
+    sessionId: 'sess-1',
+    provider: 'codex',
+    baseRevision: 'rev-0001',
+    requestPermission: async () => true,
+    callTool: async (toolName: string, args: Record<string, unknown>) =>
+      (await router.execute({ sessionId: 'sess-1', toolName, args, permissionApproved: true }))
+        .result,
+  };
+  const state: NativeTurnState = { toolCalls: 0 };
+  const stage = (width: number, mode = 'add') =>
+    callNativeKatorTool(ctx, state, 'propose_revision', {
+      mode,
+      summary: 'Resize',
+      commands: [{ kind: 'setStage', width, height: 1080 }],
+    });
+  expect((await stage(1280)).isError).toBe(true);
+  expect(await stage(1280, 'replace')).toMatchObject({ isError: false });
+  const first = state.stagedProposal!;
+  state.exportRequestedForProposalId = first.proposalId;
+  expect((await stage(101)).isError).toBe(true);
+  expect(state.stagedProposal).toBe(first);
+  expect(await stage(1920)).toMatchObject({ isError: false });
+  expect(state.stagedProposal?.commands).toHaveLength(2);
+  expect(state.exportRequestedForProposalId).toBeUndefined();
+  expect(pm.store.getProposal(first.proposalId)?.status).toBe('superseded');
 });

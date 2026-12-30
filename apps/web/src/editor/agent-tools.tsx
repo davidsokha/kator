@@ -18,6 +18,7 @@ const TOOL_ICONS: Record<DiagnosticAllowedToolName, typeof FilmIcon> = {
   get_revision: HistoryIcon,
   list_checkpoints: HistoryIcon,
   get_capabilities: FilmIcon,
+  get_production_guide: FilmIcon,
   get_local_tasks: FilmIcon,
   list_audio_tracks: AudioWaveformIcon,
   select_audio_track: AudioWaveformIcon,
@@ -31,6 +32,7 @@ const TOOL_ICONS: Record<DiagnosticAllowedToolName, typeof FilmIcon> = {
   list_assets: FilmIcon,
   list_sound_effects: AudioWaveformIcon,
   make_clip: FilmIcon,
+  install_local_model: FilmIcon,
   make_speech: MicrophoneIcon,
   dub_clip: MicrophoneIcon,
   get_clip_page: FilmIcon,
@@ -90,9 +92,15 @@ export function summarizeCalls(
       icon: <AlertTriangleIcon size={14} />,
     };
   }
-  const labels = [...new Set(done.map(({ name }) => toolLabel(name, 'past', locale)))].map(
-    (label, index) => (index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1)),
-  );
+  const counts = new Map<string, number>();
+  for (const { name } of done) {
+    const label = toolLabel(name, 'past', locale);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const labels = [...counts.entries()].map(([label, count], index) => {
+    const text = index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1);
+    return count > 1 ? `${text} ×${String(count)}` : text;
+  });
   const text = labels.join(', ');
   return {
     text:

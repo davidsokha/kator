@@ -18,8 +18,8 @@ A headless session can access project tools without a connected editor. UI-direc
 | --- | --- | --- |
 | UI tools | `seek_preview`, `select_clip`, `highlight_region`, `open_inspector`, `compare_previews` | Transient; scoped to a client and project; no creative revision |
 | Editor read tools | `get_project_summary`, `find_shots`, `get_transcript`, `get_contact_sheet`, `get_edit_frames`, `get_revision` | Read only; project and media access checks |
-| Editor write tools | `assemble_rough_cut`, `trim_clip`, `apply_template`, `propose_revision` | Stage validated commands and return [warnings](08-roadmap-decisions.md#checking-and-correcting-an-agents-edit-2026-12-26); a later proposal in the same chat turn replaces the earlier one. Require explicit approval per edit or app-wide [Auto edit or Full access](08-roadmap-decisions.md#app-wide-edit-mode-2026-12-24) for eligible turns |
-| Job tools | `lint_sequence`, `render_preview`, `export_sequence` | Bounded server jobs. Implemented: [`export_sequence`](08-roadmap-decisions.md#the-chats-agent-can-export-2026-12-29), only in Kator's own chat; the user or Full access allows each export |
+| Editor write tools | `assemble_rough_cut`, `trim_clip`, `apply_template`, `propose_revision` | Stage validated commands and return [warnings](08-roadmap-decisions.md#checking-and-correcting-an-agents-edit-2026-12-26); a later proposal replaces the earlier one by default. Require explicit approval per edit or app-wide [Auto edit or Full access](08-roadmap-decisions.md#app-wide-edit-mode-2026-12-24) for eligible turns |
+| Job tools | `lint_sequence`, `render_preview`, `export_sequence` | Bounded server jobs. Implemented: [`export_sequence`](08-roadmap-decisions.md#the-chats-agent-can-export-2026-12-29), with approval or Full access in chat, Full access only over MCP |
 
 UI SDK can expose interaction behaviors and agent actions; the provider-to-UI bridge must be built and tested. Browser WebMCP support does not imply local CLI compatibility. Persistent mutations always go through the server's project command contract, including edits triggered by a UI tool. Restrict raw file writes, tool permissions, path traversal and replay. Return compact typed results rather than long console logs.
 
@@ -129,3 +129,9 @@ Return actionable errors such as `SOURCE_RANGE_OUT_OF_BOUNDS`, `STALE_REVISION`,
 ### Local Khmer speech preview
 
 Source builds with the [Krama preview](research/khmer-asr/krama-preview.md) configured report optional `asr.kramaAvailable` via `get_capabilities` and `kramaAvailable` via the editor ASR readiness endpoint. True indicates local prerequisites are present. The worker verifies artifact hashes on each run. False disables this configured path. Absence retains normal Whisper routing. The existing permission-gated `transcribe_asset` request uses `mode=accurate` and `language=km`. Draft origin records `krama-preview`, `krama-km`, the encoder digest and a version identifying the pinned worker recipe. Reading dialogue and proposing project edits retain separate permission checks.
+
+## Creating a complete video (2026-12-30)
+
+Read the project, generate missing speech or footage, and stage the picture and sound. In chat, `propose_revision` with `mode: "add"` appends commands to this turn’s staged proposal. The combined edit must validate against the original base revision before it supersedes the previous edit. Missing prior edits and outside callers cannot use add. The default is `replace`. A turn allows 12 successful stages and 400 tool calls plus the existing staging reserve. Each combined edit allows 500 commands.
+
+Use `get_project_summary` with `edit: "waiting"` for the caller’s staged edit. Missing edits fail. The default is `project`. Review frames and, where supported, listen before requesting export last. Chat completion carries `exportRequestedForProposalId` equal to the final proposal ID or null. Every successful restage clears the request.

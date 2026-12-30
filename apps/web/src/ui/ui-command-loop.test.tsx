@@ -217,12 +217,15 @@ describe('startUiCommandLoop', () => {
       }),
     );
     server.push(
-      envelope('uic-1', { tool: 'start_export', outputDirectory: '/tmp' }),
+      envelope('uic-1', { tool: 'start_export', source: 'chat', outputDirectory: '/tmp' }),
       envelope('uic-2', { tool: 'start_export' }),
+      envelope('uic-3', { tool: 'start_export', source: 'elsewhere' }),
+      envelope('uic-4', { tool: 'start_export', source: 'chat' }),
+      envelope('uic-5', { tool: 'start_export', source: 'outside' }),
     );
-    await waitFor(() => expect(server.results).toHaveLength(2));
-    expect(server.results.map((r) => r.result.ok)).toEqual([false, true]);
-    expect(onStartExport).toHaveBeenCalledOnce();
+    await waitFor(() => expect(server.results).toHaveLength(5));
+    expect(server.results.map((r) => r.result.ok)).toEqual([false, false, false, true, true]);
+    expect(onStartExport.mock.calls).toEqual([['chat'], ['outside']]);
   });
 
   it('registers again when the server no longer knows the window', async () => {

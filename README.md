@@ -10,7 +10,7 @@ Kator is a local-first video editor for Windows. Trim clips, generate Khmer subt
 
 Download the [Windows x64 alpha installer](https://github.com/davidsokha/kator/releases/tag/v0.1.0-alpha.11). Check for updates in **Settings → About → Updates**.
 
-1. Drop videos, photos or audio on the home page — or click **Add videos or photos** — to start a project without changing your original files. You can also start directly with **Add subtitles**, **Add a voiceover** or **Ask AI for a rough cut**, or pick a blank shape under **Start empty**. Rename, duplicate or remove a project from the list with **⋯**; no files are deleted.
+1. Describe a video on the home page (with or without attached media) and click **Create video**, or drop videos, photos or audio — or click **Add videos or photos** — to start a project without changing your original files. You can also start directly with **Add subtitles** or **Add a voiceover**, or pick a blank shape under **Start empty**. Rename, duplicate or remove a project from the list with **⋯**; no files are deleted.
 2. In **Settings → Local AI**, install Krama for Khmer transcription or VoxPocket or VoxCPM2 for speech synthesis.
 3. In the timeline toolbar, use **Transcript** for captions, or **Voice** to **Speak** Khmer or English narration or **Dub** a Khmer audio track. Listen to, add and delete your own voices in **Assets → Voices**.
 4. Choose **Export** to save an MP4. **Split into parts** saves a long video as numbered files of 1, 5 or 10 minutes, or a length you choose.
@@ -45,7 +45,7 @@ Ask an agent to dub a clip into Khmer. It translates what is said, gives each sp
 
 Switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Speech you add goes straight onto the timeline, and **Ctrl+Z** takes it off again. Approve a dub in **Version history** (the clock button in the title bar).
 
-**Export** saves an MP4 in `Kator Projects/Exports` in your home folder unless you choose another folder. Kator remembers your choice and tells you when the finished sound is too loud. You can also ask the agent in Kator's chat to export: it saves the whole project to the same folder, and the chat shows the progress and the finished file. Outside Full access, Kator asks you first.
+**Export** saves an MP4 in `Kator Projects/Exports` in your home folder unless you choose another folder. Kator remembers your choice and tells you when the finished sound is too loud. You can also ask the agent in Kator's chat to export: it saves the whole project to the same folder, and the chat shows the progress and the finished file. Outside Full access, Kator asks you first. You can ask for a complete video and MP4 in one message, starting with an empty project or imported footage. If the edit needs review, export waits for you to apply it. An outside MCP agent can request export only with Full access in the active editor and no edit of its own awaiting review.
 
 In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Review** opens the detailed comparison and Before/After preview. **Propose edits** is the default. Choose an edit mode in the model menu of the message box or **Settings → Agents → Edit mode**. Kator saves the choice locally for all projects in this app profile. It applies to new requests and the one in progress, and stays in effect after you restart. Existing proposals still need your decision.
 
@@ -78,6 +78,7 @@ Use a project from a terminal or a script without opening the editor. On the las
 
 | Command | What it does |
 | --- | --- |
+| `kator create <project-folder> [--media <media-folder>] [--name <name>] [--width <px> --height <px>] [--json]` | Creates a new or empty folder project and adds it to Recents. Empty projects start at 1920 × 1080 and 30 fps. Media projects link originals and infer the stage. Supply both even dimensions (16–7680) to override it. |
 | `kator export <project-folder>` | Exports an MP4 to `Kator Projects/Exports` and prints its path. `--output <file.mp4>` chooses the file, `--overwrite` replaces it if it exists, and `--range 0:05-0:20` exports one part. |
 | `kator import <project-folder> <file>...` | Adds media to the project. Files are linked, never copied or changed. |
 | `kator info <project-folder>` | Shows the revision, length, size, tracks, missing media and edits waiting for review. |

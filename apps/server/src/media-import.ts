@@ -370,6 +370,7 @@ const DEFAULT_TIMEBASE = { rateNumerator: 30, rateDenominator: 1 } as const;
 export function buildInitialProject(input: {
   readonly projectId: string;
   readonly name: string;
+  readonly stage?: { width: number; height: number };
   readonly assets: readonly ImportedAsset[];
 }): { metadata: ProjectMetadata; filmHtml: string } {
   const firstVideo = input.assets.find((asset) => asset.kind === 'video');
@@ -389,7 +390,7 @@ export function buildInitialProject(input: {
     duration: asset.record.duration,
   }));
   const clips = layoutDevTimeline(sources, timebase);
-  const stage = initialStageFor(input.assets);
+  const stage = input.stage ?? initialStageFor(input.assets);
 
   const metadata: ProjectMetadata = {
     schemaVersion: 1,

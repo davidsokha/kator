@@ -4,6 +4,7 @@ export interface TurnToolCall {
   readonly name: string;
   readonly seq: number;
   readonly state: 'running' | 'done' | 'failed' | 'stopped';
+  readonly detail?: string | undefined;
 }
 
 /** What the agent said and did, in order. Actions with no words between them share one block. */
@@ -36,10 +37,14 @@ export function buildTurnActivity(events: readonly AgentEventRecord[]): TurnActi
     flush();
     if (type !== 'tool.called' || typeof payload['toolName'] !== 'string') continue;
     const ok = finished.get(seq);
+    const detail = typeof payload['detail'] === 'string' && payload['detail'].trim()
+      ? payload['detail'].trim()
+      : undefined;
     const call: TurnToolCall = {
       name: payload['toolName'],
       seq,
       state: ok === undefined ? 'running' : ok ? 'done' : 'failed',
+      ...(detail ? { detail } : {}),
     };
     const last = blocks[blocks.length - 1];
     if (last?.kind === 'tools') {
@@ -101,6 +106,9 @@ function parseBlock(raw: unknown): TurnActivity | null {
             seq: call['seq'],
             state:
               call['state'] === 'failed' || call['state'] === 'stopped' ? call['state'] : 'done',
+            ...(typeof call['detail'] === 'string' && call['detail'].trim()
+              ? { detail: call['detail'].trim() }
+              : {}),
           },
         ]
       : [],

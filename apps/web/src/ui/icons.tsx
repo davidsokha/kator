@@ -51,7 +51,10 @@ import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { ArrowsLeftRight } from '@phosphor-icons/react/dist/ssr/ArrowsLeftRight';
 import { ArrowUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUpRight';
+import { Atom } from '@phosphor-icons/react/dist/ssr/Atom';
 import { Circle } from '@phosphor-icons/react/dist/ssr/Circle';
+import { Cube } from '@phosphor-icons/react/dist/ssr/Cube';
+import { MonitorPlay } from '@phosphor-icons/react/dist/ssr/MonitorPlay';
 import { LineSegment } from '@phosphor-icons/react/dist/ssr/LineSegment';
 import { Rectangle } from '@phosphor-icons/react/dist/ssr/Rectangle';
 import { Shapes } from '@phosphor-icons/react/dist/ssr/Shapes';
@@ -1720,5 +1723,29 @@ export function HistoryIcon({ size = 16, className, style }: IconProps) {
 export function MarkerIcon({ size = 16, className, style }: IconProps) {
   return (
     <Flag size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function AtomIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Atom size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function CubeIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Cube size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function MonitorPlayIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <MonitorPlay
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }

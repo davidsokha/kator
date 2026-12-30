@@ -66,14 +66,30 @@ describe('EditorShell accessible workspace rendering', () => {
     expect(html).not.toContain('data-tauri-drag-region');
     expect(html).not.toContain('kator-window-control');
     expect(html).toContain('<main class="kator-center-column" aria-label="Editor workspace">');
-    expect(html).toContain('aria-label="Asset library"');
+    expect(html).toContain('aria-label="Editor workspace"');
     expect(html).toContain('aria-label="Inspector panel"');
     expect(html).not.toContain('kator-editor-statusbar');
-    expect(html).toContain('role="tablist"');
-    expect(html).toContain('role="tab"');
     expect(html).toContain('role="separator"');
     expect(html).toContain('No project open');
     expect(html).toContain('Not connected');
+  });
+
+  it('offers a prompt on Home only when projects can start from one', () => {
+    const projects = {
+      library: { projectId: null, projectPath: null, projectsDir: '/p', projects: [] },
+      listFolder: () => Promise.reject(new Error('unused')),
+      onCreate: () => Promise.resolve(),
+      onOpen: () => Promise.resolve(),
+      onRefresh: () => {},
+    };
+    expect(renderToStaticMarkup(<EditorShell projects={projects} />)).not.toContain('Create video');
+    const html = renderToStaticMarkup(
+      <EditorShell projects={{ ...projects, onStartPrompt: () => Promise.resolve() }} />,
+    );
+    expect(html).toContain('aria-label="Describe your video"');
+    expect(html).toContain(
+      'data-agent-confirm="Creates a new project folder on disk and starts an AI session"',
+    );
   });
 
   it('renders populated timeline clips with locked and missing media indicators', () => {
@@ -84,7 +100,6 @@ describe('EditorShell accessible workspace rendering', () => {
     expect(html).toContain('29.97 fps');
     expect(html).toContain('Intro Clip');
     expect(html).toContain('Offline B-Roll');
-    expect(html).toContain('kator-media-thumb');
     expect(html).toContain('Locked');
     expect(html).toContain('Missing');
     // A muted track shows its Mute toggle pressed.

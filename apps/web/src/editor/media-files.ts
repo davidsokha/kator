@@ -9,7 +9,7 @@ export function isImportableName(name: string): boolean {
 }
 
 /** Optional editor panel to open once an initial start-screen import succeeds. */
-export type StartTaskTarget = 'transcript' | 'voice' | 'agent';
+export type StartTaskTarget = 'transcript' | 'voice';
 
 /** Media chosen before the import dialog opened: a drop, or the start screen. */
 export type InitialMedia = (
@@ -22,4 +22,6 @@ export type InitialMedia = (
   readonly matchShape?: boolean | undefined;
   /** Panel to open once the initial import finishes without being cancelled. */
   readonly targetPanel?: StartTaskTarget | undefined;
+  /** Attached to a Home prompt, which is sent once all of it is imported. */
+  readonly forPrompt?: boolean | undefined;
 };

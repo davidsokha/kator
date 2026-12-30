@@ -1,6 +1,6 @@
-import type { ClipFraming, ProjectMetadata } from '@kator/contracts';
+import type { ClipFraming, ProjectMetadata, SafeScalar } from '@kator/contracts';
 import { describe, expect, it } from 'vitest';
-import { createRationalTime, lintEdit, parseFilmComposition } from './index.js';
+import { createRationalTime, DEFAULT_CAPTION_STYLE, lintEdit, parseFilmComposition } from './index.js';
 
 const asset = (assetId: string, width: number, height: number) => ({
   assetId,
@@ -207,5 +207,148 @@ describe('speech an agent cannot hear', () => {
     expect(problems(voice(say('s', 'a', 1), say('t', 'b', 2, 0, 2, silent)))).toEqual([]);
     // The dub of a clip is one recording with the pauses of the film.
     expect(problems(voice(say('s', 'a', 1), say('t', 'b', 2), '', 'audio-dub-km'))).toEqual([]);
+  });
+});
+
+describe('title and caption quality checks', () => {
+  const stageFilm = (width: number, height: number, body: string) =>
+    parseFilmComposition(
+      `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=${String(width)}, height=${String(height)}"></head><body>${body}</body></html>`,
+      META.defaultTimebase,
+    );
+
+  const titleClip = (id: string, at: number, seconds: number) =>
+    `<iframe id="${id}" src="assets/templates/${id}.html#t=0,${String(seconds)}" at="${String(at)}" data-kator-template="free_text"></iframe>`;
+
+  const captionTrack = (cuesHtml: string, bottom = 14) =>
+    `<section id="sub" data-kator-caption-style="${JSON.stringify({ ...DEFAULT_CAPTION_STYLE, bottom }).replaceAll('"', '&quot;')}">${cuesHtml}</section>`;
+
+  const captionCue = (id: string, at: number, seconds: number, text: string) =>
+    `<iframe id="${id}" src="kator:caption#t=0,${String(seconds)}" at="${String(at)}" data-kator-caption="${text}"></iframe>`;
+
+  const codes = (
+    before: ReturnType<typeof stageFilm>,
+    after: ReturnType<typeof stageFilm>,
+    propsAfter: Record<string, Record<string, SafeScalar>>,
+    propsBefore: Record<string, Record<string, SafeScalar>> = {},
+  ) =>
+    lintEdit(before, after, META, {
+      before: (c) => propsBefore[c.id],
+      after: (c) => propsAfter[c.id],
+    }).map(({ code, clipId }) => [code, clipId]);
+
+  it('warns when a title and caption share the same vertical zone at the same time', () => {
+    const before = stageFilm(
+      1080,
+      1920,
+      `<section id="v1">${clip('v', 0, 5, '', 'tall')}</section>`,
+    );
+    const body =
+      `<section id="v1">${clip('v', 0, 5, '', 'tall')}</section>` +
+      `<section id="t1">${titleClip('t1', 0, 3)}</section>` +
+      captionTrack(captionCue('c1', 0, 3, 'Spoken line here'), 14); // caption center y = 86%
+    const after = stageFilm(1080, 1920, body);
+
+    expect(
+      codes(before, after, { t1: { text: 'Big headline', x: 50, y: 84, size: 6, font: 'sans' } }),
+    ).toContainEqual(['TITLE_CAPTION_OVERLAP', 't1']);
+
+    expect(
+      codes(before, after, { t1: { text: 'Big headline', x: 50, y: 25, size: 6, font: 'sans' } }),
+    ).not.toContainEqual(['TITLE_CAPTION_OVERLAP', 't1']);
+  });
+
+  it('warns when text is placed outside vertical 9:16 or horizontal 16:9 safe zones', () => {
+    const beforeTall = stageFilm(
+      1080,
+      1920,
+      `<section id="v1">${clip('v', 0, 5, '', 'tall')}</section>`,
+    );
+    const afterTall = stageFilm(
+      1080,
+      1920,
+      `<section id="v1">${clip('v', 0, 5, '', 'tall')}</section>` +
+        `<section id="t1">${titleClip('t1', 0, 3)}</section>`,
+    );
+    expect(
+      codes(beforeTall, afterTall, { t1: { text: 'Bottom edge text', x: 50, y: 92, size: 6 } }),
+    ).toContainEqual(['TEXT_OUTSIDE_SAFE_ZONE', 't1']);
+
+    expect(
+      codes(beforeTall, afterTall, { t1: { text: 'Safe middle text', x: 50, y: 35, size: 6 } }),
+    ).not.toContainEqual(['TEXT_OUTSIDE_SAFE_ZONE', 't1']);
+
+    const beforeWide = stageFilm(
+      1920,
+      1080,
+      `<section id="v1">${clip('v', 0, 5, '', 'wide')}</section>`,
+    );
+    const afterWide = stageFilm(
+      1920,
+      1080,
+      `<section id="v1">${clip('v', 0, 5, '', 'wide')}</section>` +
+        `<section id="t1">${titleClip('t1', 0, 3)}</section>`,
+    );
+    expect(
+      codes(beforeWide, afterWide, { t1: { text: 'Top edge text', x: 50, y: 3, size: 6 } }),
+    ).toContainEqual(['TEXT_OUTSIDE_SAFE_ZONE', 't1']);
+  });
+
+  it('warns when a multi-word title is on screen too briefly to read', () => {
+    const before = stageFilm(
+      1920,
+      1080,
+      `<section id="v1">${clip('v', 0, 5, '', 'wide')}</section>`,
+    );
+    const tooFast = stageFilm(
+      1920,
+      1080,
+      `<section id="v1">${clip('v', 0, 5, '', 'wide')}</section>` +
+        `<section id="t1">${titleClip('t1', 0, 0.5)}</section>`,
+    );
+    expect(
+      codes(before, tooFast, {
+        t1: { text: 'Seven words that nobody can read fast', x: 50, y: 50, size: 6 },
+      }),
+    ).toContainEqual(['TITLE_TOO_BRIEF', 't1']);
+
+    const readable = stageFilm(
+      1920,
+      1080,
+      `<section id="v1">${clip('v', 0, 5, '', 'wide')}</section>` +
+        `<section id="t1">${titleClip('t1', 0, 3.0)}</section>`,
+    );
+    expect(
+      codes(before, readable, {
+        t1: { text: 'Seven words that nobody can read fast', x: 50, y: 50, size: 6 },
+      }),
+    ).not.toContainEqual(['TITLE_TOO_BRIEF', 't1']);
+  });
+
+  it('warns when titles mix sans and serif font families', () => {
+    const before = stageFilm(
+      1920,
+      1080,
+      `<section id="v1">${clip('v', 0, 6, '', 'wide')}</section>`,
+    );
+    const after = stageFilm(
+      1920,
+      1080,
+      `<section id="v1">${clip('v', 0, 6, '', 'wide')}</section>` +
+        `<section id="t1">${titleClip('t1', 0, 2)}${titleClip('t2', 2, 2)}</section>`,
+    );
+    expect(
+      codes(before, after, {
+        t1: { text: 'One', x: 50, y: 50, size: 6, font: 'sans' },
+        t2: { text: 'Two', x: 50, y: 50, size: 6, font: 'serif' },
+      }),
+    ).toContainEqual(['MIXED_FONT_FAMILIES', 't2']);
+
+    expect(
+      codes(before, after, {
+        t1: { text: 'One', x: 50, y: 50, size: 6, font: 'sans' },
+        t2: { text: 'Two', x: 50, y: 50, size: 6, font: 'sans' },
+      }),
+    ).not.toContainEqual(['MIXED_FONT_FAMILIES', 't2']);
   });
 });

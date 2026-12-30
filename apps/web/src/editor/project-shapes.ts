@@ -44,6 +44,14 @@ export const EMPTY_MENU_SHAPES: readonly ProjectShape[] = [
   PROJECT_SHAPES[2],
 ];
 
+/** Order in the Home prompt: widescreen is the default. */
+export const PROMPT_SHAPES: readonly ProjectShape[] = [
+  PROJECT_SHAPES[3],
+  PROJECT_SHAPES[0],
+  PROJECT_SHAPES[1],
+  PROJECT_SHAPES[2],
+];
+
 const distance = (shape: ProjectShape, aspect: number) =>
   Math.abs(Math.log(shape.width / shape.height / aspect));
 
