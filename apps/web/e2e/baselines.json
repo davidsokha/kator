@@ -3,59 +3,115 @@
   "baselines": {
     "__screenshots__/proposal-review.e2e.ts/proposal-review-standard-chromium-linux.png": {
       "sha256": "a6f712b47f0e69c80da7e82514b1c1bd5b8054f891a12353466a7a1e2b5a7309",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/template-visual.e2e.ts/callout-01-landscape-chromium-linux.png": {
       "sha256": "1caa2cef22378da20603c5b6f33193a36025bf0a0f1deb27d278e314a679bc8f",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/template-visual.e2e.ts/callout-01-portrait-chromium-linux.png": {
       "sha256": "bf60c86b4e192881cc619b43c43d942ec25c86be005d1c9649ed4d31a8470616",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/template-visual.e2e.ts/lower-01-landscape-chromium-linux.png": {
       "sha256": "a872e3fa0981f47c8ac1f707f804fa57ef97808feec4346f27a4883a124a2c0c",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/template-visual.e2e.ts/lower-01-portrait-chromium-linux.png": {
       "sha256": "80fe725e1af2b8902d2777ec87d9e4c8e71ced0032be353201a2bdaa4077a8db",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/template-visual.e2e.ts/title-01-landscape-chromium-linux.png": {
       "sha256": "2b1c17c7451d24b5cc2a891ffc44ddcf6dc1e6fd4c559c9b6249c29b26d482b2",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/template-visual.e2e.ts/title-01-portrait-chromium-linux.png": {
       "sha256": "057ef6f655e89609aada9394d0f5944d657805e395392fd337edcb80cc72c751",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-compact-chromium-linux.png": {
       "sha256": "afc8abfd87d05c7f5840e385efeba8e88fe74250c432559562dc0dd3d9f0aa1b",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-conflict-chromium-linux.png": {
       "sha256": "689e111ed0ff5c7933be35ad4598be555a9aa2e85bdc89f1e35c4352c47cf1ac",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-empty-chromium-linux.png": {
       "sha256": "4a6f9f2b4858b62b536407517df8e357f0e40328602bd4c04202e876a9ba9c44",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-overlap-chromium-linux.png": {
       "sha256": "acd34c9bc644e2a3e3ebdfbd8fc309ac1cf8ba1a31a96ca20a50d25dfed9bb8a",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-picker-chromium-linux.png": {
       "sha256": "2d4375b3b72b5d43d85f1443a97c225e7f6c345505c885fe52fc6cd4c9848cae",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-populated-chromium-linux.png": {
       "sha256": "7b23ad6b926c1a5b62474b9f4ea19eda536aa06f59ac4e663a515a8ec008cc66",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-stale-chromium-linux.png": {
       "sha256": "2a11fa636aebc04103075f0cdba444e1030a38592f40d1129ecd86c312362433",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-tabs-narrow-chromium-linux.png": {
       "sha256": "3c68b5cc3bd2677c041c4d1abcc8550687544c1ad4a3e2ee31a99969435c8c32",
@@ -67,103 +123,203 @@
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-tracks-chromium-linux.png": {
       "sha256": "9a24a8edbad4eb63b08199b207751f71a1e03fb64679e8c76d8998931bc58697",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/agent-error-compact-chromium-linux.png": {
       "sha256": "358d199f81fd990f6972aa2bf1f9411053394be603599e9dac84d056eb6e2830",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/agent-error-standard-chromium-linux.png": {
       "sha256": "0926865a25fcd2eb0ea8fe116197652480a43369ba86e2a4e0b0146343dbcbcc",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/agent-idle-compact-chromium-linux.png": {
       "sha256": "0ea944bbfbb4351dfad916ad00185a2fd4665dacdaa7a47844a09f1762e00732",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/agent-idle-standard-chromium-linux.png": {
       "sha256": "4b29ab5efbd15ae32e206bc5bef21e78ceb8b13f4221f5821d2984a7c5f5dbdc",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/agent-running-compact-chromium-linux.png": {
       "sha256": "d6ae804668997888ca556582463c7ff5da799e241b0e1e6b13f9209a47302d15",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/agent-running-standard-chromium-linux.png": {
       "sha256": "07dbd254a639e2b3c9827c9f006a6096d40004f9f9a00fc57c0856441577f44b",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/collapsed-compact-chromium-linux.png": {
       "sha256": "11a6dc0aef26b3dcbfd2b3859533c67003c12dead7eabed54624a2bbfb71257a",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/collapsed-standard-chromium-linux.png": {
       "sha256": "1fad35c2e26c4b3798084751cfa88a81b0e2969e533403807a70e16b424d581b",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/collapsed-wide-chromium-linux.png": {
       "sha256": "8ec7b06ccd88936ee5ce81bb806aa18fd2ed061c7d41e82fb7d2d6c4d14d8235",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/empty-compact-chromium-linux.png": {
       "sha256": "a8853a0c487f72212c312e6d9cfd6c930be1e0222f5975d31b104c1c844e2c85",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/empty-standard-chromium-linux.png": {
       "sha256": "2f0dfec1e0c93c538af733d91d6992dcdff64b51c869099cd140b5ddd1033415",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/empty-wide-chromium-linux.png": {
       "sha256": "03ef9e07bd4d06bd2f34834de1dd04dcd317631489d362fd776997e5cdbacef2",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/locked-track-compact-chromium-linux.png": {
       "sha256": "932b206d9a159a1919919374fc7d5823d7d926134b2781a5c6c0c5d3164bab77",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/locked-track-standard-chromium-linux.png": {
       "sha256": "195f7af26be13acbd4663029a6fd5ce719e77de10427c01f9fc2d034aff4e0e8",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/missing-media-compact-chromium-linux.png": {
       "sha256": "781d4f4dc6da097467f84c9642f9ca6c1d41b9b351ff55e5768f39b18ca79c87",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/missing-media-standard-chromium-linux.png": {
       "sha256": "1ef513dbc831fee49c65b37ece7660709e0d47ae300c3a007cc832a65a75ce3f",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/populated-compact-chromium-linux.png": {
       "sha256": "65438649af2fa561ab3c325b4be90d809353ee68ee4f704d5d040f65a25e3872",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/populated-standard-chromium-linux.png": {
       "sha256": "c26f64378c3ed5d84c7b7d1618dfc1ae958e175db4bebded1da9846359430911",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/populated-wide-chromium-linux.png": {
       "sha256": "12cb5b08d20f2e57f312a1287d1cd3e856bc49394dacc7a299542d3df563bf97",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/resized-compact-chromium-linux.png": {
       "sha256": "36f8d3f42bcb131ba0f7e961a22fb12745e0193d078ad84f370a5d5eee2f0734",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/resized-standard-chromium-linux.png": {
       "sha256": "cf9aea3bfb97b06045b33dc6137b555e24532c77ddbd233eb8b1d1d1c1df66df",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/resized-wide-chromium-linux.png": {
       "sha256": "c2918d0c291efc2de212c5e84d3397c01f7e3f54ac8e053a9ff873668d4c0d91",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-compact-chromium-linux.png": {
       "sha256": "3c71e55b0a542282f153e4e1e7b22326034ef65005ab45fa79127e23b8004e10",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-standard-chromium-linux.png": {
       "sha256": "ef2d583b75eddbe5eeb4c30a642af52e8c7a8403011282b77f3456d6817f3227",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-30",
+      "reviewedCommit": "bdf41a8785b1e2ccd4b688e5726c6cb004ac813f",
+      "recordedBy": "Claude, on the owner's written approval of all 39 files in PR #301, after being shown two of them before and after and given the PR link"
     }
   }
 }
