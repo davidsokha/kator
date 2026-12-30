@@ -1837,6 +1837,8 @@ export function EditorShell({
     if (agentBusy && openProjectPath) map[openProjectPath] = 'working';
     return map;
   }, [agentBusy, openProjectPath, backgroundAgents]);
+  /** Done is news only until the person looks at the project. */
+  const seenPath = onHome ? null : openProjectPath;
   const previousAgents = useRef({ active: activeAgents, openPath: openProjectPath });
   useEffect(() => {
     const previous = previousAgents.current;
@@ -1847,12 +1849,14 @@ export function EditorShell({
         !activeAgents[path] && !(path === openProjectPath && previous.openPath !== openProjectPath),
     );
     setDoneProjectPaths((current) => {
-      const next = new Set([...current, ...ended].filter((path) => !activeAgents[path]));
+      const next = new Set(
+        [...current, ...ended].filter((path) => !activeAgents[path] && path !== seenPath),
+      );
       return next.size === current.size && [...next].every((path) => current.has(path))
         ? current
         : next;
     });
-  }, [activeAgents, openProjectPath]);
+  }, [activeAgents, openProjectPath, seenPath]);
 
   const agentStatusByPath = useMemo(() => {
     const map: Record<string, 'working' | 'waiting' | 'done'> = {};

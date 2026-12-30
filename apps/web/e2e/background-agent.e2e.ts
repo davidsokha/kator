@@ -46,7 +46,17 @@ test('the agent keeps working while another project is open', async ({ page, pro
   await expect(card('E2E')).toHaveAttribute('aria-current', 'true');
   await expect(stop).toBeVisible();
   await expect(page.locator('.kator-chat-bubble', { hasText: 'hold here' })).toBeVisible();
-  await stop.click();
+
+  // It ends while the other project is open: Done stays until the project is looked at.
+  await card('E2E copy').click();
   await expect(stop).toHaveCount(0);
+  const { sessions } = (await project.api('GET', '')).body as {
+    sessions: { sessionId: string; status: string }[];
+  };
+  const running = sessions.find(({ status }) => status === 'running')!;
+  await project.api('POST', `/sessions/${running.sessionId}/cancel`, {});
   await expect(card('E2E').getByText('Done')).toHaveCSS('color', 'rgb(110, 231, 183)');
+  await card('E2E').click();
+  await expect(card('E2E')).toHaveAttribute('aria-current', 'true');
+  await expect(card('E2E').getByText('Done')).toHaveCount(0);
 });

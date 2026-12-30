@@ -809,6 +809,7 @@ describe('edits of a turn in this chat', () => {
 
       await open('one');
       await screen.findByText('Reply 1');
+      expect(row('one').textContent).not.toContain('Done');
       if (mode === 'full') await waitFor(() => expect(clip('clip-02')).toBeNull());
       else await waitFor(() => expect(card()).not.toBeNull());
       expect(server.rev).toBe(mode === 'full' ? 'rev-0002' : 'rev-0001');
