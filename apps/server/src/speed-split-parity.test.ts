@@ -51,6 +51,7 @@ let root: string;
 let src23976: string;
 let src2997: string;
 let src23976Mkv: string;
+const fixtureSha256 = new Map<string, string>();
 
 function makeBarcodeFrame(frameIdx: number, flash = false): Buffer {
   const ySize = W * H;
@@ -68,22 +69,7 @@ function makeBarcodeFrame(frameIdx: number, flash = false): Buffer {
   return buf;
 }
 
-function decodeBarcode(filePath: string): { id: number; bottomAvg: number }[] {
-  const raw = execFileSync(
-    'ffmpeg',
-    [
-      '-v',
-      'error',
-      '-i',
-      filePath,
-      '-vf',
-      `scale=${String(W)}:${String(H)}:flags=neighbor,format=gray`,
-      '-f',
-      'rawvideo',
-      '-',
-    ],
-    { maxBuffer: 128 * 1024 * 1024 },
-  );
+function parseBarcodeFrames(raw: Buffer): { id: number; bottomAvg: number }[] {
   const frameBytes = W * H;
   const count = Math.floor(raw.length / frameBytes);
   const out: { id: number; bottomAvg: number }[] = [];
@@ -112,12 +98,7 @@ interface AudioBurst {
   readonly midMs: number;
 }
 
-function audioBursts(filePath: string): AudioBurst[] {
-  const raw = execFileSync(
-    'ffmpeg',
-    ['-v', 'error', '-i', filePath, '-ac', '1', '-ar', '48000', '-f', 's16le', '-'],
-    { maxBuffer: 64 * 1024 * 1024 },
-  );
+function parseAudioBursts(raw: Buffer): AudioBurst[] {
   const win = 96; // 2 ms
   const hits: AudioBurst[] = [];
   let inBurst = false;
@@ -142,6 +123,69 @@ function audioBursts(filePath: string): AudioBurst[] {
     }
   }
   return hits;
+}
+
+function decodeBarcode(filePath: string): { id: number; bottomAvg: number }[] {
+  const raw = execFileSync(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-i',
+      filePath,
+      '-an',
+      '-vf',
+      `scale=${String(W)}:${String(H)}:flags=neighbor,format=gray`,
+      '-f',
+      'rawvideo',
+      '-',
+    ],
+    { maxBuffer: 128 * 1024 * 1024 },
+  );
+  return parseBarcodeFrames(raw);
+}
+
+function decodeBarcodeAndAudio(filePath: string): {
+  readonly frames: { id: number; bottomAvg: number }[];
+  readonly bursts: AudioBurst[];
+} {
+  const pcmPath = `${filePath}.s16`;
+  try {
+    const rawVideo = execFileSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-i',
+        filePath,
+        '-map',
+        '0:v:0',
+        '-vf',
+        `scale=${String(W)}:${String(H)}:flags=neighbor,format=gray`,
+        '-f',
+        'rawvideo',
+        '-',
+        '-map',
+        '0:a:0',
+        '-ac',
+        '1',
+        '-ar',
+        '48000',
+        '-f',
+        's16le',
+        pcmPath,
+      ],
+      { maxBuffer: 128 * 1024 * 1024 },
+    );
+    const rawAudio = fs.readFileSync(pcmPath);
+    return {
+      frames: parseBarcodeFrames(rawVideo),
+      bursts: parseAudioBursts(rawAudio),
+    };
+  } finally {
+    fs.rmSync(pcmPath, { force: true });
+  }
 }
 
 async function generateFixture(
@@ -323,6 +367,9 @@ beforeAll(async () => {
   await generateFixture(src23976, 24000, 1001, 360, 48);
   await generateFixture(src2997, 30000, 1001, 420, 60);
   await generateFixture(src23976Mkv, 24000, 1001, 360, 48);
+  for (const file of [src23976, src2997, src23976Mkv]) {
+    fixtureSha256.set(file, sha256FileContents(file));
+  }
 }, 30_000);
 
 afterAll(() => {
@@ -527,7 +574,7 @@ describe('speed != 1 fractional phase parity across split, range, and chunked ex
               assetId: 'a1',
               aliasPath: `assets/originals/${path.basename(c.file)}`,
               locator: c.file,
-              sha256: sha256FileContents(c.file),
+              sha256: fixtureSha256.get(c.file)!,
               duration: createRationalTime(c.total, c.fpsNum, c.fpsDen),
               codec: 'h264',
               ...(c.container ? { container: c.container } : {}),
@@ -563,18 +610,16 @@ describe('speed != 1 fractional phase parity across split, range, and chunked ex
         );
         expect(split?.status, `${c.label} split: ${split?.error}`).toBe('completed');
 
-        const dU = decodeBarcode(unsplit!.outputPath!);
+        const { frames: dU, bursts: uBursts } = decodeBarcodeAndAudio(unsplit!.outputPath!);
         const idsU = dU.map((d) => d.id);
         const uFlashes = flashOnsetsMs(dU, c.fpsNum, c.fpsDen);
-        const uBursts = audioBursts(unsplit!.outputPath!);
 
         const idsS: number[] = [];
         let cursor = 0;
         for (const [idx, p] of split!.outputPaths!.entries()) {
-          const dP = decodeBarcode(p);
+          const { frames: dP, bursts: pBursts } = decodeBarcodeAndAudio(p);
           idsS.push(...dP.map((d) => d.id));
           const pFlashes = flashOnsetsMs(dP, c.fpsNum, c.fpsDen);
-          const pBursts = audioBursts(p);
           const offsetMs = ((cursor * c.fpsDen) / c.fpsNum) * 1000;
           if (pFlashes.length && pBursts.length) {
             const pAbsFlash = offsetMs + pFlashes[0]!;
@@ -672,7 +717,7 @@ describe('speed != 1 fractional phase parity across split, range, and chunked ex
             assetId: 'a1',
             aliasPath: `assets/originals/${path.basename(src23976)}`,
             locator: src23976,
-            sha256: sha256FileContents(src23976),
+            sha256: fixtureSha256.get(src23976)!,
             duration: createRationalTime(360, 24000, 1001),
             codec: 'h264',
             width: W,
