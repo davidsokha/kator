@@ -1298,15 +1298,18 @@ export function TranscriptPanel({
     [],
   );
   const mountedRef = useRef(true);
+  const projectEpochRef = useRef(0);
   const activeProjectRef = useRef(project.projectId);
   activeProjectRef.current = project.projectId;
   const activeTranscriptRef = useRef(selectedId);
   activeTranscriptRef.current = selectedId;
+  const latestSavedReviewRef = useRef(new Map<string, TranscriptReview>());
   const reviewQueueRef = useRef(
     new Map<
       string,
       {
         projectId: string;
+        originEpoch: number;
         api: TranscriptApi;
         transcriptId: string;
         running: boolean;
@@ -1320,20 +1323,24 @@ export function TranscriptPanel({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      projectEpochRef.current += 1;
       loadRequest.current += 1;
       for (const state of reviewQueueRef.current.values()) {
         state.pending = [];
       }
+      reviewQueueRef.current.clear();
+      latestSavedReviewRef.current.clear();
     };
   }, []);
   useEffect(() => {
     applyTokenRef.current = null;
     setApplying(false);
+    projectEpochRef.current += 1;
     for (const state of reviewQueueRef.current.values()) {
-      if (state.projectId !== project.projectId) {
-        state.pending = [];
-      }
+      state.pending = [];
     }
+    reviewQueueRef.current.clear();
+    latestSavedReviewRef.current.clear();
   }, [project.projectId]);
 
   const refreshList = useCallback(async () => {
@@ -1372,6 +1379,7 @@ export function TranscriptPanel({
   const load = useCallback(
     async (transcriptId: string) => {
       const originProjectId = activeProjectRef.current;
+      const originEpoch = projectEpochRef.current;
       const mine = ++loadRequest.current;
       setLoadError(null);
       try {
@@ -1381,22 +1389,33 @@ export function TranscriptPanel({
         ]);
         if (
           !mountedRef.current ||
+          projectEpochRef.current !== originEpoch ||
           activeProjectRef.current !== originProjectId ||
           loadRequest.current !== mine
         ) {
           return;
         }
+        const saved = latestSavedReviewRef.current.get(
+          reviewQueueKey(originProjectId, one.transcript.transcriptId),
+        );
+        const freshest =
+          saved &&
+          saved.baseContentHash === one.transcript.contentHash &&
+          saved.version > reviewed.review.version
+            ? saved
+            : reviewed.review;
         setLoaded((current) =>
           current &&
           current.transcript.transcriptId === one.transcript.transcriptId &&
           current.transcript.contentHash === one.transcript.contentHash &&
-          current.review.version > reviewed.review.version
+          current.review.version > freshest.version
             ? current
-            : { transcript: one.transcript, status: one.status, review: reviewed.review },
+            : { transcript: one.transcript, status: one.status, review: freshest },
         );
       } catch (err) {
         if (
           !mountedRef.current ||
+          projectEpochRef.current !== originEpoch ||
           activeProjectRef.current !== originProjectId ||
           loadRequest.current !== mine
         ) {
@@ -1447,13 +1466,15 @@ export function TranscriptPanel({
   function save(edits: readonly CueReviewEdit[]) {
     if (!transcript || !loaded) return;
     const originProjectId = project.projectId;
+    const originEpoch = projectEpochRef.current;
     const targetId = transcript.transcriptId;
     const originRequest = loadRequest.current;
     const key = reviewQueueKey(originProjectId, targetId);
     let state = reviewQueueRef.current.get(key);
-    if (!state) {
+    if (!state || state.originEpoch !== originEpoch) {
       state = {
         projectId: originProjectId,
+        originEpoch,
         api,
         transcriptId: targetId,
         running: false,
@@ -1473,6 +1494,7 @@ export function TranscriptPanel({
     key: string,
     state: {
       projectId: string;
+      originEpoch: number;
       api: TranscriptApi;
       transcriptId: string;
       running: boolean;
@@ -1480,13 +1502,15 @@ export function TranscriptPanel({
       pending: Array<{ edits: readonly CueReviewEdit[]; originRequest: number }>;
     },
   ) {
-    const isCurrentView = () =>
+    const isCurrentProject = () =>
       mountedRef.current &&
-      activeProjectRef.current === state.projectId &&
-      activeTranscriptRef.current === state.transcriptId;
+      projectEpochRef.current === state.originEpoch &&
+      activeProjectRef.current === state.projectId;
+    const isCurrentView = () =>
+      isCurrentProject() && activeTranscriptRef.current === state.transcriptId;
     try {
       while (state.pending.length > 0) {
-        if (!mountedRef.current || activeProjectRef.current !== state.projectId) {
+        if (!isCurrentProject()) {
           state.pending = [];
           break;
         }
@@ -1497,6 +1521,11 @@ export function TranscriptPanel({
         try {
           const out = await state.api.saveReview(state.transcriptId, state.version, batch);
           state.version = out.review.version;
+          if (!isCurrentProject()) break;
+          const prevSaved = latestSavedReviewRef.current.get(key);
+          if (!prevSaved || out.review.version >= prevSaved.version) {
+            latestSavedReviewRef.current.set(key, out.review);
+          }
           if (isCurrentView()) {
             setLoaded((current) =>
               current &&
@@ -1518,7 +1547,7 @@ export function TranscriptPanel({
       }
     } finally {
       state.running = false;
-      if (state.pending.length === 0) {
+      if (state.pending.length === 0 && reviewQueueRef.current.get(key) === state) {
         reviewQueueRef.current.delete(key);
       }
     }
@@ -1834,11 +1863,14 @@ export function TranscriptPanel({
                     disabled={disabled || applying}
                     onClick={() => {
                       const id = [...chosenClips][0];
+                      const queueState = reviewQueueRef.current.get(
+                        reviewQueueKey(project.projectId, transcript.transcriptId),
+                      );
                       if (
                         id &&
-                        !reviewQueueRef.current.get(
-                          reviewQueueKey(project.projectId, transcript.transcriptId),
-                        )?.running
+                        (!queueState ||
+                          queueState.originEpoch !== projectEpochRef.current ||
+                          !queueState.running)
                       ) {
                         onDubTranscript(id, transcript.transcriptId);
                       }

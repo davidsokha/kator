@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { CueReviewEdit, ProjectMetadata, TranscriptReview } from '@kator/contracts';
+import type {
+  CueReviewEdit,
+  ProjectMetadata,
+  SourceTranscript,
+  TranscriptReview,
+} from '@kator/contracts';
 import { createRationalTime, parseFilmComposition, serializeFilmComposition } from '@kator/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App.js';
+import { TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
+import type { WorkspaceProjectView } from './workspace-store.js';
 
 const TB = { rateNumerator: 30, rateDenominator: 1 };
 const f = (frames: number) => createRationalTime(String(frames), 30, 1);
@@ -40,7 +47,7 @@ const META: ProjectMetadata = {
 const TR_A = 'tr-0123456789abcdea';
 const TR_B = 'tr-0123456789abcdeb';
 
-function makeTranscript(id: string, cueId: string, text: string) {
+function makeTranscript(id: string, cueId: string, text: string): SourceTranscript {
   return {
     schemaVersion: 'kator.source-transcript.v1',
     transcriptId: id,
@@ -105,6 +112,8 @@ function setupServer() {
   ]);
   const getCounts = new Map<string, number>();
   let forceStaleReviewA: TranscriptReview | null = null;
+  let holdNextGetReviewA: (() => void) | null = null;
+  let getReviewAGate: Promise<void> | null = null;
   const puts: Array<{
     transcriptId: string;
     expectedVersion: number;
@@ -211,6 +220,11 @@ function setupServer() {
       if (id === TR_A && forceStaleReviewA) {
         const stale = forceStaleReviewA;
         forceStaleReviewA = null;
+        if (getReviewAGate) {
+          const gate = getReviewAGate;
+          getReviewAGate = null;
+          await gate;
+        }
         return json({ status: 'current', review: stale });
       }
       return json({ status: 'current', review: reviews.get(id)! });
@@ -232,6 +246,15 @@ function setupServer() {
     getCounts,
     setForceStaleReviewA: (next: TranscriptReview | null) => {
       forceStaleReviewA = next;
+    },
+    holdNextGetReviewA: () => {
+      getReviewAGate = new Promise<void>((resolve) => {
+        holdNextGetReviewA = resolve;
+      });
+    },
+    releaseGetReviewA: () => {
+      holdNextGetReviewA?.();
+      holdNextGetReviewA = null;
     },
   };
 }
@@ -438,5 +461,153 @@ describe('TranscriptPanel review save races through real App', () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(server.puts).toHaveLength(1);
+  });
+
+  it('keeps late save success when it resolves during A reload before stale GET /review resolves', async () => {
+    const server = setupServer();
+    render(<App />);
+
+    const boxA = await openTranscript(/^ep1\.srt/);
+    fireEvent.input(boxA, { target: { value: 'Line A committed' } });
+    fireEvent.blur(boxA);
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+
+    // Switch A -> B, then return to A with a deferred stale GET /review (version 0).
+    const list = screen.getByRole('list', { name: 'Transcripts' });
+    fireEvent.click(within(list).getByRole('button', { name: /^ep2\.srt/ }));
+    await waitFor(() =>
+      expect((screen.getByLabelText('Text at 0:01.00') as HTMLTextAreaElement).value).toBe(
+        'Line B',
+      ),
+    );
+    server.setForceStaleReviewA(makeReview(TR_A, 0));
+    server.holdNextGetReviewA();
+    fireEvent.click(within(list).getByRole('button', { name: /^ep1\.srt/ }));
+
+    // Resolve PUT 1 (v1) BEFORE the stale GET /review (v0) returns.
+    await act(async () => {
+      server.puts[0]!.resolve(200);
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    // Now release the stale GET /review (v0); UI must show v1, not stale v0.
+    await act(async () => {
+      server.releaseGetReviewA();
+    });
+    await waitFor(() =>
+      expect((screen.getByLabelText('Text at 0:01.00') as HTMLTextAreaElement).value).toBe(
+        'Line A committed',
+      ),
+    );
+  });
+
+  it('isolates queue instances across unkeyed project A -> B -> A while original save is outstanding', async () => {
+    const calls: Array<{
+      transcriptId: string;
+      edits: readonly CueReviewEdit[];
+      resolve: (review: TranscriptReview) => void;
+      reject: (err: Error) => void;
+    }> = [];
+    const api: TranscriptApi = {
+      listFolder: vi.fn(),
+      sources: vi.fn(() => Promise.resolve([])),
+      list: vi.fn(() =>
+        Promise.resolve([
+          {
+            transcriptId: TR_A,
+            assetId: 'asset-a',
+            origin: { kind: 'external-file' as const, format: 'srt', sourceName: 'ep1.srt' },
+            language: { tag: 'en', basis: 'user' },
+            cueCount: 1,
+            dropped: 0,
+            supersedes: null,
+            status: 'current' as const,
+            acquiredAt: '2026-12-14T00:00:00.000Z',
+          },
+        ]),
+      ),
+      get: vi.fn(() =>
+        Promise.resolve({
+          transcript: makeTranscript(TR_A, 'cue-a', 'Line A'),
+          status: 'current' as const,
+        }),
+      ),
+      acquire: vi.fn(),
+      ocrSample: vi.fn(),
+      getReview: vi.fn(() =>
+        Promise.resolve({ review: makeReview(TR_A, 0), status: 'current' as const }),
+      ),
+      saveReview: vi.fn(
+        (transcriptId, _expected, edits) =>
+          new Promise<{ review: TranscriptReview }>((resolve, reject) => {
+            calls.push({
+              transcriptId,
+              edits,
+              resolve: (review) => resolve({ review }),
+              reject,
+            });
+          }),
+      ),
+    };
+    const makeProj = (projectId: string): WorkspaceProjectView => ({
+      projectId,
+      projectName: projectId,
+      revision: 'rev-0001',
+      fpsNumerator: 30,
+      fpsDenominator: 1,
+      media: [],
+      tracks: [
+        { id: 'v1', label: 'V1', kind: 'video', locked: false, hidden: false, muted: false },
+      ],
+      clips: [],
+    });
+    const renderView = (projectId: string) => (
+      <TranscriptPanel
+        project={makeProj(projectId)}
+        api={api}
+        disabled={false}
+        onSubmitEdit={vi.fn(() => Promise.resolve())}
+      />
+    );
+
+    const view = render(renderView('proj-1'));
+    const list = await screen.findByRole('list', { name: 'Transcripts' });
+    fireEvent.click(within(list).getByRole('button', { name: /^ep1\.srt/ }));
+    const reviewToggle = await screen.findByRole('button', { name: 'Review (optional)' });
+    if (reviewToggle.getAttribute('aria-expanded') === 'false') fireEvent.click(reviewToggle);
+    const box = (await screen.findByLabelText('Text at 0:01.00')) as HTMLTextAreaElement;
+
+    // Start PUT 1 on proj-1.
+    fireEvent.input(box, { target: { value: 'Old proj-1 edit' } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(calls).toHaveLength(1));
+
+    // Switch proj-1 -> proj-2 -> proj-1 while PUT 1 is still in flight.
+    view.rerender(renderView('proj-2'));
+    view.rerender(renderView('proj-1'));
+
+    // New edit on returned proj-1 must start its own queue instance (not wait behind or be wiped by PUT 1).
+    const box2 = screen.getByLabelText('Text at 0:01.00') as HTMLTextAreaElement;
+    fireEvent.input(box2, { target: { value: 'Fresh proj-1 edit' } });
+    fireEvent.blur(box2);
+    await waitFor(() => expect(calls).toHaveLength(2));
+
+    // Late rejection of old PUT 1 must not wipe out or disturb PUT 2.
+    await act(async () => {
+      calls[0]!.reject(new Error('OLD_PROJECT_FAILURE'));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(screen.queryByText(/OLD_PROJECT_FAILURE/i)).toBeNull();
+
+    // Resolving fresh PUT 2 commits and displays the new edit cleanly.
+    await act(async () => {
+      calls[1]!.resolve(
+        makeReview(TR_A, 1, { 'cue-a': { status: 'unreviewed', text: 'Fresh proj-1 edit' } }),
+      );
+    });
+    await waitFor(() =>
+      expect((screen.getByLabelText('Text at 0:01.00') as HTMLTextAreaElement).value).toBe(
+        'Fresh proj-1 edit',
+      ),
+    );
   });
 });
