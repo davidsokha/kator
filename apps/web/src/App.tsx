@@ -1499,8 +1499,10 @@ export function App() {
     acceptedHistoryState.current = null;
     confirmedRef.current = null;
     activeQueueEpochRef.current += 1;
-    processingQueueEpochRef.current = null;
-    mutationInFlightRef.current = restoreInFlightRef.current;
+    if (processingQueueEpochRef.current !== null) {
+      processingQueueEpochRef.current = null;
+      mutationInFlightRef.current = false;
+    }
     discardEditQueue(new Error('The open project changed before this edit could be saved.'));
     snapVersionRef.current += 1;
     setEditError(null);
@@ -2049,13 +2051,9 @@ export function App() {
     if (processingQueueEpochRef.current === epoch || !client) return;
     processingQueueEpochRef.current = epoch;
     mutationInFlightRef.current = true;
-    let stale = false;
     try {
       while (editQueueRef.current.length > 0) {
-        if (activeQueueEpochRef.current !== epoch) {
-          stale = true;
-          break;
-        }
+        if (activeQueueEpochRef.current !== epoch) break;
         const job = editQueueRef.current[0]!;
         const confirmed = confirmedRef.current;
         if (!confirmed) {
@@ -2076,7 +2074,6 @@ export function App() {
             editQueueRef.current[0] !== job ||
             confirmedRef.current?.metadata.projectId !== activeProjectId
           ) {
-            stale = activeQueueEpochRef.current !== epoch;
             break;
           }
           editQueueRef.current.shift();
@@ -2141,7 +2138,6 @@ export function App() {
             editQueueRef.current[0] !== job ||
             confirmedRef.current?.metadata.projectId !== activeProjectId
           ) {
-            stale = activeQueueEpochRef.current !== epoch;
             break;
           }
           const error = err instanceof Error ? err : new Error(String(err));
@@ -2168,7 +2164,7 @@ export function App() {
         endMutation();
       }
     }
-    if (stale || activeQueueEpochRef.current !== epoch) return;
+    if (activeQueueEpochRef.current !== epoch) return;
     // Checkpoints and proposal status, and the project itself if it moved on.
     await handleRefreshProject();
   }
