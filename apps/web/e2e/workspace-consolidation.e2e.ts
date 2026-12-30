@@ -102,7 +102,7 @@ test.describe('PR C workspace consolidation', () => {
     await page.getByRole('button', { name: 'New or open project' }).click();
     const cards = page.locator('.kator-start__project');
     const choose = async (name: string, action: string) => {
-      await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+      await cards.filter({ has: page.getByText(name, { exact: true }) }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: action }).click();
     };
 
@@ -114,9 +114,7 @@ test.describe('PR C workspace consolidation', () => {
     await field.press('Enter');
     await expect(cards.first()).toContainText('វីដេអូ ថ្មី');
     await expect(page.getByRole('button', { name: 'Back to វីដេអូ ថ្មី' })).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Actions for វីដេអូ ថ្មី', exact: true }),
-    ).toBeFocused();
+    await expect(cards.first()).toBeFocused();
 
     await choose('វីដេអូ ថ្មី', 'Duplicate');
     await expect(cards).toHaveCount(2);

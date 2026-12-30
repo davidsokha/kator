@@ -9,7 +9,7 @@ async function withCopy(page: Page) {
   await openEditor(page);
   const card = (name: string) =>
     page.locator('.kator-start__project').filter({ has: page.getByText(name, { exact: true }) });
-  await page.getByRole('button', { name: 'Actions for E2E', exact: true }).click();
+  await card('E2E').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Duplicate' }).click();
   await expect(card('E2E copy')).toBeVisible();
   return card;
@@ -28,6 +28,7 @@ test('the agent keeps working while another project is open', async ({ page, pro
   const stop = page.getByRole('button', { name: 'Stop the agent' });
   await expect(stop).toBeVisible();
   await expect(card('E2E')).toContainText('Working');
+  await expect(card('E2E').getByText('Working')).toHaveCSS('color', 'rgb(125, 211, 252)');
 
   await card('E2E copy').click();
   await expect(card('E2E copy')).toHaveAttribute('aria-current', 'true');
@@ -47,4 +48,5 @@ test('the agent keeps working while another project is open', async ({ page, pro
   await expect(page.locator('.kator-chat-bubble', { hasText: 'hold here' })).toBeVisible();
   await stop.click();
   await expect(stop).toHaveCount(0);
+  await expect(card('E2E').getByText('Done')).toHaveCSS('color', 'rgb(110, 231, 183)');
 });

@@ -169,7 +169,6 @@ export const EN_MESSAGES = {
   'start.agentWorking': 'Working',
   'start.agentDone': 'Done',
   'start.agentWaiting': 'Needs approval',
-  'start.menuAria': 'Actions for {name}',
   'start.menuColumn': 'Actions',
   'start.rename': 'Rename…',
   'start.renameTitle': 'Rename project',

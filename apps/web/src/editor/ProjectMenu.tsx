@@ -2,22 +2,8 @@ import { useState } from 'react';
 import type { LibraryProject } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
-import {
-  CloseIcon,
-  CopyIcon,
-  DotsThreeIcon,
-  FolderOpenIcon,
-  PencilIcon,
-  TrashIcon,
-} from '../ui/icons.js';
-import {
-  Button,
-  DropdownMenu,
-  InlineError,
-  Input,
-  Modal,
-  type ContextMenuEntry,
-} from '../ui/primitives.js';
+import { CloseIcon, CopyIcon, FolderOpenIcon, PencilIcon, TrashIcon } from '../ui/icons.js';
+import { Button, InlineError, Input, Modal, type ContextMenuEntry } from '../ui/primitives.js';
 
 export function errorText(err: unknown): string {
   return err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err);
@@ -37,7 +23,7 @@ export interface ProjectMenuOptions {
   readonly t: (key: import('../i18n/index.js').MessageKey) => string;
 }
 
-/** What a person can do with one project in the list, for its ⋯ button and its context menu. */
+/** What a person can do with one project in the list, from its context menu. */
 export function projectMenuItems({
   project,
   isOpen,
@@ -95,23 +81,6 @@ export function projectMenuItems({
     }
   }
   return items;
-}
-
-/** The ⋯ button of one project. Absent when nothing applies to the project. */
-export function ProjectMenu(options: Omit<ProjectMenuOptions, 't'>) {
-  const { t } = useI18n();
-  const items = projectMenuItems({ ...options, disabled: false, t });
-  if (items.length === 0) return null;
-  return (
-    <DropdownMenu
-      ariaLabel={t('start.menuAria', { name: options.project.name })}
-      align="end"
-      disabled={options.disabled}
-      triggerClassName="kator-btn--icon kator-start__menu"
-      triggerLabel={<DotsThreeIcon size={18} />}
-      items={items}
-    />
-  );
 }
 
 export function showProjectFolder(path: string): Promise<void> {

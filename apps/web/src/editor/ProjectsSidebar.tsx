@@ -19,7 +19,6 @@ import { formatLength } from './clock.js';
 import {
   ProjectQuestionDialog,
   errorText,
-  ProjectMenu,
   projectMenuItems,
   showProjectFolder,
   type ProjectQuestion,
@@ -213,6 +212,7 @@ export function ProjectsSidebar({
   const [localSearch, setLocalSearch] = useState('');
   const searchValue = search ?? localSearch;
   const setSearchValue = onSearchChange ?? setLocalSearch;
+  const rowsRef = useRef(new Map<string, HTMLButtonElement>());
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   function updatePreferences(change: Partial<HomePreferences>) {
@@ -437,6 +437,10 @@ export function ProjectsSidebar({
                     >
                       <button
                         type="button"
+                        ref={(row) => {
+                          if (row) rowsRef.current.set(item.path, row);
+                          else rowsRef.current.delete(item.path);
+                        }}
                         className="kator-start__project"
                         disabled={busy || !item.available}
                         title={item.path}
@@ -476,14 +480,6 @@ export function ProjectsSidebar({
                           </span>
                         </span>
                       </button>
-                      {canManageProjects ? (
-                        <ProjectMenu
-                          project={item}
-                          isOpen={isOpen(item)}
-                          disabled={busy}
-                          {...menuActions(item)}
-                        />
-                      ) : null}
                     </li>
                   </ContextMenuTrigger>
                 ))}
@@ -552,7 +548,11 @@ export function ProjectsSidebar({
             await onDelete?.(asking.project.path);
             window.setTimeout(() => headingRef.current?.focus());
           }}
-          onClose={() => setAsking(null)}
+          onClose={() => {
+            setAsking(null);
+            // The menu that asked is gone; a removed project has no row, and the heading is next.
+            window.setTimeout(() => rowsRef.current.get(asking.project.path)?.focus());
+          }}
         />
       ) : null}
 
