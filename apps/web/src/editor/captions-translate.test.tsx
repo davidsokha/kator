@@ -370,9 +370,9 @@ describe('one-click subtitle translation', () => {
     const project = makeProject([
       { clipId: 'c1', startMs: 0, endMs: 1000, text: 'First' },
       { clipId: 'c2', startMs: 1200, endMs: 2200, text: 'Second' },
-      { clipId: 'c3', startMs: 2400, endMs: 3400, text: 'Third' },
+      { clipId: 'c3', startMs: 2400, endMs: 3400, text: 'សួស្តី' },
     ]);
-    const renderView = (selectedClipIds: readonly string[]) => (
+    const renderView = (selectedClipIds: readonly string[], modelLabel = 'Model A') => (
       <I18nProvider locale="en">
         <CaptionsPanel
           project={project}
@@ -386,21 +386,22 @@ describe('one-click subtitle translation', () => {
           onDraft={vi.fn()}
           onSubmitEdit={onSubmitEdit}
           onTranslate={onTranslate}
+          translationModelLabel={modelLabel}
         />
       </I18nProvider>
     );
 
-    const view = render(renderView(['c1', 'c2']));
+    const view = render(renderView(['c1', 'c2'], 'Model A'));
     fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
-    expect(await screen.findByText(/Translating 2 lines/)).toBeTruthy();
+    expect(await screen.findByText('Translating 2 lines to Khmer with Model A…')).toBeTruthy();
 
-    // Changing selection while in flight must not alter the in-flight count or expand scope.
-    view.rerender(renderView(['c3']));
-    expect(screen.getByText(/Translating 2 lines/)).toBeTruthy();
+    // Switching selection to an opposite-language cue and changing model mid-flight must leave the banner accurate.
+    view.rerender(renderView(['c3'], 'Model B'));
+    expect(screen.getByText('Translating 2 lines to Khmer with Model A…')).toBeTruthy();
 
     resolveDeferred({
       targetLanguage: 'km',
-      model: 'mock',
+      model: 'Model A',
       cues: [
         { id: 'c1', text: 'ទីមួយ' },
         { id: 'c2', text: 'ទីពីរ' },
@@ -409,7 +410,7 @@ describe('one-click subtitle translation', () => {
     const firstPreview = await screen.findByText('ទីមួយ');
     const review = firstPreview.closest('.kator-translation-review')!;
     expect(review.textContent).toContain('ទីពីរ');
-    expect(review.textContent).not.toContain('Third');
+    expect(review.textContent).not.toContain('សួស្តី');
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply translation' }));
     expect(onSubmitEdit).toHaveBeenCalledTimes(1);
@@ -418,7 +419,7 @@ describe('one-click subtitle translation', () => {
       clipId: 'c3',
       startMs: 2400,
       endMs: 3400,
-      text: 'Third',
+      text: 'សួស្តី',
     });
   });
 

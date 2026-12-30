@@ -442,8 +442,12 @@ export function CaptionsPanel({
   const speakersId = useId();
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTone, setNoticeTone] = useState<'warning' | 'info'>('warning');
-  const [translatingCount, setTranslatingCount] = useState(0);
-  const translating = translatingCount > 0;
+  const [translatingRequest, setTranslatingRequest] = useState<{
+    readonly count: number;
+    readonly language: string;
+    readonly model: string;
+  } | null>(null);
+  const translating = translatingRequest !== null;
   const translateAbortRef = useRef<AbortController | null>(null);
   useEffect(() => () => translateAbortRef.current?.abort(), []);
   const [replaced, setReplaced] = useState<string | null>(null);
@@ -538,7 +542,7 @@ export function CaptionsPanel({
   useEffect(() => {
     translateAbortRef.current?.abort();
     translateAbortRef.current = null;
-    setTranslatingCount(0);
+    setTranslatingRequest(null);
     setTranslation(null);
   }, [project.projectId]);
   const stale =
@@ -596,7 +600,11 @@ export function CaptionsPanel({
     const controller = new AbortController();
     translateAbortRef.current = controller;
     setNotice(null);
-    setTranslatingCount(requestLines.length);
+    setTranslatingRequest({
+      count: requestLines.length,
+      language: requestLanguage,
+      model: requestModel,
+    });
     try {
       const result = await onTranslate(
         {
@@ -636,7 +644,7 @@ export function CaptionsPanel({
     } finally {
       if (translateAbortRef.current === controller) {
         translateAbortRef.current = null;
-        setTranslatingCount(0);
+        setTranslatingRequest(null);
       }
     }
   }
@@ -978,13 +986,13 @@ export function CaptionsPanel({
           </div>
         </div>
       )}
-      {translating ? (
+      {translatingRequest ? (
         <Notice tone="info">
           <span>
             {t('captions.translating', {
-              count: translatingCount,
-              language: targetLangName,
-              model: translationModelLabel || 'AI',
+              count: translatingRequest.count,
+              language: translatingRequest.language,
+              model: translatingRequest.model,
             })}
           </span>{' '}
           <Button
@@ -993,7 +1001,7 @@ export function CaptionsPanel({
             onClick={() => {
               translateAbortRef.current?.abort();
               translateAbortRef.current = null;
-              setTranslatingCount(0);
+              setTranslatingRequest(null);
             }}
           >
             {t('captions.translatingCancel')}
