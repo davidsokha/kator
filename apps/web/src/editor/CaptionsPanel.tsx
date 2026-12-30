@@ -697,6 +697,9 @@ export function CaptionsPanel({
   // Once the last flagged line is fixed, the whole script comes back.
   const activeFilter = filter !== 'all' && leftovers[filter].size > 0 ? filter : 'all';
   const matches = find?.trim() ? cues.reduce((sum, cue) => sum + countMatches(cue, find), 0) : 0;
+  const replaceBlockedByLock = Boolean(
+    find?.trim() && cues.some((cue) => lockedCueIds.has(cue.clipId) && countMatches(cue, find) > 0),
+  );
   const shown = cues
     .map((cue, index) => ({ cue, index }))
     .filter(
@@ -1020,7 +1023,9 @@ export function CaptionsPanel({
               aria-label={t('captions.findReplace')}
               onSubmit={(event) => {
                 event.preventDefault();
+                if (replaceBlockedByLock) return;
                 const problem = send(planReplaceText(project, find, replacement));
+                setNoticeTone('warning');
                 setNotice(problem);
                 if (problem) return;
                 setReplaced(tPlural('captions.replaced', matches));
@@ -1048,10 +1053,22 @@ export function CaptionsPanel({
                 disabled={locked}
                 onValueChange={setReplacement}
               />
-              <Button size="sm" type="submit" disabled={locked || matches === 0}>
+              <Button
+                size="sm"
+                type="submit"
+                disabled={locked || matches === 0 || replaceBlockedByLock}
+                title={
+                  replaceBlockedByLock && !locked ? t('captions.replaceLockedMatches') : undefined
+                }
+              >
                 {t('captions.replaceMatchesBtn', { count: matches })}
               </Button>
             </form>
+          ) : null}
+          {find !== null && replaceBlockedByLock && !locked ? (
+            <p className="kator-inspector-hint" role="status">
+              {t('captions.replaceLockedMatches')}
+            </p>
           ) : null}
           {replaced ? (
             <p className="kator-inspector-hint" role="status">

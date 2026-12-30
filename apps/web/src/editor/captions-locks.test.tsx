@@ -75,6 +75,7 @@ function renderPanel(
   project: WorkspaceProjectView,
   overrides: {
     locale?: 'en' | 'km';
+    selectedClipIds?: readonly string[];
     onSubmitEdit?: (plan: PlannedEdit) => Promise<unknown>;
     onSelectClip?: (clipId: string) => void;
     onSeekSeconds?: (seconds: number) => void;
@@ -95,7 +96,7 @@ function renderPanel(
         project={project}
         playheadSeconds={0}
         mediaEndSeconds={10}
-        selectedClipIds={[]}
+        selectedClipIds={overrides.selectedClipIds ?? []}
         disabled={false}
         table={overrides.table ?? true}
         onSeekSeconds={onSeekSeconds}
@@ -230,26 +231,66 @@ describe('locked caption controls', () => {
     });
   });
 
-  it('keeps Find and replace usable for searching, refuses matching locked cues, and replaces unlocked matches', () => {
-    const { onSubmitEdit } = renderPanel(mixed);
+  it('disables Find and replace submit for locked-only and mixed matches with localized text and allows unlocked-only', () => {
+    const mixedReplace = makeProject([
+      { clipId: 'cap-locked', startMs: 200, endMs: 1200, text: 'Hello OnlyLocked', locked: true },
+      { clipId: 'cap-mixed', startMs: 1500, endMs: 2500, text: 'Hello unlocked', locked: false },
+      { clipId: 'cap-plain', startMs: 3000, endMs: 4000, text: 'Editable line', locked: false },
+    ]);
+    const { onSubmitEdit } = renderPanel(mixedReplace);
     fireEvent.click(screen.getByRole('button', { name: 'Find and replace' }));
     const findInput = screen.getByRole('textbox', { name: 'Find' });
     const replaceInput = screen.getByRole('textbox', { name: 'Replace with' });
 
-    fireEvent.input(findInput, { target: { value: 'សួស្តី' } });
-    fireEvent.change(findInput, { target: { value: 'សួស្តី' } });
-    fireEvent.input(replaceInput, { target: { value: 'ជំរាបសួរ' } });
-    fireEvent.change(replaceInput, { target: { value: 'ជំរាបសួរ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Replace 1' }));
+    // Locked-only match disables submit and shows localized explanation; search stays active.
+    fireEvent.input(findInput, { target: { value: 'OnlyLocked' } });
+    fireEvent.change(findInput, { target: { value: 'OnlyLocked' } });
+    fireEvent.input(replaceInput, { target: { value: 'changed' } });
+    fireEvent.change(replaceInput, { target: { value: 'changed' } });
+    const lockedOnlyBtn = screen.getByRole('button', { name: 'Replace 1' }) as HTMLButtonElement;
+    expect(lockedOnlyBtn.disabled).toBe(true);
+    expect(screen.getByRole('status').textContent).toBe(
+      'Unlock matching locked subtitles before replacing.',
+    );
+    fireEvent.submit(findInput.closest('form')!);
     expect(onSubmitEdit).not.toHaveBeenCalled();
-    expect(screen.getByText(/Unlock the locked subtitles before changing them\./)).toBeTruthy();
 
+    // Mixed match (1 locked + 1 unlocked) disables submit with zero partial writes.
+    fireEvent.input(findInput, { target: { value: 'Hello' } });
+    fireEvent.change(findInput, { target: { value: 'Hello' } });
+    const mixedBtn = screen.getByRole('button', { name: 'Replace 2' }) as HTMLButtonElement;
+    expect(mixedBtn.disabled).toBe(true);
+    expect(screen.getByRole('status').textContent).toBe(
+      'Unlock matching locked subtitles before replacing.',
+    );
+    fireEvent.submit(findInput.closest('form')!);
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+
+    // Unlocked-only match re-enables submit and commits cleanly.
     fireEvent.input(findInput, { target: { value: 'Editable' } });
     fireEvent.change(findInput, { target: { value: 'Editable' } });
     fireEvent.input(replaceInput, { target: { value: 'Updated' } });
     fireEvent.change(replaceInput, { target: { value: 'Updated' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Replace 1' }));
+    const unlockedBtn = screen.getByRole('button', { name: 'Replace 1' }) as HTMLButtonElement;
+    expect(unlockedBtn.disabled).toBe(false);
+    fireEvent.click(unlockedBtn);
     expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+    expect((onSubmitEdit as ReturnType<typeof vi.fn>).mock.calls[0]![0].commands[0].cues).toEqual([
+      { clipId: 'cap-locked', startMs: 200, endMs: 1200, text: 'Hello OnlyLocked' },
+      { clipId: 'cap-mixed', startMs: 1500, endMs: 2500, text: 'Hello unlocked' },
+      { clipId: 'cap-plain', startMs: 3000, endMs: 4000, text: 'Updated line' },
+    ]);
+  });
+
+  it('shows Khmer explanation when Find and replace matches a locked subtitle', () => {
+    renderPanel(mixed, { locale: 'km' });
+    fireEvent.click(screen.getByRole('button', { name: 'ស្វែងរក និងជំនួស' }));
+    const findInput = screen.getByRole('textbox', { name: 'ស្វែងរក' });
+    fireEvent.input(findInput, { target: { value: 'សួស្តី' } });
+    fireEvent.change(findInput, { target: { value: 'សួស្តី' } });
+    const btn = screen.getByRole('button', { name: 'ជំនួស 1' }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(screen.getByRole('status').textContent).toBe('សូមដោះសោអក្សររត់ដែលត្រូវគ្នានិងជាប់សោសិន មុននឹងជំនួស។');
   });
 
   it('does not add per-row lock markers when the whole subtitle track is locked', () => {
@@ -278,19 +319,24 @@ describe('locked caption controls', () => {
     expect(original.title).toContain('ជាប់សោ');
   });
 
-  it('excludes locked cues from translation scope', () => {
-    const onTranslate = vi.fn().mockResolvedValue({
+  it('excludes locked cues from translation scope without expanding a locked selection to unrelated cues', () => {
+    const onTranslate = vi.fn<TranslateCaptionsFn>().mockResolvedValue({
       targetLanguage: 'km',
       model: 'test',
       cues: [{ id: 'cap-plain', text: 'បានកែ' }],
     });
-    renderPanel(
-      makeProject([
-        { clipId: 'cap-locked', startMs: 0, endMs: 1000, text: 'Locked English', locked: true },
-        { clipId: 'cap-plain', startMs: 1200, endMs: 2200, text: 'Unlocked English' },
-      ]),
-      { onTranslate },
-    );
+    const pair = makeProject([
+      { clipId: 'cap-locked', startMs: 0, endMs: 1000, text: 'Locked English', locked: true },
+      { clipId: 'cap-plain', startMs: 1200, endMs: 2200, text: 'Unlocked English' },
+    ]);
+
+    // Selecting only the locked cue must not expand translation to cap-plain.
+    renderPanel(pair, { onTranslate, selectedClipIds: ['cap-locked'] });
+    expect(screen.queryByRole('button', { name: 'Translate to Khmer' })).toBeNull();
+    cleanup();
+
+    // Selecting both cues sends only the unlocked one.
+    renderPanel(pair, { onTranslate, selectedClipIds: ['cap-locked', 'cap-plain'] });
     fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
     expect(onTranslate.mock.calls[0]![0].cues).toEqual([
       { id: 'cap-plain', startMs: 1200, endMs: 2200, text: 'Unlocked English' },

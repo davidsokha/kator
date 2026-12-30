@@ -1332,6 +1332,7 @@ export const EN_MESSAGES = {
   'captions.versionLockedTranslated':
     'A locked subtitle would be changed when switching to translated.',
   'captions.replaceLocked': 'Unlock the locked subtitles before replacing them.',
+  'captions.replaceLockedMatches': 'Unlock matching locked subtitles before replacing.',
   'captions.sendScope': 'Translate sends {count} lines to {model}.',
   'captions.staleTranslation': 'Subtitles changed. Discard this preview and translate again.',
   'captions.incompleteTranslation': 'Translation returned missing or unexpected lines.',

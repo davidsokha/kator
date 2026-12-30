@@ -1303,6 +1303,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'captions.versionLockedOriginal': 'អក្សររត់ដែលជាប់សោនឹងត្រូវផ្លាស់ប្តូរ ពេលប្តូរទៅអត្ថបទដើម។',
   'captions.versionLockedTranslated': 'អក្សររត់ដែលជាប់សោនឹងត្រូវផ្លាស់ប្តូរ ពេលប្តូរទៅអត្ថបទបកប្រែ។',
   'captions.replaceLocked': 'សូមដោះសោអក្សររត់ដែលជាប់សោសិន មុននឹងជំនួស។',
+  'captions.replaceLockedMatches': 'សូមដោះសោអក្សររត់ដែលត្រូវគ្នានិងជាប់សោសិន មុននឹងជំនួស។',
   'captions.sendScope': 'បកប្រែនឹងផ្ញើ {count} បន្ទាត់ទៅ {model}។',
   'captions.staleTranslation': 'ចំណងជើងរងបានផ្លាស់ប្តូរ។ សូមបកប្រែម្តងទៀត។',
   'captions.incompleteTranslation': 'ការបកប្រែមានបន្ទាត់ខ្វះ ឬលើស។',
