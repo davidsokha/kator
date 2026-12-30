@@ -1297,12 +1297,44 @@ export function TranscriptPanel({
     },
     [],
   );
+  const mountedRef = useRef(true);
+  const activeProjectRef = useRef(project.projectId);
+  activeProjectRef.current = project.projectId;
+  const activeTranscriptRef = useRef(selectedId);
+  activeTranscriptRef.current = selectedId;
+  const reviewQueueRef = useRef(
+    new Map<
+      string,
+      {
+        projectId: string;
+        api: TranscriptApi;
+        transcriptId: string;
+        running: boolean;
+        version: number;
+        pending: Array<{ edits: readonly CueReviewEdit[]; originRequest: number }>;
+      }
+    >(),
+  );
+  const loadRequest = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadRequest.current += 1;
+      for (const state of reviewQueueRef.current.values()) {
+        state.pending = [];
+      }
+    };
+  }, []);
   useEffect(() => {
     applyTokenRef.current = null;
     setApplying(false);
+    for (const state of reviewQueueRef.current.values()) {
+      if (state.projectId !== project.projectId) {
+        state.pending = [];
+      }
+    }
   }, [project.projectId]);
-  const saving = useRef(false);
-  const loadRequest = useRef(0);
 
   const refreshList = useCallback(async () => {
     try {
@@ -1339,6 +1371,7 @@ export function TranscriptPanel({
 
   const load = useCallback(
     async (transcriptId: string) => {
+      const originProjectId = activeProjectRef.current;
       const mine = ++loadRequest.current;
       setLoadError(null);
       try {
@@ -1346,10 +1379,29 @@ export function TranscriptPanel({
           api.get(transcriptId),
           api.getReview(transcriptId),
         ]);
-        if (loadRequest.current !== mine) return;
-        setLoaded({ transcript: one.transcript, status: one.status, review: reviewed.review });
+        if (
+          !mountedRef.current ||
+          activeProjectRef.current !== originProjectId ||
+          loadRequest.current !== mine
+        ) {
+          return;
+        }
+        setLoaded((current) =>
+          current &&
+          current.transcript.transcriptId === one.transcript.transcriptId &&
+          current.transcript.contentHash === one.transcript.contentHash &&
+          current.review.version > reviewed.review.version
+            ? current
+            : { transcript: one.transcript, status: one.status, review: reviewed.review },
+        );
       } catch (err) {
-        if (loadRequest.current !== mine) return;
+        if (
+          !mountedRef.current ||
+          activeProjectRef.current !== originProjectId ||
+          loadRequest.current !== mine
+        ) {
+          return;
+        }
         setLoaded(null);
         setLoadError(describeTranscriptError(err, locale));
       }
@@ -1379,19 +1431,96 @@ export function TranscriptPanel({
     [transcript, loaded?.review],
   );
 
-  async function save(edits: readonly CueReviewEdit[]) {
-    if (!transcript || !loaded || saving.current) return;
-    saving.current = true;
+  function coalesceReviewEdits(edits: readonly CueReviewEdit[]): CueReviewEdit[] {
+    const byCue = new Map<string, CueReviewEdit>();
+    for (const edit of edits) {
+      const prev = byCue.get(edit.cueId);
+      byCue.set(edit.cueId, prev ? { ...prev, ...edit } : edit);
+    }
+    return [...byCue.values()];
+  }
+
+  function reviewQueueKey(projectId: string, transcriptId: string): string {
+    return `${projectId}\0${transcriptId}`;
+  }
+
+  function save(edits: readonly CueReviewEdit[]) {
+    if (!transcript || !loaded) return;
+    const originProjectId = project.projectId;
+    const targetId = transcript.transcriptId;
+    const originRequest = loadRequest.current;
+    const key = reviewQueueKey(originProjectId, targetId);
+    let state = reviewQueueRef.current.get(key);
+    if (!state) {
+      state = {
+        projectId: originProjectId,
+        api,
+        transcriptId: targetId,
+        running: false,
+        version: loaded.review.version,
+        pending: [],
+      };
+      reviewQueueRef.current.set(key, state);
+    }
+    state.pending.push({ edits, originRequest });
+    if (state.running) return;
+    state.running = true;
     setNotice(null);
+    void drainReviewQueue(key, state);
+  }
+
+  async function drainReviewQueue(
+    key: string,
+    state: {
+      projectId: string;
+      api: TranscriptApi;
+      transcriptId: string;
+      running: boolean;
+      version: number;
+      pending: Array<{ edits: readonly CueReviewEdit[]; originRequest: number }>;
+    },
+  ) {
+    const isCurrentView = () =>
+      mountedRef.current &&
+      activeProjectRef.current === state.projectId &&
+      activeTranscriptRef.current === state.transcriptId;
     try {
-      const out = await api.saveReview(transcript.transcriptId, loaded.review.version, edits);
-      setLoaded({ ...loaded, review: out.review });
-    } catch (err) {
-      setNotice(describeTranscriptError(err, locale));
-      // A conflict or a changed source: show what is stored now.
-      void load(transcript.transcriptId);
+      while (state.pending.length > 0) {
+        if (!mountedRef.current || activeProjectRef.current !== state.projectId) {
+          state.pending = [];
+          break;
+        }
+        const taken = state.pending.splice(0);
+        const batch = coalesceReviewEdits(taken.flatMap((item) => item.edits));
+        const originMatchesView = () =>
+          isCurrentView() && taken.some((item) => item.originRequest === loadRequest.current);
+        try {
+          const out = await state.api.saveReview(state.transcriptId, state.version, batch);
+          state.version = out.review.version;
+          if (isCurrentView()) {
+            setLoaded((current) =>
+              current &&
+              current.transcript.transcriptId === state.transcriptId &&
+              out.review.version >= current.review.version
+                ? { ...current, review: out.review }
+                : current,
+            );
+          }
+        } catch (err) {
+          state.pending = [];
+          if (originMatchesView()) {
+            setNotice(describeTranscriptError(err, locale));
+            // A conflict or a changed source: show what is stored now.
+            void load(state.transcriptId);
+          }
+          break;
+        }
+      }
     } finally {
-      saving.current = false;
+      state.running = false;
+      if (state.pending.length === 0) {
+        reviewQueueRef.current.delete(key);
+      }
     }
   }
 
@@ -1705,7 +1834,14 @@ export function TranscriptPanel({
                     disabled={disabled || applying}
                     onClick={() => {
                       const id = [...chosenClips][0];
-                      if (id && !saving.current) onDubTranscript(id, transcript.transcriptId);
+                      if (
+                        id &&
+                        !reviewQueueRef.current.get(
+                          reviewQueueKey(project.projectId, transcript.transcriptId),
+                        )?.running
+                      ) {
+                        onDubTranscript(id, transcript.transcriptId);
+                      }
                     }}
                   >
                     {t('transcript.dub')}
