@@ -1004,7 +1004,7 @@ describe('DiagnosticsStore (PR G)', () => {
         }
       },
     });
-    const library = defaultProjectLibrary(path.join(root, 'state'), path.join(root, 'projects'));
+    const library = defaultProjectLibrary(path.join(root, 'state'));
     const srv = await startLocalServer(createDefaultServerConfig(0), undefined, {
       library,
       diagnostics: store,
@@ -1105,7 +1105,7 @@ describe('DiagnosticsStore (PR G)', () => {
         if (phase === 'append') throw new Error('SIMULATED_DIAG_IO_FAILURE');
       },
     });
-    const library = defaultProjectLibrary(path.join(root, 'state'), path.join(root, 'projects'));
+    const library = defaultProjectLibrary(path.join(root, 'state'));
     const srv = await startLocalServer(createDefaultServerConfig(0), undefined, {
       library,
       diagnostics: store,
@@ -1115,7 +1115,7 @@ describe('DiagnosticsStore (PR G)', () => {
     store.record({
       type: 'export.failed',
       outcome: 'failure',
-      errorCode: 'UNKNOWN',
+      errorCode: 'EXPORT_FFMPEG_FAILED',
       durationMs: 1,
     });
     await expect(srv.close()).resolves.toBeUndefined();
