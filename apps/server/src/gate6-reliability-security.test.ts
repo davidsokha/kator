@@ -224,11 +224,22 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
 
     let activeLeases = 0;
     const openedFds: number[] = [];
+    const closedFds: { readonly fd: number; readonly ok: boolean }[] = [];
     const realOpenSync = fs.openSync.bind(fs);
+    const realCloseSync = fs.closeSync.bind(fs);
     const openSpy = vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
       const fd = realOpenSync(...args);
       openedFds.push(fd);
       return fd;
+    });
+    const closeSpy = vi.spyOn(fs, 'closeSync').mockImplementation((fd) => {
+      try {
+        realCloseSync(fd);
+        closedFds.push({ fd, ok: true });
+      } catch (err) {
+        closedFds.push({ fd, ok: false });
+        throw err;
+      }
     });
     const fakeReq = {
       method: 'GET',
@@ -265,9 +276,22 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
       ).toThrow('SIMULATED_WRITE_HEAD_FAILURE');
       expect(activeLeases).toBe(0);
       expect(openedFds.length).toBe(1);
-      expect(() => fs.fstatSync(openedFds[0]!)).toThrow();
+      const case1Fd = openedFds[0]!;
+      expect(closedFds.filter((c) => c.fd === case1Fd)).toEqual([{ fd: case1Fd, ok: true }]);
+
+      // Prove why checking fs.fstatSync(fd) after close is unsafe: immediate numeric fd reuse
+      // makes fstatSync succeed on the newly opened unrelated handle instead of throwing EBADF.
+      const reusedFd = realOpenSync(derivedFile, fs.constants.O_RDONLY);
+      try {
+        expect(reusedFd).toBe(case1Fd);
+        expect(() => fs.fstatSync(case1Fd)).not.toThrow();
+      } finally {
+        realCloseSync(reusedFd);
+      }
 
       // Case 2: createReadStream throws after writeHead succeeds -> must still close fd and release lease.
+      // Reset per-case close log because Case 2 may legitimately reuse Case 1's numeric fd.
+      closedFds.length = 0;
       const fakeRes2 = Object.assign(new EventEmitter(), {
         headersSent: false,
         destroyed: false,
@@ -299,8 +323,10 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
       ).toThrow('SIMULATED_STREAM_CREATE_FAILURE');
       expect(activeLeases).toBe(0);
       expect(openedFds.length).toBe(2);
-      expect(() => fs.fstatSync(openedFds[1]!)).toThrow();
+      const case2Fd = openedFds[1]!;
+      expect(closedFds).toEqual([{ fd: case2Fd, ok: true }]);
     } finally {
+      closeSpy.mockRestore();
       openSpy.mockRestore();
       vi.restoreAllMocks();
     }
