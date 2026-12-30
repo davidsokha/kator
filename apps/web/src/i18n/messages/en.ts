@@ -1335,6 +1335,8 @@ export const EN_MESSAGES = {
   'captions.replaceLockedMatches': 'Unlock matching locked subtitles before replacing.',
   'captions.sendScope': 'Translate sends {count} lines to {model}.',
   'captions.staleTranslation': 'Subtitles changed. Discard this preview and translate again.',
+  'captions.staleTranslationLocked':
+    'A subtitle in this translation was locked. Discard this preview and translate again.',
   'captions.incompleteTranslation': 'Translation returned missing or unexpected lines.',
   'captions.translateToKhmer': 'Translate to Khmer',
   'captions.translateToEnglish': 'Translate to English',

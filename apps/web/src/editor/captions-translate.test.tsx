@@ -279,4 +279,266 @@ describe('one-click subtitle translation', () => {
     expect(await screen.findByText(/No live translation provider/)).toBeTruthy();
     expect(onSubmitEdit).not.toHaveBeenCalled();
   });
+
+  it('blocks applying a translation review if a previewed cue becomes locked without a revision bump', async () => {
+    let resolveDeferred!: (value: {
+      targetLanguage: 'km';
+      model: string;
+      cues: { id: string; text: string }[];
+    }) => void;
+    const onTranslate = vi.fn(
+      () =>
+        new Promise<{
+          targetLanguage: 'km';
+          model: string;
+          cues: { id: string; text: string }[];
+        }>((resolve) => {
+          resolveDeferred = resolve;
+        }),
+    );
+    const onSubmitEdit = vi.fn().mockResolvedValue(undefined);
+    const base = makeProject([
+      { clipId: 'c1', startMs: 0, endMs: 1000, text: 'Hello' },
+      { clipId: 'c2', startMs: 1200, endMs: 2200, text: 'World' },
+    ]);
+    const renderView = (project: WorkspaceProjectView) => (
+      <I18nProvider locale="en">
+        <CaptionsPanel
+          project={project}
+          playheadSeconds={0}
+          mediaEndSeconds={5}
+          selectedClipIds={[]}
+          disabled={false}
+          onSeekSeconds={vi.fn()}
+          onPlayLine={vi.fn()}
+          onSelectClip={vi.fn()}
+          onDraft={vi.fn()}
+          onSubmitEdit={onSubmitEdit}
+          onTranslate={onTranslate}
+        />
+      </I18nProvider>
+    );
+
+    const view = render(renderView(base));
+    fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
+
+    // Same revision (rev-0001), but c1 becomes locked while translation is in flight.
+    const lockedSameRev: WorkspaceProjectView = {
+      ...base,
+      clips: base.clips.map((clip) =>
+        clip.id === 'c1' ? { ...clip, locked: true, lockedProperties: ['caption'] } : clip,
+      ),
+    };
+    view.rerender(renderView(lockedSameRev));
+
+    resolveDeferred({
+      targetLanguage: 'km',
+      model: 'mock',
+      cues: [
+        { id: 'c1', text: 'សួស្តី' },
+        { id: 'c2', text: 'ពិភពលោក' },
+      ],
+    });
+    expect(
+      await screen.findByText(
+        'A subtitle in this translation was locked. Discard this preview and translate again.',
+      ),
+    ).toBeTruthy();
+    const applyBtn = screen.getByRole('button', { name: 'Apply translation' }) as HTMLButtonElement;
+    expect(applyBtn.disabled).toBe(true);
+    fireEvent.click(applyBtn);
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+  });
+
+  it('keeps captured request count and scope when selection changes mid-flight', async () => {
+    let resolveDeferred!: (value: {
+      targetLanguage: 'km';
+      model: string;
+      cues: { id: string; text: string }[];
+    }) => void;
+    const onTranslate = vi.fn(
+      () =>
+        new Promise<{
+          targetLanguage: 'km';
+          model: string;
+          cues: { id: string; text: string }[];
+        }>((resolve) => {
+          resolveDeferred = resolve;
+        }),
+    );
+    const onSubmitEdit = vi.fn().mockResolvedValue(undefined);
+    const project = makeProject([
+      { clipId: 'c1', startMs: 0, endMs: 1000, text: 'First' },
+      { clipId: 'c2', startMs: 1200, endMs: 2200, text: 'Second' },
+      { clipId: 'c3', startMs: 2400, endMs: 3400, text: 'Third' },
+    ]);
+    const renderView = (selectedClipIds: readonly string[]) => (
+      <I18nProvider locale="en">
+        <CaptionsPanel
+          project={project}
+          playheadSeconds={0}
+          mediaEndSeconds={5}
+          selectedClipIds={selectedClipIds}
+          disabled={false}
+          onSeekSeconds={vi.fn()}
+          onPlayLine={vi.fn()}
+          onSelectClip={vi.fn()}
+          onDraft={vi.fn()}
+          onSubmitEdit={onSubmitEdit}
+          onTranslate={onTranslate}
+        />
+      </I18nProvider>
+    );
+
+    const view = render(renderView(['c1', 'c2']));
+    fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
+    expect(await screen.findByText(/Translating 2 lines/)).toBeTruthy();
+
+    // Changing selection while in flight must not alter the in-flight count or expand scope.
+    view.rerender(renderView(['c3']));
+    expect(screen.getByText(/Translating 2 lines/)).toBeTruthy();
+
+    resolveDeferred({
+      targetLanguage: 'km',
+      model: 'mock',
+      cues: [
+        { id: 'c1', text: 'ទីមួយ' },
+        { id: 'c2', text: 'ទីពីរ' },
+      ],
+    });
+    const firstPreview = await screen.findByText('ទីមួយ');
+    const review = firstPreview.closest('.kator-translation-review')!;
+    expect(review.textContent).toContain('ទីពីរ');
+    expect(review.textContent).not.toContain('Third');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply translation' }));
+    expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+    const updatedCues = onSubmitEdit.mock.calls[0]![0].commands[0].cues;
+    expect(updatedCues.find((c: { clipId: string }) => c.clipId === 'c3')).toEqual({
+      clipId: 'c3',
+      startMs: 2400,
+      endMs: 3400,
+      text: 'Third',
+    });
+  });
+
+  it('aborts and discards late translation responses across project switches on an unkeyed panel', async () => {
+    let signalA: AbortSignal | undefined;
+    let resolveA!: (value: {
+      targetLanguage: 'km';
+      model: string;
+      cues: { id: string; text: string }[];
+    }) => void;
+    const onTranslate = vi.fn(
+      (_input: unknown, signal?: AbortSignal) =>
+        new Promise<{
+          targetLanguage: 'km';
+          model: string;
+          cues: { id: string; text: string }[];
+        }>((resolve) => {
+          signalA = signal;
+          resolveA = resolve;
+        }),
+    );
+    const onSubmitEdit = vi.fn().mockResolvedValue(undefined);
+    const projectA = makeProject([{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'Proj A' }]);
+    const projectB: WorkspaceProjectView = {
+      ...makeProject([{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'Proj B' }]),
+      projectId: 'proj-b',
+    };
+    const renderView = (project: WorkspaceProjectView) => (
+      <I18nProvider locale="en">
+        <CaptionsPanel
+          project={project}
+          playheadSeconds={0}
+          mediaEndSeconds={5}
+          selectedClipIds={[]}
+          disabled={false}
+          onSeekSeconds={vi.fn()}
+          onPlayLine={vi.fn()}
+          onSelectClip={vi.fn()}
+          onDraft={vi.fn()}
+          onSubmitEdit={onSubmitEdit}
+          onTranslate={onTranslate}
+        />
+      </I18nProvider>
+    );
+
+    const view = render(renderView(projectA));
+    fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
+    await screen.findByRole('button', { name: 'Cancel' });
+
+    view.rerender(renderView(projectB));
+    expect(signalA?.aborted).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+
+    // Late resolution from project A must never show up in project B.
+    resolveA({
+      targetLanguage: 'km',
+      model: 'mock',
+      cues: [{ id: 'c1', text: 'WRONG PROJECT' }],
+    });
+    await waitFor(() => expect(onTranslate).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('WRONG PROJECT')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Apply translation' })).toBeNull();
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+  });
+
+  it('exits translating state immediately on Cancel and ignores a late superseded resolution', async () => {
+    const resolvers: Array<
+      (value: { targetLanguage: 'km'; model: string; cues: { id: string; text: string }[] }) => void
+    > = [];
+    const onTranslate = vi.fn(
+      () =>
+        new Promise<{
+          targetLanguage: 'km';
+          model: string;
+          cues: { id: string; text: string }[];
+        }>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    render(
+      <I18nProvider locale="en">
+        <CaptionsPanel
+          project={makeProject([{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'Hello' }])}
+          playheadSeconds={0}
+          mediaEndSeconds={5}
+          selectedClipIds={[]}
+          disabled={false}
+          onSeekSeconds={vi.fn()}
+          onPlayLine={vi.fn()}
+          onSelectClip={vi.fn()}
+          onDraft={vi.fn()}
+          onSubmitEdit={vi.fn().mockResolvedValue(undefined)}
+          onTranslate={onTranslate}
+        />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+
+    // Start a fresh request while the cancelled provider promise is still unresolved.
+    fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
+    expect(await screen.findByRole('button', { name: 'Cancel' })).toBeTruthy();
+
+    // Resolving the cancelled first promise must not close the second request or show stale text.
+    resolvers[0]!({
+      targetLanguage: 'km',
+      model: 'mock',
+      cues: [{ id: 'c1', text: 'STALE FIRST' }],
+    });
+    await waitFor(() => expect(onTranslate).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('STALE FIRST')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+
+    resolvers[1]!({
+      targetLanguage: 'km',
+      model: 'mock',
+      cues: [{ id: 'c1', text: 'FRESH SECOND' }],
+    });
+    expect(await screen.findByText('FRESH SECOND')).toBeTruthy();
+  });
 });

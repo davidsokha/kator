@@ -442,7 +442,8 @@ export function CaptionsPanel({
   const speakersId = useId();
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTone, setNoticeTone] = useState<'warning' | 'info'>('warning');
-  const [translating, setTranslating] = useState(false);
+  const [translatingCount, setTranslatingCount] = useState(0);
+  const translating = translatingCount > 0;
   const translateAbortRef = useRef<AbortController | null>(null);
   useEffect(() => () => translateAbortRef.current?.abort(), []);
   const [replaced, setReplaced] = useState<string | null>(null);
@@ -534,15 +535,27 @@ export function CaptionsPanel({
     model: string;
     byId: Map<string, string>;
   } | null>(null);
+  useEffect(() => {
+    translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
+    setTranslatingCount(0);
+    setTranslation(null);
+  }, [project.projectId]);
   const stale =
     translation &&
     (translation.revision !== project.revision || translation.projectId !== project.projectId);
+  const lockedInPreview = Boolean(
+    translation &&
+    project.clips.some((clip) => clip.caption && clip.locked && translation.byId.has(clip.id)),
+  );
   function applyTranslation() {
-    if (!translation || stale || locked) return;
+    if (!translation || stale || locked || lockedInPreview) return;
+    let appliedCount = 0;
     const next = cues.map((c) => {
       if (lockedCueIds.has(c.clipId)) return c;
       const text = translation.byId.get(c.clipId);
       if (!text) return c;
+      appliedCount += 1;
       return {
         clipId: c.clipId,
         startMs: c.startMs,
@@ -552,6 +565,11 @@ export function CaptionsPanel({
         text,
       };
     });
+    if (appliedCount === 0) {
+      setNoticeTone('warning');
+      setNotice(t('captions.staleTranslation'));
+      return;
+    }
     const problem = send(
       planReplaceCaptionCues(project, next, 'Translate subtitles to ' + translation.language),
     );
@@ -559,7 +577,7 @@ export function CaptionsPanel({
     setNotice(
       problem ??
         t('captions.translatedDone', {
-          count: translation.byId.size,
+          count: appliedCount,
           language: translation.language,
           model: translation.model,
         }),
@@ -570,15 +588,20 @@ export function CaptionsPanel({
 
   async function translateAll() {
     if (!onTranslate || cues.length === 0 || translating) return;
+    const requestLines = lines;
+    const requestRevision = project.revision;
+    const requestProjectId = project.projectId;
+    const requestLanguage = targetLangName;
+    const requestModel = translationModelLabel || 'AI';
     const controller = new AbortController();
     translateAbortRef.current = controller;
     setNotice(null);
-    setTranslating(true);
+    setTranslatingCount(requestLines.length);
     try {
       const result = await onTranslate(
         {
           targetLanguage: targetLang,
-          cues: lines.map((cue) => ({
+          cues: requestLines.map((cue) => ({
             id: cue.clipId,
             startMs: cue.startMs,
             endMs: cue.endMs,
@@ -587,23 +610,23 @@ export function CaptionsPanel({
         },
         controller.signal,
       );
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || translateAbortRef.current !== controller) return;
       const byId = new Map(result.cues.map((item) => [item.id, item.text]));
       if (
-        byId.size !== lines.length ||
-        result.cues.length !== lines.length ||
-        lines.some((c) => !byId.get(c.clipId)?.trim())
+        byId.size !== requestLines.length ||
+        result.cues.length !== requestLines.length ||
+        requestLines.some((c) => !byId.get(c.clipId)?.trim())
       )
         throw new Error(t('captions.incompleteTranslation'));
       setTranslation({
-        revision: project.revision,
-        projectId: project.projectId,
-        language: targetLangName,
-        model: result.model || translationModelLabel || 'AI',
+        revision: requestRevision,
+        projectId: requestProjectId,
+        language: requestLanguage,
+        model: result.model || requestModel,
         byId,
       });
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || translateAbortRef.current !== controller) return;
       setNoticeTone('warning');
       setNotice(
         t('captions.translateFailed', {
@@ -611,8 +634,10 @@ export function CaptionsPanel({
         }),
       );
     } finally {
-      if (translateAbortRef.current === controller) translateAbortRef.current = null;
-      setTranslating(false);
+      if (translateAbortRef.current === controller) {
+        translateAbortRef.current = null;
+        setTranslatingCount(0);
+      }
     }
   }
 
@@ -923,6 +948,8 @@ export function CaptionsPanel({
         <div className="kator-captions__confirm">
           {stale ? (
             <Notice tone="warning">{t('captions.staleTranslation')}</Notice>
+          ) : lockedInPreview ? (
+            <Notice tone="warning">{t('captions.staleTranslationLocked')}</Notice>
           ) : (
             <div className="kator-translation-review">
               {cues
@@ -939,7 +966,7 @@ export function CaptionsPanel({
             <Button
               size="sm"
               variant="primary"
-              disabled={locked || !!stale}
+              disabled={locked || !!stale || lockedInPreview}
               data-agent-confirm="Apply reviewed translations to subtitles"
               onClick={applyTranslation}
             >
@@ -955,12 +982,20 @@ export function CaptionsPanel({
         <Notice tone="info">
           <span>
             {t('captions.translating', {
-              count: lines.length,
+              count: translatingCount,
               language: targetLangName,
               model: translationModelLabel || 'AI',
             })}
           </span>{' '}
-          <Button size="sm" variant="ghost" onClick={() => translateAbortRef.current?.abort()}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              translateAbortRef.current?.abort();
+              translateAbortRef.current = null;
+              setTranslatingCount(0);
+            }}
+          >
             {t('captions.translatingCancel')}
           </Button>
         </Notice>

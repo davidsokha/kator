@@ -1306,6 +1306,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'captions.replaceLockedMatches': 'សូមដោះសោអក្សររត់ដែលត្រូវគ្នានិងជាប់សោសិន មុននឹងជំនួស។',
   'captions.sendScope': 'បកប្រែនឹងផ្ញើ {count} បន្ទាត់ទៅ {model}។',
   'captions.staleTranslation': 'ចំណងជើងរងបានផ្លាស់ប្តូរ។ សូមបកប្រែម្តងទៀត។',
+  'captions.staleTranslationLocked':
+    'អក្សររត់មួយក្នុងការបកប្រែនេះត្រូវបានចាក់សោ។ សូមបោះបង់ការមើលជាមុននេះ ហើយបកប្រែម្តងទៀត។',
   'captions.incompleteTranslation': 'ការបកប្រែមានបន្ទាត់ខ្វះ ឬលើស។',
   'captions.translateToKhmer': 'បកប្រែជាខ្មែរ',
   'captions.translateToEnglish': 'បកប្រែជាអង់គ្លេស',
