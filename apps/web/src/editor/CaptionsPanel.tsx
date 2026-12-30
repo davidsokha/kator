@@ -133,6 +133,50 @@ function focusNextLine(input: HTMLElement, field: 'speaker' | 'text') {
   else input.blur();
 }
 
+const formatIdentity = (value: string) => value;
+const formatCueClock = (ms: number) => formatClock(ms / 1000, 2);
+
+/** Keeps a dirty input draft intact across external refreshes and flags stale commits. */
+function useCueFieldDraft<T>(
+  serverValue: T,
+  format: (value: T) => string,
+  matchesServer: (draft: string, value: T) => boolean,
+) {
+  const shown = format(serverValue);
+  const [value, setValue] = useState(shown);
+  // Tracks the server value a dirty draft started from; null when clean so external updates sync normally.
+  const baseRef = useRef<T | null>(null);
+  useEffect(() => {
+    if (baseRef.current === null) setValue(shown);
+  }, [shown]);
+
+  return {
+    value,
+    shown,
+    setValue,
+    isConflicted: () => baseRef.current !== null && !Object.is(baseRef.current, serverValue),
+    change: (next: string): boolean => {
+      if (matchesServer(next, serverValue)) {
+        baseRef.current = null;
+        setValue(next);
+        return true;
+      }
+      if (baseRef.current === null) baseRef.current = serverValue;
+      setValue(next);
+      return false;
+    },
+    reset: () => {
+      const wasDirty = baseRef.current !== null;
+      baseRef.current = null;
+      setValue(shown);
+      return wasDirty;
+    },
+    clearBase: () => {
+      baseRef.current = null;
+    },
+  };
+}
+
 const CueRow = memo(function CueRow({
   cue,
   index,
@@ -150,61 +194,93 @@ const CueRow = memo(function CueRow({
   onRemove,
 }: CueRowProps) {
   const { t } = useI18n();
-  const [text, setText] = useState(cue.text);
   const [error, setError] = useState<string | null>(null);
-  // Tracks the cue text a dirty draft started from; null when clean so external updates sync normally.
-  const draftBaseTextRef = useRef<string | null>(null);
+  const textDraft = useCueFieldDraft(
+    cue.text,
+    formatIdentity,
+    (next, currentText) => normalizeCaptionText(next) === currentText,
+  );
+  const speakerDraft = useCueFieldDraft(
+    cue.speaker ?? '',
+    formatIdentity,
+    (next, currentSpeaker) => (normalizeSpeaker(next) ?? '') === currentSpeaker,
+  );
+  const startDraft = useCueFieldDraft(
+    cue.startMs,
+    formatCueClock,
+    (next, currentMs) => next === formatCueClock(currentMs),
+  );
+  const endDraft = useCueFieldDraft(
+    cue.endMs,
+    formatCueClock,
+    (next, currentMs) => next === formatCueClock(currentMs),
+  );
+  const timeDrafts = { startMs: startDraft, endMs: endDraft };
   const rowRef = useRef<HTMLLIElement | null>(null);
-  useEffect(() => {
-    if (draftBaseTextRef.current === null) setText(cue.text);
-  }, [cue.text]);
   useEffect(() => {
     if (selected) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [selected]);
 
   const commitText = () => {
     if (disabled) return;
-    if (normalizeCaptionText(text) === cue.text) {
-      draftBaseTextRef.current = null;
-      setText(cue.text);
-      setError(null);
+    if (normalizeCaptionText(textDraft.value) === cue.text) {
+      if (textDraft.reset()) setError(null);
       return;
     }
-    if (draftBaseTextRef.current !== null && draftBaseTextRef.current !== cue.text) {
+    if (textDraft.isConflicted()) {
       setError(t('captions.cue.changedExternally'));
       return;
     }
-    const problem = onChange({ ...cue, text });
+    const problem = onChange({ ...cue, text: textDraft.value });
     setError(problem);
-    if (!problem) draftBaseTextRef.current = null;
+    if (!problem) textDraft.clearBase();
   };
-  const commitTime = (edge: 'startMs' | 'endMs', input: HTMLInputElement) => {
+  const commitTime = (edge: 'startMs' | 'endMs') => {
     if (disabled) return;
-    const shown = formatClock(cue[edge] / 1000, 2);
-    if (input.value === shown) return;
-    const seconds = parseClock(input.value);
+    const field = timeDrafts[edge];
+    if (field.value === field.shown) {
+      if (field.reset()) setError(null);
+      return;
+    }
+    if (field.isConflicted()) {
+      setError(t('captions.cue.changedExternally'));
+      return;
+    }
+    const seconds = parseClock(field.value);
     if (seconds === null) {
       setError(t('captions.cue.badTime'));
-      input.value = shown;
+      field.reset();
       return;
     }
-    const problem = onChange({ ...cue, [edge]: Math.round(seconds * 1000) });
+    const ms = Math.round(seconds * 1000);
+    if (ms === cue[edge]) {
+      if (field.reset()) setError(null);
+      return;
+    }
+    const problem = onChange({ ...cue, [edge]: ms });
     setError(problem);
-    if (problem) input.value = shown;
+    if (problem) field.reset();
+    else field.clearBase();
   };
-  const commitSpeaker = (input: HTMLInputElement) => {
+  const commitSpeaker = () => {
     if (disabled) return;
-    const speaker = normalizeSpeaker(input.value);
+    const speaker = normalizeSpeaker(speakerDraft.value);
     if (speaker === cue.speaker) {
-      input.value = cue.speaker ?? '';
+      if (speakerDraft.reset()) setError(null);
       return;
     }
-    setError(onChange({ ...cue, speaker }));
+    if (speakerDraft.isConflicted()) {
+      setError(t('captions.cue.changedExternally'));
+      return;
+    }
+    const problem = onChange({ ...cue, speaker });
+    setError(problem);
+    if (!problem) speakerDraft.clearBase();
   };
 
   const subtitleIndex = String(index + 1);
   // Follows the text while it is written, before it is saved.
-  const draft = { ...cue, text };
+  const draft = { ...cue, text: textDraft.value };
   const fast = isTooFast(draft);
   const speed = Math.round(readingSpeed(draft));
   return (
@@ -239,21 +315,38 @@ const CueRow = memo(function CueRow({
       >
         {playing ? <StopIcon size={12} /> : <PlayIcon size={12} />}
       </IconButton>
-      {(['startMs', 'endMs'] as const).map((edge) => (
-        <input
-          key={`${edge}-${String(cue[edge])}`}
-          className={`kator-cue__time kator-cue__time--${edge === 'startMs' ? 'start' : 'end'} kator-num`}
-          aria-label={t(edge === 'startMs' ? 'captions.cue.startAria' : 'captions.cue.endAria', {
-            index: subtitleIndex,
-          })}
-          defaultValue={formatClock(cue[edge] / 1000, 2)}
-          disabled={disabled}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') event.currentTarget.blur();
-          }}
-          onBlur={(event) => commitTime(edge, event.currentTarget)}
-        />
-      ))}
+      {(['startMs', 'endMs'] as const).map((edge) => {
+        const field = timeDrafts[edge];
+        return (
+          <input
+            key={edge}
+            className={`kator-cue__time kator-cue__time--${edge === 'startMs' ? 'start' : 'end'} kator-num`}
+            aria-label={t(edge === 'startMs' ? 'captions.cue.startAria' : 'captions.cue.endAria', {
+              index: subtitleIndex,
+            })}
+            value={field.value}
+            disabled={disabled}
+            onChange={(event) => {
+              if (field.change(event.target.value)) setError(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                if (field.isConflicted()) {
+                  event.preventDefault();
+                  setError(t('captions.cue.changedExternally'));
+                } else {
+                  event.currentTarget.blur();
+                }
+              } else if (event.key === 'Escape') {
+                event.stopPropagation();
+                field.reset();
+                setError(null);
+              }
+            }}
+            onBlur={() => commitTime(edge)}
+          />
+        );
+      })}
       <span
         className="kator-cue__speaker"
         style={
@@ -265,48 +358,49 @@ const CueRow = memo(function CueRow({
       >
         <span className="kator-cue__dot" data-set={color ? 'true' : undefined} aria-hidden="true" />
         <input
-          key={cue.speaker ?? ''}
           data-field="speaker"
           aria-label={t('captions.cue.speakerAria', { index: subtitleIndex })}
           placeholder={t('captions.cue.speakerPlaceholder')}
           list={speakersId}
           maxLength={MAX_SPEAKER_CHARS}
-          defaultValue={cue.speaker ?? ''}
+          value={speakerDraft.value}
           disabled={disabled}
+          onChange={(event) => {
+            if (speakerDraft.change(event.target.value)) setError(null);
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-              focusNextLine(event.currentTarget, 'speaker');
+              if (speakerDraft.isConflicted()) {
+                event.preventDefault();
+                setError(t('captions.cue.changedExternally'));
+              } else {
+                focusNextLine(event.currentTarget, 'speaker');
+              }
             } else if (event.key === 'Escape') {
               event.stopPropagation();
-              event.currentTarget.value = cue.speaker ?? '';
+              speakerDraft.reset();
+              setError(null);
             }
           }}
-          onBlur={(event) => commitSpeaker(event.currentTarget)}
+          onBlur={commitSpeaker}
         />
       </span>
       <textarea
         className="kator-cue__text"
         data-field="text"
         aria-label={t('captions.cue.textAria', { index: subtitleIndex })}
-        rows={Math.min(4, Math.max(1, text.split('\n').length))}
-        value={text}
+        rows={Math.min(4, Math.max(1, textDraft.value.split('\n').length))}
+        value={textDraft.value}
         disabled={disabled}
         onChange={(event) => {
-          const next = event.target.value;
-          if (normalizeCaptionText(next) === cue.text) {
-            draftBaseTextRef.current = null;
-            setError(null);
-          } else if (draftBaseTextRef.current === null) {
-            draftBaseTextRef.current = cue.text;
-          }
-          setText(next);
+          if (textDraft.change(event.target.value)) setError(null);
         }}
         onBlur={commitText}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
-            const problem = captionTextProblem(text);
-            if (draftBaseTextRef.current !== null && draftBaseTextRef.current !== cue.text) {
+            const problem = captionTextProblem(textDraft.value);
+            if (textDraft.isConflicted()) {
               setError(t('captions.cue.changedExternally'));
             } else if (problem) {
               setError(problem);
@@ -315,8 +409,7 @@ const CueRow = memo(function CueRow({
             }
           } else if (event.key === 'Escape') {
             event.stopPropagation();
-            draftBaseTextRef.current = null;
-            setText(cue.text);
+            textDraft.reset();
             setError(null);
           }
         }}
