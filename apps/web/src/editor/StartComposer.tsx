@@ -1,4 +1,11 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import type { ProjectCover } from '../agent-client.js';
 import { useI18n } from '../i18n/index.js';
 import { ChevronDownIcon, CloseIcon, FilmIcon, PaperclipIcon, PlayIcon } from '../ui/icons.js';
@@ -166,13 +173,12 @@ export function StartComposer({
     <div className="kator-start__composer">
       <div className="kator-chat-input">
         {attachments.length > 0 ? (
-          <ul className="kator-chat-attachments kator-start__attachments" aria-label={t('agent.attach.listAria')}>
+          <ul
+            className="kator-chat-attachments kator-start__attachments"
+            aria-label={t('agent.attach.listAria')}
+          >
             {shown.map((item) => (
-              <li
-                key={item.key}
-                className="kator-start__attach-tile"
-                title={item.name}
-              >
+              <li key={item.key} className="kator-start__attach-tile" title={item.name}>
                 <AttachmentThumb item={item} loadThumb={loadThumb} />
                 <IconButton
                   aria-label={t('agent.attach.removeItem', { name: item.name })}

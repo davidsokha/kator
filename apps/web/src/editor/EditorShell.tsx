@@ -3192,538 +3192,548 @@ export function EditorShell({
           </>
         ) : null}
         {(!project || showHome) && projects ? (
-        <main className="kator-start-page" aria-label={t('shell.chooseProjectAria')}>
-          <ProjectStart
-            hideSidebar
-            library={projects.library}
-            search={homeSearch}
-            onSearchChange={setHomeSearch}
-            agent={agentSettings}
-            onOpenAgentSettings={() => {
-              setSettingsSection('agents');
-              setOpenDialog('settings');
-            }}
-            listFolder={projects.listFolder}
-            loadCover={projects.loadCover}
-            loadThumb={projects.loadThumb}
-            onCreate={async (input) => {
-              await projects.onCreate(input);
-              setShowHome(false);
-            }}
-            onCreateWithMedia={createWithMedia}
-            onCreateFromPrompt={projects.onStartPrompt ? createFromPrompt : undefined}
-            onRename={projects.onRename}
-            onDuplicate={projects.onDuplicate}
-            onRemove={projects.onRemove}
-            onDelete={projects.onDelete}
-            onOpen={async (path) => {
-              // The open project is still behind this page.
-              if (!project || path !== projects.library?.projectPath) await projects.onOpen(path);
-              setShowHome(false);
-            }}
-          />
-        </main>
-      ) : (
-        <ResizableGroup
-          orientation="horizontal"
-          ariaLabel={t('shell.sidebarLayoutAria')}
-          autoSaveId="kator-layout-columns"
-          className="kator-editor-columns"
-        >
-          <ResizablePane
-            id="kator-left"
-            defaultSize={`${sidebarLimits.default}px`}
-            minSize={`${sidebarLimits.min}px`}
-            maxSize={`${sidebarLimits.max}px`}
-            className={`kator-resizable-pane kator-sidebar-pane${sidebarOpen ? '' : ' kator-sidebar-pane--closed'}`}
-          >
-            <div
-              id={sidebarId}
-              className="kator-workspace-sidebar"
-              inert={!sidebarOpen}
-              aria-hidden={!sidebarOpen}
-            >
-              {!(projects && projectsSidebarOpen) ? (
-                <div className="kator-sidebar-tabs">
-                  <SidebarTabs
-                    sidebarId={sidebarId}
-                    view={state.sidebarView}
-                    agentBusy={agentBusy}
-                    onSelect={handleSidebarView}
-                  />
-                </div>
-              ) : null}
-              <div
-                id={`${sidebarId}-agent`}
-                role="tabpanel"
-                aria-labelledby="tab-agent"
-                className="kator-sidebar-content"
-                hidden={state.sidebarView !== 'agent'}
-              >
-                <AgentPanel title={conversationTitle} actions={agentActions}>
-                  {agentSlot}
-                </AgentPanel>
-              </div>
-              <div
-                id={`${sidebarId}-media`}
-                role="tabpanel"
-                aria-labelledby="tab-media"
-                className="kator-sidebar-content"
-                hidden={state.sidebarView !== 'media'}
-              >
-                {state.sidebarView === 'media' ? (
-                  <MediaPanel
-                    project={project}
-                    searchQuery={state.mediaSearch}
-                    viewMode={state.mediaViewMode}
-                    selectedIds={state.mediaSelection}
-                    onSearchChange={handleMediaSearchChange}
-                    onViewModeChange={handleMediaViewModeChange}
-                    onSelectMedia={handleSelectMedia}
-                    onClearSelection={handleClearSelection}
-                    onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
-                    soundLibrary={soundLibrary}
-                    onAddSound={canSubmitEdits && soundLibrary ? handleAddSound : undefined}
-                    onAddShape={canSubmitEdits ? handleAddShape : undefined}
-                    onAddTitle={canSubmitEdits ? handleAddTitle : undefined}
-                    onApplyCaptionPreset={canSubmitEdits ? handleApplyCaptionPreset : undefined}
-                    dubbingClient={dubbingClient}
-                    localAiApi={localAiApi}
-                    onOpenModels={openLocalAi}
-                    onOpenUpdates={openUpdate}
-                    onLoadVoice={dubbingClient ? handleLoadVoice : undefined}
-                    requestedCategory={requestedCategory}
-                    onRequestedCategoryTaken={handleRequestedCategoryTaken}
-                    onOpenVoice={transcripts?.tts ? handleOpenVoiceFromAssets : undefined}
-                    onOpenSubtitles={handleOpenSubtitlesFromAssets}
-                    timelineSelection={state.timelineSelection}
-                    onSubmitEdit={canSubmitEdits ? submitEdit : undefined}
-                    onPreviewMedia={previewProject ? undefined : handlePreviewMedia}
-                    onMediaPointerDown={
-                      canSubmitEdits ? mediaTimelineDrag.onMediaPointerDown : undefined
-                    }
-                    onImport={canImport && canSubmitEdits ? handleOpenImport : undefined}
-                  />
-                ) : null}
-              </div>
-            </div>
-          </ResizablePane>
-          {sidebarOpen ? (
-            <ResizableDivider
-              orientation="vertical"
-              label={t('shell.resizeSidebar')}
-              className="kator-sidebar-divider"
+          <main className="kator-start-page" aria-label={t('shell.chooseProjectAria')}>
+            <ProjectStart
+              hideSidebar
+              library={projects.library}
+              search={homeSearch}
+              onSearchChange={setHomeSearch}
+              agent={agentSettings}
+              onOpenAgentSettings={() => {
+                setSettingsSection('agents');
+                setOpenDialog('settings');
+              }}
+              listFolder={projects.listFolder}
+              loadCover={projects.loadCover}
+              loadThumb={projects.loadThumb}
+              onCreate={async (input) => {
+                await projects.onCreate(input);
+                setShowHome(false);
+              }}
+              onCreateWithMedia={createWithMedia}
+              onCreateFromPrompt={projects.onStartPrompt ? createFromPrompt : undefined}
+              onRename={projects.onRename}
+              onDuplicate={projects.onDuplicate}
+              onRemove={projects.onRemove}
+              onDelete={projects.onDelete}
+              onOpen={async (path) => {
+                // The open project is still behind this page.
+                if (!project || path !== projects.library?.projectPath) await projects.onOpen(path);
+                setShowHome(false);
+              }}
             />
-          ) : null}
-          <ResizablePane id="kator-workspace" minSize="260px" className="kator-resizable-pane">
-            <ResizableGroup
-              orientation="vertical"
-              ariaLabel={t('shell.verticalLayoutAria')}
-              autoSaveId="kator-layout-vertical"
-              className="kator-editor-workspace"
+          </main>
+        ) : (
+          <ResizableGroup
+            orientation="horizontal"
+            ariaLabel={t('shell.sidebarLayoutAria')}
+            autoSaveId="kator-layout-columns"
+            className="kator-editor-columns"
+          >
+            <ResizablePane
+              id="kator-left"
+              defaultSize={`${sidebarLimits.default}px`}
+              minSize={`${sidebarLimits.min}px`}
+              maxSize={`${sidebarLimits.max}px`}
+              className={`kator-resizable-pane kator-sidebar-pane${sidebarOpen ? '' : ' kator-sidebar-pane--closed'}`}
             >
-              <ResizablePane id="kator-top" minSize="30%" className="kator-resizable-pane">
-                <ResizableGroup
-                  orientation="horizontal"
-                  ariaLabel={t('shell.panelsLayoutAria')}
-                  autoSaveId="kator-layout-top"
-                  className="kator-editor-top-row"
+              <div
+                id={sidebarId}
+                className="kator-workspace-sidebar"
+                inert={!sidebarOpen}
+                aria-hidden={!sidebarOpen}
+              >
+                {!(projects && projectsSidebarOpen) ? (
+                  <div className="kator-sidebar-tabs">
+                    <SidebarTabs
+                      sidebarId={sidebarId}
+                      view={state.sidebarView}
+                      agentBusy={agentBusy}
+                      onSelect={handleSidebarView}
+                    />
+                  </div>
+                ) : null}
+                <div
+                  id={`${sidebarId}-agent`}
+                  role="tabpanel"
+                  aria-labelledby="tab-agent"
+                  className="kator-sidebar-content"
+                  hidden={state.sidebarView !== 'agent'}
                 >
-                  <ResizablePane id="kator-preview" minSize="30%" className="kator-resizable-pane">
-                    <main
-                      className="kator-center-column"
-                      aria-label={t('shell.editorWorkspaceAria')}
+                  <AgentPanel title={conversationTitle} actions={agentActions}>
+                    {agentSlot}
+                  </AgentPanel>
+                </div>
+                <div
+                  id={`${sidebarId}-media`}
+                  role="tabpanel"
+                  aria-labelledby="tab-media"
+                  className="kator-sidebar-content"
+                  hidden={state.sidebarView !== 'media'}
+                >
+                  {state.sidebarView === 'media' ? (
+                    <MediaPanel
+                      project={project}
+                      searchQuery={state.mediaSearch}
+                      viewMode={state.mediaViewMode}
+                      selectedIds={state.mediaSelection}
+                      onSearchChange={handleMediaSearchChange}
+                      onViewModeChange={handleMediaViewModeChange}
+                      onSelectMedia={handleSelectMedia}
+                      onClearSelection={handleClearSelection}
+                      onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
+                      soundLibrary={soundLibrary}
+                      onAddSound={canSubmitEdits && soundLibrary ? handleAddSound : undefined}
+                      onAddShape={canSubmitEdits ? handleAddShape : undefined}
+                      onAddTitle={canSubmitEdits ? handleAddTitle : undefined}
+                      onApplyCaptionPreset={canSubmitEdits ? handleApplyCaptionPreset : undefined}
+                      dubbingClient={dubbingClient}
+                      localAiApi={localAiApi}
+                      onOpenModels={openLocalAi}
+                      onOpenUpdates={openUpdate}
+                      onLoadVoice={dubbingClient ? handleLoadVoice : undefined}
+                      requestedCategory={requestedCategory}
+                      onRequestedCategoryTaken={handleRequestedCategoryTaken}
+                      onOpenVoice={transcripts?.tts ? handleOpenVoiceFromAssets : undefined}
+                      onOpenSubtitles={handleOpenSubtitlesFromAssets}
+                      timelineSelection={state.timelineSelection}
+                      onSubmitEdit={canSubmitEdits ? submitEdit : undefined}
+                      onPreviewMedia={previewProject ? undefined : handlePreviewMedia}
+                      onMediaPointerDown={
+                        canSubmitEdits ? mediaTimelineDrag.onMediaPointerDown : undefined
+                      }
+                      onImport={canImport && canSubmitEdits ? handleOpenImport : undefined}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            </ResizablePane>
+            {sidebarOpen ? (
+              <ResizableDivider
+                orientation="vertical"
+                label={t('shell.resizeSidebar')}
+                className="kator-sidebar-divider"
+              />
+            ) : null}
+            <ResizablePane id="kator-workspace" minSize="260px" className="kator-resizable-pane">
+              <ResizableGroup
+                orientation="vertical"
+                ariaLabel={t('shell.verticalLayoutAria')}
+                autoSaveId="kator-layout-vertical"
+                className="kator-editor-workspace"
+              >
+                <ResizablePane id="kator-top" minSize="30%" className="kator-resizable-pane">
+                  <ResizableGroup
+                    orientation="horizontal"
+                    ariaLabel={t('shell.panelsLayoutAria')}
+                    autoSaveId="kator-layout-top"
+                    className="kator-editor-top-row"
+                  >
+                    <ResizablePane
+                      id="kator-preview"
+                      minSize="30%"
+                      className="kator-resizable-pane"
                     >
-                      {sourceMedia && project ? (
-                        <SourceMonitor
-                          key={sourceMedia.id}
-                          media={sourceMedia}
-                          fpsNumerator={project.fpsNumerator}
-                          fpsDenominator={project.fpsDenominator}
-                          lowSpecProfile={previewProxyMode === 'proxy'}
-                          proxyPreparation={proxyPreparation}
-                          controlsRef={sourceControlsRef}
-                          onClose={handleCloseSource}
-                          range={sourceRanges[sourceMedia.id] ?? null}
-                          onRangeChange={(range) =>
-                            setSourceRanges((prev) => ({ ...prev, [sourceMedia.id]: range }))
-                          }
-                          onInsert={canSubmitEdits ? handleInsertMediaById : undefined}
-                        />
-                      ) : null}
-                      <div className="kator-timeline-monitor" hidden={sourceMedia !== null}>
-                        <PreviewMonitor
-                          proxyPreparation={proxyPreparation}
-                          onOpenPreviewStorage={previewStorageApi ? openGeneralSettings : undefined}
-                          agentBusy={agentBusy}
-                          lowSpecProfile={previewProxyMode === 'proxy'}
-                          project={draftedPreview}
-                          inspectorOpen={!state.inspectorCollapsed}
-                          onToggleInspector={handleToggleInspector}
-                          timelineOpen={!timelineCollapsed}
-                          onToggleTimeline={() => setTimelineCollapsed((prev) => !prev)}
-                          isDraftingCaptionStyle={draft?.kind === 'captionStyle'}
-                          playhead={previewPlayhead}
-                          projectDuration={activePreviewDuration}
-                          isPlaying={state.isPlaying}
-                          isScrubbing={isScrubbing}
-                          playbackRate={reverseRate || forwardRate}
-                          zoom={state.previewZoom}
-                          onClearSelection={handleClearSelection}
-                          onSelectClip={handleSelectPreviewClip}
-                          openGroupId={openGroupId}
-                          onOpenGroup={handleOpenGroup}
-                          seekVersion={seekVersion}
-                          seekIntent={seekIntent}
-                          onTogglePlay={handleTogglePlay}
-                          onStepFrames={handleStepFrames}
-                          onSeekTime={handleUserSeek}
-                          onJumpStart={() =>
-                            handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
-                          }
-                          onJumpEnd={() => handleUserSeek(activePreviewDuration)}
-                          onZoomChange={handlePreviewZoom}
-                          playbackClock={playbackClock}
-                          onPlaybackTick={(time, seconds) => playbackClock.set(time, seconds)}
-                          onPlaybackStop={() =>
-                            dispatch({ type: 'toggle_playing', playing: false })
-                          }
-                          onVideoElementChange={setPreviewVideoEl}
-                          onAudioElementChange={setPreviewAudioEl}
-                          onMutedChange={setPreviewMuted}
-                          loadTemplateImage={loadTemplateImage}
-                          loadCaptionImage={loadCaptionImage}
-                          loadShapeText={loadShapeText}
-                          selectedClipId={
-                            state.timelineSelection.length === 1
-                              ? state.timelineSelection[0]
-                              : undefined
-                          }
-                          clipEditing={canSubmitEdits ? clipEditing : undefined}
-                          emptyAction={
-                            canImport && canSubmitEdits ? (
-                              <Button variant="primary" onClick={handleOpenImport}>
-                                <FolderOpenIcon size={14} />
-                                {t('import.title')}
-                              </Button>
-                            ) : undefined
-                          }
-                          ocrRegion={ocrRegion}
-                          ocrRegionActive={Boolean(
-                            transcripts &&
-                            ocrBoundaryActive &&
-                            state.activeRightTab === 'transcript' &&
-                            !state.inspectorCollapsed,
-                          )}
-                          onOcrRegionChange={handleOcrRegionChange}
-                        />
-                      </div>
-                    </main>
-                  </ResizablePane>
-
-                  {!state.inspectorCollapsed ? (
-                    <>
-                      <ResizableDivider orientation="vertical" label={t('shell.resizeInspector')} />
-                      <ResizablePane
-                        key={scriptTable ? 'script' : 'inspector'}
-                        id={`kator-${scriptTable ? 'script' : 'inspector'}`}
-                        defaultSize={`${panelLimits.default}px`}
-                        minSize={`${panelLimits.min}px`}
-                        maxSize={`${panelLimits.max}px`}
-                        className="kator-resizable-pane"
+                      <main
+                        className="kator-center-column"
+                        aria-label={t('shell.editorWorkspaceAria')}
                       >
-                        <RightPanel
-                          project={inspected}
-                          keyframeTools={keyframeTools}
-                          activeTab={state.activeRightTab}
-                          activeSelectionContext={state.activeSelectionContext}
-                          mediaSelection={state.mediaSelection}
-                          timelineSelection={state.timelineSelection}
-                          scriptTable={state.scriptTable}
-                          onScriptTableChange={handleScriptTable}
-                          reviewSlot={reviewSlot}
-                          audioTracks={audioTracks}
-                          transcriptSlot={transcriptSlot}
-                          voiceSlot={
-                            voiceAvailable ? (
-                              <div className="kator-voice-tab">
-                                <Segmented
-                                  ariaLabel="Voice workflow"
-                                  size="md"
-                                  value={voiceToolMode}
-                                  options={[
-                                    ...(transcripts?.tts
-                                      ? [
-                                          {
-                                            value: 'tts' as const,
-                                            label: 'Speak',
-                                            icon: <UserSoundIcon size={14} />,
-                                          },
-                                        ]
-                                      : []),
-                                    ...(dubbingClient && drafted
-                                      ? [
-                                          {
-                                            value: 'dub' as const,
-                                            label: 'Dub',
-                                            icon: <TranslateIcon size={14} />,
-                                          },
-                                        ]
-                                      : []),
-                                  ]}
-                                  onChange={setVoiceToolMode}
-                                />
-                                {dubbingClient && drafted ? (
-                                  <div hidden={voiceToolMode === 'tts'}>
-                                    {voiceToolMode === 'dub' &&
-                                      (dubClips.length ? (
-                                        <div className="kator-dubbing-field">
-                                          <span className="kator-dubbing-field-label">
-                                            Timeline clip
+                        {sourceMedia && project ? (
+                          <SourceMonitor
+                            key={sourceMedia.id}
+                            media={sourceMedia}
+                            fpsNumerator={project.fpsNumerator}
+                            fpsDenominator={project.fpsDenominator}
+                            lowSpecProfile={previewProxyMode === 'proxy'}
+                            proxyPreparation={proxyPreparation}
+                            controlsRef={sourceControlsRef}
+                            onClose={handleCloseSource}
+                            range={sourceRanges[sourceMedia.id] ?? null}
+                            onRangeChange={(range) =>
+                              setSourceRanges((prev) => ({ ...prev, [sourceMedia.id]: range }))
+                            }
+                            onInsert={canSubmitEdits ? handleInsertMediaById : undefined}
+                          />
+                        ) : null}
+                        <div className="kator-timeline-monitor" hidden={sourceMedia !== null}>
+                          <PreviewMonitor
+                            proxyPreparation={proxyPreparation}
+                            onOpenPreviewStorage={
+                              previewStorageApi ? openGeneralSettings : undefined
+                            }
+                            agentBusy={agentBusy}
+                            lowSpecProfile={previewProxyMode === 'proxy'}
+                            project={draftedPreview}
+                            inspectorOpen={!state.inspectorCollapsed}
+                            onToggleInspector={handleToggleInspector}
+                            timelineOpen={!timelineCollapsed}
+                            onToggleTimeline={() => setTimelineCollapsed((prev) => !prev)}
+                            isDraftingCaptionStyle={draft?.kind === 'captionStyle'}
+                            playhead={previewPlayhead}
+                            projectDuration={activePreviewDuration}
+                            isPlaying={state.isPlaying}
+                            isScrubbing={isScrubbing}
+                            playbackRate={reverseRate || forwardRate}
+                            zoom={state.previewZoom}
+                            onClearSelection={handleClearSelection}
+                            onSelectClip={handleSelectPreviewClip}
+                            openGroupId={openGroupId}
+                            onOpenGroup={handleOpenGroup}
+                            seekVersion={seekVersion}
+                            seekIntent={seekIntent}
+                            onTogglePlay={handleTogglePlay}
+                            onStepFrames={handleStepFrames}
+                            onSeekTime={handleUserSeek}
+                            onJumpStart={() =>
+                              handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
+                            }
+                            onJumpEnd={() => handleUserSeek(activePreviewDuration)}
+                            onZoomChange={handlePreviewZoom}
+                            playbackClock={playbackClock}
+                            onPlaybackTick={(time, seconds) => playbackClock.set(time, seconds)}
+                            onPlaybackStop={() =>
+                              dispatch({ type: 'toggle_playing', playing: false })
+                            }
+                            onVideoElementChange={setPreviewVideoEl}
+                            onAudioElementChange={setPreviewAudioEl}
+                            onMutedChange={setPreviewMuted}
+                            loadTemplateImage={loadTemplateImage}
+                            loadCaptionImage={loadCaptionImage}
+                            loadShapeText={loadShapeText}
+                            selectedClipId={
+                              state.timelineSelection.length === 1
+                                ? state.timelineSelection[0]
+                                : undefined
+                            }
+                            clipEditing={canSubmitEdits ? clipEditing : undefined}
+                            emptyAction={
+                              canImport && canSubmitEdits ? (
+                                <Button variant="primary" onClick={handleOpenImport}>
+                                  <FolderOpenIcon size={14} />
+                                  {t('import.title')}
+                                </Button>
+                              ) : undefined
+                            }
+                            ocrRegion={ocrRegion}
+                            ocrRegionActive={Boolean(
+                              transcripts &&
+                              ocrBoundaryActive &&
+                              state.activeRightTab === 'transcript' &&
+                              !state.inspectorCollapsed,
+                            )}
+                            onOcrRegionChange={handleOcrRegionChange}
+                          />
+                        </div>
+                      </main>
+                    </ResizablePane>
+
+                    {!state.inspectorCollapsed ? (
+                      <>
+                        <ResizableDivider
+                          orientation="vertical"
+                          label={t('shell.resizeInspector')}
+                        />
+                        <ResizablePane
+                          key={scriptTable ? 'script' : 'inspector'}
+                          id={`kator-${scriptTable ? 'script' : 'inspector'}`}
+                          defaultSize={`${panelLimits.default}px`}
+                          minSize={`${panelLimits.min}px`}
+                          maxSize={`${panelLimits.max}px`}
+                          className="kator-resizable-pane"
+                        >
+                          <RightPanel
+                            project={inspected}
+                            keyframeTools={keyframeTools}
+                            activeTab={state.activeRightTab}
+                            activeSelectionContext={state.activeSelectionContext}
+                            mediaSelection={state.mediaSelection}
+                            timelineSelection={state.timelineSelection}
+                            scriptTable={state.scriptTable}
+                            onScriptTableChange={handleScriptTable}
+                            reviewSlot={reviewSlot}
+                            audioTracks={audioTracks}
+                            transcriptSlot={transcriptSlot}
+                            voiceSlot={
+                              voiceAvailable ? (
+                                <div className="kator-voice-tab">
+                                  <Segmented
+                                    ariaLabel="Voice workflow"
+                                    size="md"
+                                    value={voiceToolMode}
+                                    options={[
+                                      ...(transcripts?.tts
+                                        ? [
+                                            {
+                                              value: 'tts' as const,
+                                              label: 'Speak',
+                                              icon: <UserSoundIcon size={14} />,
+                                            },
+                                          ]
+                                        : []),
+                                      ...(dubbingClient && drafted
+                                        ? [
+                                            {
+                                              value: 'dub' as const,
+                                              label: 'Dub',
+                                              icon: <TranslateIcon size={14} />,
+                                            },
+                                          ]
+                                        : []),
+                                    ]}
+                                    onChange={setVoiceToolMode}
+                                  />
+                                  {dubbingClient && drafted ? (
+                                    <div hidden={voiceToolMode === 'tts'}>
+                                      {voiceToolMode === 'dub' &&
+                                        (dubClips.length ? (
+                                          <div className="kator-dubbing-field">
+                                            <span className="kator-dubbing-field-label">
+                                              Timeline clip
+                                            </span>
+                                            <Select
+                                              disabled={dubRunning}
+                                              ariaLabel="Timeline clip for dubbing"
+                                              size="sm"
+                                              value={dubClip?.id ?? ''}
+                                              options={[
+                                                ...(!dubClip
+                                                  ? [{ value: '', label: 'Choose a timeline clip' }]
+                                                  : []),
+                                                ...dubClips.map((c) => ({
+                                                  value: c.id,
+                                                  label:
+                                                    c.label + ' · ' + formatTimecode(c.startTime),
+                                                })),
+                                              ]}
+                                              onChange={(id) =>
+                                                setPinnedDub({
+                                                  projectId: project?.projectId,
+                                                  context: dubContext,
+                                                  id,
+                                                  source: 'auto',
+                                                })
+                                              }
+                                            />
+                                          </div>
+                                        ) : (
+                                          <span className="kator-muted">
+                                            Place a video or audio clip on the timeline to dub it.
                                           </span>
-                                          <Select
-                                            disabled={dubRunning}
-                                            ariaLabel="Timeline clip for dubbing"
-                                            size="sm"
-                                            value={dubClip?.id ?? ''}
-                                            options={[
-                                              ...(!dubClip
-                                                ? [{ value: '', label: 'Choose a timeline clip' }]
-                                                : []),
-                                              ...dubClips.map((c) => ({
-                                                value: c.id,
-                                                label:
-                                                  c.label + ' · ' + formatTimecode(c.startTime),
-                                              })),
-                                            ]}
-                                            onChange={(id) =>
-                                              setPinnedDub({
-                                                projectId: project?.projectId,
-                                                context: dubContext,
-                                                id,
-                                                source: 'auto',
-                                              })
-                                            }
-                                          />
-                                        </div>
-                                      ) : (
-                                        <span className="kator-muted">
-                                          Place a video or audio clip on the timeline to dub it.
-                                        </span>
-                                      ))}
-                                    {dubClip && (dubVisible || dubRunning) && (
-                                      <DubbingWorkspace
-                                        key={JSON.stringify([
-                                          drafted.projectId,
-                                          dubTarget,
-                                          localModelRevision,
-                                        ])}
-                                        onBusyChange={setDubRunning}
-                                        projectId={drafted.projectId}
-                                        onInstallModel={() => {
+                                        ))}
+                                      {dubClip && (dubVisible || dubRunning) && (
+                                        <DubbingWorkspace
+                                          key={JSON.stringify([
+                                            drafted.projectId,
+                                            dubTarget,
+                                            localModelRevision,
+                                          ])}
+                                          onBusyChange={setDubRunning}
+                                          projectId={drafted.projectId}
+                                          onInstallModel={() => {
+                                            setSettingsSection('local-ai');
+                                            setOpenDialog('settings');
+                                          }}
+                                          translationPicker={translationPicker}
+                                          client={dubbingClient}
+                                          assetId={
+                                            dubVisible || dubRunning ? (dubClip?.mediaId ?? '') : ''
+                                          }
+                                          target={dubTarget}
+                                          onSourceChange={(source) =>
+                                            dubClip &&
+                                            setPinnedDub({
+                                              projectId: project?.projectId,
+                                              context: dubContext,
+                                              id: dubClip.id,
+                                              source,
+                                            })
+                                          }
+                                          onOpenVoices={handleManageVoices}
+                                          onSeekOriginal={(seconds) => {
+                                            uiToolHandlersRef.current?.seek(seconds);
+                                            dispatch({ type: 'toggle_playing', playing: true });
+                                          }}
+                                          onPauseOriginal={() => {
+                                            dispatch({ type: 'toggle_playing', playing: false });
+                                          }}
+                                          isPreviewPlaying={state.isPlaying}
+                                          onStaged={(id) => {
+                                            onAudioStaged?.(id);
+                                            dispatch({ type: 'set_right_tab', tab: 'review' });
+                                          }}
+                                        />
+                                      )}
+                                    </div>
+                                  ) : null}
+                                  {transcripts?.tts ? (
+                                    <div hidden={voiceToolMode !== 'tts'}>
+                                      <VoicePanel
+                                        projectId={project?.projectId}
+                                        api={transcripts.tts}
+                                        onOpenModels={() => {
                                           setSettingsSection('local-ai');
                                           setOpenDialog('settings');
                                         }}
-                                        translationPicker={translationPicker}
-                                        client={dubbingClient}
-                                        assetId={
-                                          dubVisible || dubRunning ? (dubClip?.mediaId ?? '') : ''
+                                        onOpenUpdates={openUpdate}
+                                        onRepairEngine={
+                                          desktopUpdate?.status.supported
+                                            ? async () => {
+                                                const bridge = getDesktopBridge();
+                                                if (!bridge) throw new Error('Desktop unavailable');
+                                                await bridge.invoke('repair_voice_engine');
+                                              }
+                                            : undefined
                                         }
-                                        target={dubTarget}
-                                        onSourceChange={(source) =>
-                                          dubClip &&
-                                          setPinnedDub({
-                                            projectId: project?.projectId,
-                                            context: dubContext,
-                                            id: dubClip.id,
-                                            source,
-                                          })
+                                        dubbingClient={dubbingClient}
+                                        requestedVoice={requestedVoice}
+                                        onRequestedVoiceTaken={handleRequestedVoiceTaken}
+                                        onOpenVoices={
+                                          dubbingClient && drafted ? handleManageVoices : undefined
                                         }
-                                        onOpenVoices={handleManageVoices}
-                                        onSeekOriginal={(seconds) => {
-                                          uiToolHandlersRef.current?.seek(seconds);
-                                          dispatch({ type: 'toggle_playing', playing: true });
-                                        }}
-                                        onPauseOriginal={() => {
-                                          dispatch({ type: 'toggle_playing', playing: false });
-                                        }}
-                                        isPreviewPlaying={state.isPlaying}
-                                        onStaged={(id) => {
-                                          onAudioStaged?.(id);
-                                          dispatch({ type: 'set_right_tab', tab: 'review' });
-                                        }}
+                                        disabled={editingDisabled}
+                                        onStageSpeech={
+                                          dubbingClient && project
+                                            ? async (generationId, spokenText) => {
+                                                const { proposalId } =
+                                                  await dubbingClient.stageSpeech(
+                                                    project.projectId,
+                                                    project.revision,
+                                                    generationId,
+                                                    playheadSeconds,
+                                                    spokenText,
+                                                  );
+                                                if (await onAddSpeech?.(proposalId)) return;
+                                                // Something needs a look first: show it for review.
+                                                onAudioStaged?.(proposalId);
+                                                dispatch({ type: 'set_right_tab', tab: 'review' });
+                                              }
+                                            : undefined
+                                        }
+                                        localAiApi={localAiApi}
+                                        modelRevision={localModelRevision}
                                       />
-                                    )}
-                                  </div>
-                                ) : null}
-                                {transcripts?.tts ? (
-                                  <div hidden={voiceToolMode !== 'tts'}>
-                                    <VoicePanel
-                                      projectId={project?.projectId}
-                                      api={transcripts.tts}
-                                      onOpenModels={() => {
-                                        setSettingsSection('local-ai');
-                                        setOpenDialog('settings');
-                                      }}
-                                      onOpenUpdates={openUpdate}
-                                      onRepairEngine={
-                                        desktopUpdate?.status.supported
-                                          ? async () => {
-                                              const bridge = getDesktopBridge();
-                                              if (!bridge) throw new Error('Desktop unavailable');
-                                              await bridge.invoke('repair_voice_engine');
-                                            }
+                                    </div>
+                                  ) : null}
+                                </div>
+                              ) : undefined
+                            }
+                            captionsSlot={
+                              draftedFilm ? (
+                                <LivePlayhead
+                                  clock={playbackClock}
+                                  live={state.isPlaying && state.activeRightTab === 'captions'}
+                                  fallback={previewPlayhead}
+                                >
+                                  {(time) => (
+                                    <CaptionsPanel
+                                      key={draftedFilm.projectId}
+                                      project={draftedFilm}
+                                      playheadSeconds={Math.max(0, rationalTimeToSeconds(time))}
+                                      mediaEndSeconds={mediaEndSeconds}
+                                      selectedClipIds={state.timelineSelection}
+                                      disabled={!canSubmitEdits}
+                                      onSeekSeconds={handleSeekSeconds}
+                                      onSelectClip={selectCaption}
+                                      onPlayLine={playLine}
+                                      playingClipId={state.isPlaying ? linePlay?.clipId : undefined}
+                                      table={state.scriptTable}
+                                      newLineRef={newLineRef}
+                                      onDraft={setDraft}
+                                      onSubmitEdit={submitFilmEdit}
+                                      onTranslate={
+                                        translateCaptions && translationPicker
+                                          ? (input, signal) =>
+                                              translateCaptions(
+                                                {
+                                                  ...input,
+                                                  provider: translationPicker.provider,
+                                                  model: translationPicker.model || undefined,
+                                                  reasoningEffort:
+                                                    translationPicker.reasoningEffort,
+                                                },
+                                                signal,
+                                              )
                                           : undefined
                                       }
-                                      dubbingClient={dubbingClient}
-                                      requestedVoice={requestedVoice}
-                                      onRequestedVoiceTaken={handleRequestedVoiceTaken}
-                                      onOpenVoices={
-                                        dubbingClient && drafted ? handleManageVoices : undefined
-                                      }
-                                      disabled={editingDisabled}
-                                      onStageSpeech={
-                                        dubbingClient && project
-                                          ? async (generationId, spokenText) => {
-                                              const { proposalId } =
-                                                await dubbingClient.stageSpeech(
-                                                  project.projectId,
-                                                  project.revision,
-                                                  generationId,
-                                                  playheadSeconds,
-                                                  spokenText,
-                                                );
-                                              if (await onAddSpeech?.(proposalId)) return;
-                                              // Something needs a look first: show it for review.
-                                              onAudioStaged?.(proposalId);
-                                              dispatch({ type: 'set_right_tab', tab: 'review' });
-                                            }
-                                          : undefined
-                                      }
-                                      localAiApi={localAiApi}
-                                      modelRevision={localModelRevision}
+                                      translationModelLabel={translationModelLabel}
                                     />
-                                  </div>
-                                ) : null}
-                              </div>
-                            ) : undefined
+                                  )}
+                                </LivePlayhead>
+                              ) : undefined
+                            }
+                            onDraft={setDraft}
+                            onSubmitEdit={onSubmitEdit ? submitInspectorEdit : undefined}
+                            onEditIntent={handleEditIntent}
+                            onOpenGroup={handleOpenGroup}
+                            editingDisabled={!canSubmitEdits}
+                            onClosePanel={handleClosePanel}
+                          />
+                        </ResizablePane>
+                      </>
+                    ) : null}
+                  </ResizableGroup>
+                </ResizablePane>
+
+                {!timelineCollapsed ? (
+                  <>
+                    <ResizableDivider orientation="horizontal" label={t('shell.resizeTimeline')} />
+
+                    <ResizablePane
+                      id="kator-timeline"
+                      defaultSize={`${LAYOUT_LIMITS.timelineHeight.default}px`}
+                      minSize={`${LAYOUT_LIMITS.timelineHeight.min}px`}
+                      maxSize={`${LAYOUT_LIMITS.timelineHeight.max}px`}
+                      className="kator-resizable-pane"
+                    >
+                      <div className="kator-timeline-row">
+                        <TimelinePanel
+                          toolPanels={toolPanels}
+                          openToolPanel={
+                            openPanel === 'inspector' || openPanel === 'review' ? null : openPanel
                           }
-                          captionsSlot={
-                            draftedFilm ? (
-                              <LivePlayhead
-                                clock={playbackClock}
-                                live={state.isPlaying && state.activeRightTab === 'captions'}
-                                fallback={previewPlayhead}
-                              >
-                                {(time) => (
-                                  <CaptionsPanel
-                                    key={draftedFilm.projectId}
-                                    project={draftedFilm}
-                                    playheadSeconds={Math.max(0, rationalTimeToSeconds(time))}
-                                    mediaEndSeconds={mediaEndSeconds}
-                                    selectedClipIds={state.timelineSelection}
-                                    disabled={!canSubmitEdits}
-                                    onSeekSeconds={handleSeekSeconds}
-                                    onSelectClip={selectCaption}
-                                    onPlayLine={playLine}
-                                    playingClipId={state.isPlaying ? linePlay?.clipId : undefined}
-                                    table={state.scriptTable}
-                                    newLineRef={newLineRef}
-                                    onDraft={setDraft}
-                                    onSubmitEdit={submitFilmEdit}
-                                    onTranslate={
-                                      translateCaptions && translationPicker
-                                        ? (input, signal) =>
-                                            translateCaptions(
-                                              {
-                                                ...input,
-                                                provider: translationPicker.provider,
-                                                model: translationPicker.model || undefined,
-                                                reasoningEffort: translationPicker.reasoningEffort,
-                                              },
-                                              signal,
-                                            )
-                                        : undefined
-                                    }
-                                    translationModelLabel={translationModelLabel}
-                                  />
-                                )}
-                              </LivePlayhead>
-                            ) : undefined
-                          }
-                          onDraft={setDraft}
-                          onSubmitEdit={onSubmitEdit ? submitInspectorEdit : undefined}
+                          onToggleToolPanel={handleTogglePanel}
+                          project={activePreviewProject}
+                          zoomPxPerSecond={state.timelineZoom}
+                          playhead={previewPlayhead}
+                          playbackClock={playbackClock}
+                          isPlaying={state.isPlaying}
+                          selectedClipIds={state.timelineSelection}
+                          proposalDiff={proposalDiff}
+                          proposalPreview={proposalPreview}
+                          onZoomStep={handleTimelineZoomStep}
+                          onZoomChange={handleTimelineZoomChange}
+                          onZoomReset={handleTimelineZoomReset}
+                          onSeekTime={handleUserSeek}
+                          onSelectClip={handleSelectTimelineClip}
+                          onClearSelection={handleClearSelection}
+                          onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
+                          onSubmitTitleWithWhoosh={soundLibrary ? handleTitleWithWhoosh : undefined}
+                          editingDisabled={!canSubmitEdits}
                           onEditIntent={handleEditIntent}
                           onOpenGroup={handleOpenGroup}
-                          editingDisabled={!canSubmitEdits}
-                          onClosePanel={handleClosePanel}
+                          onCloseGroup={handleCloseGroup}
+                          onFindBeats={handleFindBeats}
+                          openMarkerId={openMarkerId}
+                          onOpenMarkerChange={setOpenMarkerId}
+                          canPaste={canSubmitEdits && clipboard !== null}
+                          mediaDropTrackId={mediaTimelineDrag.dropTrackId}
+                          notice={editNotice ?? editError}
+                          onDismissNotice={editNotice ? () => setEditNotice(null) : undefined}
                         />
-                      </ResizablePane>
-                    </>
-                  ) : null}
-                </ResizableGroup>
-              </ResizablePane>
-
-              {!timelineCollapsed ? (
-                <>
-                  <ResizableDivider orientation="horizontal" label={t('shell.resizeTimeline')} />
-
-                  <ResizablePane
-                    id="kator-timeline"
-                    defaultSize={`${LAYOUT_LIMITS.timelineHeight.default}px`}
-                    minSize={`${LAYOUT_LIMITS.timelineHeight.min}px`}
-                    maxSize={`${LAYOUT_LIMITS.timelineHeight.max}px`}
-                    className="kator-resizable-pane"
-                  >
-                    <div className="kator-timeline-row">
-                      <TimelinePanel
-                        toolPanels={toolPanels}
-                        openToolPanel={
-                          openPanel === 'inspector' || openPanel === 'review' ? null : openPanel
-                        }
-                        onToggleToolPanel={handleTogglePanel}
-                        project={activePreviewProject}
-                        zoomPxPerSecond={state.timelineZoom}
-                    playhead={previewPlayhead}
-                    playbackClock={playbackClock}
-                    isPlaying={state.isPlaying}
-                    selectedClipIds={state.timelineSelection}
-                    proposalDiff={proposalDiff}
-                    proposalPreview={proposalPreview}
-                    onZoomStep={handleTimelineZoomStep}
-                    onZoomChange={handleTimelineZoomChange}
-                    onZoomReset={handleTimelineZoomReset}
-                    onSeekTime={handleUserSeek}
-                    onSelectClip={handleSelectTimelineClip}
-                    onClearSelection={handleClearSelection}
-                    onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
-                    onSubmitTitleWithWhoosh={soundLibrary ? handleTitleWithWhoosh : undefined}
-                    editingDisabled={!canSubmitEdits}
-                    onEditIntent={handleEditIntent}
-                    onOpenGroup={handleOpenGroup}
-                    onCloseGroup={handleCloseGroup}
-                    onFindBeats={handleFindBeats}
-                    openMarkerId={openMarkerId}
-                    onOpenMarkerChange={setOpenMarkerId}
-                    canPaste={canSubmitEdits && clipboard !== null}
-                    mediaDropTrackId={mediaTimelineDrag.dropTrackId}
-                    notice={editNotice ?? editError}
-                    onDismissNotice={editNotice ? () => setEditNotice(null) : undefined}
-                  />
-                  <AudioLevelMeter
-                    videoElement={previewVideoEl}
-                    audioElement={previewAudioEl}
-                    isPlaying={state.isPlaying}
-                    muted={previewMuted}
-                  />
-                    </div>
-                  </ResizablePane>
-                </>
-              ) : null}
-            </ResizableGroup>
-          </ResizablePane>
-        </ResizableGroup>
-      )}
+                        <AudioLevelMeter
+                          videoElement={previewVideoEl}
+                          audioElement={previewAudioEl}
+                          isPlaying={state.isPlaying}
+                          muted={previewMuted}
+                        />
+                      </div>
+                    </ResizablePane>
+                  </>
+                ) : null}
+              </ResizableGroup>
+            </ResizablePane>
+          </ResizableGroup>
+        )}
       </div>
 
       {project && beatClip && openDialog === 'beats' ? (

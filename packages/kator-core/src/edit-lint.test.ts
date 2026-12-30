@@ -1,6 +1,11 @@
 import type { ClipFraming, ProjectMetadata, SafeScalar } from '@kator/contracts';
 import { describe, expect, it } from 'vitest';
-import { createRationalTime, DEFAULT_CAPTION_STYLE, lintEdit, parseFilmComposition } from './index.js';
+import {
+  createRationalTime,
+  DEFAULT_CAPTION_STYLE,
+  lintEdit,
+  parseFilmComposition,
+} from './index.js';
 
 const asset = (assetId: string, width: number, height: number) => ({
   assetId,

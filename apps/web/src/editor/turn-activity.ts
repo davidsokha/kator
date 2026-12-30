@@ -37,9 +37,10 @@ export function buildTurnActivity(events: readonly AgentEventRecord[]): TurnActi
     flush();
     if (type !== 'tool.called' || typeof payload['toolName'] !== 'string') continue;
     const ok = finished.get(seq);
-    const detail = typeof payload['detail'] === 'string' && payload['detail'].trim()
-      ? payload['detail'].trim()
-      : undefined;
+    const detail =
+      typeof payload['detail'] === 'string' && payload['detail'].trim()
+        ? payload['detail'].trim()
+        : undefined;
     const call: TurnToolCall = {
       name: payload['toolName'],
       seq,

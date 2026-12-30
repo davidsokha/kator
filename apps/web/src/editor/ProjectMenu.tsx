@@ -2,20 +2,8 @@ import { useState } from 'react';
 import type { LibraryProject } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
-import {
-  CloseIcon,
-  CopyIcon,
-  FolderOpenIcon,
-  PencilIcon,
-  TrashIcon,
-} from '../ui/icons.js';
-import {
-  Button,
-  InlineError,
-  Input,
-  Modal,
-  type ContextMenuEntry,
-} from '../ui/primitives.js';
+import { CloseIcon, CopyIcon, FolderOpenIcon, PencilIcon, TrashIcon } from '../ui/icons.js';
+import { Button, InlineError, Input, Modal, type ContextMenuEntry } from '../ui/primitives.js';
 
 export function errorText(err: unknown): string {
   return err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err);
@@ -154,9 +142,7 @@ export function ProjectQuestionDialog({
             ? t('start.deleteTitle', { name: project.name })
             : t('start.removeTitle', { name: project.name })
       }
-      description={
-        renaming ? undefined : deleting ? t('start.deleteHint') : t('start.removeHint')
-      }
+      description={renaming ? undefined : deleting ? t('start.deleteHint') : t('start.removeHint')}
       footer={
         <>
           <Button disabled={busy} onClick={onClose}>
@@ -174,13 +160,7 @@ export function ProjectQuestionDialog({
             }
             onClick={() => void submit()}
           >
-            {t(
-              renaming
-                ? 'start.renameAction'
-                : deleting
-                  ? 'start.deleteAction'
-                  : 'common.remove',
-            )}
+            {t(renaming ? 'start.renameAction' : deleting ? 'start.deleteAction' : 'common.remove')}
           </Button>
         </>
       }

@@ -68,11 +68,25 @@ const PRESET_ADDENDA: Record<VideoPresetId, string> = {
 };
 
 const PRESET_PATTERNS: readonly { readonly id: VideoPresetId; readonly pattern: RegExp }[] = [
-  { id: 'chaotic_vlog', pattern: /\b(chaotic\s+vlog|fast[- ]paced\s+vlog|punchy\s+jump\s+cuts)\b/i },
+  {
+    id: 'chaotic_vlog',
+    pattern: /\b(chaotic\s+vlog|fast[- ]paced\s+vlog|punchy\s+jump\s+cuts)\b/i,
+  },
   { id: 'logo_reveal', pattern: /\b(logo\s+reveal|brand\s+intro|kinetic\s+logo)\b/i },
-  { id: 'walkthrough', pattern: /\b(walkthrough|product\s+tour|step[- ]by[- ]step\s+guide|calm\s+.*\s+chapter)\b/i },
-  { id: 'science_concept', pattern: /\b(science\s+concept|animated\s+diagrams?|explain\s+(a|the|how)\s+.*\b(science|physics|biology|chemistry|concept|works?))\b/i },
-  { id: 'product_showcase', pattern: /\b(product\s+showcase|highlight(?:ing)?\s+three\s+key\s+features|feature\s+showcase|product\s+launch)\b/i },
+  {
+    id: 'walkthrough',
+    pattern: /\b(walkthrough|product\s+tour|step[- ]by[- ]step\s+guide|calm\s+.*\s+chapter)\b/i,
+  },
+  {
+    id: 'science_concept',
+    pattern:
+      /\b(science\s+concept|animated\s+diagrams?|explain\s+(a|the|how)\s+.*\b(science|physics|biology|chemistry|concept|works?))\b/i,
+  },
+  {
+    id: 'product_showcase',
+    pattern:
+      /\b(product\s+showcase|highlight(?:ing)?\s+three\s+key\s+features|feature\s+showcase|product\s+launch)\b/i,
+  },
   { id: 'montage', pattern: /\b(montage|beat[- ]synced\s+cuts|travel\s+reel|highlight\s+reel)\b/i },
 ];
 

@@ -446,10 +446,7 @@ export function ProjectsSidebar({
                           <span className="kator-start__title-row">
                             <span className="kator-start__name">{item.name}</span>
                             {agentStatusByPath?.[item.path] === 'working' ? (
-                              <span
-                                className="kator-start__agent-status"
-                                data-status="working"
-                              >
+                              <span className="kator-start__agent-status" data-status="working">
                                 <span className="kator-start__spinner" aria-hidden="true" />
                                 <span>Working</span>
                               </span>
@@ -462,10 +459,7 @@ export function ProjectsSidebar({
                           </span>
                           <span className="kator-start__meta-row">
                             <span className="kator-start__detail kator-num">
-                              {[
-                                sharesName(item) ? folderName(item.path) : null,
-                                lengthOf(item),
-                              ]
+                              {[sharesName(item) ? folderName(item.path) : null, lengthOf(item)]
                                 .filter(Boolean)
                                 .join(' · ')}
                             </span>

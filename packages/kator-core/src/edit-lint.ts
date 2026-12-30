@@ -1,5 +1,10 @@
 import type { DiagnosticEntry, ProjectMetadata } from '@kator/contracts';
-import { captionTrackCues, captionTrackStyle, findCaptionTrack, isCaptionTrack } from './captions.js';
+import {
+  captionTrackCues,
+  captionTrackStyle,
+  findCaptionTrack,
+  isCaptionTrack,
+} from './captions.js';
 import {
   clipTimelineDuration,
   type ParsedClip,
@@ -272,7 +277,8 @@ function titleCaptionOverlaps(
     const y = typeof props?.['y'] === 'number' ? props['y'] : 50;
     if (Math.abs(y - captionCenterY) > bandHalf) continue;
     const collides = cues.some(
-      (cue) => cue.startMs / 1000 < end - MIN_GAP_SECONDS && cue.endMs / 1000 > start + MIN_GAP_SECONDS,
+      (cue) =>
+        cue.startMs / 1000 < end - MIN_GAP_SECONDS && cue.endMs / 1000 > start + MIN_GAP_SECONDS,
     );
     if (collides) {
       hits.push({ clipId: clip.id, start, key: `${clip.id}|${String(y)}|${String(style.bottom)}` });
@@ -285,28 +291,30 @@ function unsafeTextPositions(
   document: ParsedFilmDocument,
   shown: readonly Shown[],
   propsOf: PropsOf,
-): { readonly clipId: string; readonly start: number; readonly key: string; readonly edge: string }[] {
+): {
+  readonly clipId: string;
+  readonly start: number;
+  readonly key: string;
+  readonly edge: string;
+}[] {
   const portrait = document.height > document.width;
   const minY = portrait ? 8 : 5;
   const maxY = portrait ? 88 : 93;
   const minX = portrait ? 6 : 5;
   const maxX = portrait ? 88 : 95;
-  const hits: { readonly clipId: string; readonly start: number; readonly key: string; readonly edge: string }[] = [];
+  const hits: {
+    readonly clipId: string;
+    readonly start: number;
+    readonly key: string;
+    readonly edge: string;
+  }[] = [];
   for (const { clip, start } of shown) {
     if (clip.attrs['data-kator-template'] !== 'free_text') continue;
     const props = propsOf(clip);
     const x = typeof props?.['x'] === 'number' ? props['x'] : 50;
     const y = typeof props?.['y'] === 'number' ? props['y'] : 50;
     const edge =
-      y < minY
-        ? 'top'
-        : y > maxY
-          ? 'bottom'
-          : x < minX
-            ? 'left'
-            : x > maxX
-              ? 'right'
-              : null;
+      y < minY ? 'top' : y > maxY ? 'bottom' : x < minX ? 'left' : x > maxX ? 'right' : null;
     if (edge) {
       hits.push({ clipId: clip.id, start, key: `${clip.id}|${edge}`, edge });
     }
@@ -317,13 +325,24 @@ function unsafeTextPositions(
 function briefTitles(
   shown: readonly Shown[],
   propsOf: PropsOf,
-): { readonly clipId: string; readonly start: number; readonly duration: number; readonly key: string }[] {
-  const hits: { readonly clipId: string; readonly start: number; readonly duration: number; readonly key: string }[] = [];
+): {
+  readonly clipId: string;
+  readonly start: number;
+  readonly duration: number;
+  readonly key: string;
+}[] {
+  const hits: {
+    readonly clipId: string;
+    readonly start: number;
+    readonly duration: number;
+    readonly key: string;
+  }[] = [];
   for (const { clip, start, end } of shown) {
     if (clip.attrs['data-kator-template'] !== 'free_text') continue;
     const duration = end - start;
     if (duration >= MIN_TITLE_READ_SECONDS - 0.01) continue;
-    const text = typeof propsOf(clip)?.['text'] === 'string' ? (propsOf(clip)!['text'] as string).trim() : '';
+    const text =
+      typeof propsOf(clip)?.['text'] === 'string' ? (propsOf(clip)!['text'] as string).trim() : '';
     const words = text.split(/\s+/).filter(Boolean).length;
     if (words < 2 && text.length < 10) continue;
     hits.push({ clipId: clip.id, start, duration, key: `${clip.id}|${duration.toFixed(2)}` });
@@ -336,7 +355,8 @@ function mixedFonts(shown: readonly Shown[], propsOf: PropsOf): string | null {
   let secondClipId: string | null = null;
   for (const { clip } of shown) {
     if (clip.attrs['data-kator-template'] !== 'free_text') continue;
-    const font = typeof propsOf(clip)?.['font'] === 'string' ? (propsOf(clip)!['font'] as string) : 'sans';
+    const font =
+      typeof propsOf(clip)?.['font'] === 'string' ? (propsOf(clip)!['font'] as string) : 'sans';
     if (fonts.size > 0 && !fonts.has(font) && secondClipId === null) {
       secondClipId = clip.id;
     }
@@ -496,7 +516,8 @@ export function lintEdit(
         warnings.push({
           code: 'MIXED_FONT_FAMILIES',
           clipId: mixedClipId,
-          message: 'Titles mix sans and serif fonts in the same video; keep one font family unless the user asked for both',
+          message:
+            'Titles mix sans and serif fonts in the same video; keep one font family unless the user asked for both',
           severity: 'warning',
         });
       }

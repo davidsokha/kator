@@ -1,25 +1,10 @@
-import {
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type DragEvent,
-} from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type DragEvent } from 'react';
 import { segmentKhmerGraphemes } from '@kator/core';
 import type { LibraryResponse, ProjectCover } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell, onNativeDrag, onNativeDrop } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
-import {
-  CaptionsIcon,
-  ChevronDownIcon,
-  MicrophoneIcon,
-  PlusIcon,
-} from '../ui/icons.js';
-import {
-  Button,
-  DropdownMenu,
-  InlineError,
-} from '../ui/primitives.js';
+import { CaptionsIcon, ChevronDownIcon, MicrophoneIcon, PlusIcon } from '../ui/icons.js';
+import { Button, DropdownMenu, InlineError } from '../ui/primitives.js';
 import type { ListFolder } from './FileBrowser.js';
 import { errorText } from './ProjectMenu.js';
 import { ProjectsSidebar } from './ProjectsSidebar.js';

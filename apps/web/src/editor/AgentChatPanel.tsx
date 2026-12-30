@@ -600,9 +600,7 @@ function ActivityBlocks({ activity }: { readonly activity: readonly TurnActivity
               {groupSummary.icon}
             </span>
           ) : null}
-          <span className="kator-chat-step-group__label">
-            {`${String(finished.length)} steps`}
-          </span>
+          <span className="kator-chat-step-group__label">{`${String(finished.length)} steps`}</span>
           <ChevronDownIcon size={12} className="kator-chat-trace__chevron" />
         </summary>
         <div className="kator-chat-work__steps kator-chat-step-group__body">{rows}</div>
@@ -1002,10 +1000,7 @@ export function AgentChatPanel({
                                 data-tone={tone}
                                 onClick={() => applySuggestion(text)}
                               >
-                                <span
-                                  className="kator-chat-suggestion__icon"
-                                  aria-hidden="true"
-                                >
+                                <span className="kator-chat-suggestion__icon" aria-hidden="true">
                                   <Icon size={14} />
                                 </span>
                                 <span className="kator-chat-suggestion__label">{text}</span>

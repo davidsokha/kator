@@ -2211,12 +2211,12 @@ export async function callNativeKatorTool(
                   : name === 'install_local_model'
                     ? `install Local AI package ${typeof toolArgs(args)['modelId'] === 'string' ? String(toolArgs(args)['modelId']) : ''}`.trim()
                     : name === 'make_speech'
-                    ? 'make speech on this computer'
-                    : name === 'dub_clip'
-                      ? 'dub a clip into Khmer on this computer'
-                      : name === 'select_audio_track'
-                        ? 'select an audio track'
-                        : 'translate subtitle lines';
+                      ? 'make speech on this computer'
+                      : name === 'dub_clip'
+                        ? 'dub a clip into Khmer on this computer'
+                        : name === 'select_audio_track'
+                          ? 'select an audio track'
+                          : 'translate subtitle lines';
       const approved = await ctx.requestPermission(name, `${ctx.provider}: ${label}`, 'propose');
       if (!approved) {
         recordOutcome(false, 'PERMISSION_DENIED');
