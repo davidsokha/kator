@@ -53,7 +53,7 @@ In **Agent**, choose **Accept** or **Reject** directly on a proposed edit. **Rev
 - **Auto edit** applies a single clean edit from a completed request.
 - **Full access** also approves staging requests for edits and rough cuts, applies edits with repairs or warnings, and starts exports you ask for. The chat lists the warnings. It grants no extra shell, filesystem or media access.
 
-Conflicts and errors always wait for you, and so do warnings outside Full access. Undo restores the preceding revision. A project can have several chats: **Chats** opens, renames or deletes one, and **New chat** starts another. While the agent works in one chat, the others can only be read. Chats are kept on this computer, not in the project folder. Expand a work summary for tool activity or an accepted edit for its revision. **Jump to latest** resumes following replies.
+Conflicts and errors always wait for you, and so do warnings outside Full access. Undo restores the preceding revision. A project can have several chats: **Chats** opens, renames or deletes one, and **New chat** starts another. While the agent works in one chat, the others can only be read. The agent keeps working when you open another project. The project list shows **Working**, **Needs approval** or **Done**, and its edit waits until you return. Chats are kept on this computer, not in the project folder. Expand a work summary for tool activity or an accepted edit for its revision. **Jump to latest** resumes following replies.
 
 Speech processing and rendering run locally. Translation sends subtitle text to your provider. Agents can receive approved project context, and sound only when you allow it. Kator shares basic usage totals unless you turn them off. See [Privacy](PRIVACY.md).
 

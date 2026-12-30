@@ -247,6 +247,23 @@ export function saveChat(
   );
 }
 
+/** Links a chat that is not on screen to the session that answers it. */
+export function saveChatSession(
+  projectId: string,
+  chatId: string,
+  session: NonNullable<SavedChat['session']>,
+  storage: Storage | null = safeStorage(),
+): boolean {
+  return changeChats(
+    projectId,
+    ({ activeId, chats }) => ({
+      activeId,
+      chats: chats.map((chat) => (chat.id === chatId ? { ...chat, session } : chat)),
+    }),
+    storage,
+  );
+}
+
 export function renameChat(
   projectId: string,
   chatId: string,

@@ -847,6 +847,10 @@
   color: var(--kator-info);
 }
 
+.kator-start__agent-status[data-status='waiting'] {
+  color: var(--kator-status-warning);
+}
+
 .kator-start__agent-status[data-status='done'] {
   color: var(--kator-success);
 }

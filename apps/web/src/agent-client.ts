@@ -5,6 +5,7 @@ import type {
   AgentSessionRecord,
   ChatHandoff,
   AgentUsageMetrics,
+  BackgroundAgent,
   CaptionStyle,
   CheckpointRecord,
   CueReviewEdit,
@@ -208,6 +209,8 @@ export interface ProjectCover {
 export interface LibraryResponse extends Partial<LibraryProviders> {
   readonly projectId: string | null;
   readonly projectPath: string | null;
+  /** Projects that are not open and whose agent is finishing its turn. */
+  readonly backgroundAgents?: readonly BackgroundAgent[];
   /** Where new projects are created. */
   readonly projectsDir: string;
   readonly projects: readonly LibraryProject[];

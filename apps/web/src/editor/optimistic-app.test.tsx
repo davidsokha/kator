@@ -725,6 +725,110 @@ describe('edits of a turn in this chat', () => {
   }
   const card = () => screen.queryByRole('region', { name: 'Proposed edit' });
 
+  /** Two projects in the list; proj-1 is at /p/one. What the server says of its agent is `away`. */
+  function withSecondProject() {
+    HTMLElement.prototype.showPopover ??= () => {};
+    HTMLElement.prototype.hidePopover ??= () => {};
+    localStorage.setItem('kator.projects.sidebar.open.v1', 'true');
+    const state = { open: 'one', away: null as 'working' | 'waiting' | null };
+    const answered = vi.fn();
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      const id = () => (state.open === 'one' ? 'proj-1' : 'proj-2');
+      if (url.endsWith('/api/library/open')) {
+        state.open = (JSON.parse(String(init?.body)) as { path: string }).path.slice(3);
+        return json({ projectId: id() });
+      }
+      if (url.endsWith('/api/library')) {
+        return json({
+          projectId: id(),
+          projectPath: `/p/${state.open}`,
+          projectsDir: '/p',
+          projects: ['one', 'two'].map((name) => ({
+            path: `/p/${name}`,
+            name,
+            openedAt: '2026-12-30T10:00:00Z',
+            available: true,
+          })),
+          backgroundAgents:
+            state.away && state.open === 'two'
+              ? [{ path: '/p/one', projectId: 'proj-1', state: state.away }]
+              : [],
+        });
+      }
+      if (url.includes('/permissions/')) {
+        answered();
+        state.away = 'working';
+      }
+      if (url.endsWith('/api/projects/proj-2')) {
+        const snap = server.snapshot();
+        return json({
+          ...snap,
+          metadata: { ...snap.metadata, projectId: 'proj-2' },
+          proposals: [],
+        });
+      }
+      return server.fetch(input, init);
+    });
+    const row = (name: string) =>
+      document.querySelector<HTMLButtonElement>(`.kator-start__project[title="/p/${name}"]`)!;
+    const open = async (name: string) => {
+      await waitFor(() => expect(row(name)?.disabled).toBe(false));
+      fireEvent.click(row(name));
+      await waitFor(() => expect(row(name).getAttribute('aria-current')).toBe('true'));
+    };
+    return { state, answered, row, open };
+  }
+
+  it.each(['full', 'propose'] as const)(
+    'goes on when another project is opened, in %s mode',
+    async (mode) => {
+      const { state, answered, row, open } = withSecondProject();
+      await startTurn(mode);
+      state.away = 'working';
+      await open('two');
+      expect(row('one').textContent).toContain('Working');
+      expect(screen.queryByRole('button', { name: 'Stop the agent' })).toBeNull();
+
+      server.askToExport();
+      state.away = 'waiting';
+      if (mode === 'full') {
+        await waitFor(() => expect(answered).toHaveBeenCalledOnce(), { timeout: 4000 });
+      } else {
+        await waitFor(() => expect(row('one').textContent).toContain('Needs approval'), {
+          timeout: 4000,
+        });
+        expect(answered).not.toHaveBeenCalled();
+      }
+      server.exportAsked = false;
+      server.finishWithEdit('prop-1');
+      state.away = null;
+      await waitFor(() => expect(row('one').textContent).toContain('Done'), { timeout: 4000 });
+      expect(server.rev).toBe('rev-0001');
+
+      await open('one');
+      await screen.findByText('Reply 1');
+      if (mode === 'full') await waitFor(() => expect(clip('clip-02')).toBeNull());
+      else await waitFor(() => expect(card()).not.toBeNull());
+      expect(server.rev).toBe(mode === 'full' ? 'rev-0002' : 'rev-0001');
+    },
+    15_000,
+  );
+
+  it('shows the running turn again when its project is opened again', async () => {
+    const { state, row, open } = withSecondProject();
+    await startTurn('propose');
+    state.away = 'working';
+    await open('two');
+    await open('one');
+    await screen.findByRole('button', { name: 'Stop the agent' });
+    expect(row('one').textContent).toContain('Working');
+    server.finishWithEdit('prop-1');
+    await screen.findByText('Reply 1');
+    await waitFor(() => expect(card()).not.toBeNull());
+  });
+
   it('applies an edit with a warning in Full access without asking, and lists the warning', async () => {
     await startTurn('full');
     let open!: () => void;

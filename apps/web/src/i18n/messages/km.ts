@@ -169,6 +169,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'start.openOther': 'បើកគម្រោង…',
   'start.agentWorking': 'កំពុងធ្វើការ',
   'start.agentDone': 'រួចរាល់',
+  'start.agentWaiting': 'ត្រូវការការអនុញ្ញាត',
   'start.menuAria': 'សកម្មភាពសម្រាប់ {name}',
   'start.menuColumn': 'សកម្មភាព',
   'start.rename': 'ប្តូរឈ្មោះ…',

@@ -162,7 +162,7 @@ export interface ProjectsSidebarProps {
   readonly onRemove?: ((path: string) => Promise<void>) | undefined;
   readonly onDelete?: ((path: string) => Promise<void>) | undefined;
   /** Per-project agent turn status ('working' | 'done') for the sidebar indicator. */
-  readonly agentStatusByPath?: Readonly<Record<string, 'working' | 'done'>> | undefined;
+  readonly agentStatusByPath?: Readonly<Record<string, 'working' | 'waiting' | 'done'>> | undefined;
   /** Active workspace panel ('agent' | 'media') when a project is open. */
   readonly activePanel?: 'agent' | 'media' | undefined;
   readonly onSelectPanel?: ((panel: 'agent' | 'media') => void) | undefined;
@@ -454,6 +454,10 @@ export function ProjectsSidebar({
                               <span className="kator-start__agent-status" data-status="working">
                                 <span className="kator-start__spinner" aria-hidden="true" />
                                 <span>{t('start.agentWorking')}</span>
+                              </span>
+                            ) : agentStatusByPath?.[item.path] === 'waiting' ? (
+                              <span className="kator-start__agent-status" data-status="waiting">
+                                {t('start.agentWaiting')}
                               </span>
                             ) : agentStatusByPath?.[item.path] === 'done' ? (
                               <span className="kator-start__agent-status" data-status="done">

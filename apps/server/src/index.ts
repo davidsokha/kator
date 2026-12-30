@@ -1,4 +1,4 @@
-import type { LibraryProviders } from '@kator/contracts';
+import type { BackgroundAgent, LibraryProviders } from '@kator/contracts';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
@@ -329,6 +329,8 @@ export interface LocalServerHandle {
   readonly host: string;
   /** The open project; it changes when the editor opens another one. */
   readonly currentRuntime: () => ServerProjectRuntime | undefined;
+  /** The open project and those whose agent still works in the background. */
+  readonly runtimes: () => readonly ServerProjectRuntime[];
   close: () => Promise<void>;
 }
 
@@ -1219,6 +1221,11 @@ export interface ProjectSwitcher {
   readonly library: ProjectLibrary;
   readonly current: () => ServerProjectRuntime | undefined;
   readonly activate: (opened: OpenedLibraryProject) => Promise<void>;
+  /** Projects left while their agent was working; it goes on until its turn ends. */
+  readonly background: () => readonly BackgroundAgent[];
+  readonly backgroundRuntime: (projectDir: string) => ServerProjectRuntime | undefined;
+  /** Shows a project whose agent still works. Null when it is not in the background. */
+  readonly resume: (projectDir: string) => Promise<ServerProjectRuntime | null>;
 }
 
 const MAX_IMPORT_FILES = 200;
@@ -1252,6 +1259,7 @@ async function handleLibraryRequest(
         : (switcher.providers?.() ?? { availableProviders: [], providerCatalog: [] })),
       projectId: metadata?.projectId ?? null,
       projectPath,
+      backgroundAgents: switcher.background(),
       projectsDir: library.projectsDir,
       projects: await Promise.all(
         recent.map(async (project) => ({
@@ -1347,6 +1355,14 @@ async function handleLibraryRequest(
     if (!open && !library.isRecent(projectDir)) {
       throw new ServerOperationError('MISSING_ASSET', 'That project is not in the list', 404);
     }
+    const background = switcher.backgroundRuntime(projectDir);
+    if (background && change !== 'duplicate') {
+      throw new ServerOperationError(
+        'PROJECT_IN_USE',
+        'The agent is still working in this project. Wait until it is done, or open the project and stop it.',
+        409,
+      );
+    }
     if (change === 'rename') {
       const baseRevision = body['baseRevision'];
       if (open && typeof baseRevision !== 'string') {
@@ -1361,7 +1377,15 @@ async function handleLibraryRequest(
       // Only the editor that has it open needs the new state.
       writeJson(res, 200, { result: open ? result : null });
     } else if (change === 'duplicate') {
-      writeJson(res, 200, await library.duplicate({ projectDir, name, open }));
+      writeJson(
+        res,
+        200,
+        await library.duplicate({
+          projectDir,
+          name,
+          open: open ?? background?.projectManager,
+        }),
+      );
     } else if (change === 'delete') {
       if (open) {
         throw new ServerOperationError(
@@ -1405,6 +1429,15 @@ async function handleLibraryRequest(
     ) {
       writeJson(res, 200, { projectId: running.projectManager.readState().metadata.projectId });
       return;
+    }
+    if (action === 'open' && typeof body['path'] === 'string' && fs.existsSync(body['path'])) {
+      const resumed = await switcher.resume(fs.realpathSync(body['path']));
+      if (resumed) {
+        const { metadata } = resumed.projectManager.readState();
+        library.remember(resumed.projectManager.projectDir, metadata.name);
+        writeJson(res, 200, { projectId: metadata.projectId });
+        return;
+      }
     }
     const opened =
       action === 'open'
@@ -3900,7 +3933,7 @@ export function handleLocalRequest(
             req,
             res,
             url,
-            runtime!,
+            backgroundRuntimeFor(url, switcher) ?? runtime!,
             switcher,
             localModels,
             localTasks,
@@ -3918,6 +3951,18 @@ export function handleLocalRequest(
   }
 
   writeJson(res, 404, { error: 'NOT_FOUND' });
+}
+
+/** The background project a request names, so its agent can be followed and answered. */
+function backgroundRuntimeFor(
+  url: URL,
+  switcher: ProjectSwitcher | undefined,
+): ServerProjectRuntime | undefined {
+  const name = url.pathname.split('/')[3] ?? '';
+  const agent = switcher
+    ?.background()
+    .find(({ projectId }) => projectId === name || encodeURIComponent(projectId) === name);
+  return agent && switcher?.backgroundRuntime(agent.path);
 }
 
 /** Reports whether the OCR model and worker dependencies are ready before enabling the UI. */
@@ -4345,7 +4390,10 @@ export interface LibraryOptions {
   /** Machine-level local model store; defaults to the app state directory's `models` folder. */
   readonly localModels?: LocalModelManager | undefined;
   /** Called after a switch, so the editor's connection file names the open project. */
-  readonly onProjectOpened?: (opened: OpenedLibraryProject) => void;
+  /** Without a lock, the project was in the background and is still published. */
+  readonly onProjectOpened?: (
+    opened: Pick<OpenedLibraryProject, 'metadata'> & Partial<Pick<OpenedLibraryProject, 'lock'>>,
+  ) => void;
   /** Machine-level local processing task supervisor. */
   readonly localTasks?: LocalTaskSupervisor | undefined;
   /** Provider CLIs on this computer and their sign-in. */
@@ -4848,11 +4896,79 @@ export async function startLocalServer(
     );
   }
 
+  /** By real folder. An agent keeps working when the person opens another project. */
+  const background = new Map<string, ServerProjectRuntime>();
+  /** Background projects that are being closed. */
+  const ending = new Map<string, Promise<void>>();
+
+  async function closeRuntime(left: ServerProjectRuntime): Promise<void> {
+    const others = [...(runtime ? [runtime] : []), ...background.values()];
+    // These are shared, so stopping them would also stop the work of another project's agent.
+    if (!others.some((other) => other !== left && other.sessionManager.hasActiveTurn())) {
+      generatedClips.close();
+      speech.close();
+      dubber.close();
+    }
+    await stopRuntime(left, appDiagnostics);
+    // As on shutdown: a provider that will not stop cannot keep the old project open.
+    await left.sessionManager.cancelActiveSessions().catch(() => undefined);
+    left.projectManager.close();
+  }
+
+  function endBackground(left: ServerProjectRuntime): Promise<void> {
+    const projectDir = fs.realpathSync(left.projectManager.projectDir);
+    // Opened again, or already being closed.
+    if (background.get(projectDir) !== left) return Promise.resolve();
+    background.delete(projectDir);
+    const closed = closeRuntime(left).finally(() => ending.delete(projectDir));
+    ending.set(projectDir, closed);
+    return closed;
+  }
+
+  /** Closes the project the editor leaves, or keeps it until its agent is done. */
+  async function leave(left: ServerProjectRuntime): Promise<void> {
+    const id = left.projectManager.readState().metadata.projectId;
+    // A copied folder can have the same ID; requests could then not tell the two apart.
+    const taken = [...(runtime ? [runtime] : []), ...background.values()].some(
+      (other) => other.projectManager.readState().metadata.projectId === id,
+    );
+    if (!left.sessionManager.hasActiveTurn() || taken) {
+      await closeRuntime(left);
+      return;
+    }
+    outsideAgentsFor(left).close();
+    outsideAgents.delete(left);
+    background.set(fs.realpathSync(left.projectManager.projectDir), left);
+    void left.sessionManager
+      .whenIdle()
+      .then(() => endBackground(left))
+      .catch(() => undefined);
+  }
+
   const switcher: ProjectSwitcher | undefined = libraryOptions
     ? {
         library: libraryOptions.library,
         providers: libraryOptions.providers,
         current: () => runtime,
+        background: () =>
+          [...background].map(([projectDir, left]) => ({
+            path: projectDir,
+            projectId: left.projectManager.readState().metadata.projectId,
+            state: left.sessionManager.activity() ?? 'working',
+          })),
+        backgroundRuntime: (projectDir) => background.get(projectDir),
+        resume: async (projectDir) => {
+          // Its turn has just ended: once it is closed, it opens like any other project.
+          await ending.get(projectDir);
+          const next = background.get(projectDir);
+          if (!next) return null;
+          background.delete(projectDir);
+          const previous = runtime;
+          runtime = next;
+          libraryOptions.onProjectOpened?.({ metadata: next.projectManager.readState().metadata });
+          if (previous) await leave(previous);
+          return next;
+        },
         activate: async (opened) => {
           const previous = runtime;
           const next: ServerProjectRuntime = {
@@ -4874,15 +4990,7 @@ export async function startLocalServer(
             runtime.sessionManager.diagnostics.startIdleRetention();
           }
           libraryOptions.onProjectOpened?.(opened);
-          if (previous) {
-            generatedClips.close();
-            speech.close();
-            dubber.close();
-            await stopRuntime(previous, appDiagnostics);
-            // As on shutdown: a provider that will not stop cannot keep the old project open.
-            await previous.sessionManager.cancelActiveSessions().catch(() => undefined);
-            previous.projectManager.close();
-          }
+          if (previous) await leave(previous);
         },
       }
     : undefined;
@@ -4937,12 +5045,15 @@ export async function startLocalServer(
     port: actualPort,
     url: `http://${formattedHost}:${String(actualPort)}`,
     currentRuntime: () => runtime,
+    runtimes: () => [...(runtime ? [runtime] : []), ...background.values()],
     close: async () => {
       if (libraryOptions) {
         coverFrameServices.get(libraryOptions.library)?.close();
         coverFrameServices.delete(libraryOptions.library);
       }
       if (runtime) await stopRuntime(runtime, appDiagnostics);
+      await Promise.all([...background.values()].map((left) => endBackground(left)));
+      await Promise.all(ending.values());
       appDiagnostics?.stopIdleRetention();
       await appTelemetry?.flushBeforeClose();
       appTelemetry?.close();
