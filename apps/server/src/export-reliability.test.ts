@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('node:child_process', async (original) => {
+  const { withScriptSpawn } = await import('./test-support/script-spawn.js');
+  return withScriptSpawn(await original());
+});
 import type { ProjectMetadata } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { MediaExportManager, measurePeakDb } from './media-export.js';
@@ -147,22 +152,25 @@ describe('export cancellation, failure cleanup, and original preservation', () =
     ).toThrow('EXPORT_WOULD_REPLACE_ORIGINAL');
     fs.unlinkSync(hardlink);
 
-    const sym = path.join(exportDir, 'sym.mp4');
-    fs.symlinkSync(clip, sym);
-    expect(() =>
-      manager.startExport({
-        filmHtml: html,
-        metadata,
-        baseRevision: metadata.activeRevision,
-        outputFilename: 'sym.mp4',
-        exactFilename: true,
-        overwrite: true,
-      }),
-    ).toThrow('EXPORT_FILE_EXISTS');
-    fs.unlinkSync(sym);
+    if (process.platform !== 'win32') {
+      // Linking a file requires elevated privilege on Windows; directory junctions do not.
+      const sym = path.join(exportDir, 'sym.mp4');
+      fs.symlinkSync(clip, sym);
+      expect(() =>
+        manager.startExport({
+          filmHtml: html,
+          metadata,
+          baseRevision: metadata.activeRevision,
+          outputFilename: 'sym.mp4',
+          exactFilename: true,
+          overwrite: true,
+        }),
+      ).toThrow('EXPORT_FILE_EXISTS');
+      fs.unlinkSync(sym);
+    }
 
     const symDir = path.join(dir, 'sym-media');
-    fs.symlinkSync(mediaDir, symDir);
+    fs.symlinkSync(mediaDir, symDir, process.platform === 'win32' ? 'junction' : 'dir');
     expect(() =>
       manager.startExport({
         filmHtml: html,
@@ -190,10 +198,15 @@ describe('export cancellation, failure cleanup, and original preservation', () =
         overwrite: true,
       });
       const deadline = Date.now() + 10_000;
+      let sawTmp = false;
       while (Date.now() < deadline) {
-        if (fs.readdirSync(exportDir).some((f) => f.includes('.tmp.'))) break;
+        if (fs.readdirSync(exportDir).some((f) => f.includes('.tmp.'))) {
+          sawTmp = true;
+          break;
+        }
         await new Promise((r) => setTimeout(r, 10));
       }
+      expect(sawTmp).toBe(true);
       fs.linkSync(clip, racePath);
       const done = await manager.waitForJob(job.jobId);
       expect(done?.status).toBe('failed');
@@ -243,10 +256,15 @@ describe('export cancellation, failure cleanup, and original preservation', () =
         overwrite: true,
       });
       const deadline = Date.now() + 10_000;
+      let sawCancelTmp = false;
       while (Date.now() < deadline) {
-        if (fs.readdirSync(exportDir).some((f) => f.includes('.tmp.'))) break;
+        if (fs.readdirSync(exportDir).some((f) => f.includes('.tmp.'))) {
+          sawCancelTmp = true;
+          break;
+        }
         await new Promise((r) => setTimeout(r, 10));
       }
+      expect(sawCancelTmp).toBe(true);
       expect(manager.cancel(cancelJob.jobId)).toBe(true);
       const cancelled = await manager.waitForJob(cancelJob.jobId);
       expect(cancelled?.status).toBe('cancelled');
@@ -262,10 +280,15 @@ describe('export cancellation, failure cleanup, and original preservation', () =
         overwrite: true,
       });
       const tamperDeadline = Date.now() + 10_000;
+      let sawTamperTmp = false;
       while (Date.now() < tamperDeadline) {
-        if (fs.readdirSync(exportDir).some((f) => f.includes('.tmp.'))) break;
+        if (fs.readdirSync(exportDir).some((f) => f.includes('.tmp.'))) {
+          sawTamperTmp = true;
+          break;
+        }
         await new Promise((r) => setTimeout(r, 10));
       }
+      expect(sawTamperTmp).toBe(true);
       fs.appendFileSync(clip, Buffer.from([0xca, 0xfe]));
       const tampered = await manager.waitForJob(tamperJob.jobId);
       expect(tampered?.status).toBe('failed');
@@ -306,7 +329,7 @@ describe('export cancellation, failure cleanup, and original preservation', () =
         "if (args.includes('color=c=black:s=256x256:r=30:d=0.1')) process.exit(1);",
         "if (base === 'chunk-0.mp4') {",
         `  fs.appendFileSync(${JSON.stringify(pidLog)}, process.pid + '\\n');`,
-        "  setTimeout(() => { process.stderr.write('SIMULATED_CHUNK_0_FAILURE\\n'); process.exit(1); }, 150);",
+        "  setTimeout(() => { process.stderr.write('SIMULATED_CHUNK_0_FAILURE\\n'); process.exit(1); }, 300);",
         "} else if (base === 'chunk-1.mp4' || base === 'audio.m4a') {",
         `  fs.appendFileSync(${JSON.stringify(pidLog)}, process.pid + '\\n');`,
         '  setTimeout(() => process.exit(0), 15_000);',

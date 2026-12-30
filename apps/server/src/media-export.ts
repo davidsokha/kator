@@ -3613,7 +3613,7 @@ export class MediaExportManager {
         try {
           for (const [index, finalPath] of finalPaths.entries()) {
             if (overwrite) {
-              // Re-check immediately before replacing to close the render-window TOCTOU race.
+              // Re-check immediately before replacing to narrow the render-window TOCTOU race (not an atomic check-and-rename).
               assertReplaceable(finalPath, capturedMetadata);
               // Also atomic: the old file stays whole until the new one takes its place.
               fs.renameSync(tmpPaths[index]!, finalPath);
