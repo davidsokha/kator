@@ -44,7 +44,7 @@ function makeMeta(rev: string, locks: ProjectMetadata['locks'] = []): ProjectMet
   };
 }
 
-function compileCaptionHtml(text: string, rev: string) {
+function compileCaptionHtml(text: string, rev: string, extraCues = false) {
   return validateAndCompileEditBatch({
     html: serializeFilmComposition(parseFilmComposition(FILM, TB)),
     metadata: makeMeta(rev),
@@ -59,7 +59,12 @@ function compileCaptionHtml(text: string, rev: string) {
           kind: 'setCaptions',
           trackId: 't-captions',
           style: DEFAULT_CAPTION_STYLE,
-          cues: [{ clipId: 'c1', startMs: 0, endMs: 2000, text }],
+          cues: [
+            { clipId: 'c1', startMs: 0, endMs: 2000, text },
+            ...(extraCues
+              ? [{ clipId: 'c2', startMs: 2200, endMs: 4000, text: 'Second line' }]
+              : []),
+          ],
         },
       ],
     },
@@ -185,5 +190,46 @@ describe('CueRow dirty draft preservation through real App refresh', () => {
 
     fireEvent.blur(box);
     expect(server.commands).toHaveLength(0);
+  });
+
+  it('keeps focus on a conflicted draft when pressing Enter so Escape resolves it without overwrite', async () => {
+    const server = setupServer();
+    server.html = compileCaptionHtml('Hello world', 'rev-0001', true);
+    render(<App />);
+
+    const box1 = await openSubtitles();
+    box1.focus();
+    fireEvent.input(box1, { target: { value: 'My unsaved draft' } });
+    fireEvent.change(box1, { target: { value: 'My unsaved draft' } });
+
+    server.rev = 'rev-0002';
+    server.html = compileCaptionHtml('Agent updated', 'rev-0002', true);
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    fireEvent.keyDown(box1, { key: 'Enter' });
+    expect(document.activeElement).toBe(box1);
+    expect(server.commands).toHaveLength(0);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+
+    fireEvent.keyDown(box1, { key: 'Escape' });
+    await waitFor(() => expect(box1.value).toBe('Agent updated'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('rolls back CueRow text cleanly when the server rejects an optimistic cue edit', async () => {
+    const server = setupServer();
+    render(<App />);
+
+    const box = await openSubtitles();
+    fireEvent.focus(box);
+    fireEvent.input(box, { target: { value: 'Optimistic edit' } });
+    fireEvent.change(box, { target: { value: 'Optimistic edit' } });
+    fireEvent.blur(box);
+
+    await waitFor(() => expect(server.commands).toHaveLength(1));
+    await waitFor(() => expect(box.value).toBe('Hello world'));
   });
 });

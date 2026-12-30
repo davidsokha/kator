@@ -306,8 +306,13 @@ const CueRow = memo(function CueRow({
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
             const problem = captionTextProblem(text);
-            if (problem) setError(problem);
-            else focusNextLine(event.currentTarget, 'text');
+            if (draftBaseTextRef.current !== null && draftBaseTextRef.current !== cue.text) {
+              setError(t('captions.cue.changedExternally'));
+            } else if (problem) {
+              setError(problem);
+            } else {
+              focusNextLine(event.currentTarget, 'text');
+            }
           } else if (event.key === 'Escape') {
             event.stopPropagation();
             draftBaseTextRef.current = null;
