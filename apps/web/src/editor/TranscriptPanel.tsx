@@ -1357,6 +1357,8 @@ export function TranscriptPanel({
     [api, locale],
   );
   useEffect(() => {
+    applyTokenRef.current = null;
+    setApplying(false);
     setShown(PAGE);
     setFilter('all');
     setExcluded(new Set());

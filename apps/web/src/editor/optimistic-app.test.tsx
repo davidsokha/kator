@@ -2022,4 +2022,135 @@ describe('TranscriptPanel add acknowledgement through real App edit queue', () =
     expect(screen.getByRole('button', { name: 'Open Subtitles' })).toBeTruthy();
     expect(server.revision).toBe(2);
   });
+
+  it('invalidates deferred apply when switching to another transcript in the same project', async () => {
+    const trA = 'tr-0123456789abcdea';
+    const trB = 'tr-0123456789abcdeb';
+    const msTime = (v: number) => createRationalTime(String(v), 1000, 1);
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    const makeTranscript = (id: string, cueId: string, text: string, startMs = 1000) => ({
+      schemaVersion: 'kator.source-transcript.v1',
+      transcriptId: id,
+      supersedes: null,
+      asset: { assetId: 'asset-a', sha256: 'a'.repeat(64) },
+      origin: {
+        kind: 'external-file',
+        fileSha256: 'b'.repeat(64),
+        format: 'srt',
+        offset: null,
+        parserVersion: 'p1',
+      },
+      language: { tag: 'en', basis: 'user' },
+      timePrecision: { rateNumerator: 1000, rateDenominator: 1 },
+      cues: [
+        {
+          cueId,
+          ordinal: 0,
+          start: msTime(startMs),
+          end: msTime(startMs + 1000),
+          text,
+          speaker: null,
+        },
+      ],
+      report: { dropped: 0, ignoredConstructs: {}, warnings: [], truncated: false },
+      contentHash: 'c'.repeat(64),
+    });
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/projects/proj-1/transcripts')) {
+        return json({
+          transcripts: [
+            {
+              transcriptId: trA,
+              assetId: 'asset-a',
+              origin: { kind: 'external-file', format: 'srt', sourceName: 'ep1.srt' },
+              language: { tag: 'en', basis: 'user' },
+              cueCount: 1,
+              dropped: 0,
+              supersedes: null,
+              status: 'current',
+              acquiredAt: '2026-12-14T00:00:00.000Z',
+            },
+            {
+              transcriptId: trB,
+              assetId: 'asset-a',
+              origin: { kind: 'external-file', format: 'srt', sourceName: 'ep2.srt' },
+              language: { tag: 'en', basis: 'user' },
+              cueCount: 1,
+              dropped: 0,
+              supersedes: null,
+              status: 'current',
+              acquiredAt: '2026-12-14T00:01:00.000Z',
+            },
+          ],
+        });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trA}/review`)) {
+        return json({
+          status: 'current',
+          review: {
+            schemaVersion: 'kator.transcript-review.v1',
+            transcriptId: trA,
+            baseContentHash: 'c'.repeat(64),
+            version: 1,
+            cues: { 'cue-a': { status: 'reviewed' } },
+          },
+        });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trB}/review`)) {
+        return json({
+          status: 'current',
+          review: {
+            schemaVersion: 'kator.transcript-review.v1',
+            transcriptId: trB,
+            baseContentHash: 'c'.repeat(64),
+            version: 1,
+            cues: { 'cue-b': { status: 'reviewed' } },
+          },
+        });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trA}`)) {
+        return json({ status: 'current', transcript: makeTranscript(trA, 'cue-a', 'Line A') });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trB}`)) {
+        return json({
+          status: 'current',
+          transcript: makeTranscript(trB, 'cue-b', 'Line B', 4500),
+        });
+      }
+      return server.fetch(input, init);
+    });
+
+    render(<App />);
+    const tab = await screen.findByRole('button', { name: 'Transcript' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    const list = await screen.findByRole('list', { name: 'Transcripts' });
+    fireEvent.click(within(list).getByRole('button', { name: /^ep1\.srt/ }));
+    const addA = (await screen.findByRole('button', {
+      name: 'Add 1 subtitle',
+    })) as HTMLButtonElement;
+
+    // Start deferred apply on transcript A.
+    fireEvent.click(addA);
+    await waitFor(() => expect(server.pending).toBe(1));
+
+    // Switch to transcript B while A's commit is still in flight.
+    fireEvent.click(within(list).getByRole('button', { name: /^ep2\.srt/ }));
+    await waitFor(() => expect(screen.getByText(/Line B/i)).toBeTruthy());
+
+    // Transcript B's Add button must not stay disabled by A's pending apply.
+    const addB = screen.getByRole('button', { name: 'Add 1 subtitle' });
+    expect((addB as HTMLButtonElement).disabled).toBe(false);
+
+    // Late completion of A must not show success notice or Open Subtitles action on B.
+    await server.release();
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByText(/1 subtitle added/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Subtitles' })).toBeNull();
+  });
 });
