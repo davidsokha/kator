@@ -11,7 +11,9 @@ import {
   buildCompositionFfmpegArgs,
   buildCompositionRenderPlan,
   renderComposition,
+  tryBuildStreamCopyArgs,
 } from './media-export.js';
+import { probeStreamInventory } from './stream-inventory.js';
 import { sha256FileContents } from './media-import.js';
 
 const W = 144;
@@ -656,4 +658,152 @@ describe('issue #113 — long-GOP input seeking accuracy, A/V sync, masks, capti
       else process.env['KATOR_EXPORT_CHUNKS'] = prevChunks;
     }
   }, 45_000);
+
+  it('probes stream inventory only once per Matroska asset across multiple clips', async () => {
+    const metadata = metadataFor(mkvSource, {
+      fpsNum: 24000,
+      fpsDen: 1001,
+      frames: 1500,
+      container: 'matroska',
+      audioStreamIndex: 1,
+    });
+    const html = filmHtmlFor(
+      path.basename(mkvSource),
+      `<video id="a" src="__FILE__#t=1,3" at="0"></video>` +
+        `<video id="b" src="__FILE__#t=10,12" at="2"></video>`,
+    );
+    let calls = 0;
+    const realInv = await probeStreamInventory(mkvSource, metadata.assets[0]!.sha256);
+    const plan = await buildCompositionRenderPlan(html, metadata, {
+      inventories: {
+        get: async () => {
+          calls += 1;
+          return realInv;
+        },
+      },
+    });
+    expect(calls).toBe(1);
+    expect(plan.clips).toHaveLength(2);
+    expect(plan.clips[0]?.startShiftSec ?? 0).toBeGreaterThan(0);
+    expect(plan.clips[1]?.startShiftSec).toBe(plan.clips[0]?.startShiftSec);
+
+    // Non-Matroska legacy asset should not call inventories.get at all.
+    const mp4Meta = metadataFor(mp4Source, { fpsNum: 24000, fpsDen: 1001, frames: 1500 });
+    let mp4Calls = 0;
+    await buildCompositionRenderPlan(
+      filmHtmlFor(path.basename(mp4Source), `<video id="v" src="__FILE__#t=1,3" at="0"></video>`),
+      mp4Meta,
+      {
+        inventories: {
+          get: async () => {
+            mp4Calls += 1;
+            return realInv;
+          },
+        },
+      },
+    );
+    expect(mp4Calls).toBe(0);
+  });
+
+  it('preserves final-frame identity at 60 fps on negative-start MKV for pictureOnly and audio-off video', async () => {
+    const mkv60 = path.join(root, 'source-60fps.mkv');
+    await generateFixture(mkv60, {
+      fpsNum: 60,
+      fpsDen: 1,
+      frames: 120,
+      gop: 60,
+      flashEvery: 0,
+    });
+    const startFrame = 30;
+    const durFrames = 12; // 0.2s — smaller shift mismatch than 21ms would drop the final 16.67ms frame!
+    const tIn = startFrame / 60;
+    const tOut = (startFrame + durFrames) / 60;
+    const metadata = metadataFor(mkv60, {
+      fpsNum: 60,
+      fpsDen: 1,
+      frames: 120,
+      container: 'matroska',
+      // Omit selectedAudioStream to verify pictureOnly does not fail on audio selection.
+    });
+    const html = filmHtmlFor(
+      path.basename(mkv60),
+      `<video id="v" src="__FILE__#t=${tIn.toFixed(6)},${tOut.toFixed(6)}" at="0" data-kator-audio="off"></video>`,
+    );
+
+    for (const pictureOnly of [true, false]) {
+      const plan = await buildCompositionRenderPlan(html, metadata, { pictureOnly });
+      expect(plan.clips[0]?.startShiftSec ?? 0).toBeGreaterThan(0);
+      const out = path.join(root, `out-60fps-${String(pictureOnly)}.mp4`);
+      await renderComposition(
+        plan,
+        out,
+        { videoEncoder: 'libx264' },
+        { signal: new AbortController().signal, onProgress: () => {} },
+      );
+      const decoded = decodeFrames(out);
+      expect(decoded).toHaveLength(durFrames);
+      expect(decoded[0]?.id, `pictureOnly=${String(pictureOnly)} first`).toBe(startFrame);
+      expect(decoded.at(-1)?.id, `pictureOnly=${String(pictureOnly)} last`).toBe(
+        startFrame + durFrames - 1,
+      );
+    }
+  }, 30_000);
+
+  it('keeps zero-start stream-copy video aligned with re-encoded audio on negative-start MKV', async () => {
+    const metadata = metadataFor(mkvSource, {
+      fpsNum: 24000,
+      fpsDen: 1001,
+      frames: 1500,
+      container: 'matroska',
+      audioStreamIndex: 1,
+    });
+    const durSec = (180 * 1001) / 24000; // flash at frame 120 (~5.005s)
+    const html = filmHtmlFor(
+      path.basename(mkvSource),
+      `<video id="v" src="__FILE__#t=0,${durSec.toFixed(6)}" at="0" data-kator-volume="80"></video>`,
+    );
+    const plan = await buildCompositionRenderPlan(html, metadata);
+    expect(plan.clips[0]?.startShiftSec ?? 0).toBeGreaterThan(0);
+    const out = path.join(root, 'out-stream-copy-reencode-audio.mp4');
+    const copyArgs = await tryBuildStreamCopyArgs(plan, out);
+    expect(copyArgs).not.toBeNull();
+    expect(copyArgs).toContain('-c:v');
+    expect(copyArgs![copyArgs!.indexOf('-c:v') + 1]).toBe('copy');
+    execFileSync('ffmpeg', copyArgs!, { stdio: 'pipe' });
+
+    const vLog = execFileSync(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-v',
+        'error',
+        '-copyts',
+        '-i',
+        out,
+        '-vf',
+        'signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-',
+        '-f',
+        'null',
+        '-',
+      ],
+      { encoding: 'utf8' },
+    );
+    const lines = vLog.split('\n');
+    let flashMs = Number.NaN;
+    for (let i = 0; i < lines.length - 1; i += 1) {
+      const m = /pts_time:([0-9.]+)/.exec(lines[i]!);
+      const y = /YAVG=([0-9.]+)/.exec(lines[i + 1]!);
+      if (m && y && Number(y[1]) > 100) {
+        flashMs = Number(m[1]) * 1000;
+        break;
+      }
+    }
+    const audioMs = firstAudioBurstMs(out);
+    expect(Number.isFinite(flashMs)).toBe(true);
+    expect(Number.isFinite(audioMs)).toBe(true);
+    expect(
+      Math.abs(audioMs - flashMs),
+      `flash=${flashMs.toFixed(1)}ms audio=${audioMs.toFixed(1)}ms`,
+    ).toBeLessThan(10);
+  }, 30_000);
 });

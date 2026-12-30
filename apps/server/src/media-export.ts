@@ -83,7 +83,11 @@ import {
   type TemplateSlide,
   type TemplateShot,
 } from '@kator/core';
-import { resolvePlaybackAudio, type PlaybackAudio } from './audio-selection.js';
+import {
+  needsExplicitAudio,
+  resolvePlaybackAudioFromInventory,
+  type PlaybackAudio,
+} from './audio-selection.js';
 import { videoColorMatrix, type ColorMatrix } from './color-matrix.js';
 import { resolveRuntimeTool } from './runtime-tools.js';
 import { probeStreamInventory } from './stream-inventory.js';
@@ -648,7 +652,6 @@ export async function tryBuildStreamCopyArgs(
   if (!probe.videoMatches) return null;
 
   const totalDur = plan.totalDurationSec.toFixed(6);
-  const shift = clip.startShiftSec ?? 0;
   const args: string[] = [
     '-v',
     'error',
@@ -720,13 +723,13 @@ export async function tryBuildStreamCopyArgs(
     return args;
   }
   // Video stream copy + filtered/re-encoded AAC audio.
+  // Copied video retains any FFmpeg negative-start shift (no setpts=PTS-STARTPTS), so audio
+  // must trim from 0 in that same shifted clock rather than adding clip.startShiftSec.
   const audioSrc = audioInputLabel(0, clip);
-  const aStart = shift.toFixed(6);
-  const aEnd = (plan.totalDurationSec + shift).toFixed(6);
   const gain = gainFilter(clip, rangeStart, plan.totalDurationSec);
   args.push(
     '-filter_complex',
-    `[${audioSrc}]${trimAudioFilter(clip, aStart, aEnd)}${gain}[aout]`,
+    `[${audioSrc}]${trimAudioFilter(clip, '0', totalDur)}${gain}[aout]`,
     '-map',
     '0:v:0',
     '-map',
@@ -1009,11 +1012,27 @@ export async function buildCompositionRenderPlan(
     string,
     { audioStreamIndex?: number; audioDelayMs?: number; startShiftSec?: number } | null
   >();
+  const inventoryCache = new Map<string, StreamInventory>();
   const inventories = options.inventories ?? {
     get: (asset: { sha256: string; locator: string }) =>
       probeStreamInventory(asset.locator, asset.sha256, {
         ...(options.signal ? { signal: options.signal } : {}),
       }),
+  };
+  const getInventory = async (asset: MediaAssetRecord): Promise<StreamInventory> => {
+    const cached = inventoryCache.get(asset.assetId);
+    if (cached) return cached;
+    const inventory = await inventories.get(asset);
+    inventoryCache.set(asset.assetId, inventory);
+    return inventory;
+  };
+  const computeStartShiftSec = (inventory: StreamInventory): number => {
+    const containerStartSec = inventory.container.start
+      ? rationalTimeToSeconds(inventory.container.start)
+      : 0;
+    const videoStart = inventory.streams.find((stream) => stream.codecType === 'video')?.start;
+    const videoStartSec = videoStart ? rationalTimeToSeconds(videoStart) : 0;
+    return containerStartSec < 0 ? Math.max(0, videoStartSec - containerStartSec) : 0;
   };
   const clips: PlannedExportClip[] = [];
   let maxEndSec = 0;
@@ -1037,16 +1056,12 @@ export async function buildCompositionRenderPlan(
     // a "choice required" asset stops the export instead of mixing in a guessed track.
     const cached = audioChoiceCache.get(asset.assetId);
     if (cached !== undefined) return cached;
-    const audio = await resolvePlaybackAudio(asset, inventories);
+    const inventory = needsExplicitAudio(asset) ? await getInventory(asset) : null;
+    const audio: PlaybackAudio = inventory
+      ? resolvePlaybackAudioFromInventory(asset, inventory)
+      : { kind: 'legacy' };
     if (audio.kind === 'stream') {
-      const inventory = await inventories.get(asset);
-      const containerStartSec = inventory.container.start
-        ? rationalTimeToSeconds(inventory.container.start)
-        : 0;
-      const videoStart = inventory.streams.find((stream) => stream.codecType === 'video')?.start;
-      const videoStartSec = videoStart ? rationalTimeToSeconds(videoStart) : 0;
-      const startShiftSec =
-        containerStartSec < 0 ? Math.max(0, videoStartSec - containerStartSec) : 0;
+      const startShiftSec = inventory ? computeStartShiftSec(inventory) : 0;
       const resolved = {
         audioStreamIndex: audio.streamIndex,
         ...(audio.delayMs !== undefined ? { audioDelayMs: audio.delayMs } : {}),
@@ -1336,6 +1351,10 @@ export async function buildCompositionRenderPlan(
       } else if (clip.tag === 'video' && (linkedSound || clipPlaysEmbeddedAudio(clip))) {
         sound = await resolveVideoSound(asset);
       }
+      let videoStartShiftSec = sound?.startShiftSec ?? 0;
+      if (clip.tag === 'video' && !sound?.startShiftSec && needsExplicitAudio(asset)) {
+        videoStartShiftSec = computeStartShiftSec(await getInventory(asset));
+      }
 
       const endSec = atSec + durationSec;
       const look = clip.tag === 'audio' ? null : clipLook(clip);
@@ -1414,6 +1433,7 @@ export async function buildCompositionRenderPlan(
           ? { sourceWidth: source.width, sourceHeight: source.height }
           : {}),
         ...sound,
+        ...(videoStartShiftSec > 0 ? { startShiftSec: videoStartShiftSec } : {}),
       });
     }
   };
