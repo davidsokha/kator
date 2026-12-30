@@ -931,6 +931,20 @@ function isSoundOfPicture(project: WorkspaceProjectView, clip: TimelineClipView)
   );
 }
 
+/** Wide enough for Projects beside the panels at their default widths and a usable preview. */
+const PROJECTS_BESIDE_EDITOR = '(min-width: 1536px)';
+const EDITOR_PROJECTS_KEY = 'kator.projects.sidebar.open.v1';
+
+/** The person's own choice, or null before they made one. */
+function readEditorProjectsOpen(): boolean | null {
+  try {
+    const saved = window.localStorage.getItem(EDITOR_PROJECTS_KEY);
+    return saved === null ? null : saved === 'true';
+  } catch {
+    return null;
+  }
+}
+
 export function EditorShell({
   initialProject = null,
   clientId = 'client-local-1',
@@ -1790,11 +1804,25 @@ export function EditorShell({
   }, []);
   const [showHome, setShowHome] = useState(false);
   const [homeSearch, setHomeSearch] = useState('');
-  const [projectsSidebarOpen, setProjectsSidebarOpen] = useState(true);
-  const handleToggleProjectsSidebar = useCallback(
-    () => setProjectsSidebarOpen((prev) => !prev),
-    [],
-  );
+  const onHome = !project || showHome;
+  const [homeProjectsOpen, setHomeProjectsOpen] = useState(true);
+  const [savedEditorProjectsOpen, setEditorProjectsOpen] = useState(readEditorProjectsOpen);
+  const projectsFit = useMediaQuery(PROJECTS_BESIDE_EDITOR);
+  const editorProjectsOpen = savedEditorProjectsOpen ?? projectsFit;
+  const projectsSidebarOpen = onHome ? homeProjectsOpen : editorProjectsOpen;
+  const handleToggleProjectsSidebar = useCallback(() => {
+    if (onHome) {
+      setHomeProjectsOpen((prev) => !prev);
+      return;
+    }
+    const next = !editorProjectsOpen;
+    setEditorProjectsOpen(next);
+    try {
+      window.localStorage.setItem(EDITOR_PROJECTS_KEY, String(next));
+    } catch {
+      // Storage unavailable: kept until the page closes.
+    }
+  }, [onHome, editorProjectsOpen]);
   const [doneProjectPaths, setDoneProjectPaths] = useState<ReadonlySet<string>>(() => new Set());
   const prevAgentBusyRef = useRef<{ busy: boolean; path: string | null }>({
     busy: false,
