@@ -177,6 +177,12 @@ export interface PlannedExportClip {
   readonly audioStreamIndex?: number;
   /** How long after the picture the original's sound starts; absent when it does not. */
   readonly audioDelayMs?: number;
+  /**
+   * Positive offset FFmpeg adds when a negative container start (e.g. Matroska AAC priming on
+   * FFmpeg < 8.1) is shifted to zero without `-copyts`. Added to `trim`/`atrim` bounds so audio
+   * and video stay aligned to exact source timestamps across seeks and cuts.
+   */
+  readonly startShiftSec?: number;
   /** Templates: the template's own duration and fade, so split parts fade as one. */
   readonly templateDurationSec?: number;
   readonly fadeSec?: number;
@@ -642,6 +648,7 @@ export async function tryBuildStreamCopyArgs(
   if (!probe.videoMatches) return null;
 
   const totalDur = plan.totalDurationSec.toFixed(6);
+  const shift = clip.startShiftSec ?? 0;
   const args: string[] = [
     '-v',
     'error',
@@ -714,10 +721,12 @@ export async function tryBuildStreamCopyArgs(
   }
   // Video stream copy + filtered/re-encoded AAC audio.
   const audioSrc = audioInputLabel(0, clip);
+  const aStart = shift.toFixed(6);
+  const aEnd = (plan.totalDurationSec + shift).toFixed(6);
   const gain = gainFilter(clip, rangeStart, plan.totalDurationSec);
   args.push(
     '-filter_complex',
-    `[${audioSrc}]${trimAudioFilter(clip, '0', totalDur)}${gain}[aout]`,
+    `[${audioSrc}]${trimAudioFilter(clip, aStart, aEnd)}${gain}[aout]`,
     '-map',
     '0:v:0',
     '-map',
@@ -996,7 +1005,10 @@ export async function buildCompositionRenderPlan(
   const assetByAlias = new Map(metadata.assets.map((a) => [a.aliasPath, a]));
   const assetByLocator = new Map(metadata.assets.map((a) => [a.locator, a]));
   const audioStreamCache = new Map<string, boolean>();
-  const audioChoiceCache = new Map<string, PlaybackAudio>();
+  const audioChoiceCache = new Map<
+    string,
+    { audioStreamIndex?: number; audioDelayMs?: number; startShiftSec?: number } | null
+  >();
   const inventories = options.inventories ?? {
     get: (asset: { sha256: string; locator: string }) =>
       probeStreamInventory(asset.locator, asset.sha256, {
@@ -1016,27 +1028,45 @@ export async function buildCompositionRenderPlan(
   /** The stream a video asset plays, or null when it has no sound. */
   const resolveVideoSound = async (
     asset: MediaAssetRecord,
-  ): Promise<{ audioStreamIndex?: number; audioDelayMs?: number } | null> => {
+  ): Promise<{
+    audioStreamIndex?: number;
+    audioDelayMs?: number;
+    startShiftSec?: number;
+  } | null> => {
     // A Matroska original, or one with a recorded choice, uses exactly its selected stream;
     // a "choice required" asset stops the export instead of mixing in a guessed track.
-    let audio = audioChoiceCache.get(asset.assetId);
-    if (!audio) {
-      audio = await resolvePlaybackAudio(asset, inventories);
-      audioChoiceCache.set(asset.assetId, audio);
-    }
+    const cached = audioChoiceCache.get(asset.assetId);
+    if (cached !== undefined) return cached;
+    const audio = await resolvePlaybackAudio(asset, inventories);
     if (audio.kind === 'stream') {
-      return {
+      const inventory = await inventories.get(asset);
+      const containerStartSec = inventory.container.start
+        ? rationalTimeToSeconds(inventory.container.start)
+        : 0;
+      const videoStart = inventory.streams.find((stream) => stream.codecType === 'video')?.start;
+      const videoStartSec = videoStart ? rationalTimeToSeconds(videoStart) : 0;
+      const startShiftSec =
+        containerStartSec < 0 ? Math.max(0, videoStartSec - containerStartSec) : 0;
+      const resolved = {
         audioStreamIndex: audio.streamIndex,
         ...(audio.delayMs !== undefined ? { audioDelayMs: audio.delayMs } : {}),
+        ...(startShiftSec > 0 ? { startShiftSec } : {}),
       };
+      audioChoiceCache.set(asset.assetId, resolved);
+      return resolved;
     }
-    if (audio.kind !== 'legacy') return null;
+    if (audio.kind !== 'legacy') {
+      audioChoiceCache.set(asset.assetId, null);
+      return null;
+    }
     let found = audioStreamCache.get(asset.locator);
     if (found === undefined) {
       found = await probeHasAudioStream(asset.locator, options);
       audioStreamCache.set(asset.locator, found);
     }
-    return found ? {} : null;
+    const resolved = found ? {} : null;
+    audioChoiceCache.set(asset.assetId, resolved);
+    return resolved;
   };
   const fps = doc.timebase.rateNumerator / doc.timebase.rateDenominator;
   // Whole frames, so the cut lands exactly where the preview shows it.
@@ -1293,7 +1323,11 @@ export async function buildCompositionRenderPlan(
 
       const linkedSound = folded.get(clip.id);
       const isVideoAsset = inferMediaKind(asset.codec, asset.aliasPath) === 'video';
-      let sound: { audioStreamIndex?: number; audioDelayMs?: number } | null = null;
+      let sound: {
+        audioStreamIndex?: number;
+        audioDelayMs?: number;
+        startShiftSec?: number;
+      } | null = null;
       if (options.pictureOnly) {
         // No sound to look up.
       } else if (clip.tag === 'audio') {
@@ -2003,7 +2037,7 @@ function buildComposition(
       if (effectiveSourceIn > 1e-6) {
         seekSec = effectiveSourceIn;
       }
-      const readDur = effectiveSourceOut - seekSec + 0.1;
+      const readDur = effectiveSourceOut - seekSec + (item.startShiftSec ?? 0) + 0.1;
       args.push('-protocol_whitelist', 'file');
       if (!includeVideo) args.push('-discard:v', 'all');
       if (!includeAudio) args.push('-discard:a', 'all');
@@ -2032,8 +2066,14 @@ function buildComposition(
       effectiveSourceIn,
       effectiveSourceOut,
       seekSec,
-      localIn: effectiveSourceIn - seekSec,
-      localOut: effectiveSourceOut - seekSec,
+      localIn:
+        effectiveSourceIn -
+        seekSec +
+        (item.kind === 'video' || item.kind === 'audio' ? (item.startShiftSec ?? 0) : 0),
+      localOut:
+        effectiveSourceOut -
+        seekSec +
+        (item.kind === 'video' || item.kind === 'audio' ? (item.startShiftSec ?? 0) : 0),
     });
   }
 
