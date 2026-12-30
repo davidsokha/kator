@@ -466,22 +466,29 @@ export class ProjectManager {
       const now = new Date().toISOString();
       for (const journal of open) {
         if (strategy === 'rollback') {
-          if (journal.backupPath && fs.existsSync(journal.backupPath)) {
-            const snapFilm = path.join(journal.backupPath, 'film.html');
-            const snapMeta = path.join(journal.backupPath, 'project.json');
-            if (fs.existsSync(snapFilm)) {
-              writeAtomicSync(
-                resolveContainedPath(this.projectDir, 'film.html'),
-                fs.readFileSync(snapFilm, 'utf8'),
-              );
-            }
-            if (fs.existsSync(snapMeta)) {
-              writeAtomicSync(
-                resolveContainedPath(this.projectDir, 'project.json'),
-                fs.readFileSync(snapMeta, 'utf8'),
-              );
-            }
-            const shotsDir = resolveContainedPath(this.projectDir, 'shots');
+          const shotsDir = resolveContainedPath(this.projectDir, 'shots');
+          const snapFilm = journal.backupPath ? path.join(journal.backupPath, 'film.html') : null;
+          const snapMeta = journal.backupPath
+            ? path.join(journal.backupPath, 'project.json')
+            : null;
+          const restoredFromBackup = Boolean(
+            snapFilm && snapMeta && fs.existsSync(snapFilm) && fs.existsSync(snapMeta),
+          );
+          const rollbackCommit =
+            this.store.getCheckpointByRevision(journal.fromRevision)?.gitCommitSha ?? null;
+          const currentHead = runGit(this.projectDir, ['rev-parse', 'HEAD']);
+          const headAdvanced = rollbackCommit !== null && currentHead !== rollbackCommit;
+          const rollbackRef = rollbackCommit ?? currentHead;
+
+          if (restoredFromBackup && journal.backupPath && snapFilm && snapMeta) {
+            writeAtomicSync(
+              resolveContainedPath(this.projectDir, 'film.html'),
+              fs.readFileSync(snapFilm, 'utf8'),
+            );
+            writeAtomicSync(
+              resolveContainedPath(this.projectDir, 'project.json'),
+              fs.readFileSync(snapMeta, 'utf8'),
+            );
             const snapShots = path.join(journal.backupPath, 'shots');
             fs.rmSync(shotsDir, { recursive: true, force: true });
             if (fs.existsSync(snapShots)) {
@@ -489,28 +496,78 @@ export class ProjectManager {
             } else {
               fs.mkdirSync(shotsDir, { recursive: true });
             }
-          }
-          // Clean up any staged temporary workspace left behind by the interrupted operation.
-          if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
-            fs.rmSync(journal.stagingPath, { recursive: true, force: true });
-          }
-          // Reset working tree to last committed Git snapshot so disk and Git match cleanly.
-          const currentHead = runGit(this.projectDir, ['rev-parse', 'HEAD']);
-          const status = runGit(this.projectDir, ['status', '--porcelain']);
-          if (status) {
-            runGit(this.projectDir, ['checkout', currentHead, '--', 'film.html', 'project.json']);
+          } else {
+            // Fall back to the pre-mutation checkpoint commit (not the interrupted HEAD commit)
+            // when the backup snapshot directory is missing or incomplete.
+            runGit(this.projectDir, ['checkout', rollbackRef, '--', 'film.html', 'project.json']);
+            fs.rmSync(shotsDir, { recursive: true, force: true });
+            fs.mkdirSync(shotsDir, { recursive: true });
             const trackedShots = runGit(this.projectDir, [
               'ls-tree',
               '-r',
               '--name-only',
-              currentHead,
+              rollbackRef,
               '--',
               'shots',
             ]);
             if (trackedShots) {
-              runGit(this.projectDir, ['checkout', currentHead, '--', 'shots']);
+              runGit(this.projectDir, ['checkout', rollbackRef, '--', 'shots']);
             }
           }
+
+          // Clean up any staged temporary workspace left behind by the interrupted operation.
+          if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
+            fs.rmSync(journal.stagingPath, { recursive: true, force: true });
+          }
+
+          if (headAdvanced) {
+            // The interrupted edit already committed to Git before SQLite committed. Record a
+            // rollback commit on top so disk matches fromRevision without truncating Git history.
+            runGit(this.projectDir, ['add', '-A', '--', 'film.html', 'project.json', 'shots']);
+            const stagedStatus = runGit(this.projectDir, [
+              'status',
+              '--porcelain',
+              '--',
+              'film.html',
+              'project.json',
+              'shots',
+            ]);
+            if (stagedStatus) {
+              runGit(this.projectDir, [
+                '-c',
+                'user.name=Kator',
+                '-c',
+                'user.email=kator@localhost',
+                'commit',
+                '-m',
+                `Rollback interrupted ${journal.targetRevision} to ${journal.fromRevision}`,
+              ]);
+            }
+          } else if (restoredFromBackup) {
+            const status = runGit(this.projectDir, [
+              'status',
+              '--porcelain',
+              '--',
+              'film.html',
+              'project.json',
+              'shots',
+            ]);
+            if (status) {
+              runGit(this.projectDir, ['checkout', rollbackRef, '--', 'film.html', 'project.json']);
+              const trackedShots = runGit(this.projectDir, [
+                'ls-tree',
+                '-r',
+                '--name-only',
+                rollbackRef,
+                '--',
+                'shots',
+              ]);
+              if (trackedShots) {
+                runGit(this.projectDir, ['checkout', rollbackRef, '--', 'shots']);
+              }
+            }
+          }
+
           this.store.upsertRecoveryJournal({
             ...journal,
             state: 'rolled_back',

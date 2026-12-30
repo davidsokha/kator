@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -229,6 +230,235 @@ describe('@kator/server bug regressions', () => {
     } finally {
       await server.close();
       manager.close();
+    }
+  });
+
+  it('rolls back disk, shots, and Git HEAD to the baseline revision after an after_git_before_journal_commit crash', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-git');
+    const baselineHtml = manager.readState().filmHtml;
+
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-git',
+          baseRevision: 'rev-0001',
+          requestId: 'req-rb-crash',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'trim',
+              clipId: 'clip-01',
+              sourceIn: createRationalTime('0', 24, 1),
+              sourceOut: createRationalTime('48', 24, 1),
+            },
+            {
+              kind: 'applyTemplate',
+              clipId: 'title-01',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('48', 24, 1),
+              templateId: 'editorial_title',
+              version: 1,
+              props: { text: 'Interrupted Title' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+    manager.close();
+
+    const commitCountBefore = execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+      cwd: projectDir,
+      encoding: 'utf8',
+    }).trim();
+    expect(commitCountBefore).toBe('2');
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      expect(reopened.unreconciledJournals).toHaveLength(1);
+      const rec = await reopened.manager.reconcileRecovery('rollback');
+      expect(rec).toMatchObject({
+        reconciledCount: 1,
+        activeRevision: 'rev-0001',
+        strategy: 'rollback',
+      });
+
+      const stateAfter = reopened.manager.readState();
+      expect(stateAfter.metadata.activeRevision).toBe('rev-0001');
+      expect(stateAfter.filmHtml).toBe(baselineHtml);
+      expect(stateAfter.document.tracks.find((t) => t.id === 'v1')?.clips[0]?.sourceOut).toEqual(
+        createRationalTime('120', 24, 1),
+      );
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'title-01.html'))).toBe(false);
+      expect(reopened.manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-rb-git')).toHaveLength(0);
+
+      const gitStatus = execFileSync('git', ['status', '--porcelain'], {
+        cwd: projectDir,
+        encoding: 'utf8',
+      }).trim();
+      expect(gitStatus).toBe('');
+
+      // Git history is preserved non-destructively with a rollback commit on top.
+      const commitCountAfter = execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+        cwd: projectDir,
+        encoding: 'utf8',
+      }).trim();
+      expect(Number(commitCountAfter)).toBeGreaterThan(Number(commitCountBefore));
+
+      const nextEdit = await reopened.manager.applyHumanEdit({
+        projectId: 'proj-rb-git',
+        baseRevision: 'rev-0001',
+        requestId: 'req-rb-next',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'trim',
+            clipId: 'clip-01',
+            sourceIn: createRationalTime('0', 24, 1),
+            sourceOut: createRationalTime('72', 24, 1),
+          },
+        ],
+      });
+      expect(nextEdit.revisionId).toBe('rev-0002');
+      expect(nextEdit.checkpoint.parentRevisionId).toBe('rev-0001');
+      expect(reopened.manager.store.getCheckpointByRevision('rev-0002')).not.toBeNull();
+    } finally {
+      reopened.manager.close();
+    }
+  });
+
+  it('rolls back cleanly from the baseline checkpoint commit when the backup snapshot is missing', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-nobackup');
+    const baselineHtml = manager.readState().filmHtml;
+
+    // Seed an existing tracked shot in rev-0001 so rollback also covers tracked-shot restoration.
+    await manager.applyHumanEdit({
+      projectId: 'proj-rb-nobackup',
+      baseRevision: 'rev-0001',
+      requestId: 'req-seed-shot',
+      actor: 'human',
+      commands: [
+        {
+          kind: 'applyTemplate',
+          clipId: 'seed-01',
+          trackId: 't1',
+          at: createRationalTime('0', 24, 1),
+          duration: createRationalTime('48', 24, 1),
+          templateId: 'editorial_title',
+          version: 1,
+          props: { text: 'Baseline Title' },
+        },
+      ],
+    });
+    const rev2Html = manager.readState().filmHtml;
+    expect(rev2Html).not.toBe(baselineHtml);
+
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-nobackup',
+          baseRevision: 'rev-0002',
+          requestId: 'req-rb-nobackup-crash',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'trim',
+              clipId: 'clip-01',
+              sourceIn: createRationalTime('0', 24, 1),
+              sourceOut: createRationalTime('48', 24, 1),
+            },
+            {
+              kind: 'applyTemplate',
+              clipId: 'extra-02',
+              trackId: 't1',
+              at: createRationalTime('48', 24, 1),
+              duration: createRationalTime('24', 24, 1),
+              templateId: 'callout',
+              version: 1,
+              props: { text: 'Extra Interrupted' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+
+    fs.rmSync(path.join(runtimeDir, 'snapshots'), { recursive: true, force: true });
+    manager.close();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      const rec = await reopened.manager.reconcileRecovery('rollback');
+      expect(rec).toMatchObject({
+        reconciledCount: 1,
+        activeRevision: 'rev-0002',
+        strategy: 'rollback',
+      });
+      expect(reopened.manager.readState().filmHtml).toBe(rev2Html);
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'seed-01.html'))).toBe(true);
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'extra-02.html'))).toBe(false);
+      expect(reopened.manager.store.getCheckpointByRevision('rev-0003')).toBeNull();
+      const gitStatus = execFileSync('git', ['status', '--porcelain'], {
+        cwd: projectDir,
+        encoding: 'utf8',
+      }).trim();
+      expect(gitStatus).toBe('');
+    } finally {
+      reopened.manager.close();
+    }
+  });
+
+  it('removes untracked shot files on rollback after after_rename_before_git when backup snapshot is missing', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-untracked');
+    const baselineHtml = manager.readState().filmHtml;
+
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-untracked',
+          baseRevision: 'rev-0001',
+          requestId: 'req-rb-untracked',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'untracked-01',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('48', 24, 1),
+              templateId: 'callout',
+              version: 1,
+              props: { text: 'Untracked Interrupted' },
+            },
+          ],
+        },
+        'after_rename_before_git',
+      ),
+    ).rejects.toThrow(/Simulated crash after filesystem rename/);
+
+    expect(fs.existsSync(path.join(projectDir, 'shots', 'untracked-01.html'))).toBe(true);
+    fs.rmSync(path.join(runtimeDir, 'snapshots'), { recursive: true, force: true });
+    manager.close();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      const rec = await reopened.manager.reconcileRecovery('rollback');
+      expect(rec).toMatchObject({
+        reconciledCount: 1,
+        activeRevision: 'rev-0001',
+        strategy: 'rollback',
+      });
+      expect(reopened.manager.readState().filmHtml).toBe(baselineHtml);
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'untracked-01.html'))).toBe(false);
+      const gitStatus = execFileSync('git', ['status', '--porcelain'], {
+        cwd: projectDir,
+        encoding: 'utf8',
+      }).trim();
+      expect(gitStatus).toBe('');
+    } finally {
+      reopened.manager.close();
     }
   });
 });
