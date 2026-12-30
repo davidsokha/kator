@@ -1226,6 +1226,8 @@ export interface ProjectSwitcher {
   readonly backgroundRuntime: (projectDir: string) => ServerProjectRuntime | undefined;
   /** Shows a project whose agent still works. Null when it is not in the background. */
   readonly resume: (projectDir: string) => Promise<ServerProjectRuntime | null>;
+  /** True once server shutdown has started; new switches and turns are rejected. */
+  readonly isClosing?: () => boolean;
 }
 
 const MAX_IMPORT_FILES = 200;
@@ -1411,7 +1413,14 @@ async function handleLibraryRequest(
   }
   const action = /^\/api\/library\/(create|open)$/.exec(url.pathname)?.[1];
   if (action && req.method === 'POST') {
+    const assertOpen = () => {
+      if (switcher.isClosing?.()) {
+        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
+      }
+    };
+    assertOpen();
     const body = await readJsonBody(req);
+    assertOpen();
     const running = switcher.current();
     if (running && mediaExportManagers.get(running)?.hasRunningJob()) {
       throw new ServerOperationError(
@@ -1439,6 +1448,7 @@ async function handleLibraryRequest(
         return;
       }
     }
+    assertOpen();
     const opened =
       action === 'open'
         ? library.open(typeof body['path'] === 'string' ? body['path'] : '')
@@ -1823,6 +1833,7 @@ async function handleProjectApiRequest(
   localTasks?: LocalTaskSupervisor,
   /** From a `kator` command: its paths were typed by the person, so they need no browse grant. */
   fromCommand = false,
+  isClosing?: () => boolean,
 ): Promise<void> {
   const { projectManager, sessionManager } = runtime;
   const { metadata } = projectManager.readState();
@@ -2449,7 +2460,14 @@ async function handleProjectApiRequest(
   }
 
   if (subPath === '/sessions' && req.method === 'POST') {
+    const assertOpen = () => {
+      if (isClosing?.()) {
+        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
+      }
+    };
+    assertOpen();
     const body = await readJsonBody(req);
+    assertOpen();
     const session = sessionManager.startSession({
       provider: (body['provider'] as ProviderKind) ?? 'mock',
       model: typeof body['model'] === 'string' ? body['model'] : 'mock-default',
@@ -2471,7 +2489,14 @@ async function handleProjectApiRequest(
 
   const resumeMatch = /^\/sessions\/([^/]+)\/resume$/.exec(subPath);
   if (resumeMatch?.[1] && req.method === 'POST') {
+    const assertOpen = () => {
+      if (isClosing?.()) {
+        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
+      }
+    };
+    assertOpen();
     const body = await readJsonBody(req);
+    assertOpen();
     const resumed = sessionManager.resumeSession(decodeRouteSegment(resumeMatch[1]), {
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       ...(typeof body['reasoningEffort'] === 'string'
@@ -2707,6 +2732,7 @@ export function handleLocalRequest(
   providerAccounts?: ProviderAccountManager,
   diagnostics?: DiagnosticsStore,
   telemetry?: TelemetryClient,
+  isClosing?: () => boolean,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -3938,9 +3964,13 @@ export function handleLocalRequest(
             localModels,
             localTasks,
             fromCommand,
+            isClosing,
           )
     ).catch((err: unknown) => {
       if (err instanceof ServerOperationError) {
+        if (err.statusCode === 503 && isClosing?.() && typeof res.setHeader === 'function') {
+          res.setHeader('connection', 'close');
+        }
         writeJson(res, err.statusCode, { error: err.code, message: err.message });
         return;
       }
@@ -4900,6 +4930,14 @@ export async function startLocalServer(
   const background = new Map<string, ServerProjectRuntime>();
   /** Background projects that are being closed. */
   const ending = new Map<string, Promise<void>>();
+  let closing = false;
+  let closePromise: Promise<void> | undefined;
+
+  const assertNotClosing = () => {
+    if (closing) {
+      throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
+    }
+  };
 
   async function closeRuntime(left: ServerProjectRuntime): Promise<void> {
     const others = [...(runtime ? [runtime] : []), ...background.values()];
@@ -4962,9 +5000,12 @@ export async function startLocalServer(
             state: left.sessionManager.activity() ?? 'working',
           })),
         backgroundRuntime: (projectDir) => background.get(projectDir),
+        isClosing: () => closing,
         resume: async (projectDir) => {
+          assertNotClosing();
           // Its turn has just ended: once it is closed, it opens like any other project.
           await ending.get(projectDir);
+          assertNotClosing();
           const next = background.get(projectDir);
           if (!next) return null;
           background.delete(projectDir);
@@ -4975,21 +5016,31 @@ export async function startLocalServer(
           return next;
         },
         activate: async (opened) => {
+          if (closing) {
+            opened.manager.close();
+            throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503);
+          }
           const previous = runtime;
-          const next: ServerProjectRuntime = {
-            projectManager: opened.manager,
-            sessionManager: libraryOptions.createSessionManager(opened.manager),
-          };
-          next.sessionManager.setMediaToolsHost(
-            createAgentMediaToolsHost(
-              next,
-              localModels,
-              localTasks,
-              generatedClips,
-              speech,
-              dubber,
-            ),
-          );
+          let next: ServerProjectRuntime;
+          try {
+            next = {
+              projectManager: opened.manager,
+              sessionManager: libraryOptions.createSessionManager(opened.manager),
+            };
+            next.sessionManager.setMediaToolsHost(
+              createAgentMediaToolsHost(
+                next,
+                localModels,
+                localTasks,
+                generatedClips,
+                speech,
+                dubber,
+              ),
+            );
+          } catch (err) {
+            opened.manager.close();
+            throw err;
+          }
           runtime = next;
           if (runtime.sessionManager.diagnostics !== appDiagnostics) {
             runtime.sessionManager.diagnostics.startIdleRetention();
@@ -5014,6 +5065,7 @@ export async function startLocalServer(
         libraryOptions?.providerAccounts,
         appDiagnostics,
         appTelemetry,
+        () => closing,
       );
     } catch (err) {
       // One request that throws must not stop the server for the rest of the editor.
@@ -5051,40 +5103,51 @@ export async function startLocalServer(
     url: `http://${formattedHost}:${String(actualPort)}`,
     currentRuntime: () => runtime,
     runtimes: () => [...(runtime ? [runtime] : []), ...background.values()],
-    close: async () => {
-      if (libraryOptions) {
-        coverFrameServices.get(libraryOptions.library)?.close();
-        coverFrameServices.delete(libraryOptions.library);
-      }
-      try {
-        if (runtime) await stopRuntime(runtime, appDiagnostics);
-        await Promise.all([...background.values()].map((left) => endBackground(left)));
-        await Promise.all(ending.values());
-        generatedClips.close();
-        speech.close();
-        dubber.close();
-        await localTasks?.close();
-        await new Promise<void>((resolve, reject) => {
-          const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
-          server.close((err) => {
-            clearInterval(sweepIdle);
-            if (err) reject(err);
-            else resolve();
-          });
-          server.closeIdleConnections();
-        });
-      } finally {
-        // Flush after all shutdown producers and in-flight HTTP requests drain, preserving
-        // telemetry consent and bounded flushBeforeClose semantics.
-        if (runtime && runtime.sessionManager.diagnostics !== appDiagnostics) {
-          runtime.sessionManager.diagnostics.stopIdleRetention();
-          await runtime.sessionManager.diagnostics.flush();
+    close: () => {
+      closing = true;
+      closePromise ??= (async () => {
+        if (libraryOptions) {
+          coverFrameServices.get(libraryOptions.library)?.close();
+          coverFrameServices.delete(libraryOptions.library);
         }
-        appDiagnostics?.stopIdleRetention();
-        await appDiagnostics?.flush();
-        await appTelemetry?.flushBeforeClose();
-        appTelemetry?.close();
-      }
+        try {
+          if (runtime) {
+            await stopRuntime(runtime, appDiagnostics);
+            await runtime.sessionManager.cancelActiveSessions().catch(() => undefined);
+          }
+          while (background.size > 0 || ending.size > 0) {
+            await Promise.all([
+              ...[...background.values()].map((left) => endBackground(left)),
+              ...ending.values(),
+            ]);
+          }
+          generatedClips.close();
+          speech.close();
+          dubber.close();
+          await localTasks?.close();
+          await new Promise<void>((resolve, reject) => {
+            const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
+            server.close((err) => {
+              clearInterval(sweepIdle);
+              if (err) reject(err);
+              else resolve();
+            });
+            server.closeIdleConnections();
+          });
+        } finally {
+          // Flush after all shutdown producers and in-flight HTTP requests drain, preserving
+          // telemetry consent and bounded flushBeforeClose semantics.
+          if (runtime && runtime.sessionManager.diagnostics !== appDiagnostics) {
+            runtime.sessionManager.diagnostics.stopIdleRetention();
+            await runtime.sessionManager.diagnostics.flush();
+          }
+          appDiagnostics?.stopIdleRetention();
+          await appDiagnostics?.flush();
+          await appTelemetry?.flushBeforeClose();
+          appTelemetry?.close();
+        }
+      })();
+      return closePromise;
     },
   };
 }
