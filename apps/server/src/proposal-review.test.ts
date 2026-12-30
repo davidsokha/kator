@@ -370,5 +370,7 @@ describe('Gate 5 PR F: proposal review endpoints & stale refusal', () => {
       .listProposals('proj-rev')
       .filter((p) => p.sessionId === secondSession.sessionId);
     expect(secondProposals.some((p) => p.status === 'reviewable')).toBe(true);
+    sm.diagnostics.stopIdleRetention();
+    await sm.diagnostics.flush();
   });
 });

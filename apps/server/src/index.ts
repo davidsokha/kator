@@ -4375,10 +4375,11 @@ async function stopRuntime(
   // server open.
   mediaFrameServices.get(runtime)?.close();
   // Then end held UI polls; otherwise their open requests keep the server from closing.
+  runtime.sessionManager.close();
   if (runtime.sessionManager.diagnostics !== sharedDiagnostics) {
     runtime.sessionManager.diagnostics.stopIdleRetention();
+    await runtime.sessionManager.diagnostics.flush();
   }
-  runtime.sessionManager.close();
 }
 
 /** Lets the editor create and open projects in a running server. */
@@ -5055,6 +5056,7 @@ export async function startLocalServer(
       await Promise.all([...background.values()].map((left) => endBackground(left)));
       await Promise.all(ending.values());
       appDiagnostics?.stopIdleRetention();
+      await appDiagnostics?.flush();
       await appTelemetry?.flushBeforeClose();
       appTelemetry?.close();
       generatedClips.close();
