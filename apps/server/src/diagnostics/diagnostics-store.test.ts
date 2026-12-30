@@ -995,6 +995,10 @@ describe('DiagnosticsStore (PR G)', () => {
     const appendGate = new Promise<void>((resolve) => {
       releaseAppend = resolve;
     });
+    let flushEnteredResolve!: () => void;
+    const flushEntered = new Promise<void>((resolve) => {
+      flushEnteredResolve = resolve;
+    });
     const store = new DiagnosticsStore({
       diagnosticsDir: diagDir,
       onBeforeIo: async (phase) => {
@@ -1004,6 +1008,11 @@ describe('DiagnosticsStore (PR G)', () => {
         }
       },
     });
+    const realFlush = store.flush.bind(store);
+    store.flush = () => {
+      flushEnteredResolve();
+      return realFlush();
+    };
     const library = defaultProjectLibrary(path.join(root, 'state'));
     const srv = await startLocalServer(createDefaultServerConfig(0), undefined, {
       library,
@@ -1011,22 +1020,35 @@ describe('DiagnosticsStore (PR G)', () => {
       createSessionManager: (manager) =>
         new SessionManager(manager, { adapters: [new MockProviderAdapter()], diagnostics: store }),
     });
-    store.record({ type: 'export.completed', outcome: 'success', durationMs: 5 });
-    await enteredAppend;
+    let closing: Promise<void> | undefined;
+    try {
+      store.record({ type: 'export.completed', outcome: 'success', durationMs: 5 });
+      await enteredAppend;
 
-    let closeResolved = false;
-    const closing = srv.close().then(() => {
-      closeResolved = true;
-    });
-    await drainMicrotasks();
-    expect(closeResolved).toBe(false);
+      let closeResolved = false;
+      closing = srv.close().then(() => {
+        closeResolved = true;
+      });
+      // Deterministic: unfixed handle.close() resolves without ever entering flush().
+      const winner = await Promise.race([
+        closing.then(() => 'closed' as const),
+        flushEntered.then(() => 'flushing' as const),
+      ]);
+      expect(winner).toBe('flushing');
+      await drainMicrotasks();
+      expect(closeResolved).toBe(false);
 
-    releaseAppend();
-    await closing;
-    expect(closeResolved).toBe(true);
-    expect(fs.readFileSync(path.join(diagDir, 'events.ndjson'), 'utf8')).toContain(
-      'export.completed',
-    );
+      releaseAppend();
+      await closing;
+      expect(closeResolved).toBe(true);
+      expect(fs.readFileSync(path.join(diagDir, 'events.ndjson'), 'utf8')).toContain(
+        'export.completed',
+      );
+    } finally {
+      releaseAppend();
+      if (closing) await closing.catch(() => undefined);
+      else await srv.close().catch(() => undefined);
+    }
   });
 
   it('waits for queued non-shared runtime diagnostics writes during handle.close()', async () => {
@@ -1056,6 +1078,10 @@ describe('DiagnosticsStore (PR G)', () => {
     const appendGate = new Promise<void>((resolve) => {
       releaseAppend = resolve;
     });
+    let flushEnteredResolve!: () => void;
+    const flushEntered = new Promise<void>((resolve) => {
+      flushEnteredResolve = resolve;
+    });
     const runtimeDiagDir = path.join(runtimeDir, 'diagnostics');
     const runtimeStore = new DiagnosticsStore({
       diagnosticsDir: runtimeDiagDir,
@@ -1066,6 +1092,11 @@ describe('DiagnosticsStore (PR G)', () => {
         }
       },
     });
+    const realFlush = runtimeStore.flush.bind(runtimeStore);
+    runtimeStore.flush = () => {
+      flushEnteredResolve();
+      return realFlush();
+    };
     const sm = new SessionManager(pm, {
       adapters: [new MockProviderAdapter()],
       diagnostics: runtimeStore,
@@ -1074,14 +1105,21 @@ describe('DiagnosticsStore (PR G)', () => {
       projectManager: pm,
       sessionManager: sm,
     });
+    let closing: Promise<void> | undefined;
     try {
       runtimeStore.record({ type: 'export.cancelled', outcome: 'cancelled', durationMs: 3 });
       await enteredAppend;
 
       let closeResolved = false;
-      const closing = srv.close().then(() => {
+      closing = srv.close().then(() => {
         closeResolved = true;
       });
+      // Deterministic: unfixed handle.close() resolves without ever entering flush().
+      const winner = await Promise.race([
+        closing.then(() => 'closed' as const),
+        flushEntered.then(() => 'flushing' as const),
+      ]);
+      expect(winner).toBe('flushing');
       await drainMicrotasks();
       expect(closeResolved).toBe(false);
 
@@ -1093,6 +1131,8 @@ describe('DiagnosticsStore (PR G)', () => {
       );
     } finally {
       releaseAppend();
+      if (closing) await closing.catch(() => undefined);
+      else await srv.close().catch(() => undefined);
       pm.close();
     }
   });

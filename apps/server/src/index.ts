@@ -4378,7 +4378,6 @@ async function stopRuntime(
   runtime.sessionManager.close();
   if (runtime.sessionManager.diagnostics !== sharedDiagnostics) {
     runtime.sessionManager.diagnostics.stopIdleRetention();
-    await runtime.sessionManager.diagnostics.flush();
   }
 }
 
