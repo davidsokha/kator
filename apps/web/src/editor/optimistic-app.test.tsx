@@ -1908,3 +1908,118 @@ describe('Apply translation acknowledgement through real App edit queue', () => 
     }
   });
 });
+
+describe('TranscriptPanel add acknowledgement through real App edit queue', () => {
+  it('waits for commit, hides added actions on 409, surfaces error, and succeeds on retry', async () => {
+    const trId = 'tr-0123456789abcdef';
+    const msTime = (v: number) => createRationalTime(String(v), 1000, 1);
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/projects/proj-1/transcripts')) {
+        return json({
+          transcripts: [
+            {
+              transcriptId: trId,
+              assetId: 'asset-a',
+              origin: { kind: 'external-file', format: 'srt', sourceName: 'ep1.srt' },
+              language: { tag: 'en', basis: 'user' },
+              cueCount: 1,
+              dropped: 0,
+              supersedes: null,
+              status: 'current',
+              acquiredAt: '2026-12-14T00:00:00.000Z',
+            },
+          ],
+        });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trId}/review`)) {
+        return json({
+          status: 'current',
+          review: {
+            schemaVersion: 'kator.transcript-review.v1',
+            transcriptId: trId,
+            baseContentHash: 'c'.repeat(64),
+            version: 1,
+            cues: { 'cue-00001': { status: 'reviewed' } },
+          },
+        });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trId}`)) {
+        return json({
+          status: 'current',
+          transcript: {
+            schemaVersion: 'kator.source-transcript.v1',
+            transcriptId: trId,
+            supersedes: null,
+            asset: { assetId: 'asset-a', sha256: 'a'.repeat(64) },
+            origin: {
+              kind: 'external-file',
+              fileSha256: 'b'.repeat(64),
+              format: 'srt',
+              offset: null,
+              parserVersion: 'p1',
+            },
+            language: { tag: 'en', basis: 'user' },
+            timePrecision: { rateNumerator: 1000, rateDenominator: 1 },
+            cues: [
+              {
+                cueId: 'cue-00001',
+                ordinal: 0,
+                start: msTime(1000),
+                end: msTime(2000),
+                text: 'Transcript line',
+                speaker: null,
+              },
+            ],
+            report: { dropped: 0, ignoredConstructs: {}, warnings: [], truncated: false },
+            contentHash: 'c'.repeat(64),
+          },
+        });
+      }
+      return server.fetch(input, init);
+    });
+
+    render(<App />);
+    const tab = await screen.findByRole('button', { name: 'Transcript' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    const list = await screen.findByRole('list', { name: 'Transcripts' });
+    fireEvent.click(within(list).getByRole('button', { name: /^ep1\.srt/ }));
+    const addBtn = (await screen.findByRole('button', {
+      name: 'Add 1 subtitle',
+    })) as HTMLButtonElement;
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    // Click Add 1 subtitle: while deferred /commands is pending, no false success or added actions.
+    fireEvent.click(addBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(addBtn.disabled).toBe(true);
+    expect(screen.queryByText(/1 subtitle added/i)).toBeNull();
+    expect(screen.queryByText(/already/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Subtitles' })).toBeNull();
+
+    // Server refuses with 409: error shown, no false success, retry stays available.
+    await server.release();
+    expect(await screen.findByText(/Base revision "rev-0001" is stale/i)).toBeTruthy();
+    expect(screen.queryByText(/1 subtitle added/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Subtitles' })).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: 'Add 1 subtitle' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Retry commits on HTTP 200 and only then displays success summary and added actions.
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 subtitle' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(screen.queryByText(/1 subtitle added/i)).toBeNull();
+    await server.release();
+    expect(await screen.findByText(/1 subtitle added/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open Subtitles' })).toBeTruthy();
+    expect(server.revision).toBe(2);
+  });
+});

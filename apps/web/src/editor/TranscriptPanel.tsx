@@ -40,6 +40,7 @@ import {
 } from '../ui/primitives.js';
 import { formatClock } from './clock.js';
 import { planAddTranscriptCaptions } from './edit-planning.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { VoiceGenerationApi } from './VoicePanel.js';
@@ -1213,7 +1214,7 @@ export interface TranscriptPanelProps extends EngineActions {
   readonly api: TranscriptApi;
   /** True while the project cannot be edited, for example during an agent run. */
   readonly disabled: boolean;
-  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  readonly onSubmitEdit: (plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>;
   /** Switches the right panel to the normal subtitle editor after adding. */
   readonly preferredAssetId?: string | undefined;
   readonly onDubTranscript?: ((clipId: string, transcriptId: string) => void) | undefined;
@@ -1289,6 +1290,17 @@ export function TranscriptPanel({
   const [applyNotice, setApplyNotice] = useState<string | null>(null);
   const [showAddedActions, setShowAddedActions] = useState(false);
   const [applying, setApplying] = useState(false);
+  const applyTokenRef = useRef<object | null>(null);
+  useEffect(
+    () => () => {
+      applyTokenRef.current = null;
+    },
+    [],
+  );
+  useEffect(() => {
+    applyTokenRef.current = null;
+    setApplying(false);
+  }, [project.projectId]);
   const saving = useRef(false);
   const loadRequest = useRef(0);
 
@@ -1484,17 +1496,20 @@ export function TranscriptPanel({
     : null;
 
   async function add() {
-    if (!application?.result.cues) return;
+    if (!application?.result.cues || applyTokenRef.current !== null) return;
     const plan = planAddTranscriptCaptions(project, application.result.cues, addCount);
     if (!plan.ok) {
       setApplyNotice(plan.reason);
       return;
     }
+    const op = {};
+    applyTokenRef.current = op;
     setApplying(true);
     setApplyNotice(null);
     setShowAddedActions(false);
     try {
-      await onSubmitEdit(plan);
+      await onSubmitEdit(plan, { waitForCommit: true });
+      if (applyTokenRef.current !== op) return;
       const parts = [tPlural('transcript.addedSummary', addCount)];
       if (application.autoFitted > 0) {
         parts.push(tPlural('transcript.addedFitted', application.autoFitted));
@@ -1504,9 +1519,13 @@ export function TranscriptPanel({
       setApplyNotice(parts.join(' · '));
       setShowAddedActions(true);
     } catch (err) {
+      if (applyTokenRef.current !== op) return;
       setApplyNotice(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
     } finally {
-      setApplying(false);
+      if (applyTokenRef.current === op) {
+        applyTokenRef.current = null;
+        setApplying(false);
+      }
     }
   }
 
@@ -1748,7 +1767,11 @@ export function TranscriptPanel({
                     {t('transcript.choosePlacement')}
                   </p>
                 ) : null}
-                {application && !showAddedActions && addCount === 0 && alreadyCount > 0 ? (
+                {application &&
+                !showAddedActions &&
+                !applying &&
+                addCount === 0 &&
+                alreadyCount > 0 ? (
                   <p className="kator-inspector-hint" role="status">
                     {t('transcript.allAlreadyAdded', { count: alreadyCount })}
                   </p>
@@ -1756,34 +1779,36 @@ export function TranscriptPanel({
                 {application &&
                 !showAddedActions &&
                 chosenClips.size > 0 &&
-                !(addCount === 0 && alreadyCount > 0) ? (
+                (applying || !(addCount === 0 && alreadyCount > 0)) ? (
                   <>
-                    <p className="kator-inspector-hint" role="status">
-                      {tPlural('transcript.summaryAdd', addCount)}
-                      {application.skipped.some((item) => item.reason === 'outside-clips')
-                        ? ` · ${t('transcript.summaryOutside', {
-                            count: application.skipped.filter(
-                              (item) => item.reason === 'outside-clips',
-                            ).length,
-                          })}`
-                        : ''}
-                      {application.skipped.some((item) => item.reason === 'already-applied')
-                        ? ` · ${t('transcript.summaryAlready', {
-                            count: application.skipped.filter(
-                              (item) => item.reason === 'already-applied',
-                            ).length,
-                          })}`
-                        : ''}
-                      {application.autoFitted
-                        ? ` · ${tPlural('transcript.summaryFitted', application.autoFitted)}`
-                        : ''}
-                      {application.autoSkipped
-                        ? ` · ${tPlural('transcript.summaryAutoSkipped', application.autoSkipped)}`
-                        : ''}
-                      {application.rejected
-                        ? ` · ${t('transcript.summarySkipped', { count: application.rejected })}`
-                        : ''}
-                    </p>
+                    {!applying ? (
+                      <p className="kator-inspector-hint" role="status">
+                        {tPlural('transcript.summaryAdd', addCount)}
+                        {application.skipped.some((item) => item.reason === 'outside-clips')
+                          ? ` · ${t('transcript.summaryOutside', {
+                              count: application.skipped.filter(
+                                (item) => item.reason === 'outside-clips',
+                              ).length,
+                            })}`
+                          : ''}
+                        {application.skipped.some((item) => item.reason === 'already-applied')
+                          ? ` · ${t('transcript.summaryAlready', {
+                              count: application.skipped.filter(
+                                (item) => item.reason === 'already-applied',
+                              ).length,
+                            })}`
+                          : ''}
+                        {application.autoFitted
+                          ? ` · ${tPlural('transcript.summaryFitted', application.autoFitted)}`
+                          : ''}
+                        {application.autoSkipped
+                          ? ` · ${tPlural('transcript.summaryAutoSkipped', application.autoSkipped)}`
+                          : ''}
+                        {application.rejected
+                          ? ` · ${t('transcript.summarySkipped', { count: application.rejected })}`
+                          : ''}
+                      </p>
+                    ) : null}
                     {!applyNotice && application.leftOut.length > 0 ? (
                       <Notice tone="warning">
                         {tPlural('transcript.leftOut', application.leftOut.length)}
