@@ -461,4 +461,376 @@ describe('@kator/server bug regressions', () => {
       reopened.manager.close();
     }
   });
+
+  it('isolates the rollback commit from unrelated staged files and preserves unrelated worktree files including under shots/', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-isolated');
+    const baselineHtml = manager.readState().filmHtml;
+
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-isolated',
+          baseRevision: 'rev-0001',
+          requestId: 'req-rb-isolated',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'owned-01',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('48', 24, 1),
+              templateId: 'editorial_title',
+              version: 1,
+              props: { text: 'Owned Interrupted' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+    manager.close();
+
+    // Create unrelated staged and unstaged files, including inside shots/.
+    fs.writeFileSync(path.join(projectDir, 'unrelated-staged.txt'), 'staged-keep\n');
+    fs.writeFileSync(path.join(projectDir, 'unrelated-worktree.txt'), 'worktree-keep\n');
+    fs.writeFileSync(path.join(projectDir, 'shots', 'user-note.txt'), 'user-shot-note\n');
+    fs.writeFileSync(path.join(projectDir, 'shots', 'user-staged.txt'), 'user-shot-staged\n');
+    execFileSync('git', ['add', 'unrelated-staged.txt', 'shots/user-staged.txt'], {
+      cwd: projectDir,
+    });
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      const rec = await reopened.manager.reconcileRecovery('rollback');
+      expect(rec).toMatchObject({
+        reconciledCount: 1,
+        activeRevision: 'rev-0001',
+        strategy: 'rollback',
+      });
+      expect(reopened.manager.readState().filmHtml).toBe(baselineHtml);
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'owned-01.html'))).toBe(false);
+
+      // Unrelated files stayed untouched in both worktree and Git index.
+      expect(fs.readFileSync(path.join(projectDir, 'unrelated-worktree.txt'), 'utf8')).toBe(
+        'worktree-keep\n',
+      );
+      expect(fs.readFileSync(path.join(projectDir, 'shots', 'user-note.txt'), 'utf8')).toBe(
+        'user-shot-note\n',
+      );
+      const cachedFiles = execFileSync('git', ['diff', '--cached', '--name-only'], {
+        cwd: projectDir,
+        encoding: 'utf8',
+      })
+        .trim()
+        .split('\n')
+        .sort();
+      expect(cachedFiles).toEqual(['shots/user-staged.txt', 'unrelated-staged.txt']);
+
+      const committedInRollback = execFileSync(
+        'git',
+        ['show', '--pretty=format:', '--name-only', 'HEAD'],
+        { cwd: projectDir, encoding: 'utf8' },
+      )
+        .trim()
+        .split('\n')
+        .filter(Boolean);
+      expect(committedInRollback).not.toContain('unrelated-staged.txt');
+      expect(committedInRollback).not.toContain('shots/user-staged.txt');
+      expect(committedInRollback).not.toContain('shots/user-note.txt');
+      expect(committedInRollback).not.toContain('unrelated-worktree.txt');
+      expect(committedInRollback).toContain('shots/owned-01.html');
+    } finally {
+      reopened.manager.close();
+    }
+  });
+
+  it('fails closed before mutation when baseline checkpoint and usable backup are both missing', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-failclosed');
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-failclosed',
+          baseRevision: 'rev-0001',
+          requestId: 'req-rb-failclosed',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'advanced-01',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('48', 24, 1),
+              templateId: 'callout',
+              version: 1,
+              props: { text: 'Advanced HEAD' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+
+    const advancedHtml = manager.readState().filmHtml;
+    const advancedMeta = fs.readFileSync(path.join(projectDir, 'project.json'), 'utf8');
+    const headBefore = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: projectDir,
+      encoding: 'utf8',
+    }).trim();
+    const stagingDir = path.join(runtimeDir, 'staging');
+    const stagingBefore = fs.readdirSync(stagingDir);
+
+    // Corrupt baseline checkpoint SHA to a nonexistent commit and remove backup snapshot.
+    const db = (
+      manager.store as unknown as {
+        db: { prepare: (sql: string) => { run: (...args: unknown[]) => void } };
+      }
+    ).db;
+    db.prepare('UPDATE checkpoints SET git_commit_sha = ? WHERE revision_id = ?').run(
+      '0'.repeat(40),
+      'rev-0001',
+    );
+    fs.rmSync(path.join(runtimeDir, 'snapshots'), { recursive: true, force: true });
+    manager.close();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      await expect(reopened.manager.reconcileRecovery('rollback')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      // Nothing mutated on disk, Git HEAD, staging, or journal.
+      expect(reopened.manager.readState().filmHtml).toBe(advancedHtml);
+      expect(fs.readFileSync(path.join(projectDir, 'project.json'), 'utf8')).toBe(advancedMeta);
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'advanced-01.html'))).toBe(true);
+      expect(
+        execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectDir, encoding: 'utf8' }).trim(),
+      ).toBe(headBefore);
+      expect(fs.readdirSync(stagingDir)).toEqual(stagingBefore);
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-rb-failclosed')).toHaveLength(1);
+    } finally {
+      reopened.manager.close();
+    }
+  });
+
+  it('restores all tracked shots from the authoritative checkpoint even when the backup snapshot has partial shots', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-partial-shots');
+    await manager.applyHumanEdit({
+      projectId: 'proj-rb-partial-shots',
+      baseRevision: 'rev-0001',
+      requestId: 'req-seed-two-shots',
+      actor: 'human',
+      commands: [
+        {
+          kind: 'applyTemplate',
+          clipId: 'keep-01',
+          trackId: 't1',
+          at: createRationalTime('0', 24, 1),
+          duration: createRationalTime('24', 24, 1),
+          templateId: 'editorial_title',
+          version: 1,
+          props: { text: 'Keep One' },
+        },
+        {
+          kind: 'applyTemplate',
+          clipId: 'keep-02',
+          trackId: 't1',
+          at: createRationalTime('24', 24, 1),
+          duration: createRationalTime('24', 24, 1),
+          templateId: 'callout',
+          version: 1,
+          props: { text: 'Keep Two' },
+        },
+      ],
+    });
+    const keepTwoOriginal = fs.readFileSync(path.join(projectDir, 'shots', 'keep-02.html'), 'utf8');
+
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-partial-shots',
+          baseRevision: 'rev-0002',
+          requestId: 'req-partial-crash',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'extra-03',
+              trackId: 't1',
+              at: createRationalTime('48', 24, 1),
+              duration: createRationalTime('24', 24, 1),
+              templateId: 'callout',
+              version: 1,
+              props: { text: 'Interrupted Extra' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+
+    // Simulate a partial backup snapshot missing keep-02.html.
+    const snapshotsDir = path.join(runtimeDir, 'snapshots');
+    for (const entry of fs.readdirSync(snapshotsDir)) {
+      fs.rmSync(path.join(snapshotsDir, entry, 'shots', 'keep-02.html'), { force: true });
+    }
+    // Also place an unrelated user file under shots/.
+    fs.writeFileSync(path.join(projectDir, 'shots', 'user-note.txt'), 'keep-me\n');
+    manager.close();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      const rec = await reopened.manager.reconcileRecovery('rollback');
+      expect(rec.activeRevision).toBe('rev-0002');
+      expect(fs.readFileSync(path.join(projectDir, 'shots', 'keep-02.html'), 'utf8')).toBe(
+        keepTwoOriginal,
+      );
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'extra-03.html'))).toBe(false);
+      expect(fs.readFileSync(path.join(projectDir, 'shots', 'user-note.txt'), 'utf8')).toBe(
+        'keep-me\n',
+      );
+    } finally {
+      reopened.manager.close();
+    }
+  });
+
+  it('fails closed when checkpoint is missing and backup snapshot is missing a referenced shot', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-partial-nockp');
+    await manager.applyHumanEdit({
+      projectId: 'proj-rb-partial-nockp',
+      baseRevision: 'rev-0001',
+      requestId: 'req-seed-one',
+      actor: 'human',
+      commands: [
+        {
+          kind: 'applyTemplate',
+          clipId: 'ref-01',
+          trackId: 't1',
+          at: createRationalTime('0', 24, 1),
+          duration: createRationalTime('24', 24, 1),
+          templateId: 'editorial_title',
+          version: 1,
+          props: { text: 'Referenced' },
+        },
+      ],
+    });
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-partial-nockp',
+          baseRevision: 'rev-0002',
+          requestId: 'req-partial-nockp-crash',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'trim',
+              clipId: 'clip-01',
+              sourceIn: createRationalTime('0', 24, 1),
+              sourceOut: createRationalTime('48', 24, 1),
+            },
+          ],
+        },
+        'after_rename_before_git',
+      ),
+    ).rejects.toThrow(/Simulated crash after filesystem rename/);
+
+    const db = (
+      manager.store as unknown as {
+        db: { prepare: (sql: string) => { run: (...args: unknown[]) => void } };
+      }
+    ).db;
+    db.prepare('UPDATE checkpoints SET git_commit_sha = ? WHERE revision_id = ?').run(
+      '0'.repeat(40),
+      'rev-0002',
+    );
+    const snapshotsDir = path.join(runtimeDir, 'snapshots');
+    for (const entry of fs.readdirSync(snapshotsDir)) {
+      fs.rmSync(path.join(snapshotsDir, entry, 'shots', 'ref-01.html'), { force: true });
+    }
+    const htmlBefore = manager.readState().filmHtml;
+    manager.close();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      await expect(reopened.manager.reconcileRecovery('rollback')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(reopened.manager.readState().filmHtml).toBe(htmlBefore);
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'ref-01.html'))).toBe(true);
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-rb-partial-nockp')).toHaveLength(
+        1,
+      );
+    } finally {
+      reopened.manager.close();
+    }
+  });
+
+  it('completes a repeated rollback idempotently after a second interruption before journal commit', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-repeat');
+    const baselineHtml = manager.readState().filmHtml;
+
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-repeat',
+          baseRevision: 'rev-0001',
+          requestId: 'req-rb-repeat',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'repeat-01',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('48', 24, 1),
+              templateId: 'callout',
+              version: 1,
+              props: { text: 'Repeat Interrupted' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+    fs.writeFileSync(path.join(projectDir, 'shots', 'user-note.txt'), 'survives-repeat\n');
+
+    const journal = manager.store.getOpenRecoveryJournals('proj-rb-repeat')[0]!;
+    // Simulate a first rollback that committed the rollback to Git and died before marking the
+    // journal rolled_back.
+    const rec1 = await manager.reconcileRecovery('rollback');
+    expect(rec1.activeRevision).toBe('rev-0001');
+    const commitCountAfterFirst = execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+      cwd: projectDir,
+      encoding: 'utf8',
+    }).trim();
+
+    manager.store.upsertRecoveryJournal({
+      ...journal,
+      state: 'unreconciled',
+      updatedAt: new Date().toISOString(),
+    });
+    manager.close();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      const rec2 = await reopened.manager.reconcileRecovery('rollback');
+      expect(rec2).toMatchObject({
+        reconciledCount: 1,
+        activeRevision: 'rev-0001',
+        strategy: 'rollback',
+      });
+      const commitCountAfterSecond = execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+        cwd: projectDir,
+        encoding: 'utf8',
+      }).trim();
+      expect(commitCountAfterSecond).toBe(commitCountAfterFirst);
+      expect(reopened.manager.readState().filmHtml).toBe(baselineHtml);
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'repeat-01.html'))).toBe(false);
+      expect(fs.readFileSync(path.join(projectDir, 'shots', 'user-note.txt'), 'utf8')).toBe(
+        'survives-repeat\n',
+      );
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-rb-repeat')).toHaveLength(0);
+    } finally {
+      reopened.manager.close();
+    }
+  });
 });

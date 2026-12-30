@@ -138,6 +138,32 @@ function readGitHeadSha(projectDir: string): string {
 }
 
 /** Reads multiple blobs from a Git commit in a single `git cat-file --batch` invocation. */
+function gitCommitExists(projectDir: string, sha: string): boolean {
+  if (!/^[0-9a-f]{40}$/i.test(sha)) return false;
+  try {
+    runGit(projectDir, ['cat-file', '-e', `${sha}^{commit}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function listRelativeFiles(baseDir: string, relPrefix: string): string[] {
+  const targetDir = path.join(baseDir, relPrefix);
+  if (!fs.existsSync(targetDir)) return [];
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(targetDir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    const rel = path.posix.join(relPrefix, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listRelativeFiles(baseDir, rel));
+    } else if (entry.isFile()) {
+      results.push(rel);
+    }
+  }
+  return results;
+}
+
 function readGitBlobs(projectDir: string, specs: readonly string[]): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
   if (specs.length === 0) return out;
@@ -467,105 +493,224 @@ export class ProjectManager {
       for (const journal of open) {
         if (strategy === 'rollback') {
           const shotsDir = resolveContainedPath(this.projectDir, 'shots');
-          const snapFilm = journal.backupPath ? path.join(journal.backupPath, 'film.html') : null;
-          const snapMeta = journal.backupPath
-            ? path.join(journal.backupPath, 'project.json')
-            : null;
-          const restoredFromBackup = Boolean(
-            snapFilm && snapMeta && fs.existsSync(snapFilm) && fs.existsSync(snapMeta),
-          );
-          const rollbackCommit =
-            this.store.getCheckpointByRevision(journal.fromRevision)?.gitCommitSha ?? null;
           const currentHead = runGit(this.projectDir, ['rev-parse', 'HEAD']);
+          const recordedRollbackCommit =
+            this.store.getCheckpointByRevision(journal.fromRevision)?.gitCommitSha ?? null;
+          const rollbackCommit =
+            recordedRollbackCommit && gitCommitExists(this.projectDir, recordedRollbackCommit)
+              ? recordedRollbackCommit
+              : null;
           const headAdvanced = rollbackCommit !== null && currentHead !== rollbackCommit;
-          const rollbackRef = rollbackCommit ?? currentHead;
 
-          if (restoredFromBackup && journal.backupPath && snapFilm && snapMeta) {
-            writeAtomicSync(
-              resolveContainedPath(this.projectDir, 'film.html'),
-              fs.readFileSync(snapFilm, 'utf8'),
-            );
-            writeAtomicSync(
-              resolveContainedPath(this.projectDir, 'project.json'),
-              fs.readFileSync(snapMeta, 'utf8'),
-            );
-            const snapShots = path.join(journal.backupPath, 'shots');
-            fs.rmSync(shotsDir, { recursive: true, force: true });
-            if (fs.existsSync(snapShots)) {
-              copyTreeSync(snapShots, shotsDir);
-            } else {
-              fs.mkdirSync(shotsDir, { recursive: true });
-            }
-          } else {
-            // Fall back to the pre-mutation checkpoint commit (not the interrupted HEAD commit)
-            // when the backup snapshot directory is missing or incomplete.
-            runGit(this.projectDir, ['checkout', rollbackRef, '--', 'film.html', 'project.json']);
-            fs.rmSync(shotsDir, { recursive: true, force: true });
-            fs.mkdirSync(shotsDir, { recursive: true });
-            const trackedShots = runGit(this.projectDir, [
+          // Validate and read the complete authoritative rollback payload before mutating disk,
+          // Git, staging, or the journal so missing/corrupt state fails closed.
+          let restoredFilmHtml: string;
+          let restoredProjectJson: string;
+          let restoredShots = new Map<string, string>();
+          let trackedRollbackShots = new Set<string>();
+          let interruptedCommitShotFiles: string[] = [];
+
+          if (rollbackCommit) {
+            const shotTreeList = runGit(this.projectDir, [
+              '-c',
+              'core.quotePath=false',
               'ls-tree',
               '-r',
               '--name-only',
-              rollbackRef,
+              rollbackCommit,
               '--',
               'shots',
             ]);
-            if (trackedShots) {
-              runGit(this.projectDir, ['checkout', rollbackRef, '--', 'shots']);
+            const shotPaths = shotTreeList
+              .split('\n')
+              .map((line) => line.trim())
+              .filter(Boolean);
+            trackedRollbackShots = new Set(shotPaths);
+            const filmSpec = `${rollbackCommit}:film.html`;
+            const metaSpec = `${rollbackCommit}:project.json`;
+            const shotSpecs = shotPaths.map((relPath) => `${rollbackCommit}:${relPath}`);
+            const blobs = readGitBlobs(this.projectDir, [filmSpec, metaSpec, ...shotSpecs]);
+            const html = blobs.get(filmSpec);
+            const metaJson = blobs.get(metaSpec);
+            if (html === undefined || metaJson === undefined) {
+              throw new ServerOperationError(
+                'UNRECONCILED_RECOVERY_STATE',
+                `Baseline checkpoint commit ${rollbackCommit} is missing project files`,
+                409,
+              );
+            }
+            const parsedMeta = JSON.parse(metaJson) as ProjectMetadata;
+            if (parsedMeta.activeRevision !== journal.fromRevision) {
+              throw new ServerOperationError(
+                'UNRECONCILED_RECOVERY_STATE',
+                `Baseline checkpoint commit ${rollbackCommit} revision mismatch: expected ${journal.fromRevision}, found ${parsedMeta.activeRevision}`,
+                409,
+              );
+            }
+            parseFilmComposition(html, parsedMeta.defaultTimebase);
+            restoredFilmHtml = html;
+            restoredProjectJson = metaJson;
+            for (const relPath of shotPaths) {
+              const content = blobs.get(`${rollbackCommit}:${relPath}`);
+              if (content === undefined) {
+                throw new ServerOperationError(
+                  'UNRECONCILED_RECOVERY_STATE',
+                  `Baseline checkpoint commit ${rollbackCommit} is missing shot "${relPath}"`,
+                  409,
+                );
+              }
+              restoredShots.set(relPath, content);
+            }
+            if (headAdvanced) {
+              const diffOut = runGit(this.projectDir, [
+                '-c',
+                'core.quotePath=false',
+                'diff-tree',
+                '--no-commit-id',
+                '--name-only',
+                '-r',
+                rollbackCommit,
+                currentHead,
+                '--',
+                'shots',
+              ]);
+              interruptedCommitShotFiles = diffOut
+                .split('\n')
+                .map((line) => line.trim())
+                .filter(Boolean);
+            }
+          } else {
+            // No usable checkpoint commit exists in Git; require a complete, verified backup
+            // snapshot matching fromRevision and never fall back to HEAD.
+            const snapFilm = journal.backupPath ? path.join(journal.backupPath, 'film.html') : null;
+            const snapMeta = journal.backupPath
+              ? path.join(journal.backupPath, 'project.json')
+              : null;
+            if (!journal.backupPath || !snapFilm || !snapMeta) {
+              throw new ServerOperationError(
+                'UNRECONCILED_RECOVERY_STATE',
+                `Cannot roll back "${journal.journalId}": baseline checkpoint "${journal.fromRevision}" and backup snapshot are unavailable`,
+                409,
+              );
+            }
+            if (!fs.existsSync(snapFilm) || !fs.existsSync(snapMeta)) {
+              throw new ServerOperationError(
+                'UNRECONCILED_RECOVERY_STATE',
+                `Cannot roll back "${journal.journalId}": backup snapshot is missing film.html or project.json`,
+                409,
+              );
+            }
+            const html = fs.readFileSync(snapFilm, 'utf8');
+            const metaJson = fs.readFileSync(snapMeta, 'utf8');
+            const parsedMeta = JSON.parse(metaJson) as ProjectMetadata;
+            if (
+              parsedMeta.projectId !== journal.projectId ||
+              parsedMeta.activeRevision !== journal.fromRevision
+            ) {
+              throw new ServerOperationError(
+                'UNRECONCILED_RECOVERY_STATE',
+                `Cannot roll back "${journal.journalId}": backup snapshot does not match ${journal.fromRevision}`,
+                409,
+              );
+            }
+            const parsedDoc = parseFilmComposition(html, parsedMeta.defaultTimebase);
+            const snapShotPaths = listRelativeFiles(journal.backupPath, 'shots');
+            const snapShotsSet = new Set(snapShotPaths);
+            for (const clip of parsedDoc.tracks.flatMap((t) => t.clips)) {
+              const rel = clip.sourcePath?.replaceAll('\\', '/');
+              if (rel?.startsWith('shots/') && !snapShotsSet.has(rel)) {
+                throw new ServerOperationError(
+                  'UNRECONCILED_RECOVERY_STATE',
+                  `Cannot roll back "${journal.journalId}": backup snapshot is missing shot "${rel}"`,
+                  409,
+                );
+              }
+            }
+            restoredFilmHtml = html;
+            restoredProjectJson = metaJson;
+            trackedRollbackShots = snapShotsSet;
+            for (const relPath of snapShotPaths) {
+              restoredShots.set(
+                relPath,
+                fs.readFileSync(resolveContainedPath(journal.backupPath, relPath), 'utf8'),
+              );
             }
           }
 
-          // Clean up any staged temporary workspace left behind by the interrupted operation.
-          if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
-            fs.rmSync(journal.stagingPath, { recursive: true, force: true });
+          const stagedShotFiles = journal.stagingPath
+            ? listRelativeFiles(journal.stagingPath, 'shots')
+            : [];
+          const ownedAddedShots = new Set(
+            [...interruptedCommitShotFiles, ...stagedShotFiles].filter(
+              (relPath) => !trackedRollbackShots.has(relPath),
+            ),
+          );
+
+          // Apply the validated rollback without removing unrelated user files under shots/.
+          writeAtomicSync(resolveContainedPath(this.projectDir, 'film.html'), restoredFilmHtml);
+          writeAtomicSync(
+            resolveContainedPath(this.projectDir, 'project.json'),
+            restoredProjectJson,
+          );
+          fs.mkdirSync(shotsDir, { recursive: true });
+          for (const [relPath, content] of restoredShots) {
+            writeAtomicSync(resolveContainedPath(this.projectDir, relPath), content);
+          }
+          for (const relPath of ownedAddedShots) {
+            fs.rmSync(resolveContainedPath(this.projectDir, relPath), { force: true });
           }
 
+          const ownedPaths = [
+            ...new Set([
+              'film.html',
+              'project.json',
+              ...trackedRollbackShots,
+              ...interruptedCommitShotFiles,
+            ]),
+          ];
           if (headAdvanced) {
-            // The interrupted edit already committed to Git before SQLite committed. Record a
-            // rollback commit on top so disk matches fromRevision without truncating Git history.
-            runGit(this.projectDir, ['add', '-A', '--', 'film.html', 'project.json', 'shots']);
-            const stagedStatus = runGit(this.projectDir, [
+            // The interrupted edit already committed to Git before SQLite committed. Stage and
+            // commit ONLY owned rollback paths so unrelated staged/worktree files stay untouched
+            // and Git history is preserved non-destructively.
+            runGit(this.projectDir, ['add', '-A', '--', ...ownedPaths]);
+            const scopedStatus = runGit(this.projectDir, [
               'status',
               '--porcelain',
               '--',
-              'film.html',
-              'project.json',
-              'shots',
+              ...ownedPaths,
             ]);
-            if (stagedStatus) {
+            if (scopedStatus) {
               runGit(this.projectDir, [
                 '-c',
                 'user.name=Kator',
                 '-c',
                 'user.email=kator@localhost',
                 'commit',
+                '--only',
                 '-m',
                 `Rollback interrupted ${journal.targetRevision} to ${journal.fromRevision}`,
-              ]);
-            }
-          } else if (restoredFromBackup) {
-            const status = runGit(this.projectDir, [
-              'status',
-              '--porcelain',
-              '--',
-              'film.html',
-              'project.json',
-              'shots',
-            ]);
-            if (status) {
-              runGit(this.projectDir, ['checkout', rollbackRef, '--', 'film.html', 'project.json']);
-              const trackedShots = runGit(this.projectDir, [
-                'ls-tree',
-                '-r',
-                '--name-only',
-                rollbackRef,
                 '--',
-                'shots',
+                ...ownedPaths,
               ]);
-              if (trackedShots) {
-                runGit(this.projectDir, ['checkout', rollbackRef, '--', 'shots']);
-              }
             }
+          } else if (rollbackCommit) {
+            const checkPaths = [...new Set([...ownedPaths, ...stagedShotFiles])];
+            const stagedOwned = runGit(this.projectDir, [
+              'diff',
+              '--cached',
+              '--name-only',
+              '--',
+              ...checkPaths,
+            ]);
+            if (stagedOwned) {
+              runGit(this.projectDir, ['reset', '-q', 'HEAD', '--', ...checkPaths]);
+            }
+          }
+
+          // Remove staging only after disk restore and Git sync succeed so a second interruption
+          // can still identify owned staged shot files on retry.
+          if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
+            fs.rmSync(journal.stagingPath, { recursive: true, force: true });
           }
 
           this.store.upsertRecoveryJournal({
