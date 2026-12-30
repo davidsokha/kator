@@ -204,7 +204,7 @@ describe('TimingSection Start field (#115)', () => {
     expect(startInput.value).toBe('1682.01');
   });
 
-  it('disables the Start field when the clip or track is locked', () => {
+  it('propagates disabled=true to the Start field', () => {
     const project = makeProject();
     render(
       <TimingSection
