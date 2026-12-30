@@ -1,6 +1,11 @@
-import type { EditCommand } from '@kator/contracts';
+import type { EditCommand, SafeScalar } from '@kator/contracts';
 import { canonicalJson, invertEditCommands, type ParsedFilmDocument } from '@kator/core';
 import type { ProjectState } from './optimistic-edit.js';
+
+export interface RestorePreviewState extends ProjectState {
+  readonly templateProps?:
+    Readonly<Record<string, Readonly<Record<string, SafeScalar>>>> | undefined;
+}
 
 /**
  * One undo or redo step for this browser session. A `commands` step is sent through the normal
@@ -19,6 +24,8 @@ export type HistoryStep =
       readonly restoredStateId: string;
       /** Set when this restore step reverses an applied proposal, so its chat receipt can offer Undo. */
       readonly proposalId?: string | undefined;
+      /** Cached target state so checkpoint-backed undo/redo updates the UI immediately while the server commits. */
+      readonly preview?: RestorePreviewState | undefined;
     };
 
 export interface EditHistory {

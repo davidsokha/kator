@@ -99,6 +99,8 @@ function gitEnvironment(gitBinary: string): NodeJS.ProcessEnv {
   return env;
 }
 
+const GIT_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+
 function runGit(projectDir: string, args: readonly string[]): string {
   const gitBinary = resolveRuntimeTool('git');
   // This history is internal to Kator. Never run the user's global or repository hooks on it; they
@@ -106,12 +108,67 @@ function runGit(projectDir: string, args: readonly string[]): string {
   return execFileSync(gitBinary, ['-c', 'core.hooksPath=/dev/null', ...args], {
     cwd: projectDir,
     encoding: 'utf8',
+    maxBuffer: GIT_MAX_BUFFER_BYTES,
     windowsHide: true,
     // Kept out of the terminal: Git's line-ending warnings mean nothing to the person. A failed
     // command still carries them in its error.
     stdio: ['ignore', 'pipe', 'pipe'],
     env: gitEnvironment(gitBinary),
   }).trim();
+}
+
+/** Reads the current HEAD commit SHA directly from `.git` when possible to avoid a `git.exe` spawn. */
+function readGitHeadSha(projectDir: string): string {
+  try {
+    const gitDir = path.join(projectDir, '.git');
+    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+    if (/^[0-9a-f]{40}$/i.test(head)) return head;
+    const refMatch = /^ref:\s+(.+)$/.exec(head);
+    if (refMatch?.[1]) {
+      const refPath = path.join(gitDir, ...refMatch[1].split('/'));
+      if (fs.existsSync(refPath)) {
+        const sha = fs.readFileSync(refPath, 'utf8').trim();
+        if (/^[0-9a-f]{40}$/i.test(sha)) return sha;
+      }
+    }
+  } catch {
+    // Fall back to `git rev-parse HEAD` (e.g. packed-refs or unusual gitdir layout).
+  }
+  return runGit(projectDir, ['rev-parse', 'HEAD']);
+}
+
+/** Reads multiple blobs from a Git commit in a single `git cat-file --batch` invocation. */
+function readGitBlobs(projectDir: string, specs: readonly string[]): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  if (specs.length === 0) return out;
+  const gitBinary = resolveRuntimeTool('git');
+  const raw = execFileSync(gitBinary, ['-c', 'core.hooksPath=/dev/null', 'cat-file', '--batch'], {
+    cwd: projectDir,
+    input: `${specs.join('\n')}\n`,
+    maxBuffer: GIT_MAX_BUFFER_BYTES,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: gitEnvironment(gitBinary),
+  });
+  let offset = 0;
+  for (const spec of specs) {
+    const nl = raw.indexOf(0x0a, offset);
+    if (nl < 0) throw new Error(`Unexpected end of git cat-file output for ${spec}`);
+    const header = raw.subarray(offset, nl).toString('utf8');
+    offset = nl + 1;
+    const parts = header.split(' ');
+    if (parts[parts.length - 1] === 'missing') {
+      throw new Error(`Missing Git object: ${spec}`);
+    }
+    const size = Number(parts[2]);
+    if (!Number.isInteger(size) || size < 0 || offset + size > raw.length) {
+      throw new Error(`Malformed git cat-file header for ${spec}: ${header}`);
+    }
+    out.set(spec, raw.subarray(offset, offset + size).toString('utf8'));
+    offset += size;
+    if (raw[offset] === 0x0a) offset += 1;
+  }
+  return out;
 }
 
 function writeAtomicSync(targetPath: string, content: string): void {
@@ -254,7 +311,7 @@ export class ProjectManager {
       '-m',
       `Initial project revision ${metadata.activeRevision}`,
     ]);
-    const headSha = runGit(projectDir, ['rev-parse', 'HEAD']);
+    const headSha = readGitHeadSha(projectDir);
 
     const store = new KatorSqliteStore(path.join(runtimeDir, 'runtime.sqlite'));
     store.saveCheckpoint({
@@ -1314,10 +1371,26 @@ export class ProjectManager {
         throw new ServerOperationError('MISSING_ASSET', `Unknown checkpoint "${revisionId}"`, 404);
       }
 
-      const restoredHtml = runGit(this.projectDir, ['show', `${targetCp.gitCommitSha}:film.html`]);
-      const restoredMetaRaw = JSON.parse(
-        runGit(this.projectDir, ['show', `${targetCp.gitCommitSha}:project.json`]),
-      ) as ProjectMetadata;
+      const shotTreeList = runGit(this.projectDir, [
+        '-c',
+        'core.quotePath=false',
+        'ls-tree',
+        '-r',
+        '--name-only',
+        targetCp.gitCommitSha,
+        '--',
+        'shots',
+      ]);
+      const shotPaths = shotTreeList
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const filmSpec = `${targetCp.gitCommitSha}:film.html`;
+      const metaSpec = `${targetCp.gitCommitSha}:project.json`;
+      const shotSpecs = shotPaths.map((relPath) => `${targetCp.gitCommitSha}:${relPath}`);
+      const blobs = readGitBlobs(this.projectDir, [filmSpec, metaSpec, ...shotSpecs]);
+      const restoredHtml = blobs.get(filmSpec) ?? '';
+      const restoredMetaRaw = JSON.parse(blobs.get(metaSpec) ?? '{}') as ProjectMetadata;
       // Restoring an earlier edit does not un-import media: files registered since then stay in
       // the library, where the restored composition simply does not use them.
       const restoredAssetIds = new Set(restoredMetaRaw.assets.map((asset) => asset.assetId));
@@ -1334,22 +1407,9 @@ export class ProjectManager {
       parseFilmComposition(restoredHtml, mergedMeta.defaultTimebase);
 
       const restoredShots: Record<string, string> = {};
-      const shotTreeList = runGit(this.projectDir, [
-        'ls-tree',
-        '-r',
-        '--name-only',
-        targetCp.gitCommitSha,
-        '--',
-        'shots',
-      ]);
-      for (const relPath of shotTreeList
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean)) {
-        restoredShots[relPath] = runGit(this.projectDir, [
-          'show',
-          `${targetCp.gitCommitSha}:${relPath}`,
-        ]);
+      for (const relPath of shotPaths) {
+        const content = blobs.get(`${targetCp.gitCommitSha}:${relPath}`);
+        if (content !== undefined) restoredShots[relPath] = content;
       }
 
       return this.commitRevision({
@@ -1538,7 +1598,7 @@ export class ProjectManager {
       '-m',
       `${newRevision}: ${input.summary}`,
     ]);
-    const commitSha = runGit(this.projectDir, ['rev-parse', 'HEAD']);
+    const commitSha = readGitHeadSha(this.projectDir);
 
     if (input.faultInjection === 'after_git_before_journal_commit') {
       throw new ServerOperationError(

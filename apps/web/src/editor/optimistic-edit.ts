@@ -23,6 +23,9 @@ export interface QueuedEdit {
   readonly reversing: Extract<HistoryStep, { kind: 'commands' }> | undefined;
   /** The undo/redo history before this edit, put back if the server refuses it. */
   readonly historyBefore: EditHistory;
+  /** Title/shape props before this edit, cached for instant checkpoint-backed undo. */
+  readonly beforeTemplateProps?:
+    Readonly<Record<string, Readonly<Record<string, SafeScalar>>>> | undefined;
 }
 
 /** Edits that may wait for the server at once; more are refused until it catches up. */
