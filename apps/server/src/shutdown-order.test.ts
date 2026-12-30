@@ -42,6 +42,28 @@ function listLockRecords(stateDir: string): string[] {
   return fs.readdirSync(dir).filter((name) => name.endsWith('.json'));
 }
 
+function expectNoRequestListeners(serverReq: http.IncomingMessage): void {
+  expect(serverReq.listenerCount('data')).toBe(0);
+  expect(serverReq.listeners('end').filter((fn) => fn.name !== 'clearIncoming')).toEqual([]);
+  expect(serverReq.listenerCount('error')).toBe(0);
+  expect(serverReq.listenerCount('aborted')).toBe(0);
+}
+
+async function expectBoundedClose(closePromise: Promise<void>, timeoutMs = 2000): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const outcome = await Promise.race([
+      closePromise.then(() => 'closed' as const),
+      new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), timeoutMs);
+      }),
+    ]);
+    expect(outcome).toBe('closed');
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function api<T = Record<string, unknown>>(
   handle: LocalServerHandle,
   route: string,
@@ -533,11 +555,7 @@ describe('shutdown ordering and project ownership', () => {
       }).then((r) => r.status);
       await pollEntered;
 
-      const result = await Promise.race([
-        handle.close().then(() => 'closed' as const),
-        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 3000)),
-      ]);
-      expect(result).toBe('closed');
+      await expectBoundedClose(handle.close(), 3000);
       await expect(heldPoll).resolves.toBe(200);
     } finally {
       await handle.close().catch(() => undefined);
@@ -734,20 +752,13 @@ describe('shutdown ordering and project ownership', () => {
       const serverReq = await stalled.enteredRead;
 
       closePromise = handle.close();
-      const outcome = await Promise.race([
-        closePromise.then(() => 'closed' as const),
-        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 2000)),
-      ]);
-      expect(outcome).toBe('closed');
+      await expectBoundedClose(closePromise);
 
       const res = await stalled.response;
       expect(res.status).toBe(503);
       expect(res.connection).toBe('close');
       expect(openSpy).not.toHaveBeenCalled();
-      expect(serverReq.listenerCount('data')).toBe(0);
-      expect(serverReq.listeners('end').filter((fn) => fn.name !== 'clearIncoming')).toEqual([]);
-      expect(serverReq.listenerCount('error')).toBe(0);
-      expect(serverReq.listenerCount('aborted')).toBe(0);
+      expectNoRequestListeners(serverReq);
       expect(unhandled).toEqual([]);
 
       handle.currentRuntime()?.projectManager.close();
@@ -817,20 +828,13 @@ describe('shutdown ordering and project ownership', () => {
       const serverReq = await stalled.enteredRead;
 
       closePromise = handle.close();
-      const outcome = await Promise.race([
-        closePromise.then(() => 'closed' as const),
-        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 2000)),
-      ]);
-      expect(outcome).toBe('closed');
+      await expectBoundedClose(closePromise);
 
       const res = await stalled.response;
       expect(res.status).toBe(503);
       expect(res.connection).toBe('close');
       expect(startSpy).not.toHaveBeenCalled();
-      expect(serverReq.listenerCount('data')).toBe(0);
-      expect(serverReq.listeners('end').filter((fn) => fn.name !== 'clearIncoming')).toEqual([]);
-      expect(serverReq.listenerCount('error')).toBe(0);
-      expect(serverReq.listenerCount('aborted')).toBe(0);
+      expectNoRequestListeners(serverReq);
       expect(unhandled).toEqual([]);
 
       handle.currentRuntime()?.projectManager.close();
@@ -890,10 +894,7 @@ describe('shutdown ordering and project ownership', () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
 
       expect(createSpy).not.toHaveBeenCalled();
-      expect(serverReq.listenerCount('data')).toBe(0);
-      expect(serverReq.listenerCount('end')).toBe(0);
-      expect(serverReq.listenerCount('error')).toBe(0);
-      expect(serverReq.listenerCount('aborted')).toBe(0);
+      expectNoRequestListeners(serverReq);
       expect(unhandled).toEqual([]);
 
       // Subsequent normal request succeeds cleanly.
@@ -976,20 +977,13 @@ describe('shutdown ordering and project ownership', () => {
       const serverReq = await stalled.enteredRead;
 
       closePromise = handle.close();
-      const outcome = await Promise.race([
-        closePromise.then(() => 'closed' as const),
-        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 2000)),
-      ]);
-      expect(outcome).toBe('closed');
+      await expectBoundedClose(closePromise);
 
       const res = await stalled.response;
       expect(res.status).toBe(503);
       expect(res.connection).toBe('close');
       expect(resumeSpy).not.toHaveBeenCalled();
-      expect(serverReq.listenerCount('data')).toBe(0);
-      expect(serverReq.listeners('end').filter((fn) => fn.name !== 'clearIncoming')).toEqual([]);
-      expect(serverReq.listenerCount('error')).toBe(0);
-      expect(serverReq.listenerCount('aborted')).toBe(0);
+      expectNoRequestListeners(serverReq);
       expect(unhandled).toEqual([]);
 
       handle.currentRuntime()?.projectManager.close();
@@ -1064,20 +1058,14 @@ describe('shutdown ordering and project ownership', () => {
       const malformedStatus = await sendRaw('/api/library/create', '{not-json');
       const malformedReq = await malformedCap;
       expect(malformedStatus).toBe(400);
-      expect(malformedReq.listenerCount('data')).toBe(0);
-      expect(malformedReq.listeners('end').filter((fn) => fn.name !== 'clearIncoming')).toEqual([]);
-      expect(malformedReq.listenerCount('error')).toBe(0);
-      expect(malformedReq.listenerCount('aborted')).toBe(0);
+      expectNoRequestListeners(malformedReq);
 
       const oversizedCap = captureNextReq('/api/library/create');
       const oversizedPayload = JSON.stringify({ name: 'x'.repeat(1024 * 1024 + 64) });
       const oversizedStatus = await sendRaw('/api/library/create', oversizedPayload);
       const oversizedReq = await oversizedCap;
       expect(oversizedStatus).toBe(413);
-      expect(oversizedReq.listenerCount('data')).toBe(0);
-      expect(oversizedReq.listeners('end').filter((fn) => fn.name !== 'clearIncoming')).toEqual([]);
-      expect(oversizedReq.listenerCount('error')).toBe(0);
-      expect(oversizedReq.listenerCount('aborted')).toBe(0);
+      expectNoRequestListeners(oversizedReq);
 
       const valid = await api<{ projectId: string }>(handle, '/api/library/create', {
         name: 'ValidAfterErrors',
