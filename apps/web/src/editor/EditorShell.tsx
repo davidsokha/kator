@@ -1829,38 +1829,40 @@ export function EditorShell({
   const [topController] = useState(createResizableController);
   useKeepPanelWidths(Boolean(projects) && projectsSidebarOpen, columnsController, topController);
   const [doneProjectPaths, setDoneProjectPaths] = useState<ReadonlySet<string>>(() => new Set());
-  const prevAgentBusyRef = useRef<{ busy: boolean; path: string | null }>({
-    busy: false,
-    path: null,
-  });
   const openProjectPath = projects?.library?.projectPath ?? null;
-  useEffect(() => {
-    const prev = prevAgentBusyRef.current;
-    if (agentBusy && openProjectPath) {
-      setDoneProjectPaths((current) => {
-        if (!current.has(openProjectPath)) return current;
-        const next = new Set(current);
-        next.delete(openProjectPath);
-        return next;
-      });
-    } else if (prev.busy && !agentBusy && prev.path) {
-      const finishedPath = prev.path;
-      setDoneProjectPaths((current) => {
-        if (current.has(finishedPath)) return current;
-        const next = new Set(current);
-        next.add(finishedPath);
-        return next;
-      });
-    }
-    prevAgentBusyRef.current = { busy: Boolean(agentBusy), path: openProjectPath };
-  }, [agentBusy, openProjectPath]);
-
-  const agentStatusByPath = useMemo(() => {
-    const map: Record<string, 'working' | 'done'> = {};
-    for (const p of doneProjectPaths) map[p] = 'done';
+  const backgroundAgents = projects?.library?.backgroundAgents;
+  const activeAgents = useMemo(() => {
+    const map: Record<string, 'working' | 'waiting'> = {};
+    for (const agent of backgroundAgents ?? []) map[agent.path] = agent.state;
     if (agentBusy && openProjectPath) map[openProjectPath] = 'working';
     return map;
-  }, [agentBusy, openProjectPath, doneProjectPaths]);
+  }, [agentBusy, openProjectPath, backgroundAgents]);
+  /** Done is news only until the person looks at the project. */
+  const seenPath = onHome ? null : openProjectPath;
+  const previousAgents = useRef({ active: activeAgents, openPath: openProjectPath });
+  useEffect(() => {
+    const previous = previousAgents.current;
+    previousAgents.current = { active: activeAgents, openPath: openProjectPath };
+    // A project just opened again shows its agent as soon as the chat has its session.
+    const ended = Object.keys(previous.active).filter(
+      (path) =>
+        !activeAgents[path] && !(path === openProjectPath && previous.openPath !== openProjectPath),
+    );
+    setDoneProjectPaths((current) => {
+      const next = new Set(
+        [...current, ...ended].filter((path) => !activeAgents[path] && path !== seenPath),
+      );
+      return next.size === current.size && [...next].every((path) => current.has(path))
+        ? current
+        : next;
+    });
+  }, [activeAgents, openProjectPath, seenPath]);
+
+  const agentStatusByPath = useMemo(() => {
+    const map: Record<string, 'working' | 'waiting' | 'done'> = {};
+    for (const path of doneProjectPaths) map[path] = 'done';
+    return { ...map, ...activeAgents };
+  }, [activeAgents, doneProjectPaths]);
   const [projectsSidebarWidth, setProjectsSidebarWidth] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem('kator.projects.sidebar.width.v1'));

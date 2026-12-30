@@ -1349,6 +1349,24 @@ export class SessionManager {
     return this.activeTurns.size > 0;
   }
 
+  /** What the running turns are doing, or null when there are none. */
+  activity(): 'working' | 'waiting' | null {
+    if (this.activeTurns.size === 0) return null;
+    return [...this.activeTurns.keys()].some(
+      (id) => this.projectManager.store.getSession(id)?.status !== 'awaiting_permission',
+    )
+      ? 'working'
+      : 'waiting';
+  }
+
+  /** Resolves once no turn is running. */
+  async whenIdle(): Promise<void> {
+    while (this.activeTurns.size > 0) {
+      await Promise.allSettled([...this.activeTurns.values()].map(({ promise }) => promise));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
   /** Settle all provider work before the launcher closes its project store. */
   async cancelActiveSessions(): Promise<void> {
     const result = await Promise.allSettled(

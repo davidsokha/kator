@@ -7,6 +7,7 @@ import {
   type EditMode,
   type AuthorizedTurn,
   type SentTurn,
+  openPermissionId,
 } from './editor/auto-edit.js';
 import type { SoundLibraryApi } from './editor/SoundLibrary.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -105,6 +106,7 @@ import {
   saveChat,
   saveChatHistory,
   type SavedChat,
+  saveChatSession,
 } from './editor/chat-history.js';
 import { ChatList } from './editor/ChatList.js';
 import { PROVIDER_OPTIONS } from './editor/provider-options.js';
@@ -471,6 +473,13 @@ export function App() {
           if (cancelled) return;
           setProjectId(id);
           setProjectSnap(snap);
+          // The project list can be open beside the editor, and agents may work in other projects.
+          void autoClient
+            .getLibrary()
+            .then((opened) => {
+              if (!cancelled) setLibrary((shown) => shown ?? opened);
+            })
+            .catch(() => undefined);
         };
         if (conn.projectId) {
           setProjectId(conn.projectId);
@@ -560,6 +569,8 @@ export function App() {
   const consent = useRef<EditConsent | null>(editMode === 'propose' ? null : { mode: editMode });
   /** The turn sent from this window. The edit mode in effect when it needs a decision applies. */
   const ownTurn = useRef<SentTurn | null>(null);
+  /** Turns still running in projects that were left, by project. */
+  const leftTurns = useRef(new Map<string, SentTurn>());
   function authorizedTurn(): AuthorizedTurn | null {
     return ownTurn.current && consent.current && { ...ownTurn.current, ...consent.current };
   }
@@ -692,8 +703,17 @@ export function App() {
         const answered = savedMessagesRef.current?.at(-1)?.role !== 'user';
         lastProcessedSeqRef.current =
           saved?.session && !answered ? saved.session.seq : detail.session.lastSeq;
+        const left = leftTurns.current.get(openChat.projectId);
+        if (left?.sessionId === sessionId) {
+          leftTurns.current.delete(openChat.projectId);
+          if (!answered) ownTurn.current = left;
+        }
         setSessionSnap(detail);
-        if (!answered) appendSettledTurnMessage(detail);
+        if (answered) return;
+        appendSettledTurnMessage(detail);
+        // The turn may have ended after the project was read.
+        if (left && detail.session.status !== 'running')
+          void refreshProjectRef.current({ background: true });
       })
       // Without its session the next message starts a new one and shares the earlier messages.
       .catch(() => undefined);
@@ -1289,6 +1309,21 @@ export function App() {
       timestamp: new Date().toISOString(),
     };
     const userMessageId = userMessage.id;
+    const chatId = openChat?.id ?? FIRST_CHAT;
+    /** The project was left before the turn had an answer: the chat finds it on return. */
+    function keepLeftTurn(sessionId: string, afterSeq: number): boolean {
+      const target = projectId.trim();
+      if (turnStartedAtRef.current === startedAt && chatHistoryOwnerRef.current === target)
+        return false;
+      saveChatSession(target, chatId, { id: sessionId, seq: afterSeq });
+      if (revision)
+        leftTurns.current.set(target, { projectId: target, sessionId, revision, afterSeq });
+      // Already back: a new object attaches the session now.
+      setOpenChat((shown) =>
+        shown?.projectId === target && shown.id === chatId ? { ...shown } : shown,
+      );
+      return true;
+    }
     setChatMessages([...earlier, userMessage]);
 
     try {
@@ -1303,7 +1338,8 @@ export function App() {
       );
 
       if (canResume && sessionSnap) {
-        lastProcessedSeqRef.current = sessionSnap.session.lastSeq;
+        const afterSeq = sessionSnap.session.lastSeq;
+        lastProcessedSeqRef.current = afterSeq;
         await client.resumeSession(targetProjectId, sessionSnap.session.sessionId, {
           prompt: agentPrompt,
           ...(reasoningEffort ? { reasoningEffort } : {}),
@@ -1311,16 +1347,13 @@ export function App() {
           uiClientId,
           ...(options.refiningProposalId ? { refiningProposalId: options.refiningProposalId } : {}),
         });
+        if (keepLeftTurn(sessionSnap.session.sessionId, afterSeq)) return;
         const detail = await client.getSessionSnapshot(
           targetProjectId,
           sessionSnap.session.sessionId,
           0,
         );
-        if (
-          turnStartedAtRef.current !== startedAt ||
-          chatHistoryOwnerRef.current !== targetProjectId
-        )
-          return;
+        if (keepLeftTurn(sessionSnap.session.sessionId, afterSeq)) return;
         bindTurn(detail);
         setSessionSnap(detail);
         if (detail.session.status !== 'running') {
@@ -1340,12 +1373,9 @@ export function App() {
           uiClientId,
           ...(options.refiningProposalId ? { refiningProposalId: options.refiningProposalId } : {}),
         });
+        if (keepLeftTurn(sess.sessionId, 0)) return;
         const detail = await client.getSessionSnapshot(targetProjectId, sess.sessionId, 0);
-        if (
-          turnStartedAtRef.current !== startedAt ||
-          chatHistoryOwnerRef.current !== targetProjectId
-        )
-          return;
+        if (keepLeftTurn(sess.sessionId, 0)) return;
         const receipt = chatHandoffReceipt(detail.events);
         if (receipt) {
           const sharedHistory = { ...receipt, provider: detail.session.provider };
@@ -1388,6 +1418,7 @@ export function App() {
     setPrompt('');
     setQueuedMessage(null);
     setAttachedIds([]);
+    if (ownTurn.current) leftTurns.current.set(ownTurn.current.projectId, ownTurn.current);
     ownTurn.current = null;
     setQueuedExport(null);
     setPendingStart(null);
@@ -1409,10 +1440,56 @@ export function App() {
     }
   }
 
+  // Follow the agents of projects that were left. As in the open project, Full access answers the
+  // questions of a turn sent from this window; any other question waits for the person.
+  const backgroundAgents = library?.backgroundAgents ?? [];
+  const checkBackgroundAgents = useRef<() => Promise<void>>(() => Promise.resolve());
+  checkBackgroundAgents.current = async () => {
+    if (!client) return;
+    for (const agent of backgroundAgents) {
+      const turn = leftTurns.current.get(agent.projectId);
+      if (agent.state !== 'waiting' || !turn || consent.current?.mode !== 'full') continue;
+      const detail = await client.getSessionSnapshot(agent.projectId, turn.sessionId, 0);
+      const id = openPermissionId(detail);
+      // Read again: the mode can have changed during the request.
+      const mode = consent.current?.mode;
+      if (id && mode && mayStage({ ...turn, mode }, detail, id))
+        await client.resolvePermission(agent.projectId, id, true);
+    }
+    const next = await client.getLibrary();
+    // A project opened during the request has a newer list.
+    setLibrary((shown) => (shown?.projectId === next.projectId ? next : shown));
+  };
+  const followAgents = backgroundAgents.length > 0;
+  useEffect(() => {
+    if (!followAgents) return undefined;
+    let stopped = false;
+    let timer = 0;
+    const again = () => {
+      timer = window.setTimeout(() => {
+        void checkBackgroundAgents
+          .current()
+          .catch(() => undefined)
+          .finally(() => {
+            if (!stopped) again();
+          });
+      }, 1500);
+    };
+    again();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [followAgents]);
+
   /** Shows a project the server has just opened; nothing of the previous one is kept. */
   async function showOpenedProject(openedId: string) {
     if (!client) return;
-    const snap = await client.getProjectSnapshot(openedId);
+    // Shown together, so the list never says that the project just left has no agent.
+    const [snap, opened] = await Promise.all([
+      client.getProjectSnapshot(openedId),
+      client.getLibrary().catch(() => null),
+    ]);
     updateHistory(EMPTY_HISTORY);
     historyPressesRef.current = [];
     acceptedHistoryState.current = null;
@@ -1428,7 +1505,8 @@ export function App() {
     resetChatState();
     setProjectId(openedId);
     setProjectSnap(snap);
-    void refreshLibrary();
+    if (opened) setLibrary(opened);
+    else void refreshLibrary();
   }
 
   function assertCanSwitchProject() {
@@ -2640,24 +2718,18 @@ export function App() {
     ? sessionSnap.events.filter((e) => e.seq > lastProcessedSeqRef.current)
     : [];
   const pendingPermission = useMemo<PendingPermissionRequest | null>(() => {
-    if (!sessionSnap || sessionSnap.session.status !== 'awaiting_permission') return null;
-    const pending = new Map<string, PendingPermissionRequest>();
-    for (const event of sessionSnap.events) {
-      const permissionId =
-        typeof event.payload['permissionId'] === 'string' ? event.payload['permissionId'] : null;
-      if (!permissionId) continue;
-      if (event.type === 'permission.requested') {
-        pending.set(permissionId, {
-          permissionId,
-          toolName: typeof event.payload['toolName'] === 'string' ? event.payload['toolName'] : '',
-          summary: typeof event.payload['summary'] === 'string' ? event.payload['summary'] : '',
-        });
-      } else if (event.type === 'permission.resolved') {
-        pending.delete(permissionId);
-      }
-    }
-    const requests = [...pending.values()];
-    return requests[requests.length - 1] ?? null;
+    const permissionId = sessionSnap && openPermissionId(sessionSnap);
+    const asked = sessionSnap?.events.findLast(
+      ({ type, payload }) =>
+        type === 'permission.requested' && payload['permissionId'] === permissionId,
+    );
+    if (!permissionId || !asked) return null;
+    const { toolName, summary } = asked.payload;
+    return {
+      permissionId,
+      toolName: typeof toolName === 'string' ? toolName : '',
+      summary: typeof summary === 'string' ? summary : '',
+    };
   }, [sessionSnap]);
 
   /** A question whose automatic answer failed, so that the user can still give it. */

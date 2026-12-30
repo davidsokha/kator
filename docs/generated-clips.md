@@ -27,7 +27,7 @@ To change a clip later, ask for the change. The agent reads the page the clip wa
 - Chrome's sandbox is always on. Kator has no setting that turns it off.
 - Each clip gets a new browser with an empty profile, both removed afterwards. It gets no Kator address, key or environment variable, and is driven over pipes, so no port is opened.
 - Every request except the page itself is refused. In addition, names do not resolve, the proxy does not exist, WebRTC may not use UDP directly, and a content security policy allows only what the page carries.
-- One clip is drawn at a time. A page may take 20 seconds to load and 20 seconds for a frame, and a clip 15 minutes. Stopping the turn, switching projects or closing Kator stops it.
+- One clip is drawn at a time. A page may take 20 seconds to load and 20 seconds for a frame, and a clip 15 minutes. Stopping the turn or closing Kator stops it. Opening another project does not, while the agent works.
 
 Tests check this with a real browser when `KATOR_CLIP_BROWSER` names a `chrome-headless-shell` that the system allows to use its sandbox. CI installs Kator's own package on Windows and runs them there; elsewhere they are skipped. The same variable makes a development server use that browser.
 

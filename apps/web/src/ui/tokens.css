@@ -123,6 +123,8 @@
   --kator-status-info: #4ae0f5;
   --kator-status-info-bg: #0d3440;
   --kator-status-info-border: #06b6d4;
+  --kator-agent-working: #7dd3fc;
+  --kator-agent-done: #6ee7b7;
 
   /* Track type tokens */
   --kator-track-video: #6ea8d9;
@@ -259,6 +261,8 @@
   --kator-status-info: #155e75;
   --kator-status-info-bg: #a5f3fc;
   --kator-status-info-border: #06b6d4;
+  --kator-agent-working: #0369a1;
+  --kator-agent-done: #047857;
 
   --kator-track-video: #2563a3;
   --kator-track-video-bg: #dce9f5;

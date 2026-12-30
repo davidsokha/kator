@@ -661,11 +661,6 @@
   font-weight: var(--kator-weight-semibold);
 }
 
-.kator-start__list .kator-start__menu {
-  flex: none;
-  margin-inline-end: var(--kator-space-1);
-}
-
 .kator-start__heading:focus {
   outline: none;
 }
@@ -844,11 +839,15 @@
 }
 
 .kator-start__agent-status[data-status='working'] {
-  color: var(--kator-info);
+  color: var(--kator-agent-working);
+}
+
+.kator-start__agent-status[data-status='waiting'] {
+  color: var(--kator-status-warning);
 }
 
 .kator-start__agent-status[data-status='done'] {
-  color: var(--kator-success);
+  color: var(--kator-agent-done);
 }
 
 .kator-start__spinner {

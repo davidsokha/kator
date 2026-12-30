@@ -50,6 +50,19 @@ export function mayStage(
   );
 }
 
+/** The latest question of the agent that has no answer yet. */
+export function openPermissionId(detail: SessionSnapshotResponse): string | null {
+  if (detail.session.status !== 'awaiting_permission') return null;
+  const open = new Set<string>();
+  for (const { type, payload } of detail.events) {
+    const id = payload['permissionId'];
+    if (typeof id !== 'string') continue;
+    if (type === 'permission.requested') open.add(id);
+    else if (type === 'permission.resolved') open.delete(id);
+  }
+  return [...open].at(-1) ?? null;
+}
+
 /**
  * The edit whose acceptance starts the export this turn asked for. Only for a turn sent from this
  * window, so opening a saved chat again never exports.

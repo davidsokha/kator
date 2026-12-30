@@ -716,3 +716,11 @@ export interface LibraryProviders {
   readonly availableProviders: readonly ProviderKind[];
   readonly providerCatalog: readonly ProviderCatalogEntry[];
 }
+
+/** A project that is not shown in the editor, while its agent finishes a turn. */
+export interface BackgroundAgent {
+  readonly path: string;
+  readonly projectId: string;
+  /** `waiting`: the agent asked for permission. */
+  readonly state: 'working' | 'waiting';
+}

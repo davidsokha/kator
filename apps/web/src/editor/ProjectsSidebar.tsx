@@ -19,7 +19,6 @@ import { formatLength } from './clock.js';
 import {
   ProjectQuestionDialog,
   errorText,
-  ProjectMenu,
   projectMenuItems,
   showProjectFolder,
   type ProjectQuestion,
@@ -162,7 +161,7 @@ export interface ProjectsSidebarProps {
   readonly onRemove?: ((path: string) => Promise<void>) | undefined;
   readonly onDelete?: ((path: string) => Promise<void>) | undefined;
   /** Per-project agent turn status ('working' | 'done') for the sidebar indicator. */
-  readonly agentStatusByPath?: Readonly<Record<string, 'working' | 'done'>> | undefined;
+  readonly agentStatusByPath?: Readonly<Record<string, 'working' | 'waiting' | 'done'>> | undefined;
   /** Active workspace panel ('agent' | 'media') when a project is open. */
   readonly activePanel?: 'agent' | 'media' | undefined;
   readonly onSelectPanel?: ((panel: 'agent' | 'media') => void) | undefined;
@@ -213,6 +212,7 @@ export function ProjectsSidebar({
   const [localSearch, setLocalSearch] = useState('');
   const searchValue = search ?? localSearch;
   const setSearchValue = onSearchChange ?? setLocalSearch;
+  const rowsRef = useRef(new Map<string, HTMLButtonElement>());
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   function updatePreferences(change: Partial<HomePreferences>) {
@@ -437,6 +437,10 @@ export function ProjectsSidebar({
                     >
                       <button
                         type="button"
+                        ref={(row) => {
+                          if (row) rowsRef.current.set(item.path, row);
+                          else rowsRef.current.delete(item.path);
+                        }}
                         className="kator-start__project"
                         disabled={busy || !item.available}
                         title={item.path}
@@ -455,6 +459,10 @@ export function ProjectsSidebar({
                                 <span className="kator-start__spinner" aria-hidden="true" />
                                 <span>{t('start.agentWorking')}</span>
                               </span>
+                            ) : agentStatusByPath?.[item.path] === 'waiting' ? (
+                              <span className="kator-start__agent-status" data-status="waiting">
+                                {t('start.agentWaiting')}
+                              </span>
                             ) : agentStatusByPath?.[item.path] === 'done' ? (
                               <span className="kator-start__agent-status" data-status="done">
                                 <CheckIcon size={12} />
@@ -472,14 +480,6 @@ export function ProjectsSidebar({
                           </span>
                         </span>
                       </button>
-                      {canManageProjects ? (
-                        <ProjectMenu
-                          project={item}
-                          isOpen={isOpen(item)}
-                          disabled={busy}
-                          {...menuActions(item)}
-                        />
-                      ) : null}
                     </li>
                   </ContextMenuTrigger>
                 ))}
@@ -548,7 +548,11 @@ export function ProjectsSidebar({
             await onDelete?.(asking.project.path);
             window.setTimeout(() => headingRef.current?.focus());
           }}
-          onClose={() => setAsking(null)}
+          onClose={() => {
+            setAsking(null);
+            // The menu that asked is gone; a removed project has no row, and the heading is next.
+            window.setTimeout(() => rowsRef.current.get(asking.project.path)?.focus());
+          }}
         />
       ) : null}
 

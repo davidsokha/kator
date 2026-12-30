@@ -283,7 +283,8 @@ async function main(): Promise<void> {
       const loaded = await loadProviderCatalog(providers.policy);
       if (generation !== catalogGeneration) return;
       providerCatalog = loaded;
-      handle.currentRuntime()?.sessionManager.setProviders({ ...providers, providerCatalog });
+      for (const { sessionManager } of handle.runtimes())
+        sessionManager.setProviders({ ...providers, providerCatalog });
     },
   });
   const handle = await startLocalServer(
@@ -304,7 +305,7 @@ async function main(): Promise<void> {
       createSessionManager,
       providerAccounts,
       onProjectOpened: (opened) => {
-        opened.lock.publish({
+        opened.lock?.publish({
           serverUrl,
           projectId: opened.metadata.projectId,
           commandKey,
@@ -351,7 +352,8 @@ async function main(): Promise<void> {
     .then((loaded) => {
       if (shuttingDown || initialCatalogGeneration !== catalogGeneration) return;
       providerCatalog = loaded;
-      handle.currentRuntime()?.sessionManager.setProviders({ ...providers, providerCatalog });
+      for (const { sessionManager } of handle.runtimes())
+        sessionManager.setProviders({ ...providers, providerCatalog });
     })
     .catch(() => {
       // Keep the empty catalog if background probing fails.

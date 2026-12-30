@@ -168,7 +168,7 @@ export const EN_MESSAGES = {
   'start.openOther': 'Open a project…',
   'start.agentWorking': 'Working',
   'start.agentDone': 'Done',
-  'start.menuAria': 'Actions for {name}',
+  'start.agentWaiting': 'Needs approval',
   'start.menuColumn': 'Actions',
   'start.rename': 'Rename…',
   'start.renameTitle': 'Rename project',

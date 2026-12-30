@@ -1401,3 +1401,12 @@ A complete edit can exceed the earlier command budget. Allow 500 commands per ed
 Chat may defer an approved export until the matching final edit is applied. A subsequent stage clears that intent. MCP has no shared turn and uses complete proposals. Its argument-free export request goes to the active editor under Full access only after the agent has no waiting proposal. The editor retains the export token and destination.
 
 `kator create` initializes a locked new or empty project folder, optionally links a media folder and records the project in Recents. The library reports available providers and the model catalog before a project opens so a user can begin from an empty workspace.
+
+## Amendment 2026-12-30 — Agents keep working in projects that are not open
+
+Opening another project stopped the running turn, because the server held one project at a time and closed it on every switch. The server now keeps a project whose agent has a running turn, with its project lock, and closes it when the turn ends. Opening it earlier shows the same running turn. The editor edits only the open project. A background turn can only stage a proposal, as before.
+
+- `/api/library` lists these agents as `backgroundAgents`. Requests that name such a project's ID reach it, so its questions can be answered.
+- Under Full access, the window that sent the turn answers the same questions as in an open project. Applying the edit, and an export that waits for it, happen when the project is opened again. Tools that need the editor window are refused meanwhile.
+- Rename, remove and delete are refused while the agent works. Closing Kator stops every turn.
+- An outside agent still belongs to the open project and is disconnected on a switch.
