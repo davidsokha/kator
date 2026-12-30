@@ -80,6 +80,7 @@ import { DesktopWindowControls } from './DesktopWindowControls.js';
 import { isDesktopShell, onNativeDrop } from '../desktop-native.js';
 import { getDesktopBridge } from '../desktop-native.js';
 import { useDesktopUpdate, type DesktopUpdate, type UpdateStatus } from '../desktop-update.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import type { PreviewStorageApi } from './PreviewStorageSettings.js';
 import { ModelDownloadButton } from './ModelDownloadButton.js';
 import { UpdateButton } from './UpdateButton.js';
@@ -243,8 +244,9 @@ export interface EditorShellProps {
   readonly canRedo?: boolean | undefined;
   readonly onUndo?: (() => void) | undefined;
   readonly onRedo?: (() => void) | undefined;
-  /** Sends a manual edit through the server's command path; resolves after the refresh. */
-  readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  /** Sends a manual edit through the server's command path; waits for commit only when requested. */
+  readonly onSubmitEdit?:
+    ((plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>) | undefined;
   /** Makes a picture of a video frame and holds it on the timeline. Rejects with the reason. */
   readonly onFreezeFrame?: ((request: FreezeFrameRequest) => Promise<void>) | undefined;
   readonly soundLibrary?: SoundLibraryApi | undefined;
@@ -2031,18 +2033,21 @@ export function EditorShell({
   const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled && !previewProject;
   /** Sends an edit planned on the whole film, also while a group is open. */
   const submitFilmEdit = useCallback(
-    (plan: PlannedEdit) => {
+    (plan: PlannedEdit, options?: SubmitEditOptions) => {
       setEditNotice(null);
-      return onSubmitEdit ? onSubmitEdit(plan) : Promise.resolve();
+      if (onSubmitEdit) return onSubmitEdit(plan, options);
+      return options?.waitForCommit
+        ? Promise.reject(new Error('No project is open to save this edit.'))
+        : Promise.resolve();
     },
     [onSubmitEdit],
   );
   const submitEdit = useCallback(
-    (plan: PlannedEdit) => {
+    (plan: PlannedEdit, options?: SubmitEditOptions) => {
       const aimed = project ? inOpenGroup(project, plan) : plan;
-      if (aimed.ok) return submitFilmEdit(aimed);
+      if (aimed.ok) return submitFilmEdit(aimed, options);
       setEditNotice(aimed.reason);
-      return Promise.resolve();
+      return options?.waitForCommit ? Promise.reject(new Error(aimed.reason)) : Promise.resolve();
     },
     [project, submitFilmEdit],
   );

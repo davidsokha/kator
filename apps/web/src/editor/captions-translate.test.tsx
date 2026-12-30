@@ -99,6 +99,7 @@ describe('one-click subtitle translation', () => {
     const original = screen.getByRole('button', { name: 'Original' });
     expect(original.closest('[data-agent-confirm]')).toBeTruthy();
     fireEvent.click(original);
+    expect(submit.mock.calls[0]![1]).toBeUndefined();
     const cues = submit.mock.calls[0]![0].commands[0].cues;
     expect(cues).toEqual([
       { clipId: 'c1', startMs: 0, endMs: 1000, text: 'Hello', translatedText: 'សួស្តី', speaker: 'A' },
@@ -162,6 +163,7 @@ describe('one-click subtitle translation', () => {
     expect(onSubmitEdit).not.toHaveBeenCalled();
     fireEvent.click(apply);
     await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
+    expect(onSubmitEdit.mock.calls[0]![1]).toEqual({ waitForCommit: true });
     expect(onTranslate).toHaveBeenCalledWith(
       {
         targetLanguage: 'km',

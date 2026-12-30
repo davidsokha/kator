@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { EditRequest, ProjectMetadata, ProposalRecord, ProviderKind } from '@kator/contracts';
 import {
+  DEFAULT_CAPTION_STYLE,
   createRationalTime,
   parseFilmComposition,
   serializeFilmComposition,
@@ -54,6 +55,16 @@ class FakeServer {
   html = serializeFilmComposition(parseFilmComposition(FILM, TB));
   revision = 1;
   refuseNext: string | null = null;
+  refuseNextCode = 'LOCKED_PROPERTY';
+  /** Optional raw reply for the next /commands request (e.g. accepted without document). */
+  rawNextCommandReply: { status: number; body: unknown } | null = null;
+  /** Optional translation response returned by POST /captions/translate. */
+  translationReply: {
+    targetLanguage: 'km' | 'en';
+    provider: string;
+    model: string;
+    cues: { id: string; text: string }[];
+  } | null = null;
   availableProviders: ProviderKind[] = [];
   providerCatalog: ProjectSnapshotResponse['providerCatalog'] = [];
   readonly received: EditRequest[] = [];
@@ -463,6 +474,16 @@ class FakeServer {
       this.checkpoints.set(this.rev, this.html);
       return json(this.snapshot());
     }
+    if (url.endsWith('/captions/translate') && init?.method === 'POST') {
+      return json(
+        this.translationReply ?? {
+          targetLanguage: 'km',
+          provider: 'codex',
+          model: 'gpt-test',
+          cues: [],
+        },
+      );
+    }
     if (url.endsWith('/commands')) {
       const request = JSON.parse(String(init?.body)) as EditRequest;
       this.received.push(request);
@@ -480,10 +501,17 @@ class FakeServer {
         response.json = () => parse().finally(markRead);
         return response;
       };
+      if (this.rawNextCommandReply) {
+        const { body, status } = this.rawNextCommandReply;
+        this.rawNextCommandReply = null;
+        return reply(body, status);
+      }
       if (this.refuseNext) {
         const message = this.refuseNext;
+        const error = this.refuseNextCode;
+        this.refuseNextCode = 'LOCKED_PROPERTY';
         this.refuseNext = null;
-        return reply({ error: 'LOCKED_PROPERTY', message }, 409);
+        return reply({ error, message }, 409);
       }
       try {
         const compiled = validateAndCompileEditBatch({
@@ -1481,5 +1509,227 @@ describe('a video started from a prompt on Home', () => {
     await waitFor(async () => expect(await chatBox()).toHaveProperty('value', PROMPT));
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(server.prompts).toEqual([]);
+  });
+});
+
+describe('Apply translation acknowledgement through real App edit queue', () => {
+  function seedCaptionProject() {
+    const compiled = validateAndCompileEditBatch({
+      html: server.html,
+      metadata: metadata(server.rev),
+      currentRevision: server.rev,
+      request: {
+        projectId: 'proj-1',
+        baseRevision: server.rev,
+        requestId: 'seed-captions',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'setCaptions',
+            trackId: 't-captions',
+            style: DEFAULT_CAPTION_STYLE,
+            cues: [{ clipId: 'c1', startMs: 0, endMs: 2000, text: 'Hello world' }],
+          },
+        ],
+      },
+    });
+    server.html = compiled.nextHtml;
+    server.availableProviders = ['codex'];
+    server.providerCatalog = [
+      {
+        provider: 'codex',
+        models: [{ id: 'gpt-test', label: 'GPT Test', isDefault: true, reasoningEfforts: [] }],
+      },
+    ];
+    server.translationReply = {
+      targetLanguage: 'km',
+      provider: 'codex',
+      model: 'gpt-test',
+      cues: [{ id: 'c1', text: 'សួស្តីពិភពលោក' }],
+    };
+  }
+
+  async function openSubtitlesAndTranslate() {
+    render(<App />);
+    const tab = await screen.findByRole('button', { name: 'Subtitles' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    const translateBtn = await screen.findByRole('button', { name: 'Translate to Khmer' });
+    fireEvent.click(translateBtn);
+    const applyBtn = (await screen.findByRole('button', {
+      name: 'Apply translation',
+    })) as HTMLButtonElement;
+    return applyBtn;
+  }
+
+  it('shows optimistic edit while pending, rolls back on 409 preserving preview, and commits on retry', async () => {
+    seedCaptionProject();
+    const applyBtn = await openSubtitlesAndTranslate();
+    const captionInput = () => screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+    expect(captionInput().value).toBe('Hello world');
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    // Click Apply translation: optimistic update appears immediately, NO premature success notice, button disabled.
+    fireEvent.click(applyBtn);
+    await waitFor(() => expect(captionInput().value).toBe('សួស្តីពិភពលោក'));
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(applyBtn.disabled).toBe(true);
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+
+    // Server returns 409: optimistic update rolls back, preview stays preserved, error displays, retry enabled.
+    await server.release();
+    await waitFor(() => expect(captionInput().value).toBe('Hello world'));
+    expect(await screen.findByText(/Base revision "rev-0001" is stale/i)).toBeTruthy();
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Apply translation' })).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Apply translation' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Retry succeeds: optimistic update appears, success banner waits for HTTP 200 commit, preview clears.
+    fireEvent.click(screen.getByRole('button', { name: 'Apply translation' }));
+    await waitFor(() => expect(captionInput().value).toBe('សួស្តីពិភពលោក'));
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+
+    await server.release();
+    expect(await screen.findByText(/Translated 1 lines to Khmer with gpt-test/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Apply translation' })).toBeNull();
+    expect(captionInput().value).toBe('សួស្តីពិភពលោក');
+    expect(server.revision).toBe(2);
+  });
+
+  it('rejects Apply translation on preflight refusal while an earlier edit is still saving', async () => {
+    seedCaptionProject();
+    render(<App />);
+    // Select clip-02 before opening Subtitles so deleting it does not switch away from the panel.
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    fireEvent.click(clip('clip-02')!);
+    const tab = await screen.findByRole('button', { name: 'Subtitles' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    fireEvent.click(await screen.findByRole('button', { name: 'Translate to Khmer' }));
+    const applyBtn = (await screen.findByRole('button', {
+      name: 'Apply translation',
+    })) as HTMLButtonElement;
+    const subtitles = () => within(screen.getByRole('region', { name: 'Subtitles' }));
+    const captionInput = () => subtitles().getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+
+    // Start an unrelated deletion (no command inverse) that will be refused so rev-0001 stays current.
+    server.refuseNext = 'Property "delete" on clip "clip-02" is manually locked';
+    press('Delete');
+    await waitFor(() => expect(server.pending).toBe(1));
+
+    // Clicking Apply translation while the earlier edit has no inverse triggers preflight refusal.
+    fireEvent.click(applyBtn);
+    expect(
+      await subtitles().findByText(
+        /Wait for the previous edit to finish saving before editing again\./i,
+      ),
+    ).toBeTruthy();
+    expect(subtitles().queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+    expect(captionInput().value).toBe('Hello world');
+    expect(server.received).toHaveLength(1);
+    expect(
+      (subtitles().getByRole('button', { name: 'Apply translation' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+
+    // Once the refused deletion finishes and rolls back, retry Apply translation against rev-0001.
+    await server.release();
+    await waitFor(() => expect(server.pending).toBe(0));
+    fireEvent.click(subtitles().getByRole('button', { name: 'Apply translation' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    await server.release();
+    expect(await subtitles().findByText(/Translated 1 lines to Khmer with gpt-test/i)).toBeTruthy();
+    expect(captionInput().value).toBe('សួស្តីពិភពលោក');
+    expect(server.revision).toBe(2);
+  });
+
+  it('rejects Apply translation when the server replies without updated project state', async () => {
+    seedCaptionProject();
+    const applyBtn = await openSubtitlesAndTranslate();
+    const captionInput = () => screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+
+    server.rawNextCommandReply = { status: 200, body: { ok: true } };
+    fireEvent.click(applyBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+
+    await server.release();
+    expect(await screen.findByText(/did not return the updated project state/i)).toBeTruthy();
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: 'Apply translation' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    // Refreshes from the server instead of claiming the unconfirmed optimistic text committed.
+    await waitFor(() => expect(captionInput().value).toBe('Hello world'));
+  });
+
+  it('settles cleanly on unmount without throwing when the deferred server reply later resolves', async () => {
+    seedCaptionProject();
+    const { unmount } = render(<App />);
+    const tab = await screen.findByRole('button', { name: 'Subtitles' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    fireEvent.click(await screen.findByRole('button', { name: 'Translate to Khmer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply translation' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+
+    unmount();
+    await server.release();
+    expect(server.received).toHaveLength(1);
+  });
+
+  it('keeps non-translation subtitle edits fire-and-forget on 409 without unhandled rejections', async () => {
+    const compiled = validateAndCompileEditBatch({
+      html: server.html,
+      metadata: metadata(server.rev),
+      currentRevision: server.rev,
+      request: {
+        projectId: 'proj-1',
+        baseRevision: server.rev,
+        requestId: 'seed-bilingual',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'setCaptions',
+            trackId: 't-captions',
+            style: DEFAULT_CAPTION_STYLE,
+            cues: [
+              {
+                clipId: 'c1',
+                startMs: 0,
+                endMs: 2000,
+                text: 'សួស្តី',
+                originalText: 'Hello',
+              },
+            ],
+          },
+        ],
+      },
+    });
+    server.html = compiled.nextHtml;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      render(<App />);
+      const tab = await screen.findByRole('button', { name: 'Subtitles' });
+      if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+      const captionInput = () => screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+      expect(captionInput().value).toBe('សួស្តី');
+
+      server.refuseNextCode = 'STALE_REVISION';
+      server.refuseNext = 'Base revision "rev-0001" is stale';
+      fireEvent.click(screen.getByRole('button', { name: 'Original' }));
+      await waitFor(() => expect(captionInput().value).toBe('Hello'));
+
+      await server.release();
+      await waitFor(() => expect(captionInput().value).toBe('សួស្តី'));
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

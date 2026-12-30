@@ -73,6 +73,7 @@ import {
   speakerColors,
   type LineFilter,
 } from './script-lines.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const NEW_CAPTION_MS = 2000;
@@ -392,7 +393,7 @@ export interface CaptionsPanelProps {
   readonly table?: boolean | undefined;
   readonly newLineRef?: RefObject<NewLineDraft | null> | undefined;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
-  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  readonly onSubmitEdit: (plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>;
   readonly onTranslate?: TranslateCaptionsFn | undefined;
   readonly translationModelLabel?: string | undefined;
 }
@@ -602,7 +603,7 @@ export function CaptionsPanel({
     setApplyingTranslation(true);
     setNotice(null);
     try {
-      await onSubmitEdit(plan);
+      await onSubmitEdit(plan, { waitForCommit: true });
       if (applyTokenRef.current !== op) return;
       setNoticeTone('info');
       setNotice(
