@@ -710,3 +710,9 @@ export interface RecoveryJournalRecord {
   readonly createdAt: string;
   readonly updatedAt: string;
 }
+
+/** Available providers and model catalog for the Home screen (works with no project open). */
+export interface LibraryProviders {
+  readonly availableProviders: readonly ProviderKind[];
+  readonly providerCatalog: readonly ProviderCatalogEntry[];
+}

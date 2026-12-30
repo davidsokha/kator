@@ -166,7 +166,7 @@ describe('listen_to_edit', () => {
 
   it('is offered only to a model that can hear, and reaches Codex as sound', () => {
     const names = (hears?: boolean) => nativeTools(hears).map(({ name }) => name);
-    expect(names()).toEqual([...KATOR_NATIVE_TOOLS.map(({ name }) => name), 'export_sequence']);
+    expect(names()).toEqual([...KATOR_NATIVE_TOOLS.map(({ name }) => name), 'install_local_model']);
     expect(names()).not.toContain('listen_to_edit');
     expect(names(true)).toEqual([...names(), 'listen_to_edit']);
     const speech = (hears: boolean) =>

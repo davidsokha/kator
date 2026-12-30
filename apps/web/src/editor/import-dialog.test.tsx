@@ -231,11 +231,8 @@ it('shows each recent project as a card with its first picture', async () => {
   // A new render does not load again, and a missing folder is never asked for.
   view.rerender(start());
   expect(loadCover).toHaveBeenCalledTimes(3);
-  // The other view shows a loaded picture at once.
-  fireEvent.click(screen.getByRole('button', { name: 'List' }));
   expect(view.container.querySelectorAll('.kator-start__cover img')).toHaveLength(1);
   expect(loadCover.mock.calls.filter(([path]) => path.endsWith('Room'))).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: 'Cards' }));
   fireEvent.click(screen.getByRole('button', { name: /^Room/ }));
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith('C:\\Projects\\Room'));
 });
@@ -253,10 +250,10 @@ const startProps = {
   onCreateWithMedia: vi.fn(async () => {}),
   onOpen: vi.fn(async () => {}),
 };
-const names = () =>
-  screen.getAllByRole('rowheader', { hidden: true }).map((cell) => cell.textContent);
+const names = (container: HTMLElement) =>
+  [...container.querySelectorAll('.kator-start__name')].map((el) => el.textContent);
 
-it('lists projects, sorts them by column and remembers the view', () => {
+it('lists projects in the sidebar, sorts them and filters by search', () => {
   const projects = [
     row('Long', { width: 1920, height: 1080, durationSeconds: 72 }),
     row('Broken', {}),
@@ -264,19 +261,16 @@ it('lists projects, sorts them by column and remembers the view', () => {
   ];
   const library = { projectId: null, projectPath: null, projectsDir: '/p', projects };
   const view = render(<ProjectStart library={library} {...startProps} />);
-  fireEvent.click(screen.getByRole('button', { name: 'List' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Length' }));
-  expect(names()).toEqual(['Short', 'Long', 'Broken']);
-  fireEvent.click(screen.getByRole('button', { name: 'Length' }));
+  fireEvent.click(screen.getByRole('button', { name: /Sort by:/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Length' }));
+  expect(names(view.container)).toEqual(['Short', 'Long', 'Broken']);
+  fireEvent.click(screen.getByRole('button', { name: /Sort by:/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Length' }));
   // A project that could not be read stays last either way.
-  expect(names()).toEqual(['Long', 'Short', 'Broken']);
-  expect(screen.getByRole('columnheader', { name: 'Length' }).getAttribute('aria-sort')).toBe(
-    'descending',
-  );
-  expect(screen.getByText('Reel 9:16')).toBeTruthy();
+  expect(names(view.container)).toEqual(['Long', 'Short', 'Broken']);
   view.unmount();
-  render(<ProjectStart library={library} {...startProps} search="sho" />);
-  expect(names()).toEqual(['Short']);
+  const filtered = render(<ProjectStart library={library} {...startProps} search="sho" />);
+  expect(names(filtered.container)).toEqual(['Short']);
 });
 
 it('lists the open project first, marked, and says when a project is empty', async () => {
@@ -288,12 +282,12 @@ it('lists the open project first, marked, and says when a project is empty', asy
   const { container } = render(<ProjectStart library={library} {...startProps} />);
   const cards = [...container.querySelectorAll('.kator-start__project')];
   expect(cards.map((card) => card.textContent)).toEqual([
-    expect.stringMatching(/^MineOpenEmpty · /),
-    expect.stringMatching(/^Alpha0:05 · /),
+    expect.stringMatching(/^MineEmpty/),
+    expect.stringMatching(/^Alpha0:05/),
   ]);
-  fireEvent.click(screen.getByRole('button', { name: 'List' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Name' }));
-  expect(names()).toEqual(['MineOpen', 'Alpha']);
+  fireEvent.click(screen.getByRole('button', { name: /Sort by:/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Name' }));
+  expect(names(container)).toEqual(['Mine', 'Alpha']);
   fireEvent.click(screen.getByRole('button', { name: /^Mine/ }));
   await waitFor(() => expect(startProps.onOpen).toHaveBeenCalledWith('/p/Mine'));
 });
@@ -368,13 +362,6 @@ it('shows files dragged over the desktop window until they leave', async () => {
   await waitFor(() => expect(listeners.size).toBe(0));
 });
 
-it('updates the AI task description when Auto edit is active', () => {
-  const view = render(<ProjectStart library={null} editMode="propose" {...startProps} />);
-  expect(screen.getByText('You review changes before they apply.')).toBeTruthy();
-  view.rerender(<ProjectStart library={null} editMode="auto" {...startProps} />);
-  expect(screen.getByText('Describe the video you want.')).toBeTruthy();
-});
-
 it('picks the nearest shape for footage', () => {
   const ids = [
     [2160, 3840],
@@ -386,7 +373,7 @@ it('picks the nearest shape for footage', () => {
   expect(ids).toEqual(['reel', 'portrait', 'square', 'wide', 'wide']);
 });
 
-it('keeps the Projects header fixed outside the scrollable card and list container', () => {
+it('keeps the Projects header fixed outside the scrollable sidebar list', () => {
   const library = {
     projectId: null,
     projectPath: null,
@@ -394,13 +381,13 @@ it('keeps the Projects header fixed outside the scrollable card and list contain
     projects: [row('Alpha', { durationSeconds: 5 }), row('Beta', { durationSeconds: 12 })],
   };
   const { container } = render(<ProjectStart library={library} {...startProps} />);
+  const sidebar = container.querySelector('.kator-start__sidebar');
   const head = container.querySelector('.kator-start__recent-head');
   const scrollBody = container.querySelector('.kator-start__recent-body');
+  expect(sidebar).toBeTruthy();
   expect(head).toBeTruthy();
   expect(scrollBody).toBeTruthy();
+  expect(sidebar!.contains(head)).toBe(true);
   expect(scrollBody!.contains(head)).toBe(false);
   expect(scrollBody!.querySelector('.kator-start__list')).toBeTruthy();
-
-  fireEvent.click(screen.getByRole('button', { name: 'List' }));
-  expect(scrollBody!.querySelector('.kator-start__table')).toBeTruthy();
 });

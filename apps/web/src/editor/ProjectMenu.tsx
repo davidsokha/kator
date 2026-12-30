@@ -2,42 +2,39 @@ import { useState } from 'react';
 import type { LibraryProject } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
-import { CloseIcon, CopyIcon, DotsThreeIcon, FolderOpenIcon, PencilIcon } from '../ui/icons.js';
-import {
-  Button,
-  DropdownMenu,
-  InlineError,
-  Input,
-  Modal,
-  type ContextMenuEntry,
-} from '../ui/primitives.js';
+import { CloseIcon, CopyIcon, FolderOpenIcon, PencilIcon, TrashIcon } from '../ui/icons.js';
+import { Button, InlineError, Input, Modal, type ContextMenuEntry } from '../ui/primitives.js';
 
 export function errorText(err: unknown): string {
   return err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err);
 }
 
-export type ProjectQuestion = 'rename' | 'remove';
+export type ProjectQuestion = 'rename' | 'remove' | 'delete';
 
-export interface ProjectMenuProps {
+export interface ProjectMenuOptions {
   readonly project: LibraryProject;
   /** Open in this window, so it stays in the list. */
   readonly isOpen: boolean;
   readonly disabled: boolean;
+  readonly canDelete?: boolean | undefined;
   readonly onAsk: (question: ProjectQuestion) => void;
   readonly onDuplicate: () => void;
   readonly onShowFolder: (path: string) => void;
+  readonly t: (key: import('../i18n/index.js').MessageKey) => string;
 }
 
-/** The ⋯ button of one project on the home screen. Absent when nothing applies to the project. */
-export function ProjectMenu({
+/** Context menu entries for one project on the home screen. */
+export function projectMenuItems({
   project,
   isOpen,
   disabled,
+  canDelete,
   onAsk,
   onDuplicate,
   onShowFolder,
-}: ProjectMenuProps) {
-  const { t } = useI18n();
+  t,
+}: ProjectMenuOptions): ContextMenuEntry[] {
+  if (disabled) return [];
   const items: ContextMenuEntry[] = [];
   if (project.available) {
     items.push(
@@ -72,18 +69,18 @@ export function ProjectMenu({
       icon: <CloseIcon size={16} />,
       onSelect: () => onAsk('remove'),
     });
+    if (project.available && canDelete) {
+      items.push({
+        id: 'delete',
+        label: t('start.delete'),
+        icon: <TrashIcon size={16} />,
+        tone: 'danger',
+        agentConfirm: 'Permanently deletes this project folder from disk',
+        onSelect: () => onAsk('delete'),
+      });
+    }
   }
-  if (items.length === 0) return null;
-  return (
-    <DropdownMenu
-      ariaLabel={t('start.menuAria', { name: project.name })}
-      align="end"
-      disabled={disabled}
-      triggerClassName="kator-btn--icon kator-start__menu"
-      triggerLabel={<DotsThreeIcon size={18} />}
-      items={items}
-    />
-  );
+  return items;
 }
 
 export function showProjectFolder(path: string): Promise<void> {
@@ -96,12 +93,14 @@ export function ProjectQuestionDialog({
   project,
   onRename,
   onRemove,
+  onDelete,
   onClose,
 }: {
   readonly question: ProjectQuestion;
   readonly project: LibraryProject;
   readonly onRename: (name: string) => Promise<void>;
   readonly onRemove: () => Promise<void>;
+  readonly onDelete?: (() => Promise<void>) | undefined;
   readonly onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -109,6 +108,7 @@ export function ProjectQuestionDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const renaming = question === 'rename';
+  const deleting = question === 'delete';
   const trimmed = name.trim();
   const ready = !busy && (!renaming || (trimmed !== '' && [...trimmed].length <= 80));
 
@@ -117,7 +117,8 @@ export function ProjectQuestionDialog({
     setBusy(true);
     setError(null);
     try {
-      if (!renaming) await onRemove();
+      if (deleting) await onDelete?.();
+      else if (!renaming) await onRemove();
       else if (trimmed !== project.name) await onRename(trimmed);
       onClose();
     } catch (err) {
@@ -134,22 +135,32 @@ export function ProjectQuestionDialog({
       }}
       size="sm"
       initialFocus={renaming ? 'input' : undefined}
-      title={renaming ? t('start.renameTitle') : t('start.removeTitle', { name: project.name })}
-      description={renaming ? undefined : t('start.removeHint')}
+      title={
+        renaming
+          ? t('start.renameTitle')
+          : deleting
+            ? t('start.deleteTitle', { name: project.name })
+            : t('start.removeTitle', { name: project.name })
+      }
+      description={renaming ? undefined : deleting ? t('start.deleteHint') : t('start.removeHint')}
       footer={
         <>
           <Button disabled={busy} onClick={onClose}>
             {t('common.cancel')}
           </Button>
           <Button
-            variant="primary"
+            variant={deleting ? 'danger' : 'primary'}
             disabled={!ready}
             data-agent-confirm={
-              renaming ? 'Renames this project' : 'Removes this project from the list'
+              renaming
+                ? 'Renames this project'
+                : deleting
+                  ? 'Permanently deletes this project folder from disk'
+                  : 'Removes this project from the list'
             }
             onClick={() => void submit()}
           >
-            {t(renaming ? 'start.renameAction' : 'common.remove')}
+            {t(renaming ? 'start.renameAction' : deleting ? 'start.deleteAction' : 'common.remove')}
           </Button>
         </>
       }

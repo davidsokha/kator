@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -279,23 +279,34 @@ export function probeCodexModelCatalog(input: {
   }).catch(() => []);
 }
 
-function probeClaudeVersion(executable: string, env: NodeJS.ProcessEnv): string | undefined {
-  try {
-    const output = execFileSync(executable, ['--version'], {
-      windowsHide: true,
-      env: {
-        ...windowsProbeEnv(env),
-        PATH: env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
-        HOME: env['HOME'] ?? os.homedir(),
-        LANG: env['LANG'] ?? 'C.UTF-8',
+function probeClaudeVersion(
+  executable: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile(
+      executable,
+      ['--version'],
+      {
+        windowsHide: true,
+        env: {
+          ...windowsProbeEnv(env),
+          PATH: env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
+          HOME: env['HOME'] ?? os.homedir(),
+          LANG: env['LANG'] ?? 'C.UTF-8',
+        },
+        encoding: 'utf8',
+        timeout: 4000,
       },
-      encoding: 'utf8',
-      timeout: 4000,
-    });
-    return output.match(/\b(\d+\.\d+\.\d+)\b/)?.[1];
-  } catch {
-    return undefined;
-  }
+      (err, stdout) => {
+        if (err || typeof stdout !== 'string') {
+          resolve(undefined);
+          return;
+        }
+        resolve(stdout.match(/\b(\d+\.\d+\.\d+)\b/)?.[1]);
+      },
+    );
+  });
 }
 
 const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -472,18 +483,29 @@ async function probeAcpModelCatalog(input: {
   return new Promise((resolve) => {
     let settled = false;
     let buffer = '';
-    const child = spawn(input.executable, args, {
-      cwd: tmpDir,
-      env,
-      stdio: ['pipe', 'pipe', 'ignore'],
-      windowsHide: true,
-    });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(input.executable, args, {
+        cwd: tmpDir,
+        env,
+        stdio: ['pipe', 'pipe', 'ignore'],
+        windowsHide: true,
+      });
+    } catch {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch {
+        // Ignore post-failure temp lock.
+      }
+      resolve([]);
+      return;
+    }
     const finish = (models: readonly ProviderModelOption[]): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       try {
-        child.stdin.end();
+        child.stdin?.end();
       } catch {
         // Ignore already-closed stdin.
       }
@@ -497,13 +519,14 @@ async function probeAcpModelCatalog(input: {
     };
     const timer = setTimeout(() => finish([]), 15_000);
     const send = (payload: Record<string, unknown>): void => {
-      if (!child.stdin.destroyed && child.stdin.writable) {
+      if (child.stdin && !child.stdin.destroyed && child.stdin.writable) {
         child.stdin.write(`${JSON.stringify(payload)}\n`);
       }
     };
+    child.stdin?.on('error', () => finish([]));
     child.on('error', () => finish([]));
     child.on('exit', () => finish([]));
-    child.stdout.on('data', (chunk: Buffer | string) => {
+    child.stdout?.on('data', (chunk: Buffer | string) => {
       buffer += chunk.toString();
       let newline = buffer.indexOf('\n');
       while (newline >= 0) {
@@ -548,22 +571,17 @@ export async function loadProviderCatalog(
   policy: ProviderRuntimePolicy,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<readonly ProviderCatalogEntry[]> {
-  const entries: ProviderCatalogEntry[] = [];
-  if (policy.localProfiles?.codex && policy.codexExecutablePath) {
-    const models = await probeCodexModelCatalog({
-      executable: policy.codexExecutablePath,
-      env,
-      configDir: policy.localProfiles.codex.configDir,
-    });
-    if (models.length > 0) entries.push({ provider: 'codex', models });
-  }
-  if (policy.localProfiles?.claude && policy.claudeExecutablePath) {
-    entries.push({
-      provider: 'claude',
-      models: claudeModelCatalog(probeClaudeVersion(policy.claudeExecutablePath, env)),
-    });
-  }
-  const [opencodeModels, antigravityModels] = await Promise.all([
+  const [codexModels, claudeVersion, opencodeModels, antigravityModels] = await Promise.all([
+    policy.localProfiles?.codex && policy.codexExecutablePath
+      ? probeCodexModelCatalog({
+          executable: policy.codexExecutablePath,
+          env,
+          configDir: policy.localProfiles.codex.configDir,
+        })
+      : Promise.resolve([]),
+    policy.localProfiles?.claude && policy.claudeExecutablePath
+      ? probeClaudeVersion(policy.claudeExecutablePath, env)
+      : Promise.resolve(undefined),
     policy.opencodeExecutablePath
       ? probeAcpModelCatalog({
           provider: 'opencode',
@@ -579,6 +597,11 @@ export async function loadProviderCatalog(
         })
       : Promise.resolve([]),
   ]);
+  const entries: ProviderCatalogEntry[] = [];
+  if (codexModels.length > 0) entries.push({ provider: 'codex', models: codexModels });
+  if (policy.localProfiles?.claude && policy.claudeExecutablePath) {
+    entries.push({ provider: 'claude', models: claudeModelCatalog(claudeVersion) });
+  }
   if (opencodeModels.length > 0) entries.push({ provider: 'opencode', models: opencodeModels });
   if (antigravityModels.length > 0) {
     entries.push({ provider: 'antigravity', models: antigravityModels });

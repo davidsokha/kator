@@ -132,7 +132,8 @@ async function main(): Promise<void> {
   const stateDir = resolveStateDir();
   setMediaCacheProfile(readPreviewStorage(stateDir));
   let providers = launcherProviderOptions();
-  let providerCatalog = await loadProviderCatalog(providers.policy);
+  let providerCatalog: Awaited<ReturnType<typeof loadProviderCatalog>> = [];
+  let catalogGeneration = 0;
 
   const library = defaultProjectLibrary(stateDir);
   void library.refreshDrives();
@@ -277,8 +278,11 @@ async function main(): Promise<void> {
     hasModels: (kind) => providerCatalog.some((entry) => entry.provider === kind),
     isAvailable: (kind) => providers.adapters.some((adapter) => adapter.kind === kind),
     onChanged: async () => {
+      const generation = ++catalogGeneration;
       providers = launcherProviderOptions();
-      providerCatalog = await loadProviderCatalog(providers.policy);
+      const loaded = await loadProviderCatalog(providers.policy);
+      if (generation !== catalogGeneration) return;
+      providerCatalog = loaded;
       handle.currentRuntime()?.sessionManager.setProviders({ ...providers, providerCatalog });
     },
   });
@@ -289,6 +293,10 @@ async function main(): Promise<void> {
       : undefined,
     {
       library,
+      providers: () => ({
+        availableProviders: providers.adapters.map((a) => a.kind),
+        providerCatalog,
+      }),
       localModels,
       diagnostics,
       telemetry,
@@ -337,6 +345,17 @@ async function main(): Promise<void> {
   }
 
   let shuttingDown = false;
+  // Probe local provider CLIs in the background so the desktop window opens immediately.
+  const initialCatalogGeneration = ++catalogGeneration;
+  void loadProviderCatalog(providers.policy)
+    .then((loaded) => {
+      if (shuttingDown || initialCatalogGeneration !== catalogGeneration) return;
+      providerCatalog = loaded;
+      handle.currentRuntime()?.sessionManager.setProviders({ ...providers, providerCatalog });
+    })
+    .catch(() => {
+      // Keep the empty catalog if background probing fails.
+    });
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;

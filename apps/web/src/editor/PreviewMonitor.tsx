@@ -36,6 +36,7 @@ import {
   PlayIcon,
   SkipBackIcon,
   SkipForwardIcon,
+  FilmIcon,
   SlidersIcon,
   StepBackIcon,
   StepForwardIcon,
@@ -195,10 +196,14 @@ export interface PreviewMonitorProps {
   readonly onOpenGroup?: ((groupId: string) => void) | undefined;
   readonly inspectorOpen?: boolean | undefined;
   readonly onToggleInspector?: (() => void) | undefined;
+  readonly timelineOpen?: boolean | undefined;
+  readonly onToggleTimeline?: (() => void) | undefined;
   /** Normalized OCR subtitle area shown when the Transcript tab is open. */
   readonly ocrRegion?: OcrRegion | undefined;
   readonly ocrRegionActive?: boolean | undefined;
   readonly onOcrRegionChange?: ((region: OcrRegion) => void) | undefined;
+  /** True while an agent turn is actively running. */
+  readonly agentBusy?: boolean | undefined;
 }
 
 const COORDINATED_START_TIMEOUT_MS = 500;
@@ -632,6 +637,7 @@ const MuteButton = memo(function MuteButton({
 export function PreviewMonitor({
   proxyPreparation,
   onOpenPreviewStorage,
+  agentBusy = false,
   project: savedProject,
   playhead: committedPlayhead,
   playbackClock,
@@ -665,6 +671,8 @@ export function PreviewMonitor({
   onSelectClip,
   inspectorOpen,
   onToggleInspector,
+  timelineOpen,
+  onToggleTimeline,
   ocrRegion,
   ocrRegionActive = false,
   onOcrRegionChange,
@@ -788,7 +796,18 @@ export function PreviewMonitor({
   const zOrder = project ? compositionZOrder(project, playhead) : undefined;
   // A piece of a group that is placed as one picture is drawn into that, never as the main one.
   const isBoxed = (item: ActivePreviewClip) => Boolean(item.clip.piece?.boxed);
-  const active = activeVisualClips.find((item) => !isBoxed(item)) ?? null;
+  // Keep the currently playing primary clip stable across alternating-track transitions (e.g. V2
+  // overlapping an incoming V1 clip) so its decoder is never torn down and remounted mid-clip.
+  const stickyPrimaryClipIdRef = useRef<string | null>(null);
+  const active =
+    (stickyPrimaryClipIdRef.current
+      ? activeVisualClips.find(
+          (item) => item.clip.id === stickyPrimaryClipIdRef.current && !isBoxed(item),
+        )
+      : undefined) ??
+    activeVisualClips.find((item) => !isBoxed(item)) ??
+    null;
+  stickyPrimaryClipIdRef.current = active?.clip.id ?? null;
   const primaryZIndex = active ? (zOrder?.get(active.clip.id) ?? 0) : 0;
   const extraVisualClips = activeVisualClips.filter((item) => item !== active);
   const activeAudioClips = findClipsOnTrackKind(
@@ -805,7 +824,7 @@ export function PreviewMonitor({
     project?.tracks.findIndex((track) => track.id === item.clip.trackId) ?? -1;
   const upcomingVisualClips = isPlaying
     ? findClipsOnTrackKind(project, playhead, playheadSeconds, 'video', sounds, lookahead).filter(
-        (item) => isBoxed(item) || (active !== null && trackIndex(item) > trackIndex(active)),
+        (item) => isBoxed(item) || (active !== null && item.clip.trackId !== active.clip.trackId),
       )
     : [];
   const upcomingAudioClips = isPlaying
@@ -972,29 +991,47 @@ export function PreviewMonitor({
   const activeAudioId = activeAudio?.clip.id ?? null;
   const transportDisabled = !project || durationSeconds <= 0;
 
-  // Double-buffer the primary video: while playing, the next clip on the same picture track is
-  // loaded and pre-seeked in the other slot. At a cut the slots swap instead of seeking the
-  // playing element to a new source time, so the next clip starts without a seek stall.
-  const primaryVideoClips = (() => {
-    if (!project || !active || !isVideoClip) return [];
+  // Double-buffer the primary video: while playing, the next clip to become primary (whether
+  // overlapping from an adjacent transition track like V1<->V2 or following on any picture track)
+  // is loaded and pre-seeked in the other slot so transitions hand off without a seek stall.
+  const nextPrimaryVideoClip = (() => {
+    if (!project || !active || !isVideoClip) return null;
     const mediaById = new Map(project.media.map((item) => [item.id, item]));
-    return project.clips
-      .filter(
-        (clip) =>
-          clip.trackId === active.clip.trackId &&
-          !isSheet(clip) &&
-          !clip.missing &&
-          mediaById.get(clip.mediaId)?.kind === 'video',
-      )
+    const hiddenTracks = new Set(
+      project.tracks.filter((track) => track.hidden).map((track) => track.id),
+    );
+    const activeEnd = active.startSeconds + active.durationSeconds;
+    const candidates = project.clips.filter(
+      (clip) =>
+        clip.id !== active.clip.id &&
+        !hiddenTracks.has(clip.trackId) &&
+        !clip.piece?.boxed &&
+        !isSheet(clip) &&
+        !clip.missing &&
+        mediaById.get(clip.mediaId)?.kind === 'video',
+    );
+    // Prefer a clip already overlapping the end of `active` (e.g. a V1<->V2 transition partner).
+    const overlapping = candidates
+      .filter((clip) => {
+        const start = rationalTimeToSeconds(clip.startTime);
+        const end = start + rationalTimeToSeconds(clip.durationTime);
+        return start <= activeEnd + 1e-6 && end > activeEnd + 1e-6;
+      })
       .sort(
         (a, b) =>
           rationalTimeToSeconds(a.startTime) - rationalTimeToSeconds(b.startTime) ||
           a.id.localeCompare(b.id),
       );
+    if (overlapping[0]) return overlapping[0];
+    const following = candidates
+      .filter((clip) => rationalTimeToSeconds(clip.startTime) >= activeEnd - 1e-6)
+      .sort(
+        (a, b) =>
+          rationalTimeToSeconds(a.startTime) - rationalTimeToSeconds(b.startTime) ||
+          a.id.localeCompare(b.id),
+      );
+    return following[0] ?? null;
   })();
-  const activeVideoIndex = activeClipId
-    ? primaryVideoClips.findIndex((clip) => clip.id === activeClipId)
-    : -1;
   const preparedSlot = preparedSlotRef.current;
   let activeSlot: 0 | 1 = activeSlotRef.current;
   if (isPlaying && preparedSlot && preparedSlot.clipId === activeClipId) {
@@ -1003,9 +1040,9 @@ export function PreviewMonitor({
   }
   const standbySlot: 0 | 1 = activeSlot === 0 ? 1 : 0;
   let standbyInfo: StandbyClip | null = null;
-  if (isPlaying && isVideoClip && activeVideoIndex >= 0) {
-    const nextClip = primaryVideoClips[activeVideoIndex + 1];
-    if (nextClip) {
+  if (isPlaying && isVideoClip && active && nextPrimaryVideoClip) {
+    const nextClip = nextPrimaryVideoClip;
+    {
       const nextMedia = project?.media.find((item) => item.id === nextClip.mediaId);
       const resolved = resolveClipPreviewUrl(
         nextMedia,
@@ -1016,12 +1053,15 @@ export function PreviewMonitor({
       );
       if (resolved.previewUrl && !resolved.pendingProxyUrl) {
         const speed = nextClip.speed ?? 1;
-        const offsetSeconds = nextClip.sourceIn ? rationalTimeToSeconds(nextClip.sourceIn) : 0;
-        // Within a frame counts as contiguous: the playhead moves in whole frames, so a sub-frame
-        // gap between a source cut and the next clip is never shown as black.
-        const gapSeconds =
-          rationalTimeToSeconds(nextClip.startTime) - (activeClipStartSec + activeClipDurSec);
-        const contiguous = gapSeconds >= -frameStep / 2 && gapSeconds < frameStep + 1e-6;
+        const activeEnd = active.startSeconds + active.durationSeconds;
+        const nextStart = rationalTimeToSeconds(nextClip.startTime);
+        const overlapIntoNext = Math.max(0, activeEnd - nextStart);
+        const sourceInSec = nextClip.sourceIn ? rationalTimeToSeconds(nextClip.sourceIn) : 0;
+        const offsetSeconds = sourceInSec + overlapIntoNext * speed;
+        // Overlapping transition partners (gapSeconds < 0) and sub-frame cuts both hand off
+        // directly at activeEnd with zero black gap.
+        const gapSeconds = nextStart - activeEnd;
+        const contiguous = gapSeconds < frameStep + 1e-6;
         const firstFrame = clipAtSource(nextClip, offsetSeconds * 1000);
         standbyInfo = {
           clipId: nextClip.id,
@@ -1037,7 +1077,10 @@ export function PreviewMonitor({
           contiguous,
           frameStyle: framedPictureStyle(firstFrame, nextMedia, stage),
           picture: { clip: firstFrame, media: nextMedia },
-          opacity: nextClip.fades?.inMs ? 0 : (firstFrame.look?.opacity ?? 100) / 100,
+          opacity:
+            overlapIntoNext === 0 && nextClip.fades?.inMs
+              ? 0
+              : (firstFrame.look?.opacity ?? 100) / 100,
           blend: nextClip.blend ?? 'normal',
         };
       }
@@ -1585,13 +1628,19 @@ export function PreviewMonitor({
   if (standbyInfo) slotUrls[standbySlot] = standbyInfo.url;
 
   useLayoutEffect(() => {
-    videoRef.current = videoSlotRefs.current[activeSlot] ?? null;
+    const activeEl = videoSlotRefs.current[activeSlot] ?? null;
+    videoRef.current = activeEl;
+    // A standby slot that swapped into active is already decoded (readyState >= 2), so
+    // onLoadedData will not fire again; mark it loaded immediately so PreparingNotice stays off.
+    if (activeEl && mountedVideoUrl && activeEl.readyState >= 2) {
+      setLoadedVideoUrl(mountedVideoUrl);
+    }
     const other = videoSlotRefs.current[activeSlot === 0 ? 1 : 0];
     if (other) {
       other.pause();
       other.muted = true;
     }
-  }, [activeSlot, activePreviewUrl, isVideoClip]);
+  }, [activeSlot, activePreviewUrl, mountedVideoUrl, isVideoClip]);
 
   // Keep the approximate overlay visible across the scrub->commit transition until the
   // committed frame is presented (or a short safety timeout expires).
@@ -2325,25 +2374,46 @@ export function PreviewMonitor({
         if (hit?.group) onOpenGroup(hit.id);
       }}
     >
-      {onToggleInspector ? (
+      {onToggleInspector || onToggleTimeline ? (
         <div className="kator-preview-region__corner">
-          <ToggleButton
-            variant="ghost"
-            size="sm"
-            className="kator-btn--icon kator-preview-inspector-toggle"
-            pressed={Boolean(inspectorOpen)}
-            aria-label={t('preview.toggleInspectorAria')}
-            title={t('preview.toggleInspectorTitle')}
-            onClick={() => onToggleInspector()}
-          >
-            <span
-              className="kator-panel-toggle-icon"
-              data-crossed={inspectorOpen ? undefined : 'true'}
-              aria-hidden="true"
+          {onToggleInspector ? (
+            <ToggleButton
+              variant="ghost"
+              size="sm"
+              className="kator-btn--icon kator-preview-inspector-toggle"
+              pressed={Boolean(inspectorOpen)}
+              aria-label={t('preview.toggleInspectorAria')}
+              title={t('preview.toggleInspectorTitle')}
+              onClick={() => onToggleInspector()}
             >
-              <SlidersIcon size={16} />
-            </span>
-          </ToggleButton>
+              <span
+                className="kator-panel-toggle-icon"
+                data-crossed={inspectorOpen ? undefined : 'true'}
+                aria-hidden="true"
+              >
+                <SlidersIcon size={16} />
+              </span>
+            </ToggleButton>
+          ) : null}
+          {onToggleTimeline ? (
+            <ToggleButton
+              variant="ghost"
+              size="sm"
+              className="kator-btn--icon kator-preview-inspector-toggle"
+              pressed={Boolean(timelineOpen)}
+              aria-label={t('preview.toggleTimelineAria')}
+              title={t('preview.toggleTimelineTitle')}
+              onClick={() => onToggleTimeline()}
+            >
+              <span
+                className="kator-panel-toggle-icon"
+                data-crossed={timelineOpen ? undefined : 'true'}
+                aria-hidden="true"
+              >
+                <FilmIcon size={16} />
+              </span>
+            </ToggleButton>
+          ) : null}
         </div>
       ) : null}
       {nextVideoUrl ? (
@@ -2425,6 +2495,7 @@ export function PreviewMonitor({
             <div
               ref={stageRef}
               className={`kator-preview-stage ${zoom === 'fit' ? '' : 'kator-preview-stage--fixed'}`.trim()}
+              data-agent-working={agentBusy ? 'true' : undefined}
               style={
                 {
                   '--kator-stage-ratio': String(stage.width / stage.height),
@@ -2536,6 +2607,7 @@ export function PreviewMonitor({
                           onSeeking={() => setPrimaryBuffering(true)}
                           onLoadedData={() => setLoadedVideoUrl(mountedVideoUrl)}
                           onCanPlay={(event) => {
+                            setLoadedVideoUrl(mountedVideoUrl);
                             const video = event.currentTarget;
                             if (
                               !video.seeking &&

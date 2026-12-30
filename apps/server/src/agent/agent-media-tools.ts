@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type {
   CaptionCue,
   CaptionStyle,
+  LocalModelId,
   MediaAssetRecord,
   MediaBeats,
   OcrSampleResult,
@@ -45,6 +46,15 @@ export interface AgentCapabilitiesSnapshot {
   readonly translationProviderAvailable: boolean;
   /** Whether `make_clip` can draw a page on this computer now. */
   readonly generatedClipsAvailable?: boolean;
+  /** Pinned local AI packages available in Settings -> Local AI, with install state. */
+  readonly localModels?: readonly {
+    readonly id: LocalModelId;
+    readonly capability: string;
+    readonly name: string;
+    readonly installed: boolean;
+    readonly downloadable: boolean;
+    readonly downloadMb: number;
+  }[];
 }
 
 export interface AgentSubtitleStreamInfo {
@@ -131,6 +141,12 @@ export interface AgentMediaToolsHost {
   readonly generatedClips?: GeneratedClipMaker | undefined;
   readonly speech?: AgentSpeechMaker | undefined;
   readonly dubber?: AgentDubber | undefined;
+  installLocalModel?(modelId: LocalModelId): Promise<{
+    readonly status: 'already_installed' | 'installed';
+    readonly modelId: LocalModelId;
+    readonly name: string;
+    readonly downloadMb?: number;
+  }>;
   sampleOcr?(input: {
     readonly asset: MediaAssetRecord;
     readonly atMs: number;

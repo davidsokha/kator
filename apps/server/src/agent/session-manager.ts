@@ -19,6 +19,7 @@ import {
   type TranslationProviderKind,
 } from '@kator/contracts';
 import { getLiveProviderDescriptor } from './provider-descriptors.js';
+import { buildCreationPlaybook } from './video-production-guide.js';
 import { DiagnosticsStore } from '../diagnostics/diagnostics-store.js';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
 import { redactSensitiveText } from '../security.js';
@@ -495,7 +496,7 @@ export class SessionManager {
     }
 
     const reasoningEffort = normalizeReasoningEffort(input.reasoningEffort);
-    const { metadata } = this.projectManager.readState();
+    const { metadata, document } = this.projectManager.readState();
     const now = new Date().toISOString();
     const record: AgentSessionRecord = {
       sessionId,
@@ -549,10 +550,15 @@ export class SessionManager {
     const refining = this.resolveRefiningProposal(input.refiningProposalId, metadata);
     if (refining) this.refiningProposals.set(sessionId, refining.proposalId);
     const basePrompt = handoff ? withChatHandoff(handoff, input.prompt) : input.prompt;
-    const prompt =
+    let prompt =
       refining && input.provider !== 'mock'
         ? withRefiningProposalContext(refining, basePrompt)
         : basePrompt;
+    if (!refining && input.provider !== 'mock') {
+      if (document.tracks.every((track) => track.clips.length === 0)) {
+        prompt = `${buildCreationPlaybook(input.prompt)}\n\n${prompt}`;
+      }
+    }
     const turnPromise = this.executeTurn(adapter, record, prompt, controller.signal, pids);
     this.activeTurns.set(sessionId, { controller, pids, promise: turnPromise });
     return this.projectManager.store.getSession(sessionId) ?? record;
@@ -728,6 +734,42 @@ export class SessionManager {
     return seq;
   }
 
+  /** Safe, bounded UI hint for what a running tool is working on (never paths, HTML, or dialogue). */
+  private describeToolDetail(toolName: string, args: Record<string, unknown>): string | undefined {
+    if (toolName === 'make_clip') {
+      const name = typeof args['name'] === 'string' ? args['name'].replace(/\s+/g, ' ').trim() : '';
+      if (Array.isArray(args['previewAt']) && args['previewAt'].length > 0) {
+        return name ? `preview: ${name.slice(0, 40)}` : 'preview';
+      }
+      const seconds =
+        typeof args['seconds'] === 'number' && Number.isFinite(args['seconds'])
+          ? `${String(Math.round(args['seconds'] * 10) / 10)}s`
+          : '';
+      if (name) return seconds ? `${name.slice(0, 48)} · ${seconds}` : name.slice(0, 48);
+      if (typeof args['jobId'] === 'string' && args['jobId']) return 'waiting for render';
+      return undefined;
+    }
+    if (toolName === 'get_production_guide' && typeof args['topic'] === 'string') {
+      return args['topic'].slice(0, 32);
+    }
+    if (toolName === 'install_local_model' && typeof args['modelId'] === 'string') {
+      return args['modelId'].slice(0, 40);
+    }
+    if (toolName === 'make_speech' && Array.isArray(args['lines'])) {
+      const n = args['lines'].length;
+      return n === 1 ? '1 line' : `${String(n)} lines`;
+    }
+    if (toolName === 'propose_revision' && Array.isArray(args['commands'])) {
+      const n = args['commands'].length;
+      return n === 1 ? '1 edit' : `${String(n)} edits`;
+    }
+    if (toolName === 'get_edit_frames' && Array.isArray(args['atSeconds'])) {
+      const n = args['atSeconds'].length;
+      return n === 1 ? '1 frame' : `${String(n)} frames`;
+    }
+    return undefined;
+  }
+
   /** Runs one tool through the router, and records its events and diagnostics. */
   private async runTool(
     caller: ToolCaller,
@@ -740,7 +782,11 @@ export class SessionManager {
     const by = caller.provider
       ? { provider: caller.provider, agentOrigin: 'builtin' as const }
       : { agentOrigin: 'mcp' as const };
-    const callSeq = this.emit(caller.sessionId, 'tool.called', { toolName });
+    const detail = this.describeToolDetail(toolName, args);
+    const callSeq = this.emit(caller.sessionId, 'tool.called', {
+      toolName,
+      ...(detail ? { detail } : {}),
+    });
     const finish = (ok: boolean) => {
       // A tool can outlive a cancelled turn; the settled session gets no more events from it.
       const status = this.projectManager.store.getSession(caller.sessionId)?.status;
@@ -766,6 +812,7 @@ export class SessionManager {
         sessionId: caller.sessionId,
         toolName,
         args: effectiveArgs,
+        exportSource: caller.provider ? 'chat' : 'outside',
         permissionApproved: permissionApproved,
         allowCrossSessionReplace,
         signal,
@@ -901,13 +948,17 @@ export class SessionManager {
       return { isError: true, text: 'Read the project with get_project_summary before editing it' };
     }
     const projectId = this.projectManager.readState().metadata.projectId;
-    if (toolName.startsWith('ui_')) {
+    if (toolName.startsWith('ui_') || toolName === 'export_sequence') {
       this.bindUiClient(agent.agentId, projectId, this.uiClients.latest(projectId));
     }
     let reviewable: string | undefined;
     const callTool = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
       const result = await this.runTool(caller, name, input, true, false, signal);
-      if (name === 'get_project_summary' && input['cursor'] === undefined) {
+      if (
+        name === 'get_project_summary' &&
+        input['edit'] !== 'waiting' &&
+        input['cursor'] === undefined
+      ) {
         agent.readRevision = (result as { activeRevision: string }).activeRevision;
       }
       if (name === 'propose_revision' || name === 'assemble_rough_cut') {
@@ -923,6 +974,8 @@ export class SessionManager {
     const outcome = await callNativeKatorTool(
       {
         provider: 'agent',
+        canExport: true,
+        isOutside: true,
         sessionId: agent.agentId,
         baseRevision: baseRevision ?? '',
         callTool,
@@ -1052,8 +1105,10 @@ export class SessionManager {
           const allowed =
             toolName === 'listen_to_edit'
               ? this.projectManager.store.hasApprovedPermission(session.sessionId, toolName)
-              : // The window answers this one by the edit mode: only Full access allows it unasked.
-                toolName !== 'export_sequence' && this.autoApprovePermissions;
+              : // The window answers these by the edit mode: only Full access allows them unasked.
+                toolName !== 'export_sequence' &&
+                toolName !== 'install_local_model' &&
+                this.autoApprovePermissions;
           if (allowed) {
             approvedPermissions.add(toolName);
             return true;
@@ -1136,6 +1191,11 @@ export class SessionManager {
         this.emit(session.sessionId, 'session.completed', {
           message: result.message,
           proposalId: result.stagedProposal?.proposalId ?? null,
+          exportRequestedForProposalId:
+            result.stagedProposal &&
+            result.exportRequestedForProposalId === result.stagedProposal.proposalId
+              ? result.stagedProposal.proposalId
+              : null,
         });
         const costProvenance =
           result.usage.available && result.usage.estimatedCostUsd !== null

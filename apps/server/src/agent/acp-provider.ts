@@ -743,6 +743,9 @@ export class AcpCliAdapter implements ProviderAdapter {
       return {
         threadId: ctx.threadId,
         message: result.message,
+        ...(state.exportRequestedForProposalId
+          ? { exportRequestedForProposalId: state.exportRequestedForProposalId }
+          : {}),
         ...(state.stagedProposal ? { stagedProposal: state.stagedProposal } : {}),
         usage: result.usage,
         exitCode: result.exitCode,

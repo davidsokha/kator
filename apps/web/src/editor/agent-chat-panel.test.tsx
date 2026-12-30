@@ -238,6 +238,25 @@ describe('AgentChatPanel', () => {
     expect(props.onReviewProposal).not.toHaveBeenCalled();
   });
 
+  it('says that the export waits for this edit, and only while it can be accepted', () => {
+    const queued = 'The export starts after you accept this edit.';
+    renderPanel({ messages: MESSAGES, queuedExportProposalId: 'prop-1' });
+    expect(screen.getByText(queued)).toBeTruthy();
+    cleanup();
+    renderPanel({ messages: MESSAGES, queuedExportProposalId: 'prop-1', activeRevision: 'rev-9' });
+    expect(screen.queryByText(queued)).toBeNull();
+    cleanup();
+    renderPanel({ messages: MESSAGES, queuedExportProposalId: 'other' });
+    expect(screen.queryByText(queued)).toBeNull();
+    cleanup();
+    renderPanel({
+      messages: MESSAGES,
+      queuedExportProposalId: 'prop-1',
+      applyingProposalId: 'prop-1',
+    });
+    expect(screen.getByText('Applying the edit. The export starts next.')).toBeTruthy();
+  });
+
   it('requires review for warnings', () => {
     renderPanel({
       messages: MESSAGES,

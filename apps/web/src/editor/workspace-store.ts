@@ -64,7 +64,7 @@ import { spaceAround } from './picture-layout.js';
 
 export const LAYOUT_LIMITS = {
   /** The left column, which shows the media or the agent. */
-  mediaWidth: { default: 280, min: 240, max: 520 },
+  mediaWidth: { default: 280, min: 240, max: 1400 },
   inspectorWidth: { default: 320, min: 240, max: 480 },
   /** The same panel while it holds the script table. */
   scriptWidth: { default: 640, min: 400, max: 1100 },

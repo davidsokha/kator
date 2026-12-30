@@ -314,3 +314,69 @@ it('lists recent projects, including one that has moved', async () => {
   fs.renameSync(project, `${project}-moved`);
   expect((await run('list', [])).out).toContain('Film (not found)');
 });
+
+it('creates, remembers and unlocks a named project with a custom stage', async () => {
+  const folder = path.join(root, 'New.kator');
+  for (const flags of [
+    ['--width', '100'],
+    ['--width', '101', '--height', '1080'],
+  ])
+    expect((await json('create', [folder, ...flags])).body.ok).toBe(false);
+  expect(
+    (await json('create', [folder, '--name', 'Film', '--width', '1080', '--height', '1920'])).body,
+  ).toMatchObject({ version: 1, ok: true, name: 'Film', width: 1080, height: 1920, assets: 0 });
+  expect((await json('list', [])).body.projects).toContainEqual(
+    expect.objectContaining({ name: 'Film' }),
+  );
+  expect((await json('create', [folder])).body.ok).toBe(false);
+  openProjectFolder({ projectDir: folder, stateDir }).manager.close();
+});
+it('creates a project from media and overrides the stage', async () => {
+  const result = await json('create', [
+    path.join(root, 'WithMedia'),
+    '--media',
+    path.join(base, 'media'),
+    '--width',
+    '1080',
+    '--height',
+    '1920',
+  ]);
+  expect(result.body).toMatchObject({ ok: true, width: 1080, height: 1920 });
+  expect(result.body.assets).toBeGreaterThan(0);
+});
+
+it('reads live providers before a project is open', async () => {
+  const token = 'library-providers-test-0123456789abcdef';
+  let enabled = false;
+  const handle = await startLocalServer(createDefaultServerConfig(0, token), undefined, {
+    library: new ProjectLibrary({
+      stateDir,
+      projectsDir: root,
+      roots: [],
+      exportsDir: path.join(root, 'Exports'),
+    }),
+    providers: () => ({ availableProviders: enabled ? ['mock'] : [], providerCatalog: [] }),
+    createSessionManager: () => {
+      throw new Error('No project');
+    },
+  });
+  try {
+    const read = async () =>
+      (
+        await fetch(handle.url + '/api/library', { headers: { authorization: 'Bearer ' + token } })
+      ).json();
+    expect(await read()).toMatchObject({
+      projectId: null,
+      availableProviders: [],
+      providerCatalog: [],
+    });
+    enabled = true;
+    expect(await read()).toMatchObject({
+      projectId: null,
+      availableProviders: ['mock'],
+      providerCatalog: [],
+    });
+  } finally {
+    await handle.close();
+  }
+});

@@ -10,6 +10,7 @@ import {
   KATOR_NATIVE_TOOLS,
   nativeTools,
   type NativeToolOutcome,
+  type NativeTurnState,
 } from './cli-runner.js';
 import type { ProviderAdapter, ProviderTurnContext } from './provider-adapter.js';
 import { SessionManager } from './session-manager.js';
@@ -45,12 +46,14 @@ describe('export_sequence', () => {
 
   async function run(
     answer: boolean | null,
-    calls: (ctx: ProviderTurnContext) => Promise<NativeToolOutcome>,
+    calls: (ctx: ProviderTurnContext, state: NativeTurnState) => Promise<NativeToolOutcome>,
   ) {
     let outcome!: NativeToolOutcome;
+    const state: NativeTurnState = { toolCalls: 0 };
     const turn = async (ctx: ProviderTurnContext) => {
-      outcome = await calls(ctx);
+      outcome = await calls(ctx, state);
       return {
+        ...state,
         ...{ threadId: 't', message: 'ok', providerResumable: false, providerSessionRef: null },
         usage: { available: false, inputTokens: null, outputTokens: null, estimatedCostUsd: null },
       };
@@ -87,15 +90,19 @@ describe('export_sequence', () => {
     }
     await sm.waitForSessionSettled(sessionId);
     uiClients.close();
-    return { outcome, sent };
+    const completed = sm
+      .getSessionSnapshot(sessionId)
+      .events.find((e) => e.type === 'session.completed')?.payload;
+    return { outcome, sent, completed };
   }
   const ask = (ctx: ProviderTurnContext) =>
     callNativeKatorTool(ctx, { toolCalls: 0 }, 'export_sequence', {});
 
   it('asks first, and then lets the window of the chat start it', async () => {
-    const { outcome, sent } = await run(true, ask);
+    const { outcome, sent, completed } = await run(true, ask);
+    expect(completed?.['exportRequestedForProposalId']).toBeNull();
     expect(outcome).toMatchObject({ isError: false });
-    expect(sent).toEqual([{ tool: 'start_export' }]);
+    expect(sent).toEqual([{ tool: 'start_export', source: 'chat' }]);
   });
 
   it('starts nothing when the user declines', async () => {
@@ -106,7 +113,7 @@ describe('export_sequence', () => {
 
   it('cannot name a folder', async () => {
     let refused = false;
-    const { sent } = await run(true, async (ctx) => {
+    const { sent } = await run(null, async (ctx) => {
       try {
         const outcome = await callNativeKatorTool(ctx, { toolCalls: 0 }, 'export_sequence', {
           outputDirectory: '/tmp',
@@ -122,28 +129,41 @@ describe('export_sequence', () => {
     expect(sent).toEqual([]);
   });
 
-  it('is refused without a question while the edit of the turn is not in the project', async () => {
-    const { outcome, sent } = await run(null, (ctx) =>
-      callNativeKatorTool(
-        ctx,
-        { toolCalls: 1, stagedProposal: {} as ProposalRecord },
-        'export_sequence',
-        {},
-      ),
-    );
-    expect(outcome.isError).toBe(true);
-    expect(outcome.text).toContain('ask for the export again');
+  it('defers export for the approved edit without dispatching', async () => {
+    const { outcome, sent, completed } = await run(true, (ctx, state) => {
+      state.stagedProposal = { proposalId: 'p' } as ProposalRecord;
+      return callNativeKatorTool(ctx, state, 'export_sequence', {});
+    });
+    expect(completed).toMatchObject({ proposalId: 'p', exportRequestedForProposalId: 'p' });
+    expect(JSON.parse(outcome.text)).toEqual({
+      ok: true,
+      state: { started: false, afterEdit: true },
+    });
     expect(sent).toEqual([]);
   });
-
-  it('is not for outside agents, even when they have a window', async () => {
-    expect(KATOR_NATIVE_TOOLS.map(({ name }): string => name)).not.toContain('export_sequence');
-    expect(KATOR_NATIVE_INSTRUCTIONS).not.toContain('export_sequence');
-    expect(nativeTools().map(({ name }) => name)).toContain('export_sequence');
+  it('refuses during staging', async () => {
+    const { outcome } = await run(null, (ctx) =>
+      callNativeKatorTool(ctx, { toolCalls: 1, proposalInFlight: true }, 'export_sequence', {}),
+    );
+    expect(outcome.isError).toBe(true);
+  });
+  it('offers export once and labels outside requests for editor enforcement', async () => {
+    expect(KATOR_NATIVE_TOOLS.map((t) => t.name)).toContain('export_sequence');
+    expect(KATOR_NATIVE_INSTRUCTIONS).toContain('export_sequence');
+    expect(nativeTools().filter((t) => t.name === 'export_sequence')).toHaveLength(1);
     expect(chatInstructions()).toContain('export_sequence');
-    const sm = new SessionManager(project.manager, { adapters: [], autoApprovePermissions: true });
-    expect(
-      await sm.callOutsideTool({ agentId: 'agent-1', name: 'Outside' }, 'export_sequence', {}),
-    ).toMatchObject({ isError: true, text: 'Tool unavailable' });
+    const sm = new SessionManager(project.manager, { adapters: [] });
+    const target = { projectId: project.metadata.projectId, clientId: TARGET };
+    sm.uiClients.register(target);
+    try {
+      const agent = { agentId: 'agent-1', name: 'Outside' };
+      const pending = sm.callOutsideTool(agent, 'export_sequence', {});
+      const [request] = await sm.uiClients.poll(target);
+      expect(request?.command).toEqual({ tool: 'start_export', source: 'outside' });
+      sm.uiClients.submitResult(target, request!.commandId, { ok: true, state: { started: true } });
+      expect((await pending).isError).toBe(false);
+    } finally {
+      sm.uiClients.close();
+    }
   });
 });

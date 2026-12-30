@@ -748,9 +748,11 @@ await input.next();
       expect(
         (threadStart!['in'].params.dynamicTools as { name: string }[]).map((tool) => tool.name),
       ).toEqual([
+        'export_sequence',
         'get_project_summary',
         'get_revision',
         'get_capabilities',
+        'get_production_guide',
         'list_checkpoints',
         'get_local_tasks',
         'list_audio_tracks',
@@ -782,7 +784,7 @@ await input.next();
         'ui_select_clip',
         'ui_select_media',
         'ui_open_tab',
-        'export_sequence',
+        'install_local_model',
       ]);
       const turnStart = codexEntries.find((entry) => entry['in']?.method === 'turn/start');
       expect(turnStart!['in'].params).toMatchObject({ model: 'gpt-test', effort: 'high' });
@@ -846,9 +848,11 @@ await input.next();
       expect(claudeEntries[0]!['env']).toEqual({ ENABLE_TOOL_SEARCH: 'false' });
       expect(claudeEntries[0]!['envKeys']).not.toContain('ANTHROPIC_API_KEY');
       expect(claudeEntries.find((entry) => entry['tools'])!['tools']).toEqual([
+        'export_sequence',
         'get_project_summary',
         'get_revision',
         'get_capabilities',
+        'get_production_guide',
         'list_checkpoints',
         'get_local_tasks',
         'list_audio_tracks',
@@ -880,7 +884,7 @@ await input.next();
         'ui_select_clip',
         'ui_select_media',
         'ui_open_tab',
-        'export_sequence',
+        'install_local_model',
       ]);
       const calls = claudeEntries.filter((entry) => entry['call']).map((entry) => entry['call']);
       expect(calls.map((call) => call.result.isError)).toEqual([false, false, false, true]);

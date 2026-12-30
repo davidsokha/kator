@@ -16,6 +16,7 @@ export interface MockScenario {
     | 'propose_stale_or_invalid'
     | 'ui_navigate';
   readonly commands?: readonly EditCommand[];
+  readonly exportAfterStage?: boolean;
   readonly delayMs?: number;
   readonly resumable?: boolean;
   /** UI tool calls made before any proposal; with `ui_navigate`, the turn stops after them. */
@@ -136,10 +137,25 @@ export class MockProviderAdapter implements ProviderAdapter {
       commands,
     })) as ProposalRecord;
 
+    let exportRequestedForProposalId: string | undefined;
+    if (scenario.exportAfterStage) {
+      const exportAllowed = await ctx.requestPermission(
+        'export_sequence',
+        'mock: export the video',
+        'propose',
+      );
+      if (exportAllowed) {
+        exportRequestedForProposalId = proposal.proposalId;
+      }
+    }
+
     return {
       threadId: ctx.threadId,
-      message: `Staged proposal ${proposal.proposalId} (${proposal.status})`,
+      message: exportRequestedForProposalId
+        ? `Staged proposal ${proposal.proposalId} (${proposal.status}) and queued export`
+        : `Staged proposal ${proposal.proposalId} (${proposal.status})`,
       stagedProposal: proposal,
+      ...(exportRequestedForProposalId ? { exportRequestedForProposalId } : {}),
       providerResumable: Boolean(scenario.resumable),
       providerSessionRef: scenario.resumable ? `mock-ref-${ctx.threadId}` : null,
       usage: {

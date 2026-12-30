@@ -1,3 +1,4 @@
+export { MAX_EDIT_COMMANDS } from '@kator/contracts';
 export {
   TITLE_PACK_DEFAULTS,
   TITLE_PACK_IDS,

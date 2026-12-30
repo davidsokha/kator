@@ -32,7 +32,7 @@
   --kator-preview-surround: #141414;
   /* Monitor backdrop: the same surface as the panels, so the monitor reads as part of the
      workspace; the frame edge line keeps a black frame visible against it. */
-  --kator-preview-backdrop: var(--kator-surface-elevated);
+  --kator-preview-backdrop: var(--kator-surface-base);
   --kator-surface-base: #1a1a1a;
   --kator-surface-subtle: #222222;
   --kator-surface-elevated: #2a2a2a;
@@ -203,6 +203,12 @@
   --kator-home-gutter: clamp(16px, 2.8vw, 40px);
   --kator-media-width: 280px;
   --kator-inspector-width: 320px;
+  --kator-aura-c1: #4285f4;
+  --kator-aura-c2: #24c1e0;
+  --kator-aura-c3: #34a853;
+  --kator-aura-c4: #fbbc04;
+  --kator-aura-c5: #d96570;
+  --kator-aura-c6: #9b72cb;
 }
 
 :root[data-theme='light'] {

@@ -59,16 +59,89 @@
   align-items: center;
   gap: var(--kator-space-3);
   padding: 0 var(--kator-space-3);
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
   border-bottom: 1px solid var(--kator-border-subtle);
   min-width: 0;
 }
 
-/* On the home screen the bar and the page are one surface, with the mark on the page's edge. */
+.kator-editor-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: visible;
+}
+
+/* On the home screen the bar joins the main surface. */
 .kator-editor-header--home {
-  padding-inline-start: var(--kator-home-gutter);
   border-bottom-color: transparent;
   background-color: var(--kator-surface-base);
+}
+
+/* When the persistent projects sidebar is open, extend its width seamlessly up into the titlebar. */
+.kator-editor-header--projects-sidebar {
+  grid-template-columns: var(--kator-projects-sidebar-width, 264px) minmax(0, 1fr) auto;
+  padding-inline-start: 0;
+}
+
+.kator-projects-resize-handle {
+  position: relative;
+  z-index: 25;
+  flex: none;
+  width: 8px;
+  margin-top: -44px;
+  margin-inline: -4px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.kator-projects-resize-handle::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background-color: transparent;
+  transition: background-color var(--kator-duration-fast) var(--kator-ease-standard);
+}
+
+.kator-projects-resize-handle:hover::after,
+.kator-projects-resize-handle:focus-visible::after {
+  background-color: var(--kator-text-muted);
+}
+
+.kator-projects-resize-handle:focus-visible {
+  outline: none;
+}
+
+.kator-editor-header--projects-sidebar .kator-editor-header__left {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: calc(100% + 1px);
+  margin-bottom: -1px;
+  padding-inline: var(--kator-space-3);
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-editor-header--projects-sidebar .kator-editor-header__center {
+  justify-self: start;
+  padding-inline-start: var(--kator-space-2);
+}
+
+@media (max-width: 720px) {
+  .kator-editor-header--projects-sidebar {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    padding-inline-start: var(--kator-space-3);
+  }
+
+  .kator-editor-header--projects-sidebar .kator-editor-header__left {
+    width: auto;
+    height: auto;
+    padding-inline: 0;
+    background-color: transparent;
+  }
 }
 
 /* A long project name ends before the search field. */
@@ -222,6 +295,7 @@
 
 .kator-editor-columns {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: row;
   min-width: 0;
   min-height: 0;
@@ -241,7 +315,7 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
   overflow: hidden;
 }
 
@@ -295,7 +369,7 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
   overflow: hidden;
 }
 
@@ -346,7 +420,7 @@
   align-items: center;
   gap: var(--kator-space-2);
   padding: var(--kator-space-2) var(--kator-space-3);
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
 }
 
 .kator-source-monitor__title {
@@ -1329,7 +1403,7 @@
   gap: 6px;
   padding: var(--kator-space-2) var(--kator-space-3);
   border-top: 1px solid var(--kator-border-subtle);
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
   max-height: 50%;
   overflow: hidden;
 }
@@ -1883,6 +1957,12 @@
   background-color: var(--kator-preview-backdrop);
 }
 
+@property --kator-aura-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
 .kator-preview-viewport {
   container-type: size;
   display: flex;
@@ -1890,7 +1970,7 @@
   justify-content: center;
   flex: 1 1 auto;
   min-height: 0;
-  padding: var(--kator-space-2);
+  padding: var(--kator-space-3);
   overflow: hidden;
 }
 
@@ -1912,8 +1992,8 @@
   flex-shrink: 0;
   margin: auto;
   gap: var(--kator-space-2);
-  /* Fit the project's stage shape inside the monitor: as wide as fits, never taller. */
-  width: min(100cqw, calc(100cqh * var(--kator-stage-ratio, 1.7778)));
+  /* Fit the project's stage shape inside the monitor with room for the outer aura/handles. */
+  width: min(calc(100cqw - 48px), calc((100cqh - 48px) * var(--kator-stage-ratio, 1.7778)));
   height: auto;
   aspect-ratio: var(--kator-stage-aspect, 16 / 9);
   padding: 0;
@@ -1924,14 +2004,56 @@
   overflow: visible;
 }
 
+/* Soft outer rainbow halo tightly hugging the preview box while the agent works. */
+.kator-preview-stage::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  z-index: -1;
+  border-radius: var(--kator-radius-md);
+  pointer-events: none;
+  opacity: 0;
+  filter: blur(18px);
+  background: conic-gradient(
+    from var(--kator-aura-angle),
+    var(--kator-aura-c1),
+    var(--kator-aura-c2),
+    var(--kator-aura-c3),
+    var(--kator-aura-c4),
+    var(--kator-aura-c5),
+    var(--kator-aura-c6),
+    var(--kator-aura-c1)
+  );
+  transition: opacity 240ms var(--kator-ease-standard);
+}
+
+.kator-preview-stage[data-agent-working='true']::before {
+  opacity: 0.72;
+  animation: kator-preview-aura-spin 3.5s linear infinite;
+}
+
+@keyframes kator-preview-aura-spin {
+  to {
+    --kator-aura-angle: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kator-preview-stage[data-agent-working='true']::before {
+    animation: none;
+  }
+}
+
 .kator-preview-stage__clip {
   position: absolute;
   inset: 0;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: var(--kator-space-2);
+  background-color: var(--kator-stage-canvas);
   overflow: hidden;
 }
 
@@ -1982,13 +2104,18 @@
 .kator-preview-controls {
   display: flex;
   flex-direction: column;
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
 }
 
 /* A row of its own: floated over the viewport, the button covered the picture's corner. */
 .kator-preview-region__corner {
-  align-self: flex-end;
-  margin: var(--kator-space-2) var(--kator-space-2) 0;
+  position: absolute;
+  top: var(--kator-space-2);
+  right: var(--kator-space-2);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
 }
 
 /* The panel trigger is only its icon: open shows the panel shape, closed crosses it out. */
@@ -2257,7 +2384,7 @@
   align-items: stretch;
   height: 28px;
   border-bottom: 1px solid var(--kator-border-subtle);
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
   flex-shrink: 0;
 }
 
@@ -2271,7 +2398,7 @@
   height: 100%;
   flex-shrink: 0;
   padding: 0 10px;
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
   border-right: 1px solid var(--kator-border-subtle);
   font-size: var(--kator-size-small);
   font-weight: 500;
@@ -2461,7 +2588,7 @@
   flex-shrink: 0;
   margin-bottom: -1px;
   padding: 0 6px 0 10px;
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
   border-right: 1px solid var(--kator-border-subtle);
   border-bottom: 1px solid var(--kator-border-subtle);
   font-size: var(--kator-size-small);
@@ -2612,7 +2739,7 @@
   align-items: stretch;
   justify-content: flex-start;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--kator-track-video) 42%, var(--kator-border-subtle));
+  border: none;
   border-radius: 3px;
   background-color: var(--kator-track-video-bg);
   color: var(--kator-text-primary);
@@ -2629,7 +2756,7 @@
 }
 
 .kator-timeline-clip:hover {
-  border-color: var(--kator-track-video);
+  filter: brightness(1.08);
 }
 
 .kator-timeline-clip__header {
@@ -2734,11 +2861,6 @@
 
 .kator-timeline-clip--audio {
   background-color: var(--kator-waveform-bg);
-  border-color: color-mix(in srgb, var(--kator-track-audio) 42%, var(--kator-border-subtle));
-}
-
-.kator-timeline-clip--audio:hover {
-  border-color: var(--kator-track-audio);
 }
 
 .kator-timeline-clip--audio .kator-timeline-clip__header {
@@ -2750,11 +2872,6 @@
 
 .kator-timeline-clip--overlay {
   background-color: var(--kator-track-overlay-bg);
-  border-color: color-mix(in srgb, var(--kator-track-overlay) 42%, var(--kator-border-subtle));
-}
-
-.kator-timeline-clip--overlay:hover {
-  border-color: var(--kator-track-overlay);
 }
 
 .kator-timeline-clip--overlay .kator-timeline-clip__header {
@@ -2767,8 +2884,7 @@
 }
 
 .kator-timeline-clip[aria-selected='true'] {
-  border-color: var(--kator-accent);
-  box-shadow: inset 0 0 0 1px var(--kator-accent);
+  box-shadow: inset 0 0 0 1.5px var(--kator-accent);
   z-index: 1;
 }
 
@@ -2892,14 +3008,47 @@
 .kator-chat-thread {
   display: flex;
   flex-direction: column;
-  gap: var(--kator-space-4);
+  gap: var(--kator-space-6);
   flex: 1 1 auto;
   min-height: 0;
   padding: var(--kator-space-3) var(--kator-space-3) var(--kator-space-4);
   overflow: auto;
   overscroll-behavior: contain;
-  font-size: var(--kator-size-title);
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.kator-chat-thread > * {
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
+}
+
+.kator-chat-md {
+  color: color-mix(in srgb, var(--kator-text-primary) 90%, transparent);
+}
+
+.kator-chat-md strong {
+  color: var(--kator-text-primary);
+  font-weight: var(--kator-weight-semibold);
+}
+
+.kator-chat-md p {
+  margin: 0 0 var(--kator-space-2);
+}
+
+.kator-chat-md p:last-child {
+  margin-bottom: 0;
+}
+
+.kator-chat-md ul,
+.kator-chat-md ol {
+  margin: var(--kator-space-2) 0;
+  padding-inline-start: 1.25em;
+}
+
+.kator-chat-md li + li {
+  margin-top: var(--kator-space-1);
 }
 
 .kator-chat-empty {
@@ -2951,20 +3100,20 @@
 }
 
 .kator-chat-suggestion {
+  --suggestion-accent: var(--kator-text-muted);
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--kator-space-2);
   width: 100%;
   min-height: 36px;
-  padding: var(--kator-space-2) 10px;
-  border: 1px solid transparent;
+  padding: 6px 10px 6px 8px;
+  border: none;
   border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-subtle);
   color: var(--kator-text-primary);
   text-align: left;
   font-family: inherit;
-  font-size: var(--kator-size-title);
+  font-size: var(--kator-size-base);
   font-weight: var(--kator-weight-medium);
   line-height: 1.35;
   cursor: pointer;
@@ -2973,13 +3122,38 @@
     transform var(--kator-duration-fast) var(--kator-ease-standard);
 }
 
+.kator-chat-suggestion[data-tone='video'] {
+  --suggestion-accent: var(--kator-track-video);
+}
+
+.kator-chat-suggestion[data-tone='audio'] {
+  --suggestion-accent: var(--kator-track-audio);
+}
+
+.kator-chat-suggestion[data-tone='captions'] {
+  --suggestion-accent: var(--kator-track-captions);
+}
+
+.kator-chat-suggestion__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--suggestion-accent);
+  flex: none;
+}
+
+.kator-chat-suggestion__label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .kator-settings__nav-item:active {
   transform: scale(0.985);
   transition-duration: 0ms;
 }
 
 .kator-chat-suggestion:hover {
-  background-color: var(--kator-surface-control);
+  background-color: var(--kator-surface-elevated);
 }
 
 .kator-chat-suggestion__arrow {
@@ -3128,8 +3302,45 @@
   transition: transform 140ms ease;
 }
 
-.kator-chat-trace[open] .kator-chat-trace__chevron {
+.kator-chat-trace[open] .kator-chat-trace__chevron,
+.kator-chat-step-group[open] > .kator-chat-step-group__summary .kator-chat-trace__chevron {
   transform: none;
+}
+
+.kator-chat-step-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+}
+
+.kator-chat-step-group__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--kator-size-base);
+  line-height: 1.4;
+  color: var(--kator-text-muted);
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--kator-radius-sm);
+}
+
+.kator-chat-step-group__summary .kator-chat-activity__icon {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 0;
+}
+
+.kator-chat-step-group__summary::-webkit-details-marker {
+  display: none;
+}
+
+.kator-chat-step-group__summary:hover {
+  color: var(--kator-text-primary);
+}
+
+.kator-chat-step-group__body {
+  padding-inline-start: var(--kator-space-4);
 }
 
 .kator-chat-trace__body {
@@ -3323,7 +3534,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--kator-space-2);
+  width: 100%;
+  max-width: 744px;
+  margin-inline: auto;
   padding: 0 var(--kator-space-3) var(--kator-space-3);
+  box-sizing: border-box;
   flex-shrink: 0;
 }
 
@@ -4270,7 +4485,7 @@
   display: flex;
   flex-direction: column;
   padding: 6px 4px 5px;
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
   border-left: 1px solid var(--kator-border-subtle);
   user-select: none;
   cursor: pointer;
@@ -4762,42 +4977,34 @@
   }
 }
 
-/* Too narrow for one row: playback moves below time and view options, and sides wrap cleanly before clipping. */
+/* Too narrow for one row: Play + timecode sit together on row 1, view options centered on row 2. */
 @container (max-width: 440px) {
   .kator-preview-transport {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--kator-space-2);
-  }
-
-  .kator-preview-transport__side {
-    overflow: visible;
-    max-width: 100%;
-    flex-wrap: wrap;
-  }
-
-  .kator-preview-transport__side--right {
-    order: 1;
+    justify-content: center;
+    gap: 6px var(--kator-space-3);
+    padding: 6px var(--kator-space-2);
   }
 
   .kator-preview-transport__group {
+    order: 0;
+    flex: 0 0 auto;
+    justify-content: center;
+  }
+
+  .kator-preview-transport__side {
+    order: 1;
+    overflow: visible;
+    max-width: 100%;
+  }
+
+  .kator-preview-transport__side--right {
     order: 2;
     flex: 1 0 100%;
     justify-content: center;
     flex-wrap: wrap;
-  }
-}
-
-/* Keep total duration visible on narrow preview panes; wrap cleanly onto two compact rows instead. */
-@container (max-width: 440px) {
-  .kator-preview-transport {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 4px var(--kator-space-2);
   }
 }
 
@@ -4828,9 +5035,19 @@
   min-height: 40px;
   padding: var(--kator-space-1) var(--kator-space-3);
   border-bottom: 1px solid var(--kator-border-subtle);
-  background-color: var(--kator-surface-elevated);
+  background-color: var(--kator-surface-base);
   contain: layout style;
   container: timeline-toolbar / inline-size;
+}
+
+.kator-timeline-toolbar .kator-btn.kator-timeline-toggle[aria-pressed='true'] {
+  background-color: transparent;
+  color: var(--kator-export);
+}
+
+.kator-timeline-toolbar .kator-btn.kator-timeline-toggle[aria-pressed='true']:hover:not(:disabled) {
+  background-color: var(--kator-surface-elevated);
+  color: var(--kator-export);
 }
 
 .kator-timeline-toolbar__group {
@@ -4849,6 +5066,25 @@
   flex-shrink: 0;
 }
 
+.kator-timeline-toolbar .kator-btn,
+.kator-timeline-toolbar .kator-segmented,
+.kator-timeline-toolbar .kator-timeline-proposal-stepper {
+  flex-shrink: 0;
+}
+
+.kator-timeline-toolbar .kator-segmented {
+  flex-wrap: nowrap;
+}
+
+.kator-timeline-toolbar .kator-chip {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* In a narrow toolbar the zoom slider leaves its two buttons. */
 @container timeline-toolbar (max-width: 700px) {
   .kator-timeline-toolbar .kator-timeline-zoom-slider {
@@ -4856,7 +5092,16 @@
   }
 }
 
+/* When reviewing a proposal in a narrow toolbar, drop the clip summary before squeezing the badge. */
+@container timeline-toolbar (max-width: 860px) {
+  .kator-timeline-toolbar:has(.kator-segmented) .kator-timeline-toolbar__summary {
+    display: none;
+  }
+}
+
 .kator-timeline-toolbar__summary {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   padding-left: var(--kator-space-1);
   color: var(--kator-text-muted);
@@ -5243,6 +5488,12 @@
   color: var(--kator-text-muted);
   font-size: var(--kator-size-title);
   line-height: 1.5;
+}
+
+.kator-chat-thread > * {
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
 }
 
 .kator-settings__row-heading {
@@ -6114,14 +6365,26 @@
   text-decoration: underline;
 }
 .chat-receipt {
-  font-size: var(--kator-size-title);
+  font-size: var(--kator-size-base);
   color: var(--kator-text-muted);
 }
 .chat-receipt summary {
-  display: flex;
+  display: inline-flex;
   gap: var(--kator-space-2);
   align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-subtle);
   cursor: pointer;
+  list-style: none;
+  transition: background-color var(--kator-duration-fast) var(--kator-ease-standard);
+}
+.chat-receipt summary::-webkit-details-marker {
+  display: none;
+}
+.chat-receipt summary:hover {
+  background-color: var(--kator-surface-elevated);
+  color: var(--kator-text-primary);
 }
 .chat-receipt[open] svg:last-child {
   transform: rotate(180deg);

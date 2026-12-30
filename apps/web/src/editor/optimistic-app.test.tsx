@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectSnapshotResponse, SessionSnapshotResponse } from '../agent-client.js';
 import { App } from '../App.js';
+import { StrictMode } from 'react';
 
 const TB = { rateNumerator: 30, rateDenominator: 1 };
 const f = (frames: number) => createRationalTime(String(frames), 30, 1);
@@ -166,7 +167,16 @@ class FakeServer {
   readonly exports: Record<string, unknown>[] = [];
   readonly exportAnswers: unknown[] = [];
   exportDone = false;
-  private exportAsked = false;
+  exportAsked = false;
+  exportSource: 'chat' | 'outside' = 'chat';
+  /** The turn that ends next also asked to export its edit. */
+  exportsAfterEdit = false;
+  refuseApproval = false;
+  /** Projects made from Home, and the media sent to them. */
+  startsHome = false;
+  readonly created: unknown[] = [];
+  readonly imported: unknown[] = [];
+  unreadable: string[] = [];
 
   /** Holds the review of an edit back until it resolves. */
   reviewGate: Promise<void> = Promise.resolve();
@@ -302,7 +312,11 @@ class FakeServer {
           type: `session.${status}`,
           payload:
             status === 'completed'
-              ? { message: `Reply ${String(this.turns.length)}`, proposalId: proposalId ?? null }
+              ? {
+                  message: `Reply ${String(this.turns.length)}`,
+                  proposalId: proposalId ?? null,
+                  exportRequestedForProposalId: this.exportsAfterEdit ? (proposalId ?? null) : null,
+                }
               : {},
           timestamp: session.updatedAt,
         },
@@ -318,7 +332,38 @@ class FakeServer {
         headers: { 'content-type': 'application/json' },
       });
     if (url.endsWith('/__kator-dev-server/connection.json')) {
-      return json({ serverUrl: 'http://127.0.0.1:4173', projectId: 'proj-1', token: 't' });
+      return json({
+        serverUrl: 'http://127.0.0.1:4173',
+        projectId: this.startsHome ? null : 'proj-1',
+        token: 't',
+      });
+    }
+    if (url.endsWith('/api/library')) {
+      return json({
+        projectId: null,
+        projectPath: null,
+        projectsDir: '/p',
+        projects: [],
+        availableProviders: this.availableProviders,
+        providerCatalog: this.providerCatalog,
+      });
+    }
+    if (url.endsWith('/api/library/create')) {
+      this.created.push(JSON.parse(String(init?.body)));
+      return json({ projectId: 'proj-1' });
+    }
+    if (url.endsWith('/api/projects/proj-1/media')) {
+      this.imported.push((JSON.parse(String(init?.body)) as { paths: unknown }).paths);
+      this.revision += 1;
+      return json({
+        result: { metadata: metadata(this.rev), document: parseFilmComposition(this.html, TB) },
+        importedIds: ['asset-a'],
+        existingIds: [],
+        relinkedIds: [],
+        unreadable: this.unreadable,
+        refusedLogos: [],
+        logosWithText: [],
+      });
     }
     if (url.endsWith('/media-grants')) return json({ grants: [] });
     if (/\/ui-clients$/.test(url)) return json({});
@@ -354,7 +399,7 @@ class FakeServer {
               commandId: 'uic-export',
               clientId: poll[1],
               projectId: 'proj-1',
-              command: { tool: 'start_export' },
+              command: { tool: 'start_export', source: this.exportSource },
               expiresAt: new Date(Date.now() + 5_000).toISOString(),
             },
           ],
@@ -377,6 +422,10 @@ class FakeServer {
     }
     const decision = /\/proposals\/([^/]+)\/(review|approve)$/.exec(url);
     if (decision?.[2] === 'review') await this.reviewGate;
+    if (decision?.[2] === 'approve' && this.refuseApproval) {
+      return json({ error: 'STALE_REVISION', message: 'Changed' }, 409);
+    }
+    if (/\/proposals\/[^/]+\/reject$/.test(url)) return json({});
     if (decision?.[1]) return json(this.answerProposal(decision[1], decision[2] === 'approve'));
     if (/\/api\/projects\/[^/]+\/sessions$/.test(url) && init?.method === 'POST') {
       this.prompts.push((JSON.parse(String(init.body)) as { prompt: string }).prompt);
@@ -733,6 +782,82 @@ describe('edits of a turn in this chat', () => {
     await within(shown).findByText('/videos/Film.mp4');
   });
 
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  const queuedNote = () => screen.queryByText('The export starts after you accept this edit.');
+
+  it.each(['auto', 'full', 'propose'] as const)(
+    'exports the new revision once its edit is in, in %s mode',
+    async (mode) => {
+      await startTurn(mode);
+      server.exportsAfterEdit = true;
+      server.finishWithEdit('prop-1');
+      if (mode === 'propose') {
+        await waitFor(() => expect(queuedNote()).not.toBeNull());
+        expect(server.exports).toEqual([]);
+        fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+      }
+      await waitFor(() => expect(server.exports).toHaveLength(1));
+      expect(server.exports).toMatchObject([{ baseRevision: 'rev-0002' }]);
+      await screen.findByRole('region', { name: 'Export MP4' });
+      await settle();
+      expect(server.exports).toHaveLength(1);
+    },
+  );
+
+  it.each(['Reject', 'Accept'] as const)(
+    'forgets the export when the edit does not go in after %s',
+    async (action) => {
+      await startTurn('propose');
+      server.exportsAfterEdit = true;
+      server.refuseApproval = true;
+      server.finishWithEdit('prop-1');
+      await waitFor(() => expect(queuedNote()).not.toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: action }));
+      await waitFor(() => expect(queuedNote()).toBeNull());
+      await settle();
+      expect(server.exports).toEqual([]);
+    },
+  );
+
+  it('does not export a queued edit that is accepted after a reload', async () => {
+    await startTurn('propose');
+    server.exportsAfterEdit = true;
+    server.finishWithEdit('prop-1');
+    await waitFor(() => expect(queuedNote()).not.toBeNull());
+    await settle();
+    cleanup();
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: /^Agent/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(clip('clip-02')).toBeNull());
+    await settle();
+    expect(server.exports).toEqual([]);
+  });
+
+  it.each([
+    ['propose', 0],
+    ['auto', 0],
+    ['full', 1],
+  ] as const)('answers an outside export in %s mode with %i exports', async (mode, count) => {
+    localStorage.setItem('kator.agent.editMode', mode);
+    server.exportSource = 'outside';
+    server.exportAsked = true;
+    render(<App />);
+    await waitFor(() => expect(server.exportAnswers).toHaveLength(1));
+    expect(server.exports).toHaveLength(count);
+    expect(server.exportAnswers[0]).toMatchObject(
+      count
+        ? { ok: true, state: { started: true } }
+        : {
+            ok: false,
+            error: {
+              code: 'UNAVAILABLE',
+              message: 'Ask the user to export, or choose Full access in Kator.',
+            },
+          },
+    );
+  });
+
   it('leaves an edit that already waits when the mode changes', async () => {
     await startTurn('propose');
     server.finishWithEdit('prop-1');
@@ -1057,6 +1182,15 @@ describe('a turn that is still going, stops or fails', () => {
     expect(server.turns).toHaveLength(1);
   });
 
+  it('steers a running turn immediately when Steer now is clicked', async () => {
+    await startTurn();
+    write('make it vertical instead');
+    fireEvent.click(screen.getByRole('button', { name: 'Steer now' }));
+    await waitFor(() => expect(server.turns).toHaveLength(2));
+    expect(server.turns[1]).toMatchObject({ prompt: 'make it vertical instead' });
+    expect(screen.queryByRole('group', { name: 'Sends next' })).toBeNull();
+  });
+
   it('tries a failed message again in its place', async () => {
     await startTurn();
     server.endTurn('failed');
@@ -1158,5 +1292,89 @@ describe('a turn that is still going, stops or fails', () => {
       'TEST: Connection lost',
     );
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull(), { timeout: 3000 });
+  });
+});
+
+describe('a video started from a prompt on Home', () => {
+  const PROMPT = 'Make a short film about rice fields at sunrise';
+  beforeEach(() => {
+    HTMLElement.prototype.showPopover ??= () => {};
+    HTMLElement.prototype.hidePopover ??= () => {};
+    Element.prototype.getAnimations ??= () => [];
+    Element.prototype.scrollIntoView ??= () => {};
+    Element.prototype.checkVisibility ??= () => true;
+    server.startsHome = true;
+    server.answersAgent = true;
+    server.holdsTurns = true;
+    server.availableProviders = ['codex'];
+  });
+  afterEach(() => {
+    localStorage.clear();
+    Reflect.deleteProperty(window, '__TAURI__');
+  });
+  const write = async () => {
+    const box = await screen.findByRole('textbox', { name: 'Describe your video' });
+    fireEvent.change(box, { target: { value: PROMPT } });
+    return box;
+  };
+  const attach = async () => {
+    Object.defineProperty(window, '__TAURI__', {
+      configurable: true,
+      value: {
+        core: {
+          invoke: async (command: string) =>
+            command === 'pick_media_files' ? ['/media/a.mp4'] : null,
+        },
+        event: { listen: async () => () => {} },
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Attach videos, photos or audio' }));
+    await screen.findByRole('button', { name: 'Remove a.mp4' });
+  };
+  const chatBox = () => screen.findByRole('textbox', { name: 'Message the agent' });
+
+  it('creates one project in the chosen shape and sends the prompt once', async () => {
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+    const box = await write();
+    fireEvent.click(screen.getByRole('button', { name: 'Video shape' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Portrait/i, hidden: true }));
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'Create video' }));
+    await screen.findByRole('button', { name: 'Stop the agent' });
+    expect(server.created).toEqual([
+      { name: 'Make a short film about rice fields at', width: 1080, height: 1920 },
+    ]);
+    expect(server.prompts).toEqual([PROMPT]);
+    expect((await chatBox()) as HTMLTextAreaElement).toHaveProperty('value', '');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(server.prompts).toHaveLength(1);
+  });
+
+  it('imports the attached media first, leaves the timeline alone and names it to the agent', async () => {
+    render(<App />);
+    await write();
+    await attach();
+    fireEvent.click(screen.getByRole('button', { name: 'Create video' }));
+    await waitFor(() => expect(server.prompts).toHaveLength(1));
+    expect(server.imported).toEqual([['/media/a.mp4']]);
+    expect(server.prompts[0]).toBe(`${PROMPT}\n\nAttached project media:\n- a.mp4 (asset-a)`);
+    expect(server.received).toEqual([]);
+  });
+
+  it('keeps the prompt as a draft when some media could not be read', async () => {
+    server.unreadable = ['a.mp4'];
+    render(<App />);
+    await write();
+    await attach();
+    fireEvent.click(screen.getByRole('button', { name: 'Create video' }));
+    await waitFor(() => expect(server.imported).toHaveLength(1));
+    await waitFor(async () => expect(await chatBox()).toHaveProperty('value', PROMPT));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(server.prompts).toEqual([]);
   });
 });

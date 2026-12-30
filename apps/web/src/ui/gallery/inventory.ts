@@ -323,6 +323,27 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Home page: start from media, a task or an empty shape, and open recent projects.',
   },
   {
+    name: 'StartComposer',
+    displayName: 'StartComposer',
+    source: 'apps/web/src/editor/StartComposer.tsx',
+    group: 'shell',
+    summary: 'Home prompt: describe a video, attach media, choose its shape and the agent.',
+  },
+  {
+    name: 'StartStarters',
+    displayName: 'StartStarters',
+    source: 'apps/web/src/editor/StartStarters.tsx',
+    group: 'shell',
+    summary: 'Categorized video starter cards on Home that pre-fill the composer prompt and shape.',
+  },
+  {
+    name: 'ProjectsSidebar',
+    displayName: 'ProjectsSidebar',
+    source: 'apps/web/src/editor/ProjectsSidebar.tsx',
+    group: 'shell',
+    summary: 'Persistent projects sidebar with search, sort, hover preview card and context menu.',
+  },
+  {
     name: 'StartHeroVisual',
     displayName: 'StartHeroVisual',
     source: 'apps/web/src/editor/StartHeroVisual.tsx',

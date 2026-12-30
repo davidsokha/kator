@@ -1,3 +1,4 @@
+import type { LibraryProviders } from '@kator/contracts';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
@@ -1214,6 +1215,7 @@ async function serveTemplatePng(
 
 /** Opens another project in this server, replacing the current one. */
 export interface ProjectSwitcher {
+  readonly providers?: (() => LibraryProviders) | undefined;
   readonly library: ProjectLibrary;
   readonly current: () => ServerProjectRuntime | undefined;
   readonly activate: (opened: OpenedLibraryProject) => Promise<void>;
@@ -1242,6 +1244,12 @@ async function handleLibraryRequest(
       recent.unshift({ name: metadata.name, path: projectPath, openedAt, available: true });
     }
     writeJson(res, 200, {
+      ...(current
+        ? {
+            availableProviders: current.sessionManager.availableProviders(),
+            providerCatalog: current.sessionManager.getProviderCatalog(),
+          }
+        : (switcher.providers?.() ?? { availableProviders: [], providerCatalog: [] })),
       projectId: metadata?.projectId ?? null,
       projectPath,
       projectsDir: library.projectsDir,
@@ -1265,13 +1273,70 @@ async function handleLibraryRequest(
     else writeJson(res, 404, { error: 'NOT_FOUND' });
     return;
   }
+  if (url.pathname === '/api/library/thumb' && req.method === 'GET') {
+    const filePath = url.searchParams.get('path') ?? '';
+    let realPath: string;
+    try {
+      realPath = fs.realpathSync(filePath);
+    } catch {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    const allowed = library.roots.some((root) => {
+      try {
+        const realRoot = fs.realpathSync(root);
+        const rel = path.relative(realRoot, realPath);
+        return !rel.startsWith('..') && !path.isAbsolute(rel);
+      } catch {
+        return false;
+      }
+    });
+    if (!allowed) {
+      writeJson(res, 403, { error: 'PERMISSION_DENIED' });
+      return;
+    }
+    const ext = path.extname(realPath).toLowerCase();
+    const mimeByExt: Record<string, string> = {
+      '.mp4': 'video/mp4',
+      '.m4v': 'video/mp4',
+      '.mov': 'video/quicktime',
+      '.webm': 'video/webm',
+      '.mkv': 'video/x-matroska',
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+    };
+    const mediaType = mimeByExt[ext];
+    if (!mediaType) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    try {
+      const jpeg = await coverFramesFor(library).get(
+        {
+          assetId: `thumb-${path.basename(realPath)}`,
+          aliasPath: path.basename(realPath),
+          locator: realPath,
+          sha256: realPath,
+          duration: { value: 1, scale: 1 },
+        } as unknown as Parameters<MediaFrameService['get']>[0],
+        { kind: 'thumbnail' },
+      );
+      writeJson(res, 200, { image: `data:image/jpeg;base64,${jpeg.toString('base64')}` });
+    } catch {
+      writeJson(res, 200, { image: null });
+    }
+    return;
+  }
   if (url.pathname === '/api/library/files' && req.method === 'GET') {
     const files = url.searchParams.get('files') === 'subtitle' ? 'subtitle' : 'media';
     await library.refreshDrives();
     writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots, files));
     return;
   }
-  const change = /^\/api\/library\/(rename|duplicate|remove)$/.exec(url.pathname)?.[1];
+  const change = /^\/api\/library\/(rename|duplicate|remove|delete)$/.exec(url.pathname)?.[1];
   if (change && req.method === 'POST') {
     const body = await readJsonBody(req);
     const projectDir = typeof body['path'] === 'string' ? body['path'] : '';
@@ -1297,6 +1362,16 @@ async function handleLibraryRequest(
       writeJson(res, 200, { result: open ? result : null });
     } else if (change === 'duplicate') {
       writeJson(res, 200, await library.duplicate({ projectDir, name, open }));
+    } else if (change === 'delete') {
+      if (open) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'Open another project before deleting this one',
+          409,
+        );
+      }
+      library.delete(projectDir);
+      writeJson(res, 200, {});
     } else {
       if (open) {
         throw new ServerOperationError(
@@ -4263,6 +4338,7 @@ async function stopRuntime(
 
 /** Lets the editor create and open projects in a running server. */
 export interface LibraryOptions {
+  readonly providers?: (() => LibraryProviders) | undefined;
   readonly library: ProjectLibrary;
   /** Builds the agent sessions for a project opened from the editor. */
   readonly createSessionManager: (manager: ProjectManager) => SessionManager;
@@ -4460,11 +4536,47 @@ function createAgentMediaToolsHost(
         },
         translationProviderAvailable: runtime.sessionManager.hasLiveTranslationProvider(),
         generatedClipsAvailable: (await generatedClips.browser()) !== null,
+        localModels: (await localModels.list()).models.map((entry) => ({
+          id: entry.package.id,
+          capability: entry.package.capability,
+          name: entry.package.model,
+          installed: entry.state === 'installed',
+          downloadable: Boolean(entry.downloadable),
+          downloadMb: Math.round((entry.package.downloadBytes ?? entry.package.totalBytes) / 1e6),
+        })),
       };
     },
     generatedClips,
     speech,
     dubber,
+    installLocalModel: async (modelId) => {
+      const listed = await localModels.list();
+      const entry = listed.models.find((item) => item.package.id === modelId);
+      if (!entry) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          `Unknown local AI package "${modelId}"`,
+          400,
+        );
+      }
+      if (entry.state === 'installed') {
+        return { status: 'already_installed', modelId, name: entry.package.model };
+      }
+      if (!entry.downloadable) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          `${entry.package.model} cannot be downloaded on this computer.`,
+          503,
+        );
+      }
+      await localModels.installDownload(modelId, true);
+      return {
+        status: 'installed',
+        modelId,
+        name: entry.package.model,
+        downloadMb: Math.round((entry.package.downloadBytes ?? entry.package.totalBytes) / 1e6),
+      };
+    },
     getLocalTasks: () =>
       (localTasks?.list().tasks ?? []).map((task) => ({
         taskId: task.taskId,
@@ -4739,6 +4851,7 @@ export async function startLocalServer(
   const switcher: ProjectSwitcher | undefined = libraryOptions
     ? {
         library: libraryOptions.library,
+        providers: libraryOptions.providers,
         current: () => runtime,
         activate: async (opened) => {
           const previous = runtime;

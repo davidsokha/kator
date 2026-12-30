@@ -257,7 +257,13 @@ describe('@kator/server Gate 3 deterministic mock, approval, and recovery workfl
       expect(called.length).toBeGreaterThan(0);
       expect(
         events.filter((event) => event.type === 'tool.finished').map((event) => event.payload),
-      ).toEqual(called.map(({ seq, payload }) => ({ ...payload, callSeq: seq, ok: true })));
+      ).toEqual(
+        called.map(({ seq, payload }) => ({
+          toolName: payload['toolName'],
+          callSeq: seq,
+          ok: true,
+        })),
+      );
 
       // Reconnect sinceSeq filtering returns strictly newer events
       const replayRes = await fetch(

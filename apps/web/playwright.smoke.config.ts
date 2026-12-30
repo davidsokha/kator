@@ -5,8 +5,14 @@ import base from './playwright.config.js';
 export default defineConfig({
   ...base,
   metadata: { interactionSmoke: true },
-  testMatch: ['**/interaction.e2e.ts', '**/transcript.e2e.ts', '**/dubbing.e2e.ts'],
+  testMatch: [
+    '**/interaction.e2e.ts',
+    '**/transcript.e2e.ts',
+    '**/dubbing.e2e.ts',
+    '**/create-video.e2e.ts',
+  ],
   grep: [
+    /one-shot create a video/,
     /drag-move commits exactly one revision/,
     /trimming an edge commits exactly one revision/,
     /Escape during a drag cancels it/,

@@ -81,3 +81,7 @@ Today only Codex (OpenAI) receives sound, and only with a model that it lists as
 ## Optional model downloads
 
 Local AI names the hosts before a download starts. Starting it requests only the selected package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. Krama Khmer transcription also fetches its pinned Silero VAD file from raw.githubusercontent.com. The NVIDIA acceleration package also requests NVIDIA's cuBLAS files from developer.download.nvidia.com. The browser for generated clips comes only from storage.googleapis.com. These hosts receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.
+
+## Agent export and project creation (2026-12-30)
+
+Chat can request export after you apply the final edit. Replacing it cancels that request. An outside MCP agent needs Full access in the active editor and must resolve its waiting edit first. The editor saves a new local MP4. The tool takes no path, returns no destination and sends no video to a provider. Creating a project with `kator create` records its location in local Recents and links any selected media in place.

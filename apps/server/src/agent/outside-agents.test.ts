@@ -1,3 +1,4 @@
+import { callNativeKatorTool } from './cli-runner.js';
 import { expect, it, vi } from 'vitest';
 import { OutsideAgents } from './outside-agents.js';
 import type { SessionManager } from './session-manager.js';
@@ -32,3 +33,21 @@ it.each(['disconnect', 'leave', 'close'] as const)(
     expect(signals.get(other)?.aborted).toBe(how === 'close');
   },
 );
+
+it('refuses incremental edits from outside callers', async () => {
+  const callTool = vi.fn();
+  const outcome = await callNativeKatorTool(
+    {
+      provider: 'agent',
+      sessionId: 'outside',
+      baseRevision: 'r',
+      callTool,
+      requestPermission: async () => true,
+    },
+    { toolCalls: 0 },
+    'propose_revision',
+    { mode: 'add', summary: 'Remove', commands: [{ kind: 'removeClip', clipId: 'clip-01' }] },
+  );
+  expect(outcome.isError).toBe(true);
+  expect(callTool).not.toHaveBeenCalled();
+});

@@ -220,7 +220,7 @@ async function drawEditFrames(
 }
 
 /** Puts the numbered PNGs into one JPEG that is small enough to send. */
-async function joinFrames(
+export async function joinFrames(
   work: string,
   grid: { readonly cols: number; readonly rows: number },
   signal: AbortSignal,

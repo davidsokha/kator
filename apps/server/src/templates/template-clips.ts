@@ -111,12 +111,16 @@ export function findTemplateClip(doc: ParsedFilmDocument, clipId: string): Parse
 export function readTemplateProps(
   projectDir: string,
   doc: ParsedFilmDocument,
+  shotFiles?: Readonly<Record<string, string>>,
 ): Record<string, TemplateShot['props']> {
   const out: Record<string, TemplateShot['props']> = {};
   for (const clip of everyClip(doc)) {
     if (!isTemplateClip(clip)) continue;
     try {
-      out[clip.id] = readTemplateShot(projectDir, clip).props;
+      const staged = shotFiles?.[clip.sourcePath];
+      out[clip.id] = (
+        staged ? parseTemplateShot(staged) : readTemplateShot(projectDir, clip)
+      ).props;
     } catch {
       // An unreadable title is reported where it is drawn; it just opens empty here.
     }

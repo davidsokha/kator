@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionSnapshotResponse } from '../agent-client.js';
-import { automaticProposal, mayStage } from './auto-edit.js';
+import { automaticProposal, mayStage, queuedExportProposalId } from './auto-edit.js';
 
 const turn = {
   mode: 'auto' as const,
@@ -143,4 +143,31 @@ it('limits Full access to staging, repairs and warnings', () => {
     expect(mayStage(turn, detail, 'ask')).toBe(false);
     expect(mayStage(full, detail, 'other')).toBe(false);
   }
+});
+
+it('queues an export only for the final edit of the turn this window sent', () => {
+  const data = snapshot();
+  const [staged, completed] = data.events;
+  const asked = (id: unknown, more: object = {}) => ({
+    ...data,
+    events: [
+      staged!,
+      {
+        ...completed!,
+        payload: { proposalId: 'edit', exportRequestedForProposalId: id, ...more },
+      },
+    ],
+  });
+  expect(queuedExportProposalId(turn, asked('edit'))).toBe('edit');
+  for (const refused of [data, asked(null), asked('other'), asked('edit', { proposalId: null })]) {
+    expect(queuedExportProposalId(turn, refused)).toBeNull();
+  }
+  for (const change of [{ sessionId: 'older' }, { projectId: 'other' }, { afterSeq: 12 }]) {
+    expect(queuedExportProposalId({ ...turn, ...change }, asked('edit'))).toBeNull();
+  }
+  const cancelled = {
+    ...asked('edit'),
+    session: { ...data.session, status: 'cancelled' as const },
+  };
+  expect(queuedExportProposalId(turn, cancelled)).toBeNull();
 });

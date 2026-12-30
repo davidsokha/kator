@@ -1,5 +1,8 @@
 export const PHASE_0_PROJECT_SCHEMA_VERSION = 1 as const;
 
+/** Maximum commands in one edit batch or staged proposal. */
+export const MAX_EDIT_COMMANDS = 500 as const;
+
 /**
  * Format of everything Kator saves: project files, the project database and the state folder.
  * Raise it when the previous release could no longer read or safely use what this one writes. The

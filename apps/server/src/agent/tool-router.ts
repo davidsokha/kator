@@ -1,12 +1,15 @@
+import { parseFilmComposition } from '@kator/core';
 import { randomUUID } from 'node:crypto';
-import type {
-  ProposalRecord,
-  RationalTime,
-  SafeScalar,
-  TemplateId,
-  StartExportRequest,
-  UiCommand,
-  UiCommandResult,
+import {
+  LOCAL_MODEL_IDS,
+  type LocalModelId,
+  type ProposalRecord,
+  type RationalTime,
+  type SafeScalar,
+  type TemplateId,
+  type StartExportRequest,
+  type UiCommand,
+  type UiCommandResult,
 } from '@kator/contracts';
 import {
   ASSET_REGISTRY,
@@ -31,6 +34,7 @@ import { ServerOperationError, type ProjectManager } from '../project/project-ma
 import { projectMediaManager } from '../media-proxy.js';
 import { resolveContainedPath } from '../security.js';
 import { SubtitleAcquisitionError } from '../subtitle-acquisition.js';
+import { getProductionGuide } from './video-production-guide.js';
 import {
   describeBeats,
   awaitBoundedLocalJob,
@@ -65,6 +69,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'get_revision',
   'list_checkpoints',
   'get_capabilities',
+  'get_production_guide',
   'get_local_tasks',
   'list_audio_tracks',
   'select_audio_track',
@@ -78,6 +83,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'list_assets',
   'list_sound_effects',
   'make_clip',
+  'install_local_model',
   'make_speech',
   'dub_clip',
   'get_clip_page',
@@ -168,6 +174,7 @@ const ROUGH_CUT_SEGMENT_KEYS = new Set([
 ]);
 const ROUGH_CUT_OVERLAY_KEYS = new Set(['templateId', 'props', 'atSeconds', 'durationSeconds']);
 const NO_KEYS: ReadonlySet<string> = new Set();
+const INSTALL_LOCAL_MODEL_KEYS = new Set(['modelId']);
 const LIST_ASSETS_KEYS = new Set(['category', 'query', 'khmerSupport']);
 
 function assertAllowedKeys(
@@ -301,6 +308,7 @@ export class ScopedProjectToolRouter {
     readonly sessionId: string;
     readonly toolName: string;
     readonly args: Readonly<Record<string, unknown>>;
+    readonly exportSource?: 'chat' | 'outside';
     readonly permissionApproved?: boolean;
     readonly allowCrossSessionReplace?: boolean | undefined;
     /** Ends a wait for a local job when the turn stops or the agent disconnects. */
@@ -355,11 +363,18 @@ export class ScopedProjectToolRouter {
     }
 
     if (normalizedTool === 'get_project_summary') {
+      const waiting =
+        args['edit'] === undefined || args['edit'] === 'project'
+          ? undefined
+          : (await this.askedEdit(sessionId, args['edit'])).edit;
       return {
         result: buildProjectSummary({
           projectDir: this.projectManager.projectDir,
-          metadata,
-          document,
+          metadata: waiting?.metadata ?? metadata,
+          document: waiting
+            ? parseFilmComposition(waiting.filmHtml, waiting.metadata.defaultTimebase)
+            : document,
+          ...(waiting ? { shotFiles: waiting.shotFiles } : {}),
           cursor: args['cursor'],
         }),
       };
@@ -376,6 +391,10 @@ export class ScopedProjectToolRouter {
 
     if (normalizedTool === 'get_capabilities') {
       return { result: await this.requireMediaToolsHost().getCapabilities() };
+    }
+
+    if (normalizedTool === 'get_production_guide') {
+      return { result: getProductionGuide(args['topic']) };
     }
 
     if (normalizedTool === 'list_checkpoints') {
@@ -593,9 +612,20 @@ export class ScopedProjectToolRouter {
       if (args['jobId'] !== undefined) {
         return { result: await maker.resume(args['jobId'], signal) };
       }
+      const request = parseClipRequest(args);
+      if (request.previewAt?.length) {
+        return {
+          result: await maker.preview({
+            request,
+            metadata,
+            stage: document,
+            signal,
+          }),
+        };
+      }
       return {
         result: await maker.make({
-          request: parseClipRequest(args),
+          request,
           metadata,
           stage: document,
           mediaDir: this.projectManager.madeMediaDir,
@@ -1032,6 +1062,35 @@ export class ScopedProjectToolRouter {
       };
     }
 
+    if (normalizedTool === 'install_local_model') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "install_local_model" requires explicit session permission grant',
+          403,
+        );
+      }
+      assertAllowedKeys(args, INSTALL_LOCAL_MODEL_KEYS, 'install_local_model');
+      const modelId = args['modelId'];
+      if (typeof modelId !== 'string' || !LOCAL_MODEL_IDS.includes(modelId as LocalModelId)) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          `modelId must be one of: ${LOCAL_MODEL_IDS.join(', ')}`,
+          400,
+        );
+      }
+      if (!this.mediaToolsHost?.installLocalModel) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Local AI installation is not available in this build',
+          503,
+        );
+      }
+      return {
+        result: await this.mediaToolsHost.installLocalModel(modelId as LocalModelId),
+      };
+    }
+
     if (normalizedTool === 'export_sequence') {
       if (!permissionApproved) {
         throw new ServerOperationError(
@@ -1041,9 +1100,23 @@ export class ScopedProjectToolRouter {
         );
       }
       assertAllowedKeys(args, NO_KEYS, 'export_sequence');
+      if (
+        input.exportSource === 'outside' &&
+        this.projectManager.store
+          .listProposals(metadata.projectId)
+          .some((p) => p.sessionId === sessionId && p.status === 'reviewable')
+      )
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'Wait for your edit to be applied or rejected before exporting',
+          409,
+        );
       return {
         result: this.uiDispatch
-          ? await this.uiDispatch(sessionId, { tool: 'start_export' })
+          ? await this.uiDispatch(sessionId, {
+              tool: 'start_export',
+              source: input.exportSource ?? 'chat',
+            })
           : ({
               ok: false,
               error: { code: 'UNAVAILABLE', message: 'No editor window is connected' },

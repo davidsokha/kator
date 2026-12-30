@@ -478,6 +478,25 @@ export class ProjectLibrary {
     }
   }
 
+  /**
+   * Permanently deletes a verified Kator project folder from disk and removes it from the recent
+   * list. Linked original media outside the project folder is never touched.
+   */
+  delete(projectDir: string): void {
+    if (!isExistingProject(projectDir)) {
+      throw new ServerOperationError('MISSING_ASSET', 'No Kator project is in that folder', 404);
+    }
+    const realDir = fs.realpathSync(projectDir);
+    fs.rmSync(realDir, { recursive: true, force: false });
+    if (!this.#updateRecent((projects) => projects.filter((entry) => entry.path !== projectDir))) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        'Kator deleted the folder, but could not update the project list.',
+        403,
+      );
+    }
+  }
+
   /** Runs `action` on a listed project: the open one, or one opened only for this. */
   async #withProject<T>(
     projectDir: string,

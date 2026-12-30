@@ -14,23 +14,30 @@ import type { ExportJobState, ExportRange } from './media-export.js';
 import { setMediaCacheProfile } from './media-proxy.js';
 import { readPreviewStorage } from './preview-storage.js';
 import type { ProjectInfo } from './project-info.js';
-import { isExistingProject, openProjectFolder, resolveStateDir } from './project-launch.js';
+import {
+  createEmptyProject,
+  createProjectFromMedia,
+  isExistingProject,
+  openProjectFolder,
+  resolveStateDir,
+} from './project-launch.js';
 import { defaultProjectLibrary } from './project-library.js';
 import { ProjectInUseError, readOpenProject } from './project-lock.js';
 import type { SvgRefusal } from './svg-file.js';
 import { assertRuntimeReady } from './runtime-tools.js';
 
 /**
- * `kator export`, `import`, `info` and `list` (ADR-P1-MCP, part B). A command talks to the Kator
+ * `kator create`, `export`, `import`, `info` and `list` (ADR-P1-MCP, part B). A command talks to the Kator
  * that has the project open. When none has, it runs the same server itself, without an editor,
  * until it is done, so both cases take the same path.
  */
 
-const COMMANDS = ['export', 'import', 'info', 'list'] as const;
+const COMMANDS = ['create', 'export', 'import', 'info', 'list'] as const;
 export type CommandName = (typeof COMMANDS)[number];
 
 export const COMMAND_USAGE = `
 Commands:
+  kator create <project-folder> [--media <media-folder>] [--name <name>] [--width <px> --height <px>] [--json]
   kator export <project-folder> [--output <file.mp4>] [--overwrite] [--range <start>-<end>]
                                                   Export the project, or part of it, as an MP4
   kator import <project-folder> <file>...         Add media to a project. Files are linked, never copied.
@@ -463,7 +470,53 @@ function listCommand(args: string[], context: Context, json: boolean): Promise<R
   return Promise.resolve({ projects });
 }
 
+async function createCommand(args: string[], context: Context, json: boolean): Promise<Result> {
+  const {
+    positionals,
+    values: { media, name, width, height },
+  } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      media: { type: 'string' },
+      name: { type: 'string' },
+      width: { type: 'string' },
+      height: { type: 'string' },
+    },
+  });
+  const projectDir = oneFolder(positionals, 'create');
+  if ((width === undefined) !== (height === undefined))
+    throw usageError('Pass --width and --height together');
+  if (media === '') throw usageError('Provide a media folder');
+  const options = {
+    projectDir,
+    stateDir: context.stateDir,
+    ...(name !== undefined ? { name } : {}),
+    ...(width !== undefined ? { stage: { width: Number(width), height: Number(height) } } : {}),
+  };
+  const created = media
+    ? createProjectFromMedia({ ...options, mediaDir: path.resolve(media) })
+    : createEmptyProject(options);
+  try {
+    const { metadata, manager, skipped } = created;
+    defaultProjectLibrary(context.stateDir).remember(projectDir, metadata.name);
+    const { document } = manager.readState();
+    if (!json) context.io.out(`Created ${metadata.name} in ${projectDir}\n`);
+    return {
+      projectId: metadata.projectId,
+      path: projectDir,
+      name: metadata.name,
+      width: document.width,
+      height: document.height,
+      assets: metadata.assets.length,
+      skipped,
+    };
+  } finally {
+    created.manager.close();
+  }
+}
 const HANDLERS = {
+  create: createCommand,
   export: exportCommand,
   import: importCommand,
   info: infoCommand,

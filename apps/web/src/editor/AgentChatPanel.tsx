@@ -37,6 +37,7 @@ import {
   type SupportedLocale,
 } from '../i18n/index.js';
 import {
+  AlertTriangleIcon,
   ArrowRightIcon,
   ArrowUpIcon,
   BrainIcon,
@@ -44,11 +45,15 @@ import {
   ChevronDownIcon,
   CloseIcon,
   CopyIcon,
+  FilmIcon,
+  LightningIcon,
   PaperclipIcon,
   PlusIcon,
   ProviderIcon,
+  ScissorsIcon,
   StopIcon,
 } from '../ui/icons.js';
+import type { StarterTone } from './StartStarters.js';
 import {
   Button,
   Chip,
@@ -127,6 +132,8 @@ export interface AgentChatPanelProps {
   /** The export this chat's agent started. */
   readonly agentExport?: ExportState | undefined;
   readonly onCancelExport?: (() => void) | undefined;
+  /** The edit whose acceptance starts the export the agent asked for. */
+  readonly queuedExportProposalId?: string | undefined;
   readonly onResolvePermission?: ((permissionId: string, approved: boolean) => void) | undefined;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
   /** Providers are installed, but the person turned all of them off in Settings. */
@@ -168,9 +175,17 @@ export interface AgentChatPanelProps {
   readonly onSendMessage: (options?: { readonly refiningProposalId?: string }) => void;
   /** Written while the agent works, waiting for the turn to end. */
   readonly queuedMessage?:
-    { readonly text: string; readonly media: readonly ChatMediaRef[] } | null | undefined;
+    | {
+        readonly text: string;
+        readonly media: readonly ChatMediaRef[];
+        readonly steering?: boolean | undefined;
+      }
+    | null
+    | undefined;
   /** Puts the waiting message back in the composer. */
   readonly onEditQueued?: (() => void) | undefined;
+  /** Interrupts the running turn and sends the queued message immediately to redirect the agent. */
+  readonly onSteerQueued?: (() => void) | undefined;
   /** Sends the last message again after a failed turn. */
   readonly onRetry?: (() => void) | undefined;
   /** Asks for an edit again that was proposed for an earlier state of the project. */
@@ -191,11 +206,15 @@ export interface AgentChatPanelProps {
   readonly onRejectProposal: (proposalId: string) => void;
 }
 
-const SUGGESTION_KEYS = [
-  'agent.suggestion.reel',
-  'agent.suggestion.intro',
-  'agent.suggestion.cut15',
-] as const;
+const SUGGESTIONS: readonly {
+  readonly key: 'agent.suggestion.reel' | 'agent.suggestion.intro' | 'agent.suggestion.cut15';
+  readonly tone: StarterTone;
+  readonly icon: typeof FilmIcon;
+}[] = [
+  { key: 'agent.suggestion.reel', tone: 'video', icon: FilmIcon },
+  { key: 'agent.suggestion.intro', tone: 'audio', icon: ScissorsIcon },
+  { key: 'agent.suggestion.cut15', tone: 'captions', icon: LightningIcon },
+];
 
 const COMPOSER_MAX_HEIGHT_PX = 160;
 
@@ -319,6 +338,7 @@ function ProposalCard({
   activeRevision,
   hasUnreconciled,
   editMode,
+  exportQueued,
   onAccept,
   busy,
   onUndo,
@@ -331,6 +351,7 @@ function ProposalCard({
   readonly activeRevision: string;
   readonly hasUnreconciled: boolean;
   readonly editMode: EditMode;
+  readonly exportQueued: boolean;
   readonly onAccept: ((proposal: ProposalRecord) => void) | undefined;
   readonly busy: boolean;
   readonly onUndo?: (() => void) | undefined;
@@ -423,6 +444,11 @@ function ProposalCard({
         <p className="kator-chat-proposal__summary">{summary}</p>
       )}
       {blocked ? <p className="kator-chat-proposal__note">{blocked}</p> : null}
+      {exportQueued && status === 'reviewable' ? (
+        <p className="kator-chat-proposal__summary" role="status">
+          {t('agent.exportQueued')}
+        </p>
+      ) : null}
       {proposal.status === 'reviewable' || proposeAgain ? (
         <div className="kator-chat-proposal__actions">
           {proposeAgain ? (
@@ -497,12 +523,89 @@ function ActivityBlocks({ activity }: { readonly activity: readonly TurnActivity
         </div>
       );
     }
-    const summary = summarizeCalls(block.calls, locale);
-    return summary ? (
-      <ActivityRow key={block.seq} icon={summary.icon}>
-        <span>{summary.text}</span>
-      </ActivityRow>
-    ) : null;
+    const finished = block.calls.filter((call) => call.state !== 'running');
+    if (finished.length === 0) return null;
+    const undetailed = finished.filter(
+      (call) => !(typeof call.detail === 'string' && call.detail.length > 0),
+    );
+    const detailed = finished.filter(
+      (call) => typeof call.detail === 'string' && call.detail.length > 0,
+    );
+    const summary = summarizeCalls(undetailed, locale);
+
+    // Group detailed calls by (tool name + failed state) so repeated guide/clip calls collapse to one row.
+    const groupedDetailed: {
+      readonly key: number;
+      readonly name: (typeof detailed)[number]['name'];
+      readonly failed: boolean;
+      readonly details: string[];
+    }[] = [];
+    for (const call of detailed) {
+      const failed = call.state === 'failed';
+      const existing = groupedDetailed.find((g) => g.name === call.name && g.failed === failed);
+      if (existing) {
+        if (!existing.details.includes(call.detail!)) existing.details.push(call.detail!);
+      } else {
+        groupedDetailed.push({
+          key: call.seq,
+          name: call.name,
+          failed,
+          details: [call.detail!],
+        });
+      }
+    }
+
+    const rows = [
+      ...(summary
+        ? [
+            <ActivityRow key="summary" icon={summary.icon}>
+              <span>{summary.text}</span>
+            </ActivityRow>,
+          ]
+        : []),
+      ...groupedDetailed.map((group) => {
+        const countTag = group.details.length > 1 ? ` ×${String(group.details.length)}` : '';
+        const detailList = group.details.join(', ');
+        return (
+          <ActivityRow
+            key={group.key}
+            icon={group.failed ? <AlertTriangleIcon size={14} /> : <ToolIcon name={group.name} />}
+          >
+            <span>
+              {group.failed
+                ? translate(locale, 'agent.toolFailed', {
+                    action: `${toolLabel(group.name, 'now', locale)}${countTag} · ${detailList}`,
+                  })
+                : `${toolLabel(group.name, 'past', locale)}${countTag} · ${detailList}`}
+            </span>
+          </ActivityRow>
+        );
+      }),
+    ];
+
+    if (rows.length === 0) return null;
+    if (rows.length <= 2) {
+      return (
+        <div key={block.seq} className="kator-chat-work__steps">
+          {rows}
+        </div>
+      );
+    }
+    const groupSummary = summarizeCalls(finished, locale);
+    return (
+      <details key={block.seq} className="kator-chat-step-group">
+        <summary className="kator-chat-step-group__summary">
+          {groupSummary ? (
+            <span className="kator-chat-activity__icon" aria-hidden="true">
+              {groupSummary.icon}
+            </span>
+          ) : null}
+          <span className="kator-chat-step-group__label">{`${String(finished.length)} steps`}</span>
+          <ChevronDownIcon size={12} className="kator-chat-trace__chevron" />
+        </summary>
+        <div className="kator-chat-work__steps kator-chat-step-group__body">{rows}</div>
+      </details>
+    );
   });
 }
 
@@ -595,11 +698,14 @@ function LiveWork({
     .filter(({ state }) => state === 'running')
     .at(-1);
   const progressPct = running ? matchingTaskProgress(running.name, activeLocalTasks) : null;
-  const current = running
-    ? progressPct !== null
-      ? `${toolLabel(running.name, 'now', locale)} · ${String(progressPct)}%`
-      : toolLabel(running.name, 'now', locale)
-    : t('agent.thinking');
+  const currentParts = running
+    ? [
+        toolLabel(running.name, 'now', locale),
+        running.detail,
+        progressPct !== null ? `${String(progressPct)}%` : undefined,
+      ].filter(Boolean)
+    : [];
+  const current = currentParts.length > 0 ? currentParts.join(' · ') : t('agent.thinking');
   const elapsedMs = startedAtMs === null ? undefined : Math.max(0, now - startedAtMs);
   return (
     <div className="kator-chat-reply kator-chat-work">
@@ -673,6 +779,7 @@ export function AgentChatPanel({
   onResolvePermission,
   agentExport,
   onCancelExport,
+  queuedExportProposalId,
   providerOptions,
   provider,
   model,
@@ -703,6 +810,7 @@ export function AgentChatPanel({
   onSendMessage,
   queuedMessage,
   onEditQueued,
+  onSteerQueued,
   onRetry,
   onProposeAgain,
   onCancelSession,
@@ -882,16 +990,20 @@ export function AgentChatPanel({
                           className="kator-chat-suggestions"
                           aria-label={t('agent.suggestionsAria')}
                         >
-                          {SUGGESTION_KEYS.map((key) => {
+                          {SUGGESTIONS.map(({ key, tone, icon: Icon }) => {
                             const text = t(key);
                             return (
                               <button
                                 key={key}
                                 type="button"
                                 className="kator-chat-suggestion"
+                                data-tone={tone}
                                 onClick={() => applySuggestion(text)}
                               >
-                                <span>{text}</span>
+                                <span className="kator-chat-suggestion__icon" aria-hidden="true">
+                                  <Icon size={14} />
+                                </span>
+                                <span className="kator-chat-suggestion__label">{text}</span>
                                 <ArrowRightIcon
                                   size={12}
                                   className="kator-chat-suggestion__arrow"
@@ -1014,6 +1126,7 @@ export function AgentChatPanel({
                         activeRevision={activeRevision}
                         hasUnreconciled={hasUnreconciled}
                         editMode={editMode}
+                        exportQueued={proposal.proposalId === queuedExportProposalId}
                         onAccept={onAcceptProposal}
                         busy={decisionBusy || !connected || isRunning || starting}
                         onUndo={
@@ -1097,15 +1210,32 @@ export function AgentChatPanel({
               />
             ) : null}
 
+            {applyingProposalId !== undefined && applyingProposalId === queuedExportProposalId ? (
+              <p className="kator-chat-reply__notice" role="status">
+                {t('agent.exportQueuedApplying')}
+              </p>
+            ) : null}
+
             {agentExport ? <AgentExportCard state={agentExport} onCancel={onCancelExport} /> : null}
 
             {queuedMessage ? (
-              <div className="kator-chat-queued" role="group" aria-label={t('agent.queued')}>
+              <div
+                className="kator-chat-queued"
+                role="group"
+                aria-label={t(queuedMessage.steering ? 'agent.steering' : 'agent.queued')}
+              >
                 <div className="kator-chat-queued__head">
-                  <span>{t('agent.queued')}</span>
-                  <Button size="sm" variant="ghost" onClick={onEditQueued}>
-                    {t('agent.editQueued')}
-                  </Button>
+                  <span>{t(queuedMessage.steering ? 'agent.steering' : 'agent.queued')}</span>
+                  {isRunning && onSteerQueued && !queuedMessage.steering ? (
+                    <Button size="sm" variant="ghost" onClick={onSteerQueued}>
+                      {t('agent.steerNow')}
+                    </Button>
+                  ) : null}
+                  {!queuedMessage.steering ? (
+                    <Button size="sm" variant="ghost" onClick={onEditQueued}>
+                      {t('agent.editQueued')}
+                    </Button>
+                  ) : null}
                 </div>
                 <div className="kator-chat-bubble">
                   <SentMedia media={queuedMessage.media} options={availableMedia} />

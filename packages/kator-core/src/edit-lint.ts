@@ -1,5 +1,10 @@
 import type { DiagnosticEntry, ProjectMetadata } from '@kator/contracts';
-import { isCaptionTrack } from './captions.js';
+import {
+  captionTrackCues,
+  captionTrackStyle,
+  findCaptionTrack,
+  isCaptionTrack,
+} from './captions.js';
 import {
   clipTimelineDuration,
   type ParsedClip,
@@ -249,6 +254,117 @@ function smallWords(
   });
 }
 
+/** Minimum on-screen time (seconds) for a multi-word title to be readable. */
+const MIN_TITLE_READ_SECONDS = 0.8;
+
+function titleCaptionOverlaps(
+  document: ParsedFilmDocument,
+  shown: readonly Shown[],
+  propsOf: PropsOf,
+): { readonly clipId: string; readonly start: number; readonly key: string }[] {
+  const captionTrack = findCaptionTrack(document);
+  if (!captionTrack || captionTrack.attrs['hidden'] === true) return [];
+  const cues = captionTrackCues(captionTrack);
+  if (cues.length === 0) return [];
+  const style = captionTrackStyle(captionTrack);
+  // Caption sits `style.bottom`% above the bottom edge (so y ≈ 100 - style.bottom).
+  const captionCenterY = 100 - style.bottom;
+  const bandHalf = Math.max(8, style.size * 1.6);
+  const hits: { readonly clipId: string; readonly start: number; readonly key: string }[] = [];
+  for (const { clip, start, end } of shown) {
+    if (clip.attrs['data-kator-template'] !== 'free_text') continue;
+    const props = propsOf(clip);
+    const y = typeof props?.['y'] === 'number' ? props['y'] : 50;
+    if (Math.abs(y - captionCenterY) > bandHalf) continue;
+    const collides = cues.some(
+      (cue) =>
+        cue.startMs / 1000 < end - MIN_GAP_SECONDS && cue.endMs / 1000 > start + MIN_GAP_SECONDS,
+    );
+    if (collides) {
+      hits.push({ clipId: clip.id, start, key: `${clip.id}|${String(y)}|${String(style.bottom)}` });
+    }
+  }
+  return hits;
+}
+
+function unsafeTextPositions(
+  document: ParsedFilmDocument,
+  shown: readonly Shown[],
+  propsOf: PropsOf,
+): {
+  readonly clipId: string;
+  readonly start: number;
+  readonly key: string;
+  readonly edge: string;
+}[] {
+  const portrait = document.height > document.width;
+  const minY = portrait ? 8 : 5;
+  const maxY = portrait ? 88 : 93;
+  const minX = portrait ? 6 : 5;
+  const maxX = portrait ? 88 : 95;
+  const hits: {
+    readonly clipId: string;
+    readonly start: number;
+    readonly key: string;
+    readonly edge: string;
+  }[] = [];
+  for (const { clip, start } of shown) {
+    if (clip.attrs['data-kator-template'] !== 'free_text') continue;
+    const props = propsOf(clip);
+    const x = typeof props?.['x'] === 'number' ? props['x'] : 50;
+    const y = typeof props?.['y'] === 'number' ? props['y'] : 50;
+    const edge =
+      y < minY ? 'top' : y > maxY ? 'bottom' : x < minX ? 'left' : x > maxX ? 'right' : null;
+    if (edge) {
+      hits.push({ clipId: clip.id, start, key: `${clip.id}|${edge}`, edge });
+    }
+  }
+  return hits;
+}
+
+function briefTitles(
+  shown: readonly Shown[],
+  propsOf: PropsOf,
+): {
+  readonly clipId: string;
+  readonly start: number;
+  readonly duration: number;
+  readonly key: string;
+}[] {
+  const hits: {
+    readonly clipId: string;
+    readonly start: number;
+    readonly duration: number;
+    readonly key: string;
+  }[] = [];
+  for (const { clip, start, end } of shown) {
+    if (clip.attrs['data-kator-template'] !== 'free_text') continue;
+    const duration = end - start;
+    if (duration >= MIN_TITLE_READ_SECONDS - 0.01) continue;
+    const text =
+      typeof propsOf(clip)?.['text'] === 'string' ? (propsOf(clip)!['text'] as string).trim() : '';
+    const words = text.split(/\s+/).filter(Boolean).length;
+    if (words < 2 && text.length < 10) continue;
+    hits.push({ clipId: clip.id, start, duration, key: `${clip.id}|${duration.toFixed(2)}` });
+  }
+  return hits;
+}
+
+function mixedFonts(shown: readonly Shown[], propsOf: PropsOf): string | null {
+  const fonts = new Set<string>();
+  let secondClipId: string | null = null;
+  for (const { clip } of shown) {
+    if (clip.attrs['data-kator-template'] !== 'free_text') continue;
+    const font =
+      typeof propsOf(clip)?.['font'] === 'string' ? (propsOf(clip)!['font'] as string) : 'sans';
+    if (fonts.size > 0 && !fonts.has(font) && secondClipId === null) {
+      secondClipId = clip.id;
+    }
+    fonts.add(font);
+  }
+  return fonts.size > 1 ? secondClipId : null;
+}
+
 /**
  * What an edit made worse in a way its author may not have meant. Never blocks the edit: the agent
  * is told, and Auto edit leaves it for the user. What was already so before the edit is not named.
@@ -346,6 +462,65 @@ export function lintEdit(
         message: `The text at ${first.start.toFixed(2)}s${rest ? ` and ${String(rest)} more` : ''} is too small to read on a phone: ${String(Number(first.size.toFixed(1)))}% of the short side, where ${String(MIN_TEXT_SIZE)}% is the least`,
         severity: 'warning',
       });
+    }
+
+    const overlapsBefore = new Set(
+      titleCaptionOverlaps(before, shownBefore, propsOf.before).map(({ key }) => key),
+    );
+    const overlapsAfter = titleCaptionOverlaps(after, shownAfter, propsOf.after).filter(
+      ({ key }) => !overlapsBefore.has(key),
+    );
+    if (overlapsAfter[0]) {
+      const rest = overlapsAfter.length - 1;
+      warnings.push({
+        code: 'TITLE_CAPTION_OVERLAP',
+        clipId: overlapsAfter[0].clipId,
+        message: `The title at ${overlapsAfter[0].start.toFixed(2)}s${rest ? ` and ${String(rest)} more` : ''} sits in the same vertical band as active captions; move the title higher or adjust caption bottom`,
+        severity: 'warning',
+      });
+    }
+
+    const unsafeBefore = new Set(
+      unsafeTextPositions(before, shownBefore, propsOf.before).map(({ key }) => key),
+    );
+    const unsafeAfter = unsafeTextPositions(after, shownAfter, propsOf.after).filter(
+      ({ key }) => !unsafeBefore.has(key),
+    );
+    if (unsafeAfter[0]) {
+      const rest = unsafeAfter.length - 1;
+      warnings.push({
+        code: 'TEXT_OUTSIDE_SAFE_ZONE',
+        clipId: unsafeAfter[0].clipId,
+        message: `The title at ${unsafeAfter[0].start.toFixed(2)}s${rest ? ` and ${String(rest)} more` : ''} is too close to the ${unsafeAfter[0].edge} edge safe zone`,
+        severity: 'warning',
+      });
+    }
+
+    const briefBefore = new Set(briefTitles(shownBefore, propsOf.before).map(({ key }) => key));
+    const briefAfter = briefTitles(shownAfter, propsOf.after).filter(
+      ({ key }) => !briefBefore.has(key),
+    );
+    if (briefAfter[0]) {
+      const rest = briefAfter.length - 1;
+      warnings.push({
+        code: 'TITLE_TOO_BRIEF',
+        clipId: briefAfter[0].clipId,
+        message: `The title at ${briefAfter[0].start.toFixed(2)}s${rest ? ` and ${String(rest)} more` : ''} stays on screen for only ${briefAfter[0].duration.toFixed(2)}s, too brief to read`,
+        severity: 'warning',
+      });
+    }
+
+    if (!mixedFonts(shownBefore, propsOf.before)) {
+      const mixedClipId = mixedFonts(shownAfter, propsOf.after);
+      if (mixedClipId) {
+        warnings.push({
+          code: 'MIXED_FONT_FAMILIES',
+          clipId: mixedClipId,
+          message:
+            'Titles mix sans and serif fonts in the same video; keep one font family unless the user asked for both',
+          severity: 'warning',
+        });
+      }
     }
   }
   return warnings;

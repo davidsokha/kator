@@ -15,6 +15,8 @@ export interface ImportOutcome {
   readonly logosWithText?: readonly string[];
   /** How many of the chosen files were already in the project. */
   readonly alreadyThere: number;
+  /** The chosen files that are in the project now, new or already there. */
+  readonly mediaIds?: readonly string[];
   /** True when an upload was cancelled; files finished before it stay imported. */
   readonly cancelled?: boolean | undefined;
 }

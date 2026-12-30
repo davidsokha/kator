@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
-import { createRationalTime } from '@kator/core';
+import { createRationalTime, renderTemplateShot, TEMPLATE_DURATION_ATTR } from '@kator/core';
 import { FRAMES_CACHE_MARKER, MediaFrameService } from './media-frames.js';
 import { projectCover, projectDetails } from './project-cover.js';
 
@@ -145,5 +145,34 @@ it('fills the shape of the project from a tall picture, mostly from its upper pa
   expect(execFileSync('ffprobe', ['-v', 'error', ...size, jpeg], { encoding: 'utf8' }).trim()).toBe(
     '480,270',
   );
+  expect(await coverColor()).toBe('red');
+});
+
+it('renders a cover frame for projects built only from templates and shapes', async () => {
+  fs.mkdirSync(path.join(project, 'shots'), { recursive: true });
+  fs.writeFileSync(
+    path.join(project, 'shots', 'bg.html'),
+    renderTemplateShot('shape', 1, {
+      shape: 'rectangle',
+      x: 50,
+      y: 50,
+      width: 1000,
+      height: 1000,
+      color: 'FF0000',
+      filled: true,
+      outline: 0,
+      outlineColor: 'FF0000',
+      round: 0,
+      shadow: false,
+    }),
+    'utf8',
+  );
+  write(
+    `<section id="t1"><iframe id="bg" src="shots/bg.html#t=0,2" at="0" data-kator-template="shape" ${TEMPLATE_DURATION_ATTR}="2"></iframe></section>`,
+    [],
+    [1080, 1920],
+  );
+  const cover = await projectCover(project, frames);
+  expect(cover?.image).toMatch(/^data:image\/jpeg;base64,/);
   expect(await coverColor()).toBe('red');
 });
