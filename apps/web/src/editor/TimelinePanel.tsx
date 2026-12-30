@@ -97,6 +97,7 @@ import { TimelineMarkers } from './TimelineMarkers.js';
 import { planRippleTrim } from './ripple-planning.js';
 import { isDrawnShape } from './drawn-shape-planning.js';
 import { TemplateComposer, type TemplateComposerProps } from './TemplateComposer.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import { speakerColors } from './script-lines.js';
 import { planFades } from './look-planning.js';
 import { planTransitionType } from './transition-planning.js';
@@ -174,7 +175,8 @@ export interface TimelinePanelProps {
    * Submits a planned manual edit to the server. Resolves when the server has answered and the
    * project has been refreshed, so the drag preview can stay in place until then.
    */
-  readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  readonly onSubmitEdit?:
+    ((plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>) | undefined;
   /** Adds a title with a soft whoosh as one edit; the choice is hidden without it. */
   readonly onSubmitTitleWithWhoosh?: TemplateComposerProps['onSubmitWithWhoosh'];
   /** True while edits cannot be sent (no connection, another edit pending, recovery needed). */

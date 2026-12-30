@@ -1908,3 +1908,151 @@ describe('Apply translation acknowledgement through real App edit queue', () => 
     }
   });
 });
+
+describe('TemplateComposer acknowledgement through real App edit queue', () => {
+  async function openTitlePopover() {
+    Element.prototype.getAnimations ??= () => [];
+    render(<App />);
+    const trigger = await screen.findByRole('button', { name: 'Add title' });
+    fireEvent.click(trigger);
+    await screen.findByRole('button', { name: 'Insert at playhead' });
+  }
+
+  it('keeps single title form open with text on 409, deduplicates pending submit, and closes on retry commit', async () => {
+    await openTitlePopover();
+    const textInput = screen.getByLabelText('Title or subtitle text') as HTMLInputElement;
+    fireEvent.input(textInput, { target: { value: 'Episode One' } });
+    const submitBtn = screen.getByRole('button', {
+      name: 'Insert at playhead',
+    }) as HTMLButtonElement;
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    // Submit once and click again while deferred /commands is pending: popover stays open, no duplicate.
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(submitBtn.disabled).toBe(true);
+    fireEvent.click(submitBtn);
+    expect(server.received).toHaveLength(1);
+    expect(screen.getByLabelText('Title or subtitle text')).toBeTruthy();
+
+    // 409 rolls back and preserves the user's input and error alert inside the open composer.
+    await server.release();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Episode One',
+    );
+    expect(
+      (screen.getByRole('button', { name: 'Insert at playhead' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Retry commits on HTTP 200 and closes the popover.
+    fireEvent.click(screen.getByRole('button', { name: 'Insert at playhead' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    await server.release();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Insert at playhead' })).toBeNull(),
+    );
+    expect(server.revision).toBe(2);
+  });
+
+  it('keeps title pack form open with inputs on 409 and closes only after retry commits', async () => {
+    await openTitlePopover();
+    fireEvent.click(screen.getByRole('combobox', { name: 'Title or subtitle style' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Sela opener', hidden: true }));
+    const primaryInput = (await screen.findByRole('textbox', {
+      name: 'Primary title text',
+    })) as HTMLInputElement;
+    fireEvent.input(primaryInput, { target: { value: 'សិល្បៈចម្លាក់' } });
+    const submitBtn = screen.getByRole('button', {
+      name: 'Insert at playhead',
+    }) as HTMLButtonElement;
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(submitBtn.disabled).toBe(true);
+
+    await server.release();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(
+      (screen.getByRole('textbox', { name: 'Primary title text' }) as HTMLInputElement).value,
+    ).toBe('សិល្បៈចម្លាក់');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Insert at playhead' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    await server.release();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Insert at playhead' })).toBeNull(),
+    );
+    expect(server.revision).toBe(2);
+  });
+
+  it('waits for the combined title+whoosh /commands commit before closing', async () => {
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/sound-effect')) {
+        const soundMeta = {
+          ...metadata(server.rev),
+          assets: [
+            ...metadata(server.rev).assets,
+            {
+              assetId: 'asset-whoosh',
+              aliasPath: 'assets/originals/whoosh-low.wav',
+              locator: '/readonly/whoosh-low.wav',
+              sha256: 'b'.repeat(64),
+              duration: f(15),
+              codec: 'pcm_s16le',
+              readOnly: true,
+            },
+          ],
+        };
+        return json({
+          result: { metadata: soundMeta, document: parseFilmComposition(server.html, TB) },
+          importedIds: ['asset-whoosh'],
+          existingIds: [],
+          relinkedIds: [],
+          unreadable: [],
+          refusedLogos: [],
+          logosWithText: [],
+        });
+      }
+      return server.fetch(input, init);
+    });
+
+    await openTitlePopover();
+    fireEvent.input(screen.getByLabelText('Title or subtitle text'), {
+      target: { value: 'Whoosh Title' },
+    });
+    fireEvent.click(screen.getByRole('combobox', { name: 'How the title enters' }));
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Slide in from the right', hidden: true }),
+    );
+    fireEvent.click(await screen.findByRole('switch', { name: 'Add a soft whoosh' }));
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    const submitBtn = screen.getByRole('button', {
+      name: 'Insert at playhead',
+    }) as HTMLButtonElement;
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(submitBtn.disabled).toBe(true);
+    expect(screen.getByLabelText('Title or subtitle text')).toBeTruthy();
+
+    await server.release();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Whoosh Title',
+    );
+  });
+});

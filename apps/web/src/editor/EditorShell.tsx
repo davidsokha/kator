@@ -2181,6 +2181,7 @@ export function EditorShell({
         volume: 50,
         alongside,
         groupId: openGroupIdRef.current,
+        waitForCommit: true,
       });
     },
     [soundLibrary],
@@ -2236,7 +2237,8 @@ export function EditorShell({
   const atPlayheadRef = useRef(atPlayhead);
   atPlayheadRef.current = atPlayhead;
   const submitInspectorEdit = useCallback(
-    (plan: PlannedEdit) => submitEdit(atPlayheadRef.current(plan)),
+    (plan: PlannedEdit, options?: SubmitEditOptions) =>
+      submitEdit(atPlayheadRef.current(plan), options),
     [submitEdit],
   );
   const [clipEditing] = useState<ClipEditHandlers>(() => ({

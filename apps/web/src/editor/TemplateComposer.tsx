@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   FREE_TITLE_DEFAULTS,
   MAX_FREE_TITLE_CHARS,
@@ -27,6 +27,7 @@ import {
 import { planApplyTemplate, type EditPlan, type PlannedEdit } from './edit-planning.js';
 import { FreeTitleFields } from './FreeTitleFields.js';
 import { planInsertTitlePack } from './title-pack-planning.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 type ComposerStyle = TitleTemplateId | TitlePackId;
@@ -56,7 +57,7 @@ export interface TemplateComposerProps {
   readonly trackId?: string | undefined;
   readonly frame: number;
   readonly submitLabel: string;
-  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  readonly onSubmitEdit: (plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>;
   /** Adds the title with a soft whoosh, as one edit. Without it the choice is not offered. */
   readonly onSubmitWithWhoosh?:
     | ((plan: (project: WorkspaceProjectView) => EditPlan, frame: number) => Promise<void>)
@@ -138,6 +139,17 @@ export function TemplateComposer({
   const [packTone, setPackTone] = useState<TitlePackTone>('light_text');
   const [whoosh, setWhoosh] = useState(false);
   const [adding, setAdding] = useState(false);
+  const submitTokenRef = useRef<object | null>(null);
+  useEffect(
+    () => () => {
+      submitTokenRef.current = null;
+    },
+    [],
+  );
+  useEffect(() => {
+    submitTokenRef.current = null;
+    setAdding(false);
+  }, [project.projectId]);
   const [durationSeconds, setDurationSeconds] = useState(initialDurationSeconds);
   const [error, setError] = useState<string | null>(null);
   const isPack = !clipId && isTitlePackId(templateId);
@@ -266,8 +278,39 @@ export function TemplateComposer({
     }
   }
 
+  function handleCancel() {
+    submitTokenRef.current = null;
+    setAdding(false);
+    onCancel?.();
+  }
+
+  function submitWithAck(promise: Promise<unknown>, fallbackError?: string) {
+    const op = {};
+    submitTokenRef.current = op;
+    setAdding(true);
+    setError(null);
+    promise.then(
+      () => {
+        if (submitTokenRef.current !== op) return;
+        submitTokenRef.current = null;
+        setAdding(false);
+        onCancel?.();
+      },
+      (err: unknown) => {
+        if (submitTokenRef.current !== op) return;
+        submitTokenRef.current = null;
+        setAdding(false);
+        setError(
+          fallbackError ??
+            (err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err)),
+        );
+      },
+    );
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (disabled || submitTokenRef.current !== null) return;
     if (isPack && isTitlePackId(templateId)) {
       const plan = planInsertTitlePack(project, {
         packId: templateId,
@@ -284,10 +327,7 @@ export function TemplateComposer({
         setError(plan.reason);
         return;
       }
-      setError(null);
-      void onSubmitEdit(plan).then(() => {
-        onCancel?.();
-      });
+      submitWithAck(onSubmitEdit(plan, { waitForCommit: true }));
       return;
     }
     const input = {
@@ -307,21 +347,14 @@ export function TemplateComposer({
       setError(plan.reason);
       return;
     }
-    setError(null);
     if (whoosh && entrance !== 'fade' && onSubmitWithWhoosh) {
-      setAdding(true);
-      onSubmitWithWhoosh((current) => planApplyTemplate(current, input), frame).then(
-        () => onCancel?.(),
-        () => {
-          setAdding(false);
-          setError(t('template.whooshFailed'));
-        },
+      submitWithAck(
+        onSubmitWithWhoosh((current) => planApplyTemplate(current, input), frame),
+        t('template.whooshFailed'),
       );
       return;
     }
-    void onSubmitEdit(plan).then(() => {
-      onCancel?.();
-    });
+    submitWithAck(onSubmitEdit(plan, { waitForCommit: true }));
   }
 
   return (
@@ -561,7 +594,7 @@ export function TemplateComposer({
         className={`kator-template-composer__actions${onCancel ? ' kator-template-composer__actions--pinned' : ''}`}
       >
         {onCancel ? (
-          <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+          <Button type="button" size="sm" variant="ghost" onClick={handleCancel}>
             {t('common.cancel')}
           </Button>
         ) : null}
