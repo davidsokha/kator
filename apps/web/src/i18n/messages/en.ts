@@ -1327,6 +1327,11 @@ export const EN_MESSAGES = {
   'captions.version': 'Subtitle version',
   'captions.original': 'Original',
   'captions.translated': 'Translated',
+  'captions.versionLockedOriginal':
+    'A locked subtitle would be changed when switching to original.',
+  'captions.versionLockedTranslated':
+    'A locked subtitle would be changed when switching to translated.',
+  'captions.replaceLocked': 'Unlock the locked subtitles before replacing them.',
   'captions.sendScope': 'Translate sends {count} lines to {model}.',
   'captions.staleTranslation': 'Subtitles changed. Discard this preview and translate again.',
   'captions.incompleteTranslation': 'Translation returned missing or unexpected lines.',
@@ -1754,6 +1759,8 @@ export const EN_MESSAGES = {
     'Too fast to read: {speed} letters a second. Aim for {max} or fewer: shorten the text or make the line longer.',
   'captions.cue.speedTitle': '{speed} letters a second',
   'captions.cue.tooFastSr': ' too fast to read',
+  'captions.cue.lockedSr': ' locked',
+  'captions.cue.lockedTitle': 'This subtitle is locked. Unlock it to edit or delete.',
   'captions.cue.overlapNotice': 'Overlaps the next subtitle, so both are drawn at once.',
 
   // Transcript panel body

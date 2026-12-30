@@ -29,6 +29,7 @@ import {
   AlertTriangleIcon,
   DownloadIcon,
   FolderOpenIcon,
+  LockIcon,
   PlayIcon,
   PlusIcon,
   SearchIcon,
@@ -110,6 +111,8 @@ interface CueRowProps {
   readonly overlaps: boolean;
   readonly playing: boolean;
   readonly disabled: boolean;
+  /** True when this caption itself is locked while the track is unlocked. */
+  readonly rowLocked: boolean;
   /** Speaker's colour number, when the line has one. */
   readonly color: number | undefined;
   readonly speakersId: string;
@@ -137,6 +140,7 @@ const CueRow = memo(function CueRow({
   overlaps,
   playing,
   disabled,
+  rowLocked,
   color,
   speakersId,
   onSelect,
@@ -154,6 +158,7 @@ const CueRow = memo(function CueRow({
   }, [selected]);
 
   const commitText = () => {
+    if (disabled) return;
     if (normalizeCaptionText(text) === cue.text) {
       setText(cue.text);
       setError(null);
@@ -162,6 +167,7 @@ const CueRow = memo(function CueRow({
     setError(onChange({ ...cue, text }));
   };
   const commitTime = (edge: 'startMs' | 'endMs', input: HTMLInputElement) => {
+    if (disabled) return;
     const shown = formatClock(cue[edge] / 1000, 2);
     if (input.value === shown) return;
     const seconds = parseClock(input.value);
@@ -175,6 +181,7 @@ const CueRow = memo(function CueRow({
     if (problem) input.value = shown;
   };
   const commitSpeaker = (input: HTMLInputElement) => {
+    if (disabled) return;
     const speaker = normalizeSpeaker(input.value);
     if (speaker === cue.speaker) {
       input.value = cue.speaker ?? '';
@@ -194,6 +201,7 @@ const CueRow = memo(function CueRow({
       className="kator-cue"
       data-current={current ? 'true' : undefined}
       data-selected={selected ? 'true' : undefined}
+      data-locked={rowLocked ? 'true' : undefined}
       onFocus={() => {
         if (!selected) onSelect(cue);
       }}
@@ -290,11 +298,19 @@ const CueRow = memo(function CueRow({
         className="kator-cue__speed kator-num"
         data-fast={fast ? 'true' : undefined}
         title={
-          fast
-            ? t('captions.cue.tooFastTitle', { speed, max: MAX_LETTERS_PER_SECOND })
-            : t('captions.cue.speedTitle', { speed })
+          rowLocked
+            ? t('captions.cue.lockedTitle')
+            : fast
+              ? t('captions.cue.tooFastTitle', { speed, max: MAX_LETTERS_PER_SECOND })
+              : t('captions.cue.speedTitle', { speed })
         }
       >
+        {rowLocked ? (
+          <>
+            <LockIcon size={12} aria-hidden="true" />
+            <span className="kator-sr-only">{t('captions.cue.lockedSr')}</span>
+          </>
+        ) : null}
         {fast ? <AlertTriangleIcon size={12} /> : null}
         {speed}/s
         {fast ? <span className="kator-sr-only">{t('captions.cue.tooFastSr')}</span> : null}
@@ -302,9 +318,11 @@ const CueRow = memo(function CueRow({
       <IconButton
         className="kator-cue__delete"
         aria-label={t('captions.cue.deleteAria', { index: subtitleIndex })}
-        title={t('captions.cue.deleteTitle')}
+        title={rowLocked ? t('captions.cue.lockedTitle') : t('captions.cue.deleteTitle')}
         disabled={disabled}
-        onClick={() => onRemove(cue.clipId)}
+        onClick={() => {
+          if (!disabled) onRemove(cue.clipId);
+        }}
       >
         <TrashIcon size={14} />
       </IconButton>
@@ -406,6 +424,12 @@ export function CaptionsPanel({
     setStyleOpen(!table);
   }, [table]);
   const locked = disabled || Boolean(track?.locked);
+  const lockedCueIds = useMemo(
+    () =>
+      new Set(project.clips.filter((clip) => clip.caption && clip.locked).map((clip) => clip.id)),
+    [project.clips],
+  );
+  const hasLockedCues = !track?.locked && cues.some((cue) => lockedCueIds.has(cue.clipId));
   const [adding, setAdding] = useState<NewLineDraft | null>(() =>
     newLineRef?.current?.projectId === project.projectId ? newLineRef.current : null,
   );
@@ -443,6 +467,9 @@ export function CaptionsPanel({
     play: (cue: CaptionCue) => latest.current.onPlayLine(cue),
     change: (cue: CaptionCue) => latest.current.send(planSetCaption(latest.current.project, cue)),
     remove: (clipId: string) => {
+      const current = latest.current.project;
+      const target = current.clips.find((clip) => clip.id === clipId);
+      if (disabled || target?.locked || captionTrackOf(current)?.locked) return;
       latest.current.send({
         ok: true,
         commands: [{ kind: 'removeClip', clipId }],
@@ -455,13 +482,29 @@ export function CaptionsPanel({
   const selectedLines = cues.filter((c) => selectedClipIds.includes(c.clipId));
   const [scope, setScope] = useState<'all' | 'selected'>('selected');
   const scopedLines = scope === 'selected' && selectedLines.length ? selectedLines : cues;
-  const missing = scopedLines.filter((c) => !c.originalText && !c.translatedText);
-  const lines = missing.length ? missing : scopedLines.filter((c) => c.translatedText);
+  const unlockedScoped = scopedLines.filter((c) => !lockedCueIds.has(c.clipId));
+  const missing = unlockedScoped.filter((c) => !c.originalText && !c.translatedText);
+  const lines = missing.length ? missing : unlockedScoped.filter((c) => c.translatedText);
   const hasTranslated = cues.some((c) => c.originalText);
   const hasOriginal = cues.some((c) => c.translatedText);
   const version = hasTranslated && hasOriginal ? null : hasTranslated ? 'translated' : 'original';
+  const originalVersionBlocked =
+    locked || cues.some((c) => c.originalText && lockedCueIds.has(c.clipId));
+  const translatedVersionBlocked =
+    locked || cues.some((c) => c.translatedText && lockedCueIds.has(c.clipId));
   function switchVersion(next: 'original' | 'translated') {
     if (locked || next === version || translating || translation) return;
+    if (next === 'original' ? originalVersionBlocked : translatedVersionBlocked) {
+      setNoticeTone('warning');
+      setNotice(
+        t(
+          next === 'original'
+            ? 'captions.versionLockedOriginal'
+            : 'captions.versionLockedTranslated',
+        ),
+      );
+      return;
+    }
     const updated = cues.map((c) => {
       if (next === 'original' && c.originalText) {
         const { originalText, ...rest } = c;
@@ -497,6 +540,7 @@ export function CaptionsPanel({
   function applyTranslation() {
     if (!translation || stale || locked) return;
     const next = cues.map((c) => {
+      if (lockedCueIds.has(c.clipId)) return c;
       const text = translation.byId.get(c.clipId);
       if (!text) return c;
       return {
@@ -771,8 +815,10 @@ export function CaptionsPanel({
           <Button
             size="sm"
             variant="ghost"
-            disabled={locked}
-            title={t('captions.importSrtTitle')}
+            disabled={locked || (cues.length > 0 && hasLockedCues)}
+            title={
+              hasLockedCues && !locked ? t('captions.replaceLocked') : t('captions.importSrtTitle')
+            }
             onClick={() => fileRef.current?.click()}
           >
             <FolderOpenIcon size={14} />
@@ -832,8 +878,22 @@ export function CaptionsPanel({
             ariaLabel={t('captions.version')}
             value={version}
             options={[
-              { value: 'original', label: t('captions.original') },
-              { value: 'translated', label: t('captions.translated') },
+              {
+                value: 'original',
+                label: t('captions.original'),
+                disabled: originalVersionBlocked,
+                ...(originalVersionBlocked && !locked
+                  ? { title: t('captions.versionLockedOriginal') }
+                  : {}),
+              },
+              {
+                value: 'translated',
+                label: t('captions.translated'),
+                disabled: translatedVersionBlocked,
+                ...(translatedVersionBlocked && !locked
+                  ? { title: t('captions.versionLockedTranslated') }
+                  : {}),
+              },
             ]}
             disabled={locked || translating || !!translation}
             onChange={switchVersion}
@@ -1124,24 +1184,30 @@ export function CaptionsPanel({
                   className="kator-captions__chunk"
                   role="presentation"
                 >
-                  {chunk.map(({ cue, index }) => (
-                    <CueRow
-                      key={cue.clipId}
-                      cue={cue}
-                      index={index}
-                      current={cue.startMs <= playheadMs && playheadMs < cue.endMs}
-                      selected={selectedClipIds.includes(cue.clipId)}
-                      overlaps={(cues[index + 1]?.startMs ?? Number.POSITIVE_INFINITY) < cue.endMs}
-                      playing={playingClipId === cue.clipId}
-                      disabled={locked}
-                      color={cue.speaker ? colors.get(cue.speaker) : undefined}
-                      speakersId={speakersId}
-                      onSelect={handlers.select}
-                      onPlay={handlers.play}
-                      onChange={handlers.change}
-                      onRemove={handlers.remove}
-                    />
-                  ))}
+                  {chunk.map(({ cue, index }) => {
+                    const rowLocked = !track?.locked && lockedCueIds.has(cue.clipId);
+                    return (
+                      <CueRow
+                        key={cue.clipId}
+                        cue={cue}
+                        index={index}
+                        current={cue.startMs <= playheadMs && playheadMs < cue.endMs}
+                        selected={selectedClipIds.includes(cue.clipId)}
+                        overlaps={
+                          (cues[index + 1]?.startMs ?? Number.POSITIVE_INFINITY) < cue.endMs
+                        }
+                        playing={playingClipId === cue.clipId}
+                        disabled={locked || lockedCueIds.has(cue.clipId)}
+                        rowLocked={rowLocked}
+                        color={cue.speaker ? colors.get(cue.speaker) : undefined}
+                        speakersId={speakersId}
+                        onSelect={handlers.select}
+                        onPlay={handlers.play}
+                        onChange={handlers.change}
+                        onRemove={handlers.remove}
+                      />
+                    );
+                  })}
                 </div>
               );
             })}
