@@ -979,4 +979,145 @@ describe('DiagnosticsStore (PR G)', () => {
       libx264_fallback: 1,
     });
   });
+
+  const drainMicrotasks = async () => {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
+
+  it('waits for queued shared appDiagnostics writes during handle.close()', async () => {
+    const root = makeTempDir('kator-diag-close-shared-');
+    const diagDir = path.join(root, 'diagnostics');
+    let enteredResolve!: () => void;
+    const enteredAppend = new Promise<void>((resolve) => {
+      enteredResolve = resolve;
+    });
+    let releaseAppend!: () => void;
+    const appendGate = new Promise<void>((resolve) => {
+      releaseAppend = resolve;
+    });
+    const store = new DiagnosticsStore({
+      diagnosticsDir: diagDir,
+      onBeforeIo: async (phase) => {
+        if (phase === 'append') {
+          enteredResolve();
+          await appendGate;
+        }
+      },
+    });
+    const library = defaultProjectLibrary(path.join(root, 'state'), path.join(root, 'projects'));
+    const srv = await startLocalServer(createDefaultServerConfig(0), undefined, {
+      library,
+      diagnostics: store,
+      createSessionManager: (manager) =>
+        new SessionManager(manager, { adapters: [new MockProviderAdapter()], diagnostics: store }),
+    });
+    store.record({ type: 'export.completed', outcome: 'success', durationMs: 5 });
+    await enteredAppend;
+
+    let closeResolved = false;
+    const closing = srv.close().then(() => {
+      closeResolved = true;
+    });
+    await drainMicrotasks();
+    expect(closeResolved).toBe(false);
+
+    releaseAppend();
+    await closing;
+    expect(closeResolved).toBe(true);
+    expect(fs.readFileSync(path.join(diagDir, 'events.ndjson'), 'utf8')).toContain(
+      'export.completed',
+    );
+  });
+
+  it('waits for queued non-shared runtime diagnostics writes during handle.close()', async () => {
+    const root = makeTempDir('kator-diag-close-runtime-');
+    const projectDir = path.join(root, 'Proj.kator');
+    const runtimeDir = path.join(root, 'runtime');
+    const pm = ProjectManager.initialize({
+      projectDir,
+      runtimeDir,
+      metadata: {
+        schemaVersion: PHASE_0_PROJECT_SCHEMA_VERSION,
+        projectId: 'proj-diag-close',
+        name: 'DiagClose',
+        activeRevision: 'rev-0001',
+        defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+        assets: [],
+        locks: [],
+      },
+      initialFilmHtml:
+        '<!doctype html><html><head><meta name="viewport" content="width=1920, height=1080"></head><body><section id="v1"></section></body></html>',
+    });
+    let enteredResolve!: () => void;
+    const enteredAppend = new Promise<void>((resolve) => {
+      enteredResolve = resolve;
+    });
+    let releaseAppend!: () => void;
+    const appendGate = new Promise<void>((resolve) => {
+      releaseAppend = resolve;
+    });
+    const runtimeDiagDir = path.join(runtimeDir, 'diagnostics');
+    const runtimeStore = new DiagnosticsStore({
+      diagnosticsDir: runtimeDiagDir,
+      onBeforeIo: async (phase) => {
+        if (phase === 'append') {
+          enteredResolve();
+          await appendGate;
+        }
+      },
+    });
+    const sm = new SessionManager(pm, {
+      adapters: [new MockProviderAdapter()],
+      diagnostics: runtimeStore,
+    });
+    const srv = await startLocalServer(createDefaultServerConfig(0), {
+      projectManager: pm,
+      sessionManager: sm,
+    });
+    try {
+      runtimeStore.record({ type: 'export.cancelled', outcome: 'cancelled', durationMs: 3 });
+      await enteredAppend;
+
+      let closeResolved = false;
+      const closing = srv.close().then(() => {
+        closeResolved = true;
+      });
+      await drainMicrotasks();
+      expect(closeResolved).toBe(false);
+
+      releaseAppend();
+      await closing;
+      expect(closeResolved).toBe(true);
+      expect(fs.readFileSync(path.join(runtimeDiagDir, 'events.ndjson'), 'utf8')).toContain(
+        'export.cancelled',
+      );
+    } finally {
+      releaseAppend();
+      pm.close();
+    }
+  });
+
+  it('completes server cleanup cleanly when diagnostic I/O fails on flush', async () => {
+    const root = makeTempDir('kator-diag-close-fail-');
+    const store = new DiagnosticsStore({
+      diagnosticsDir: path.join(root, 'diagnostics'),
+      onBeforeIo: async (phase) => {
+        if (phase === 'append') throw new Error('SIMULATED_DIAG_IO_FAILURE');
+      },
+    });
+    const library = defaultProjectLibrary(path.join(root, 'state'), path.join(root, 'projects'));
+    const srv = await startLocalServer(createDefaultServerConfig(0), undefined, {
+      library,
+      diagnostics: store,
+      createSessionManager: (manager) =>
+        new SessionManager(manager, { adapters: [new MockProviderAdapter()], diagnostics: store }),
+    });
+    store.record({
+      type: 'export.failed',
+      outcome: 'failure',
+      errorCode: 'UNKNOWN',
+      durationMs: 1,
+    });
+    await expect(srv.close()).resolves.toBeUndefined();
+  });
 });

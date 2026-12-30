@@ -4913,6 +4913,11 @@ export async function startLocalServer(
     await stopRuntime(left, appDiagnostics);
     // As on shutdown: a provider that will not stop cannot keep the old project open.
     await left.sessionManager.cancelActiveSessions().catch(() => undefined);
+    // Flush any final diagnostics emitted while cancelling active sessions.
+    if (left.sessionManager.diagnostics !== appDiagnostics) {
+      left.sessionManager.diagnostics.stopIdleRetention();
+      await left.sessionManager.diagnostics.flush();
+    }
     left.projectManager.close();
   }
 
@@ -5052,26 +5057,35 @@ export async function startLocalServer(
         coverFrameServices.get(libraryOptions.library)?.close();
         coverFrameServices.delete(libraryOptions.library);
       }
-      if (runtime) await stopRuntime(runtime, appDiagnostics);
-      await Promise.all([...background.values()].map((left) => endBackground(left)));
-      await Promise.all(ending.values());
-      appDiagnostics?.stopIdleRetention();
-      await appDiagnostics?.flush();
-      await appTelemetry?.flushBeforeClose();
-      appTelemetry?.close();
-      generatedClips.close();
-      speech.close();
-      dubber.close();
-      await localTasks?.close();
-      await new Promise<void>((resolve, reject) => {
-        const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
-        server.close((err) => {
-          clearInterval(sweepIdle);
-          if (err) reject(err);
-          else resolve();
+      try {
+        if (runtime) await stopRuntime(runtime, appDiagnostics);
+        await Promise.all([...background.values()].map((left) => endBackground(left)));
+        await Promise.all(ending.values());
+        generatedClips.close();
+        speech.close();
+        dubber.close();
+        await localTasks?.close();
+        await new Promise<void>((resolve, reject) => {
+          const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
+          server.close((err) => {
+            clearInterval(sweepIdle);
+            if (err) reject(err);
+            else resolve();
+          });
+          server.closeIdleConnections();
         });
-        server.closeIdleConnections();
-      });
+      } finally {
+        // Flush after all shutdown producers and in-flight HTTP requests drain, preserving
+        // telemetry consent and bounded flushBeforeClose semantics.
+        if (runtime && runtime.sessionManager.diagnostics !== appDiagnostics) {
+          runtime.sessionManager.diagnostics.stopIdleRetention();
+          await runtime.sessionManager.diagnostics.flush();
+        }
+        appDiagnostics?.stopIdleRetention();
+        await appDiagnostics?.flush();
+        await appTelemetry?.flushBeforeClose();
+        appTelemetry?.close();
+      }
     },
   };
 }
