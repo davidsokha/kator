@@ -90,7 +90,7 @@ Initial PR CI: formatting, typecheck, unit tests, deterministic mock-agent integ
 
 The Phase 0 workflow always checks formatting, types and the build. Both Linux and Windows run contracts, core, CI selection and runtime packaging tests. A PR confined to `apps/web/src/` or `apps/server/src/` adds only that app's suite. Changes to both run both. Markdown under docs or at the root adds no app suites. Other paths, missing or empty diffs and main pushes run every suite. The web job includes baseline validation. Windows server jobs use the pinned FFmpeg. The required `workspace` check waits for the plan, validation and entire selected matrix to succeed.
 
-Each OS runs four server shards. The sequencer assigns long files first to the lightest shard. [Weights](../scripts/server-durations.json) are rounded seconds from a Linux run at `0d8c500e3a78eb45253b276b6177690dc356f1d4` with three workers. New and short files default to one. These estimates guide scheduling only. To refresh them from a successful full run, use a temporary report outside the checkout on Linux with jq installed.
+Each OS runs four server shards. The sequencer assigns long files first to the lightest shard. [Weights](../scripts/server-durations.json) are rounded seconds from a three-worker Linux run on the combined server suite (`1131160`, PR #315 measurement evidence; 120 files, 52 entries > 1 s). New and short files default to one. These estimates guide scheduling only. To refresh them from a successful full run, use a temporary report outside the checkout on Linux with jq installed.
 
 ```sh
 report=$(mktemp)
