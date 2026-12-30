@@ -57,6 +57,7 @@ jobs:
       - name: Resolve Ubuntu FFmpeg dependencies
         if: runner.os == 'Linux' && matrix.job.suite == 'server'
         id: ffmpeg
+        shell: bash
         run: |
           sudo apt-get update
           plan=$(apt-get --simulate install --no-install-recommends ffmpeg | awk '/^Inst /')
@@ -76,12 +77,16 @@ jobs:
           # Bound only downloads. Never interrupt dpkg while it installs packages.
           if ! sudo timeout 60s "${apt[@]}" --download-only install ffmpeg; then
             mirrors=/etc/apt/apt-mirrors.txt
-            if [[ -f "$mirrors" ]]; then
+            if [[ -f "$mirrors" && "$RUNNER_ARCH" == X64 ]]; then
+              # Keep the same package index and cache key. Only redirect the retry.
+              backup=$(mktemp)
+              cp "$mirrors" "$backup"
+              trap 'sudo cp "$backup" "$mirrors"; rm -f "$backup"' EXIT
               echo 'https://archive.ubuntu.com/ubuntu/' | sudo tee "$mirrors"
-              sudo apt-get update
             fi
+            sudo timeout 60s "${apt[@]}" --download-only install ffmpeg
           fi
-          sudo "${apt[@]}" install ffmpeg
+          sudo "${apt[@]}" --no-download install ffmpeg
           ffmpeg -version
           ffprobe -version
       - name: Fingerprint native pins
