@@ -833,4 +833,228 @@ describe('@kator/server bug regressions', () => {
       reopened.manager.close();
     }
   });
+
+  it('fails closed even with a valid backup when baseline checkpoint is missing and HEAD is advanced', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-backup-nockp');
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-backup-nockp',
+          baseRevision: 'rev-0001',
+          requestId: 'req-backup-nockp',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'adv-01',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('48', 24, 1),
+              templateId: 'callout',
+              version: 1,
+              props: { text: 'Advanced' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+
+    // Keep the backup snapshot intact on disk, but remove the baseline checkpoint row.
+    expect(fs.readdirSync(path.join(runtimeDir, 'snapshots')).length).toBeGreaterThan(0);
+    const db = (
+      manager.store as unknown as {
+        db: { prepare: (sql: string) => { run: (...args: unknown[]) => void } };
+      }
+    ).db;
+    db.prepare('DELETE FROM checkpoints WHERE revision_id = ?').run('rev-0001');
+
+    const advancedHtml = manager.readState().filmHtml;
+    const headBefore = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: projectDir,
+      encoding: 'utf8',
+    }).trim();
+    manager.close();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      await expect(reopened.manager.reconcileRecovery('rollback')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(reopened.manager.readState().filmHtml).toBe(advancedHtml);
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'adv-01.html'))).toBe(true);
+      expect(
+        execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectDir, encoding: 'utf8' }).trim(),
+      ).toBe(headBefore);
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-rb-backup-nockp')).toHaveLength(
+        1,
+      );
+    } finally {
+      reopened.manager.close();
+    }
+  });
+
+  it('refuses unknown Git divergence and preserves unrelated committed files under shots/', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-diverged');
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-diverged',
+          baseRevision: 'rev-0001',
+          requestId: 'req-diverged',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'owned-01',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('48', 24, 1),
+              templateId: 'editorial_title',
+              version: 1,
+              props: { text: 'Owned Interrupted' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+    manager.close();
+
+    // Unrelated later commit adds shots/user.html on top of the interrupted commit.
+    fs.writeFileSync(path.join(projectDir, 'shots', 'user.html'), '<p>User committed</p>\n');
+    execFileSync('git', ['add', 'shots/user.html'], { cwd: projectDir });
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=User',
+        '-c',
+        'user.email=user@localhost',
+        'commit',
+        '-m',
+        'Add user shot note',
+      ],
+      { cwd: projectDir },
+    );
+    const headBefore = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: projectDir,
+      encoding: 'utf8',
+    }).trim();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      await expect(reopened.manager.reconcileRecovery('rollback')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(fs.readFileSync(path.join(projectDir, 'shots', 'user.html'), 'utf8')).toBe(
+        '<p>User committed</p>\n',
+      );
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'owned-01.html'))).toBe(true);
+      expect(
+        execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectDir, encoding: 'utf8' }).trim(),
+      ).toBe(headBefore);
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-rb-diverged')).toHaveLength(1);
+    } finally {
+      reopened.manager.close();
+    }
+  });
+
+  it('fails closed before mutation when baseline checkpoint projectId does not match the journal', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-bad-pid');
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-bad-pid',
+          baseRevision: 'rev-0001',
+          requestId: 'req-bad-pid',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'trim',
+              clipId: 'clip-01',
+              sourceIn: createRationalTime('0', 24, 1),
+              sourceOut: createRationalTime('48', 24, 1),
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+
+    // Replace baseline checkpoint commit with a commit carrying a different projectId.
+    const metaPath = path.join(projectDir, 'project.json');
+    const origMeta = fs.readFileSync(metaPath, 'utf8');
+    const otherMeta = JSON.stringify(
+      {
+        ...(JSON.parse(origMeta) as Record<string, unknown>),
+        projectId: 'other-project',
+        activeRevision: 'rev-0001',
+      },
+      null,
+      2,
+    );
+    const otherSha = execFileSync('git', ['rev-parse', 'HEAD~1'], {
+      cwd: projectDir,
+      encoding: 'utf8',
+    }).trim();
+    // Create a detached orphan-like commit with mismatched projectId without moving HEAD.
+    const blobSha = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: projectDir,
+      input: `${otherMeta}\n`,
+      encoding: 'utf8',
+    }).trim();
+    const treeLines = execFileSync('git', ['ls-tree', otherSha], {
+      cwd: projectDir,
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n')
+      .map((line) =>
+        line.endsWith('\tproject.json') ? `100644 blob ${blobSha}\tproject.json` : line,
+      )
+      .join('\n');
+    const badTreeSha = execFileSync('git', ['mktree'], {
+      cwd: projectDir,
+      input: `${treeLines}\n`,
+      encoding: 'utf8',
+    }).trim();
+    const badCommitSha = execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@localhost',
+        'commit-tree',
+        badTreeSha,
+        '-m',
+        'wrong project',
+      ],
+      { cwd: projectDir, encoding: 'utf8' },
+    ).trim();
+
+    const db = (
+      manager.store as unknown as {
+        db: { prepare: (sql: string) => { run: (...args: unknown[]) => void } };
+      }
+    ).db;
+    db.prepare('UPDATE checkpoints SET git_commit_sha = ? WHERE revision_id = ?').run(
+      badCommitSha,
+      'rev-0001',
+    );
+    const htmlBefore = manager.readState().filmHtml;
+    manager.close();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      await expect(reopened.manager.reconcileRecovery('rollback')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(reopened.manager.readState().filmHtml).toBe(htmlBefore);
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-rb-bad-pid')).toHaveLength(1);
+    } finally {
+      reopened.manager.close();
+    }
+  });
 });
