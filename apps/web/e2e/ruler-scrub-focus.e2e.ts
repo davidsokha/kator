@@ -41,6 +41,7 @@ test('primary ruler scrub exits a focused text field without breaking capture, b
   const targetY = box.y + box.height / 2;
   await page.mouse.move(box.x + 20, targetY);
   await page.mouse.down({ button: 'left' });
+  const afterDownTime = (await page.getByLabel('Playhead timecode').textContent())?.trim() ?? '';
   await page.mouse.move(targetX, targetY, { steps: 6 });
   await page.mouse.up({ button: 'left' });
 
@@ -50,10 +51,23 @@ test('primary ruler scrub exits a focused text field without breaking capture, b
     scrollBefore,
   );
   expect(await project.revision()).toBe(revUnchanged);
-  const scrubbedTime = await page.getByLabel('Playhead timecode').textContent();
+  const scrubbedTime = (await page.getByLabel('Playhead timecode').textContent())?.trim() ?? '';
   expect(scrubbedTime).not.toBe('00:00:00.000');
+  expect(scrubbedTime).not.toBe(afterDownTime);
 
-  // 3. Keyboard split (`S`) works immediately at the scrubbed frame.
+  // Convert HH:MM:SS.mmm timecode to exact frame ticks using the authoritative clip timebase.
+  const toFrames = (tc: string, rateNum: number, rateDen: number) => {
+    const match = /^(\d{2}):(\d{2}):(\d{2})\.(\d{3})$/.exec(tc);
+    expect(match, `Unexpected timecode format: ${tc}`).not.toBeNull();
+    const seconds =
+      Number(match![1]) * 3600 +
+      Number(match![2]) * 60 +
+      Number(match![3]) +
+      Number(match![4]) / 1000;
+    return Math.round((seconds * rateNum) / rateDen);
+  };
+
+  // 3. Keyboard split (`S`) works immediately at the exact scrubbed frame.
   await page.keyboard.press('s');
   await expect(page.getByRole('button', { name: /bars a on v1/i })).toHaveCount(2);
   const splitClips = (await project.snapshot()).document.tracks
@@ -61,7 +75,16 @@ test('primary ruler scrub exits a focused text field without breaking capture, b
     .filter((c) => c.tag === 'video' && c.attrs['src']?.toString().includes('bars_a'))
     .sort((a, b) => Number(a.at.ticks) - Number(b.at.ticks));
   expect(splitClips).toHaveLength(2);
-  expect(Number(splitClips[1]!.at.ticks)).toBeGreaterThan(0);
+  const cutAt = splitClips[1]!.at as {
+    ticks: string;
+    rateNumerator: number;
+    rateDenominator: number;
+  };
+  const expectedCutFrame = toFrames(scrubbedTime, cutAt.rateNumerator, cutAt.rateDenominator);
+  expect(expectedCutFrame).toBeGreaterThan(
+    toFrames(afterDownTime, cutAt.rateNumerator, cutAt.rateDenominator),
+  );
+  expect(Number(cutAt.ticks)).toBe(expectedCutFrame);
 
   // 4. Non-primary pointerdown guard: handleRulerPointerDown must not move focus to timeline body.
   await zoomInput.focus();
