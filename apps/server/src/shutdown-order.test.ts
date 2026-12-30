@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -621,6 +622,294 @@ describe('shutdown ordering and project ownership', () => {
       } catch {
         // Already closed above.
       }
+    }
+  });
+
+  function openStalledPost(
+    handle: LocalServerHandle,
+    route: string,
+  ): {
+    readonly req: http.ClientRequest;
+    readonly enteredRead: Promise<http.IncomingMessage>;
+    readonly response: Promise<{ status: number | null; connection: string | null }>;
+  } {
+    let enteredResolve!: (incoming: http.IncomingMessage) => void;
+    const enteredRead = new Promise<http.IncomingMessage>((resolve) => {
+      enteredResolve = resolve;
+    });
+    const realOn = http.IncomingMessage.prototype.on;
+    const spy = vi.spyOn(http.IncomingMessage.prototype, 'on').mockImplementation(function (
+      this: http.IncomingMessage,
+      event: string | symbol,
+      listener: (...args: unknown[]) => void,
+    ) {
+      if (event === 'data' && this.url === route) {
+        spy.mockRestore();
+        enteredResolve(this);
+      }
+      return realOn.call(this, event, listener);
+    });
+
+    let resolveResponse!: (value: { status: number | null; connection: string | null }) => void;
+    const response = new Promise<{ status: number | null; connection: string | null }>(
+      (resolve) => {
+        resolveResponse = resolve;
+      },
+    );
+    const req = http.request(
+      `${handle.url}${route}`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          'content-type': 'application/json',
+          'content-length': '100',
+        },
+      },
+      (res) => {
+        res.resume();
+        resolveResponse({
+          status: res.statusCode ?? null,
+          connection:
+            typeof res.headers.connection === 'string'
+              ? res.headers.connection.toLowerCase()
+              : null,
+        });
+      },
+    );
+    req.on('error', () => {
+      resolveResponse({ status: null, connection: null });
+    });
+    req.write('{');
+    req.flushHeaders();
+    return { req, enteredRead, response };
+  }
+
+  it('settles a stalled switch POST body promptly on shutdown without side effects or leaked listeners', async () => {
+    const root = makeTempDir('kator-shutdown-stalled-switch-');
+    const stateDir = path.join(root, 'state');
+    const appDiagnostics = new DiagnosticsStore({
+      diagnosticsDir: path.join(stateDir, 'diagnostics'),
+    });
+    const library = new ProjectLibrary({
+      stateDir,
+      projectsDir: path.join(root, 'projects'),
+      roots: [root],
+    });
+    const handle = await startLocalServer(createDefaultServerConfig(0, TOKEN), undefined, {
+      library,
+      diagnostics: appDiagnostics,
+      createSessionManager: (manager) =>
+        new SessionManager(manager, {
+          adapters: [new MockProviderAdapter()],
+          diagnostics: appDiagnostics,
+        }),
+      onProjectOpened: (opened) => {
+        opened.lock?.publish({
+          serverUrl: 'http://127.0.0.1:0',
+          projectId: opened.metadata.projectId,
+          commandKey: 'cmd',
+        });
+      },
+    });
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+    process.on('uncaughtException', onUnhandled);
+
+    let stalledReq: http.ClientRequest | undefined;
+    let closePromise: Promise<void> | undefined;
+    try {
+      // Normal switch request works prior to shutdown.
+      const created = await api<{ projectId: string }>(handle, '/api/library/create', {
+        name: 'NormalBeforeShutdown',
+      });
+      expect(created.status).toBe(200);
+      const { projectPath } = (await api<{ projectPath: string }>(handle, '/api/library')).body;
+
+      const openSpy = vi.spyOn(library, 'open');
+      const stalled = openStalledPost(handle, '/api/library/open');
+      stalledReq = stalled.req;
+      const serverReq = await stalled.enteredRead;
+
+      closePromise = handle.close();
+      const outcome = await Promise.race([
+        closePromise.then(() => 'closed' as const),
+        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 2000)),
+      ]);
+      expect(outcome).toBe('closed');
+
+      const res = await stalled.response;
+      expect(res.status).toBe(503);
+      expect(res.connection).toBe('close');
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(serverReq.listenerCount('data')).toBe(0);
+      expect(serverReq.listeners('end').filter((fn) => fn.name !== 'clearIncoming')).toEqual([]);
+      expect(serverReq.listenerCount('error')).toBe(0);
+      expect(serverReq.listenerCount('aborted')).toBe(0);
+      expect(unhandled).toEqual([]);
+
+      handle.currentRuntime()?.projectManager.close();
+      expect(listLockRecords(stateDir)).toEqual([]);
+      const reopened = ProjectLock.acquire(stateDir, projectPath, 0);
+      reopened.release();
+    } finally {
+      stalledReq?.destroy();
+      await closePromise?.catch(() => undefined);
+      try {
+        handle.currentRuntime()?.projectManager.close();
+      } catch {
+        // Already closed above.
+      }
+      process.off('unhandledRejection', onUnhandled);
+      process.off('uncaughtException', onUnhandled);
+    }
+  });
+
+  it('settles a stalled turn-start POST body promptly on shutdown without starting a session', async () => {
+    const root = makeTempDir('kator-shutdown-stalled-turn-');
+    const stateDir = path.join(root, 'state');
+    const appDiagnostics = new DiagnosticsStore({
+      diagnosticsDir: path.join(stateDir, 'diagnostics'),
+    });
+    const library = new ProjectLibrary({
+      stateDir,
+      projectsDir: path.join(root, 'projects'),
+      roots: [root],
+    });
+    const handle = await startLocalServer(createDefaultServerConfig(0, TOKEN), undefined, {
+      library,
+      diagnostics: appDiagnostics,
+      createSessionManager: (manager) =>
+        new SessionManager(manager, {
+          adapters: [new MockProviderAdapter()],
+          diagnostics: appDiagnostics,
+        }),
+      onProjectOpened: (opened) => {
+        opened.lock?.publish({
+          serverUrl: 'http://127.0.0.1:0',
+          projectId: opened.metadata.projectId,
+          commandKey: 'cmd',
+        });
+      },
+    });
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+    process.on('uncaughtException', onUnhandled);
+
+    let stalledReq: http.ClientRequest | undefined;
+    let closePromise: Promise<void> | undefined;
+    try {
+      const created = await api<{ projectId: string }>(handle, '/api/library/create', {
+        name: 'StalledTurn',
+      });
+      expect(created.status).toBe(200);
+      const { projectPath } = (await api<{ projectPath: string }>(handle, '/api/library')).body;
+      const active = handle.currentRuntime()!;
+      const startSpy = vi.spyOn(active.sessionManager, 'startSession');
+
+      const route = `/api/projects/${created.body.projectId}/sessions`;
+      const stalled = openStalledPost(handle, route);
+      stalledReq = stalled.req;
+      const serverReq = await stalled.enteredRead;
+
+      closePromise = handle.close();
+      const outcome = await Promise.race([
+        closePromise.then(() => 'closed' as const),
+        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 2000)),
+      ]);
+      expect(outcome).toBe('closed');
+
+      const res = await stalled.response;
+      expect(res.status).toBe(503);
+      expect(res.connection).toBe('close');
+      expect(startSpy).not.toHaveBeenCalled();
+      expect(serverReq.listenerCount('data')).toBe(0);
+      expect(serverReq.listeners('end').filter((fn) => fn.name !== 'clearIncoming')).toEqual([]);
+      expect(serverReq.listenerCount('error')).toBe(0);
+      expect(serverReq.listenerCount('aborted')).toBe(0);
+      expect(unhandled).toEqual([]);
+
+      handle.currentRuntime()?.projectManager.close();
+      expect(listLockRecords(stateDir)).toEqual([]);
+      const reopened = ProjectLock.acquire(stateDir, projectPath, 0);
+      reopened.release();
+    } finally {
+      stalledReq?.destroy();
+      await closePromise?.catch(() => undefined);
+      try {
+        handle.currentRuntime()?.projectManager.close();
+      } catch {
+        // Already closed above.
+      }
+      process.off('unhandledRejection', onUnhandled);
+      process.off('uncaughtException', onUnhandled);
+    }
+  });
+
+  it('cleans up listeners on client abort mid-body without affecting subsequent requests', async () => {
+    const root = makeTempDir('kator-shutdown-abort-client-');
+    const stateDir = path.join(root, 'state');
+    const appDiagnostics = new DiagnosticsStore({
+      diagnosticsDir: path.join(stateDir, 'diagnostics'),
+    });
+    const library = new ProjectLibrary({
+      stateDir,
+      projectsDir: path.join(root, 'projects'),
+      roots: [root],
+    });
+    const handle = await startLocalServer(createDefaultServerConfig(0, TOKEN), undefined, {
+      library,
+      diagnostics: appDiagnostics,
+      createSessionManager: (manager) =>
+        new SessionManager(manager, {
+          adapters: [new MockProviderAdapter()],
+          diagnostics: appDiagnostics,
+        }),
+    });
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+    process.on('uncaughtException', onUnhandled);
+
+    try {
+      const createSpy = vi.spyOn(library, 'create');
+      const stalled = openStalledPost(handle, '/api/library/create');
+      const serverReq = await stalled.enteredRead;
+      const closedOnServer = new Promise<void>((resolve) => {
+        serverReq.once('close', () => resolve());
+      });
+
+      stalled.req.destroy();
+      await closedOnServer;
+      await stalled.response;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      expect(createSpy).not.toHaveBeenCalled();
+      expect(serverReq.listenerCount('data')).toBe(0);
+      expect(serverReq.listenerCount('end')).toBe(0);
+      expect(serverReq.listenerCount('error')).toBe(0);
+      expect(serverReq.listenerCount('aborted')).toBe(0);
+      expect(unhandled).toEqual([]);
+
+      // Subsequent normal request succeeds cleanly.
+      const ok = await api<{ projectId: string }>(handle, '/api/library/create', {
+        name: 'AfterAbort',
+      });
+      expect(ok.status).toBe(200);
+    } finally {
+      await handle.close().catch(() => undefined);
+      try {
+        handle.currentRuntime()?.projectManager.close();
+      } catch {
+        // Already closed above.
+      }
+      process.off('unhandledRejection', onUnhandled);
+      process.off('uncaughtException', onUnhandled);
     }
   });
 });

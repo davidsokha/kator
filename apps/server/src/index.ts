@@ -421,21 +421,50 @@ function assertServerOpen(isClosing?: () => boolean): void {
   }
 }
 
-function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+function readJsonBody(
+  req: IncomingMessage,
+  shutdownSignal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  if (shutdownSignal?.aborted) {
+    return Promise.reject(
+      new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503),
+    );
+  }
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
-    req.on('data', (chunk: Buffer) => {
+    let settled = false;
+
+    const cleanup = () => {
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('aborted', onAborted);
+      shutdownSignal?.removeEventListener('abort', onShutdown);
+    };
+
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const onData = (chunk: Buffer) => {
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
-        reject(
+        fail(
           new ServerOperationError('UNSUPPORTED_MUTATION', 'Request body exceeds 1 MiB limit', 413),
         );
         return;
       }
       chunks.push(chunk);
-    });
-    req.on('end', () => {
+    };
+
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       const text = Buffer.concat(chunks).toString('utf8').trim();
       if (!text) {
         resolve({});
@@ -453,8 +482,25 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
       } catch {
         reject(new ServerOperationError('UNSUPPORTED_MUTATION', 'Malformed JSON body', 400));
       }
-    });
-    req.on('error', reject);
+    };
+
+    const onError = (err: unknown) => {
+      fail(err);
+    };
+
+    const onAborted = () => {
+      fail(new ServerOperationError('UNSUPPORTED_MUTATION', 'Request aborted by client', 400));
+    };
+
+    const onShutdown = () => {
+      fail(new ServerOperationError('UNSUPPORTED_MUTATION', 'Kator is shutting down.', 503));
+    };
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
+    shutdownSignal?.addEventListener('abort', onShutdown, { once: true });
   });
 }
 
@@ -1234,6 +1280,8 @@ export interface ProjectSwitcher {
   readonly resume: (projectDir: string) => Promise<ServerProjectRuntime | null>;
   /** True once server shutdown has started; new switches and turns are rejected. */
   readonly isClosing?: () => boolean;
+  /** Aborted synchronously when server shutdown starts. */
+  readonly shutdownSignal?: AbortSignal | undefined;
 }
 
 const MAX_IMPORT_FILES = 200;
@@ -1420,7 +1468,7 @@ async function handleLibraryRequest(
   const action = /^\/api\/library\/(create|open)$/.exec(url.pathname)?.[1];
   if (action && req.method === 'POST') {
     assertServerOpen(switcher.isClosing);
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, switcher.shutdownSignal);
     assertServerOpen(switcher.isClosing);
     const running = switcher.current();
     if (running && mediaExportManagers.get(running)?.hasRunningJob()) {
@@ -1835,6 +1883,7 @@ async function handleProjectApiRequest(
   /** From a `kator` command: its paths were typed by the person, so they need no browse grant. */
   fromCommand = false,
   isClosing?: () => boolean,
+  shutdownSignal?: AbortSignal,
 ): Promise<void> {
   const { projectManager, sessionManager } = runtime;
   const { metadata } = projectManager.readState();
@@ -2462,7 +2511,7 @@ async function handleProjectApiRequest(
 
   if (subPath === '/sessions' && req.method === 'POST') {
     assertServerOpen(isClosing);
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, shutdownSignal);
     assertServerOpen(isClosing);
     const session = sessionManager.startSession({
       provider: (body['provider'] as ProviderKind) ?? 'mock',
@@ -2486,7 +2535,7 @@ async function handleProjectApiRequest(
   const resumeMatch = /^\/sessions\/([^/]+)\/resume$/.exec(subPath);
   if (resumeMatch?.[1] && req.method === 'POST') {
     assertServerOpen(isClosing);
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, shutdownSignal);
     assertServerOpen(isClosing);
     const resumed = sessionManager.resumeSession(decodeRouteSegment(resumeMatch[1]), {
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
@@ -2724,6 +2773,7 @@ export function handleLocalRequest(
   diagnostics?: DiagnosticsStore,
   telemetry?: TelemetryClient,
   isClosing?: () => boolean,
+  shutdownSignal?: AbortSignal,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -3956,11 +4006,23 @@ export function handleLocalRequest(
             localTasks,
             fromCommand,
             isClosing,
+            shutdownSignal,
           )
     ).catch((err: unknown) => {
       if (err instanceof ServerOperationError) {
-        if (err.statusCode === 503 && isClosing?.() && typeof res.setHeader === 'function') {
-          res.setHeader('connection', 'close');
+        if (err.statusCode === 503 && isClosing?.()) {
+          if (typeof res.setHeader === 'function' && !res.headersSent) {
+            res.setHeader('connection', 'close');
+          }
+          if (!req.complete) {
+            const closeIncomplete = () => {
+              res.off('finish', closeIncomplete);
+              res.off('close', closeIncomplete);
+              if (!req.complete) req.destroy();
+            };
+            res.once('finish', closeIncomplete);
+            res.once('close', closeIncomplete);
+          }
         }
         writeJson(res, err.statusCode, { error: err.code, message: err.message });
         return;
@@ -4922,6 +4984,7 @@ export async function startLocalServer(
   /** Background projects that are being closed. */
   const ending = new Map<string, Promise<void>>();
   let closing = false;
+  const shutdownAbort = new AbortController();
   let closePromise: Promise<void> | undefined;
 
   async function closeRuntime(left: ServerProjectRuntime): Promise<void> {
@@ -4986,6 +5049,7 @@ export async function startLocalServer(
           })),
         backgroundRuntime: (projectDir) => background.get(projectDir),
         isClosing: () => closing,
+        shutdownSignal: shutdownAbort.signal,
         resume: async (projectDir) => {
           assertServerOpen(() => closing);
           // Its turn has just ended: once it is closed, it opens like any other project.
@@ -5051,6 +5115,7 @@ export async function startLocalServer(
         appDiagnostics,
         appTelemetry,
         () => closing,
+        shutdownAbort.signal,
       );
     } catch (err) {
       // One request that throws must not stop the server for the rest of the editor.
@@ -5090,6 +5155,7 @@ export async function startLocalServer(
     runtimes: () => [...(runtime ? [runtime] : []), ...background.values()],
     close: () => {
       closing = true;
+      shutdownAbort.abort();
       closePromise ??= (async () => {
         if (libraryOptions) {
           coverFrameServices.get(libraryOptions.library)?.close();
