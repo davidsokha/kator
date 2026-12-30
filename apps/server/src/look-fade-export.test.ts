@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { ClipFades, ClipLook, ClipTransition, ProjectMetadata } from '@kator/contracts';
 import { DEFAULT_LOOK, createRationalTime, validateAndCompileEditBatch } from '@kator/core';
 import {
@@ -72,6 +72,10 @@ beforeAll(() => {
       readOnly: true as const,
     })),
   } as ProjectMetadata;
+});
+afterEach(() => {
+  frameCache.clear();
+  audioCache.clear();
 });
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -151,8 +155,9 @@ const peak = (file: string, from: number, to: number) => {
     ]);
     audioCache.set(file, raw);
   }
-  const start = Math.max(0, Math.floor(from * 48_000)) * 2;
-  const end = Math.min(raw.length, Math.floor(to * 48_000) * 2);
+  const start = Math.max(0, Math.round(from * 48_000)) * 2;
+  const end = Math.min(raw.length, Math.round(to * 48_000) * 2);
+  expect(end, `empty peak window [${String(from)}, ${String(to)}]`).toBeGreaterThan(start);
   let top = 0;
   for (let i = start; i + 1 < end; i += 2) top = Math.max(top, Math.abs(raw.readInt16LE(i)));
   return top;
