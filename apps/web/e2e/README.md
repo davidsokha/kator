@@ -4,7 +4,7 @@ Gate 4 workspace fixtures and browser interaction tests. They run in Chromium th
 
 ## Focused browser checks
 
-Use the smallest matching check when behavior depends on the browser. The smoke configuration selects ten existing interaction and transcript tests. It uses the normal server build, synthetic media, FFmpeg, FFprobe and Playwright Chromium. It skips screenshot specs and the fontconfig preflight. Docker is optional.
+Use the smallest matching check when behavior depends on the browser. The smoke configuration selects eighteen existing interaction, dubbing, home-creation and transcript tests. It uses the normal server build, synthetic media, FFmpeg, FFprobe and Playwright Chromium. It skips screenshot specs and the fontconfig preflight. Docker is optional.
 
 ```sh
 pnpm --filter @kator/web test:smoke --grep "visible focus|editing shortcuts"
@@ -24,8 +24,9 @@ Run a specific spec with the standard configuration for risks outside that selec
 
 | Command                                              | What it does                                                                                                                                                                                                                            |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm --filter @kator/web test:e2e`                  | Runs every spec, then checks the baseline manifest. It never writes a baseline, because `updateSnapshots: 'none'` makes a missing or changed baseline fail.                                                                             |
-| `pnpm --filter @kator/web test:e2e:update-baselines` | Regenerates screenshot candidates for `visual.e2e.ts` and `template-visual.e2e.ts` and records new or changed files in `baselines.json` as `pending-owner-review`. Run it only for an intended UI change, then ask the owner to review. |
+| `pnpm --filter @kator/web test:e2e`                  | Runs every spec except `production-runtime.e2e.ts`, then checks the baseline manifest. It never writes a baseline, because `updateSnapshots: 'none'` makes a missing or changed baseline fail.                                                                              |
+| `pnpm --filter @kator/web test:e2e:production`       | Runs `production-runtime.e2e.ts` against `pnpm build` output served directly by the Kator server (no Vite dev server or screenshot harness).                                                                                                                               |
+| `pnpm --filter @kator/web test:e2e:update-baselines` | Regenerates screenshot candidates for `visual.e2e.ts`, `template-visual.e2e.ts` and `transcript-visual.e2e.ts` and records new or changed files in `baselines.json` as `pending-owner-review`. Run it only for an intended UI change, then ask the owner to review. |
 | `pnpm --filter @kator/web baselines:check`           | Checks the manifest without a browser. `pnpm test` runs the same check.                                                                                                                                                                 |
 | `node e2e/check-baselines.mjs --require-approved`    | Also fails while any baseline is still pending review.                                                                                                                                                                                  |
 
@@ -118,6 +119,17 @@ The contrast and spacing polish on the same working-tree base adds Chromium chec
 The navigation follow-up uses Preferences and Resources groups and lighter selection and control outlines. The Chromium reel fixture checks the current page and link in their respective groups and captures the regular and narrow layouts. With the softened input border the calculated border-to-fill ratio is approximately 3.07:1 in light mode and 4.52:1 in dark mode.
 
 The shared modal follow-up applies the dialog styling to Import media, Export MP4, Projects, and Open a project folder. The same reel fixture checks the shared corner radius, 36 px circular close button, Settings search fill against the sidebar, and focus restoration from the folder picker to Projects. Chromium captures use synthetic content, including compact Import and Export layouts. Web typecheck, build, and 15 focused Vitest tests passed. Approved screenshot baselines were outside this comparison.
+
+## Full-suite classification (#150, 2026-12-31)
+
+On `origin/main` at `7e3761c` (Linux, Playwright Chromium 1243, `updateSnapshots: 'none'`), all 41 E2E specs (145 tests) were run in batches without modifying any baselines, thresholds or CI workflows:
+
+- **Historical `8ac21ff` failures (all resolved on `7e3761c`):** `reel-workflow.e2e.ts` (1/1), `transcript.e2e.ts` (4/4), `workspace-consolidation.e2e.ts` (5/5), `proposal-review.e2e.ts` (1/1), `transcript-visual.e2e.ts` (9/9) and `visual.e2e.ts` (24/24) all passed (44/44).
+- **Remaining specs:** Batch A (`blending`, `clip-editing`, `groups`, `interaction`, `ui-critical-fixes`: 54/54), Batch B1 (`asset-browser` through `manage-voices`: 19/19), and Batch B2 (`masks` through `two-window`: 26/28) all passed except the two tests in `production-runtime.e2e.ts`.
+- **Reproducible harness issues found and fixed:**
+  - `playwright.config.ts` matched `**/*.e2e.ts` without excluding `production-runtime.e2e.ts`, while `global-setup.ts` only builds `@kator/server...`. Running `test:e2e` on a clean checkout failed both tests with `Build the workspace with "pnpm build" before running the production E2E test`. After `pnpm build`, `test:e2e:production` passed (2/2 in 5.8s). `playwright.config.ts` now ignores `production-runtime.e2e.ts` so the two harnesses stay separate.
+  - `playwright.smoke.config.ts` kept the stale grep pattern `/pending agent launch/`, which matched zero tests after commit `1020ddf` renamed it to `a message sent while the agent starts waits for its turn`. Updating the pattern restores all 18 smoke tests.
+- **Smoke run timing:** Before the renamed-pattern fix, `pnpm --filter @kator/web test:smoke` passed 17/17 in 2.2m (under the 3-minute target).
 
 ## Sidebar verification
 
