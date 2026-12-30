@@ -33,13 +33,14 @@ test.describe('proposal review', () => {
     await page.getByRole('button', { name: 'Version history', exact: true }).click();
 
     const reviewRegion = page.getByRole('region', { name: 'Staged proposal review' });
+    const comparison = page.getByRole('group', { name: 'Preview comparison' });
     await expect(reviewRegion).toBeVisible();
     await expect(reviewRegion.getByText('Ready to review')).toBeVisible();
     await expect(reviewRegion.getByText('Changes', { exact: true })).toBeVisible();
 
     // Non-destructive Before/After toggle creates no revision and disables canonical actions.
-    await reviewRegion.getByRole('button', { name: 'After' }).click();
-    await expect(reviewRegion.getByRole('button', { name: 'After' })).toHaveAttribute(
+    await comparison.getByRole('button', { name: 'After' }).click();
+    await expect(comparison.getByRole('button', { name: 'After' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -53,7 +54,7 @@ test.describe('proposal review', () => {
     });
 
     // Switch back to Before, then commit a human edit while reviewing -> proposal becomes stale.
-    await reviewRegion.getByRole('button', { name: 'Before' }).click();
+    await comparison.getByRole('button', { name: 'Before' }).click();
     const editStatus = await project.postEdit(initialRev, [
       {
         kind: 'trim',

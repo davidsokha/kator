@@ -40,11 +40,15 @@ import {
   NumberInputIncrement as UiNumberInputIncrement,
 } from '@ui-sdk/react/number-input';
 import {
+  createResizableController,
+  type ResizableController,
   Resizable as UiResizable,
   ResizableHandle as UiResizableHandle,
   ResizablePanel as UiResizablePanel,
   type ResizableSize,
 } from '@ui-sdk/react/resizable';
+
+export { createResizableController, type ResizableController };
 import {
   Select as UiSelect,
   SelectContent as UiSelectContent,
@@ -810,6 +814,7 @@ export function NumberInput({
 export interface ResizableGroupProps {
   readonly orientation?: 'horizontal' | 'vertical' | undefined;
   readonly autoSaveId?: string | undefined;
+  readonly controller?: ResizableController | undefined;
   readonly ariaLabel?: string | undefined;
   readonly className?: string | undefined;
   readonly children: ReactNode;
@@ -818,6 +823,7 @@ export interface ResizableGroupProps {
 export function ResizableGroup({
   orientation,
   autoSaveId,
+  controller,
   ariaLabel,
   className,
   children,
@@ -826,6 +832,7 @@ export function ResizableGroup({
     <UiResizable
       {...(orientation !== undefined ? { orientation } : {})}
       {...(autoSaveId !== undefined ? { autoSaveId } : {})}
+      {...(controller !== undefined ? { controller } : {})}
       {...(ariaLabel !== undefined ? { 'aria-label': ariaLabel } : {})}
       {...(className !== undefined ? { className } : {})}
     >

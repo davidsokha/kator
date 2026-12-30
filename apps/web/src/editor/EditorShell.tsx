@@ -58,6 +58,7 @@ import {
   Modal,
   Popover,
   ResizableDivider,
+  createResizableController,
   ResizableGroup,
   ResizablePane,
   Segmented,
@@ -109,6 +110,7 @@ import { MediaPanel } from './MediaPanel.js';
 import { useMediaTimelineDrag } from './media-timeline-drag.js';
 import type { ClipEditHandlers } from './PreviewTransform.js';
 import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
+import { useKeepPanelWidths } from './panel-widths.js';
 import { ProjectsSidebar } from './ProjectsSidebar.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import { SourceMonitor, type SourceControls } from './SourceMonitor.js';
@@ -929,6 +931,20 @@ function isSoundOfPicture(project: WorkspaceProjectView, clip: TimelineClipView)
       (other) => other.mediaId === clip.mediaId && kinds.get(other.trackId) !== 'audio',
     )
   );
+}
+
+/** Wide enough for Projects beside the panels at their default widths and a usable preview. */
+const PROJECTS_BESIDE_EDITOR = '(min-width: 1536px)';
+const EDITOR_PROJECTS_KEY = 'kator.projects.sidebar.open.v1';
+
+/** The person's own choice, or null before they made one. */
+function readEditorProjectsOpen(): boolean | null {
+  try {
+    const saved = window.localStorage.getItem(EDITOR_PROJECTS_KEY);
+    return saved === null ? null : saved === 'true';
+  } catch {
+    return null;
+  }
 }
 
 export function EditorShell({
@@ -1790,11 +1806,28 @@ export function EditorShell({
   }, []);
   const [showHome, setShowHome] = useState(false);
   const [homeSearch, setHomeSearch] = useState('');
-  const [projectsSidebarOpen, setProjectsSidebarOpen] = useState(true);
-  const handleToggleProjectsSidebar = useCallback(
-    () => setProjectsSidebarOpen((prev) => !prev),
-    [],
-  );
+  const onHome = !project || showHome;
+  const [homeProjectsOpen, setHomeProjectsOpen] = useState(true);
+  const [savedEditorProjectsOpen, setEditorProjectsOpen] = useState(readEditorProjectsOpen);
+  const projectsFit = useMediaQuery(PROJECTS_BESIDE_EDITOR);
+  const editorProjectsOpen = savedEditorProjectsOpen ?? projectsFit;
+  const projectsSidebarOpen = onHome ? homeProjectsOpen : editorProjectsOpen;
+  const handleToggleProjectsSidebar = useCallback(() => {
+    if (onHome) {
+      setHomeProjectsOpen((prev) => !prev);
+      return;
+    }
+    const next = !editorProjectsOpen;
+    setEditorProjectsOpen(next);
+    try {
+      window.localStorage.setItem(EDITOR_PROJECTS_KEY, String(next));
+    } catch {
+      // Storage unavailable: kept until the page closes.
+    }
+  }, [onHome, editorProjectsOpen]);
+  const [columnsController] = useState(createResizableController);
+  const [topController] = useState(createResizableController);
+  useKeepPanelWidths(Boolean(projects) && projectsSidebarOpen, columnsController, topController);
   const [doneProjectPaths, setDoneProjectPaths] = useState<ReadonlySet<string>>(() => new Set());
   const prevAgentBusyRef = useRef<{ busy: boolean; path: string | null }>({
     busy: false,
@@ -3228,6 +3261,7 @@ export function EditorShell({
             orientation="horizontal"
             ariaLabel={t('shell.sidebarLayoutAria')}
             autoSaveId="kator-layout-columns"
+            controller={columnsController}
             className="kator-editor-columns"
           >
             <ResizablePane
@@ -3327,6 +3361,7 @@ export function EditorShell({
                     orientation="horizontal"
                     ariaLabel={t('shell.panelsLayoutAria')}
                     autoSaveId="kator-layout-top"
+                    controller={topController}
                     className="kator-editor-top-row"
                   >
                     <ResizablePane

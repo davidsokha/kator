@@ -79,7 +79,7 @@ test.describe('PR C workspace consolidation', () => {
     await detailsDialog.getByRole('button', { name: 'New or open project' }).click();
     const card = page.locator('.kator-start__project');
     await expect(card).toHaveCount(1);
-    await expect(card).toContainText('Open');
+    await expect(card).toHaveAttribute('aria-current', 'true');
     await card.click();
     await expect(statusBtn).toBeVisible();
   });

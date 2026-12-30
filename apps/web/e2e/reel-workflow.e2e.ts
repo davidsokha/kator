@@ -155,7 +155,8 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
 
   // Create.
   await shot(page, '01-start');
-  await page.getByRole('button', { name: /^Reel/ }).click();
+  await page.getByRole('button', { name: 'Choose a blank video shape' }).click();
+  await page.getByRole('menuitem', { name: /^Vertical/ }).click();
   await expect(page.getByText('Timeline is empty')).toBeVisible();
   await shot(page, '02-empty');
 
@@ -421,20 +422,21 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
     await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
   };
   await switchProject();
-  await page.getByRole('button', { name: /^Square/ }).click();
+  await page.getByRole('button', { name: 'Choose a blank video shape' }).click();
+  await page.getByRole('menuitem', { name: /^Square/ }).click();
   await expect(page.getByText('Timeline is empty')).toBeVisible();
   await expect(page.locator('.kator-preview-timecode')).toHaveText('00:00:00.000');
   await switchProject();
-  const projects = page.getByRole('region', { name: 'Recent projects' });
+  const projects = page.getByRole('complementary', { name: 'Recent projects' });
   await expect(projects.getByRole('button', { name: /^Reel/ })).toBeVisible();
   await shot(page, '09-projects');
-  await projects.getByRole('button', { name: 'Open other…' }).click();
+  await projects.getByRole('button', { name: 'Open a project…' }).click();
   const folderBrowser = page.getByRole('dialog', { name: 'Open a project folder' });
   await expect(folderBrowser.getByRole('list')).toHaveAttribute('aria-busy', 'false');
   await expect(folderBrowser).toHaveCSS('border-radius', '16px');
   await shot(page, '09b-open-folder');
   await folderBrowser.getByRole('button', { name: 'Close' }).click();
-  await expect(projects.getByRole('button', { name: 'Open other…' })).toBeFocused();
+  await expect(projects.getByRole('button', { name: 'Open a project…' })).toBeFocused();
   await projects.getByRole('button', { name: /^Reel/ }).click();
   await expect(voice).toBeVisible();
   await page.reload();

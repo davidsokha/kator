@@ -99,3 +99,38 @@ test('in a small window the side panels start narrow and can still be resized', 
   // The preview keeps a usable share.
   expect(await width('.kator-center-column')).toBeGreaterThan(200);
 });
+
+test('Projects leaves the editor its room, and the choice to open it is remembered', async ({
+  page,
+  project,
+}) => {
+  await project.revision();
+  await openEditor(page);
+  const toggle = page.getByRole('button', { name: 'Projects', exact: true });
+  const projects = page.locator('.kator-start__sidebar');
+  const inspector = page.locator('.kator-side-panel--right');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(projects).toHaveCount(0);
+  expect((await inspector.boundingBox())!.width).toBeCloseTo(320, -1);
+
+  // Home always lists them, and that is not the choice for the editor.
+  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(projects).toBeVisible();
+  await page.locator('.kator-home-back').click();
+  await expect(projects).toHaveCount(0);
+
+  await toggle.click();
+  await expect(projects).toBeVisible();
+  await page.reload();
+  await expect(projects).toBeVisible();
+  await toggle.click();
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+  // With enough room it starts open, and nothing is squeezed.
+  await page.evaluate(() => localStorage.removeItem('kator.projects.sidebar.open.v1'));
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.reload();
+  await expect(projects).toBeVisible();
+  expect((await inspector.boundingBox())!.width).toBeCloseTo(320, -1);
+});
