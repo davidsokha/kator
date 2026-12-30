@@ -386,6 +386,8 @@ interface Working {
   startMs: number;
   endMs: number;
   text: string;
+  originalText?: string | undefined;
+  translatedText?: string | undefined;
   speaker: string | null;
   captionId: string;
   order: number;
@@ -495,6 +497,8 @@ export function resolveTranscriptApply(input: {
     startMs: cue.startMs,
     endMs: cue.endMs,
     text: cue.text,
+    ...(cue.originalText ? { originalText: cue.originalText } : {}),
+    ...(cue.translatedText ? { translatedText: cue.translatedText } : {}),
     speaker: cue.speaker ?? null,
     captionId: cue.clipId,
     order: order++,
@@ -557,6 +561,8 @@ export function resolveTranscriptApply(input: {
         startMs: item.startMs,
         endMs: item.endMs,
         text: item.text,
+        ...(item.originalText ? { originalText: item.originalText } : {}),
+        ...(item.translatedText ? { translatedText: item.translatedText } : {}),
         ...(item.speaker && normalizeSpeaker(item.speaker)
           ? { speaker: normalizeSpeaker(item.speaker)! }
           : {}),

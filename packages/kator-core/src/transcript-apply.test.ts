@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { CaptionCue } from '@kator/contracts';
+import type { CaptionCue, ProjectMetadata } from '@kator/contracts';
 import {
+  DEFAULT_CAPTION_STYLE,
   MAX_APPLIED_CAPTIONS,
+  captionTrackCues,
+  findCaptionTrack,
   frameOfMs,
   frameStartMs,
+  parseFilmComposition,
   planTranscriptCandidates,
   resolveTranscriptApply,
   transcriptCaptionId,
   transcriptEligibility,
+  validateAndCompileEditBatch,
   type ApplyCue,
   type ApplyPlacement,
   type ApplyTimebase,
@@ -305,6 +310,193 @@ describe('resolveTranscriptApply', () => {
     expect(result.resolutions).toEqual([
       { key: 'mine|a@c1', resolution: { kind: 'skip', target: 'a@c1' }, automatic: true },
     ]);
+  });
+
+  it('preserves originalText and translatedText on retained existing cues without leaking them', () => {
+    const existing: CaptionCue[] = [
+      {
+        clipId: 'orig-only',
+        startMs: 1000,
+        endMs: 2000,
+        text: 'សួស្តី',
+        originalText: 'Hello',
+      },
+      {
+        clipId: 'trans-only',
+        startMs: 3000,
+        endMs: 4000,
+        text: 'Hello 2',
+        translatedText: 'សួស្តី ២',
+      },
+      { clipId: 'plain', startMs: 5000, endMs: 6000, text: 'Plain' },
+    ];
+    // Includes a cue overlapping 'orig-only' (trimmed), one nested in 'trans-only' (skipped), and a non-overlapping cue.
+    const { candidates } = plan([
+      cue('trim-me', 1500, 2500, 'After orig'),
+      cue('skip-me', 3200, 3800, 'Inside trans'),
+      cue('new-free', 7000, 8000, 'Fresh line'),
+    ]);
+    const result = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing,
+      resolutions: {},
+      autoFitNewOverlaps: true,
+    });
+    expect(result.unresolved).toEqual([]);
+    expect(result.cues?.find((c) => c.clipId === 'orig-only')).toEqual(existing[0]);
+    expect('translatedText' in result.cues!.find((c) => c.clipId === 'orig-only')!).toBe(false);
+    expect(result.cues?.find((c) => c.clipId === 'trans-only')).toEqual(existing[1]);
+    expect('originalText' in result.cues!.find((c) => c.clipId === 'trans-only')!).toBe(false);
+    const plain = result.cues?.find((c) => c.clipId === 'plain');
+    expect(plain).toEqual(existing[2]);
+    expect('originalText' in plain!).toBe(false);
+    expect('translatedText' in plain!).toBe(false);
+
+    const added = result.cues?.filter((c) => result.added.includes(c.clipId)) ?? [];
+    expect(added).toHaveLength(2);
+    for (const item of added) {
+      expect('originalText' in item).toBe(false);
+      expect('translatedText' in item).toBe(false);
+    }
+    expect(added.map((c) => [c.text, c.startMs, c.endMs])).toEqual([
+      ['After orig', 2000, 2500],
+      ['Fresh line', 7000, 8000],
+    ]);
+  });
+
+  it('commits non-overlapping additions through the validated command path with locked translated captions unchanged', () => {
+    const baseHtml = `<!doctype html>
+<html><head><meta name="viewport" content="width=1080, height=1920"></head>
+<body><section id="v1"></section></body></html>`;
+    const baseMeta: ProjectMetadata = {
+      schemaVersion: 1,
+      projectId: 'p-lock',
+      name: 'Lock Check',
+      defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+      activeRevision: 'rev-0001',
+      locks: [],
+      assets: [],
+    };
+    const existing: CaptionCue[] = [
+      {
+        clipId: 'locked-orig',
+        startMs: 1000,
+        endMs: 2000,
+        text: 'សួស្តី',
+        originalText: 'Hello',
+      },
+      {
+        clipId: 'locked-trans',
+        startMs: 3000,
+        endMs: 4000,
+        text: 'Line 2',
+        translatedText: 'សួស្តី ២',
+      },
+    ];
+    const seeded = validateAndCompileEditBatch({
+      html: baseHtml,
+      metadata: baseMeta,
+      currentRevision: 'rev-0001',
+      request: {
+        projectId: 'p-lock',
+        baseRevision: 'rev-0001',
+        requestId: 'seed',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'setCaptions',
+            trackId: 't-captions',
+            cues: existing,
+            style: DEFAULT_CAPTION_STYLE,
+          },
+        ],
+      },
+    });
+    const lockedMeta: ProjectMetadata = {
+      ...baseMeta,
+      activeRevision: 'rev-0002',
+      locks: [
+        { clipId: 'locked-orig', property: 'caption' },
+        { clipId: 'locked-trans', property: 'caption' },
+      ],
+    };
+
+    const { candidates } = plan([cue('new-cue', 6000, 7000, 'Added cue')]);
+    const planned = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: captionTrackCues(
+        findCaptionTrack(parseFilmComposition(seeded.nextHtml, baseMeta.defaultTimebase))!,
+      ),
+      resolutions: {},
+      autoFitNewOverlaps: true,
+    });
+    expect(planned.cues).not.toBeNull();
+
+    const committed = validateAndCompileEditBatch({
+      html: seeded.nextHtml,
+      metadata: lockedMeta,
+      currentRevision: 'rev-0002',
+      request: {
+        projectId: 'p-lock',
+        baseRevision: 'rev-0002',
+        requestId: 'apply-transcript',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'setCaptions',
+            trackId: 't-captions',
+            cues: planned.cues!,
+            style: DEFAULT_CAPTION_STYLE,
+          },
+        ],
+      },
+    });
+    const finalCues = captionTrackCues(
+      findCaptionTrack(parseFilmComposition(committed.nextHtml, baseMeta.defaultTimebase))!,
+    );
+    expect(finalCues.slice(0, 2)).toEqual(existing);
+    expect(finalCues[2]).toMatchObject({ text: 'Added cue', startMs: 6000, endMs: 7000 });
+    expect('originalText' in finalCues[2]!).toBe(false);
+    expect('translatedText' in finalCues[2]!).toBe(false);
+
+    // Genuine modifications to locked caption metadata, text, or membership must still fail atomically.
+    const tamperCases: CaptionCue[][] = [
+      planned.cues!.map((c) =>
+        c.clipId === 'locked-orig' ? { ...c, originalText: 'Changed' } : c,
+      ),
+      planned.cues!.map((c) => (c.clipId === 'locked-orig' ? { ...c, text: 'Changed text' } : c)),
+      planned.cues!.map((c) => {
+        if (c.clipId !== 'locked-trans') return c;
+        const { translatedText: _removed, ...rest } = c;
+        return rest;
+      }),
+      planned.cues!.filter((c) => c.clipId !== 'locked-orig'),
+    ];
+    for (const tampered of tamperCases) {
+      expect(() =>
+        validateAndCompileEditBatch({
+          html: seeded.nextHtml,
+          metadata: lockedMeta,
+          currentRevision: 'rev-0002',
+          request: {
+            projectId: 'p-lock',
+            baseRevision: 'rev-0002',
+            requestId: 'tamper',
+            actor: 'human',
+            commands: [
+              {
+                kind: 'setCaptions',
+                trackId: 't-captions',
+                cues: tampered,
+                style: DEFAULT_CAPTION_STYLE,
+              },
+            ],
+          },
+        }),
+      ).toThrow(/locked/i);
+    }
   });
 
   const resolveWith = (resolution: OverlapResolution) => {
