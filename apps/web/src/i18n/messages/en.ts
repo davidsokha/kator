@@ -1749,6 +1749,8 @@ export const EN_MESSAGES = {
   'captions.header.speed': 'Speed',
   'captions.noSearchMatches': 'No line has that text.',
   'captions.cue.badTime': 'Write times as minutes and seconds, such as 1:24.50.',
+  'captions.cue.changedExternally':
+    'This subtitle changed elsewhere while you were editing. Your draft was kept; press Escape to load the latest text.',
   'captions.cue.stopAria': 'Stop subtitle {index}',
   'captions.cue.playAria': 'Play subtitle {index}',
   'captions.cue.startAria': 'Subtitle {index} start',
