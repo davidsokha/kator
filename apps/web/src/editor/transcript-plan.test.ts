@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { CaptionCue } from '@kator/contracts';
 import { createRationalTime, type EffectiveCue } from '@kator/core';
 import { planAddTranscriptCaptions } from './edit-planning.js';
-import { planTranscriptApplication, transcriptPlacements } from './transcript-plan.js';
+import {
+  cueIntersectsPlacements,
+  planTranscriptApplication,
+  transcriptPlacements,
+} from './transcript-plan.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const ms = (value: number) => createRationalTime(String(value), 1000, 1);
@@ -138,6 +142,93 @@ describe('transcriptPlacements', () => {
     expect(Number(placement!.sourceIn.ticks)).toBe(0);
     // Source zero for the clip's own length: 90 frames.
     expect(placement!.sourceOut).toEqual(expect.objectContaining({ ticks: '90' }));
+  });
+
+  it('scales duration by speed when sourceOut is absent, and preserves explicit sourceOut', () => {
+    const p = project({
+      clips: [
+        {
+          id: 'fast-no-out',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Fast',
+          startTime: frames(0),
+          durationTime: frames(300), // 10s on timeline at 2x = 20s of source
+          sourceIn: frames(60),
+          speed: 2,
+          locked: false,
+          missing: false,
+        },
+        {
+          id: 'slow-no-out',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Slow',
+          startTime: frames(300),
+          durationTime: frames(300), // 10s on timeline at 0.5x = 5s of source
+          speed: 0.5,
+          locked: false,
+          missing: false,
+        },
+        {
+          id: 'fast-explicit-out',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Explicit',
+          startTime: frames(600),
+          durationTime: frames(150), // 5s on timeline at 2x playing source 10s..20s
+          sourceIn: frames(300),
+          sourceOut: frames(600),
+          speed: 2,
+          locked: false,
+          missing: false,
+        },
+      ],
+    });
+    const [fast, slow, explicit] = transcriptPlacements(p, 'm1');
+    expect(cueIntersectsPlacements(ms(21_900), ms(22_000), [fast!])).toBe(true);
+    expect(cueIntersectsPlacements(ms(22_000), ms(22_500), [fast!])).toBe(false);
+    expect(cueIntersectsPlacements(ms(4_900), ms(5_000), [slow!])).toBe(true);
+    expect(cueIntersectsPlacements(ms(5_000), ms(5_500), [slow!])).toBe(false);
+    expect(cueIntersectsPlacements(ms(19_000), ms(20_000), [explicit!])).toBe(true);
+    expect(cueIntersectsPlacements(ms(20_000), ms(21_000), [explicit!])).toBe(false);
+  });
+});
+
+describe('cueIntersectsPlacements', () => {
+  it('uses half-open [start, end) boundaries and ignores touching or invalid cues', () => {
+    const placements = transcriptPlacements(project(), 'm1'); // source 10s..20s
+    expect(cueIntersectsPlacements(ms(9_000), ms(10_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(20_000), ms(21_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(9_999), ms(10_001), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(19_999), ms(20_001), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(10_000), ms(10_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(12_000), ms(11_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(12_000), ms(13_000), [])).toBe(false);
+  });
+
+  it('matches cues overlapping any placement of a repeated source', () => {
+    const p = project({
+      clips: [
+        ...project().clips, // 10s..20s
+        {
+          id: 'c2',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Ep 1 later',
+          startTime: frames(300),
+          durationTime: frames(300),
+          sourceIn: frames(50_400), // 28:00
+          sourceOut: frames(51_300), // 28:30
+          locked: false,
+          missing: false,
+        },
+      ],
+    });
+    const placements = transcriptPlacements(p, 'm1');
+    expect(cueIntersectsPlacements(ms(15_000), ms(16_000), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(1_683_000), ms(1_685_000), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(600_000), ms(602_000), placements)).toBe(false);
   });
 });
 
