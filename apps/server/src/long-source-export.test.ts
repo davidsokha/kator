@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectMetadata } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
+import { createRationalTime, rationalTimeToSeconds } from '@kator/core';
 import {
   MediaExportManager,
   buildCompositionFfmpegArgs,
@@ -682,10 +682,59 @@ describe('issue #113 — long-GOP input seeking accuracy, A/V sync, masks, capti
         },
       },
     });
+    const probedContainer = realInv.container.start
+      ? rationalTimeToSeconds(realInv.container.start)
+      : 0;
+    const probedVideo = realInv.streams.find((st) => st.codecType === 'video')?.start;
+    const probedVideoSec = probedVideo ? rationalTimeToSeconds(probedVideo) : 0;
+    const expectedShift = probedContainer < 0 ? Math.max(0, probedVideoSec - probedContainer) : 0;
     expect(calls).toBe(1);
     expect(plan.clips).toHaveLength(2);
-    expect(plan.clips[0]?.startShiftSec ?? 0).toBeGreaterThan(0);
+    expect(plan.clips[0]?.startShiftSec ?? 0).toBeCloseTo(expectedShift, 6);
     expect(plan.clips[1]?.startShiftSec).toBe(plan.clips[0]?.startShiftSec);
+
+    // Deterministic injected negative-start inventory (independent of FFmpeg priming version).
+    const injectedInv = {
+      ...realInv,
+      container: { ...realInv.container, start: createRationalTime('-21000', 1_000_000, 1) },
+      streams: realInv.streams.map((st) =>
+        st.codecType === 'video'
+          ? { ...st, start: createRationalTime('0', 1_000_000, 1) }
+          : st.index === 1
+            ? { ...st, start: createRationalTime('-21000', 1_000_000, 1) }
+            : st,
+      ),
+    };
+    let injectedCalls = 0;
+    const injectedPlan = await buildCompositionRenderPlan(html, metadata, {
+      inventories: {
+        get: async () => {
+          injectedCalls += 1;
+          return injectedInv;
+        },
+      },
+    });
+    expect(injectedCalls).toBe(1);
+    expect(injectedPlan.clips[0]?.startShiftSec).toBeCloseTo(0.021, 6);
+    expect(injectedPlan.clips[1]?.startShiftSec).toBeCloseTo(0.021, 6);
+    const injectedArgs = buildCompositionFfmpegArgs(injectedPlan, path.join(root, 'inj.mp4'));
+    const injectedFc = injectedArgs[injectedArgs.indexOf('-filter_complex') + 1]!;
+    expect(injectedFc).toContain('trim=start=0.020999');
+    expect(injectedFc).toContain('atrim=start=0.021000');
+
+    // Zero-start inventory produces no shift (FFmpeg 8.1+ behavior).
+    const zeroInv = {
+      ...injectedInv,
+      container: { ...injectedInv.container, start: createRationalTime('0', 1_000_000, 1) },
+      streams: injectedInv.streams.map((st) => ({
+        ...st,
+        start: createRationalTime('0', 1_000_000, 1),
+      })),
+    };
+    const zeroPlan = await buildCompositionRenderPlan(html, metadata, {
+      inventories: { get: async () => zeroInv },
+    });
+    expect(zeroPlan.clips[0]?.startShiftSec).toBeUndefined();
 
     // Non-Matroska legacy asset should not call inventories.get at all.
     const mp4Meta = metadataFor(mp4Source, { fpsNum: 24000, fpsDen: 1001, frames: 1500 });
@@ -730,9 +779,14 @@ describe('issue #113 — long-GOP input seeking accuracy, A/V sync, masks, capti
       `<video id="v" src="__FILE__#t=${tIn.toFixed(6)},${tOut.toFixed(6)}" at="0" data-kator-audio="off"></video>`,
     );
 
+    const inv60 = await probeStreamInventory(mkv60, metadata.assets[0]!.sha256);
+    const cStart60 = inv60.container.start ? rationalTimeToSeconds(inv60.container.start) : 0;
+    const vStart60 = inv60.streams.find((st) => st.codecType === 'video')?.start;
+    const expectedShift60 =
+      cStart60 < 0 ? Math.max(0, (vStart60 ? rationalTimeToSeconds(vStart60) : 0) - cStart60) : 0;
     for (const pictureOnly of [true, false]) {
       const plan = await buildCompositionRenderPlan(html, metadata, { pictureOnly });
-      expect(plan.clips[0]?.startShiftSec ?? 0).toBeGreaterThan(0);
+      expect(plan.clips[0]?.startShiftSec ?? 0).toBeCloseTo(expectedShift60, 6);
       const out = path.join(root, `out-60fps-${String(pictureOnly)}.mp4`);
       await renderComposition(
         plan,
@@ -747,6 +801,20 @@ describe('issue #113 — long-GOP input seeking accuracy, A/V sync, masks, capti
         startFrame + durFrames - 1,
       );
     }
+
+    // Deterministically verify pictureOnly applies startShiftSec for injected negative-start inventory.
+    const inj60 = {
+      ...inv60,
+      container: { ...inv60.container, start: createRationalTime('-21000', 1_000_000, 1) },
+      streams: inv60.streams.map((st) =>
+        st.codecType === 'video' ? { ...st, start: createRationalTime('0', 1_000_000, 1) } : st,
+      ),
+    };
+    const inj60Plan = await buildCompositionRenderPlan(html, metadata, {
+      pictureOnly: true,
+      inventories: { get: async () => inj60 },
+    });
+    expect(inj60Plan.clips[0]?.startShiftSec).toBeCloseTo(0.021, 6);
   }, 30_000);
 
   it('keeps zero-start stream-copy video aligned with re-encoded audio on negative-start MKV', async () => {
@@ -762,13 +830,32 @@ describe('issue #113 — long-GOP input seeking accuracy, A/V sync, masks, capti
       path.basename(mkvSource),
       `<video id="v" src="__FILE__#t=0,${durSec.toFixed(6)}" at="0" data-kator-volume="80"></video>`,
     );
+    const invCopy = await probeStreamInventory(mkvSource, metadata.assets[0]!.sha256);
+    const cStartCopy = invCopy.container.start ? rationalTimeToSeconds(invCopy.container.start) : 0;
+    const vStartCopy = invCopy.streams.find((st) => st.codecType === 'video')?.start;
+    const expectedShiftCopy =
+      cStartCopy < 0
+        ? Math.max(0, (vStartCopy ? rationalTimeToSeconds(vStartCopy) : 0) - cStartCopy)
+        : 0;
     const plan = await buildCompositionRenderPlan(html, metadata);
-    expect(plan.clips[0]?.startShiftSec ?? 0).toBeGreaterThan(0);
+    expect(plan.clips[0]?.startShiftSec ?? 0).toBeCloseTo(expectedShiftCopy, 6);
     const out = path.join(root, 'out-stream-copy-reencode-audio.mp4');
     const copyArgs = await tryBuildStreamCopyArgs(plan, out);
     expect(copyArgs).not.toBeNull();
     expect(copyArgs).toContain('-c:v');
     expect(copyArgs![copyArgs!.indexOf('-c:v') + 1]).toBe('copy');
+    const copyFc = copyArgs![copyArgs!.indexOf('-filter_complex') + 1]!;
+    expect(copyFc).toContain('atrim=start=0:');
+
+    // Deterministically verify tryBuildStreamCopyArgs keeps unshifted audio trim even when startShiftSec=0.021.
+    const forcedCopyArgs = await tryBuildStreamCopyArgs(
+      { ...plan, clips: plan.clips.map((c) => ({ ...c, startShiftSec: 0.021 })) },
+      path.join(root, 'forced-copy.mp4'),
+    );
+    expect(forcedCopyArgs).not.toBeNull();
+    expect(forcedCopyArgs![forcedCopyArgs!.indexOf('-filter_complex') + 1]).toContain(
+      'atrim=start=0:',
+    );
     execFileSync('ffmpeg', copyArgs!, { stdio: 'pipe' });
 
     const vLog = execFileSync(
