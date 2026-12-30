@@ -1,14 +1,29 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Page } from '@playwright/test';
 import { expect, newProject, openEditor, runDir, test, waitForMediaSettled } from './harness.js';
 
 /**
  * Validates #116 (per-shot split + pan reframing on a 1920x1080 2.39:1 letterboxed reverse-shot
  * source): distinct framing across cuts, zoom threshold for bar-free 9:16 fill, undo/redo, and
- * persistence across page reload.
+ * persistence + UI hydration across page reload (not a full server project close/reopen).
  */
 let mediaDir: string;
+
+async function waitForSeekedFrame(page: Page, targetSeconds: number): Promise<void> {
+  await expect
+    .poll(async () =>
+      page.evaluate((target) => {
+        const video = document.querySelector('video');
+        if (!video) return false;
+        return (
+          video.readyState >= 2 && !video.seeking && Math.abs(video.currentTime - target) < 0.1
+        );
+      }, targetSeconds),
+    )
+    .toBe(true);
+}
 
 test.beforeAll(() => {
   mediaDir = path.join(runDir(), 'reframe-116-media');
@@ -54,7 +69,7 @@ test.beforeAll(() => {
   ]);
 });
 
-test('splits reverse-shot clip, applies distinct per-shot pan/zoom, undoes, redoes, and reopens', async ({
+test('splits reverse-shot clip, applies distinct per-shot pan/zoom, undoes, redoes, and survives page reload', async ({
   page,
 }) => {
   const project = newProject(mediaDir);
@@ -84,18 +99,26 @@ test('splits reverse-shot clip, applies distinct per-shot pan/zoom, undoes, redo
 
     const framingOf = (attrs: Record<string, string | true> | undefined) =>
       String(attrs?.['data-kator-framing'] ?? '');
+    const parsedFraming = (attrs: Record<string, string | true> | undefined) => {
+      const raw = framingOf(attrs);
+      return raw ? (JSON.parse(raw) as { x: number; zoom: number }) : null;
+    };
+    const videoClipsSorted = async () =>
+      (await project.snapshot()).document.tracks
+        .flatMap((t) => t.clips)
+        .filter((c) => c.tag === 'video')
+        .sort((a, b) => Number(a.at.ticks) - Number(b.at.ticks));
+    const clipById = async (id: string) =>
+      (await project.snapshot()).document.tracks.flatMap((t) => t.clips).find((c) => c.id === id);
 
     // Set 128% zoom (expected to still leave narrow letterbox bars on 2.39:1 inside 1080x1920).
     await zoomInput.fill('128');
     await zoomInput.press('Enter');
     await expect
-      .poll(async () => {
-        const snap = await project.snapshot();
-        const clip = snap.document.tracks.flatMap((t) => t.clips).find((c) => c.tag === 'video');
-        return framingOf(clip?.attrs);
-      })
-      .toContain('1.28');
+      .poll(async () => parsedFraming((await videoClipsSorted())[0]?.attrs)?.zoom ?? 0)
+      .toBeCloseTo(1.28, 2);
     if (shots) {
+      await waitForSeekedFrame(page, 0);
       await page.screenshot({ path: path.join(shots, 'reframe-128pct.png') });
     }
 
@@ -103,12 +126,8 @@ test('splits reverse-shot clip, applies distinct per-shot pan/zoom, undoes, redo
     await zoomInput.fill('135');
     await zoomInput.press('Enter');
     await expect
-      .poll(async () => {
-        const snap = await project.snapshot();
-        const clip = snap.document.tracks.flatMap((t) => t.clips).find((c) => c.tag === 'video');
-        return framingOf(clip?.attrs);
-      })
-      .toContain('1.35');
+      .poll(async () => parsedFraming((await videoClipsSorted())[0]?.attrs)?.zoom ?? 0)
+      .toBeCloseTo(1.35, 2);
 
     // Seek to 0:02.000 (frame 60) via the native setter on the playhead slider, then split with S.
     const seek = page.getByRole('slider', { name: 'Scrub playhead' });
@@ -124,28 +143,21 @@ test('splits reverse-shot clip, applies distinct per-shot pan/zoom, undoes, redo
     await page.keyboard.press('s');
     await expect(page.getByRole('button', { name: /reverse shot on v1/i })).toHaveCount(2);
 
-    const clipsAfterSplit = (await project.snapshot()).document.tracks
-      .flatMap((t) => t.clips)
-      .filter((c) => c.tag === 'video')
-      .sort((a, b) => Number(a.at.ticks) - Number(b.at.ticks));
+    const clipsAfterSplit = await videoClipsSorted();
     expect(clipsAfterSplit).toHaveLength(2);
+    const shot1Id = clipsAfterSplit[0]!.id;
+    const shot2Id = clipsAfterSplit[1]!.id;
 
-    // Shot 1 (left cyan speaker at source x=380): X = -372 px centers it at stage x=540.
+    // Shot 1 (left cyan speaker at source x=380): X = -372 px centers it at stage x=540 (x ~= +1.2889).
     const shot1 = page.getByRole('button', { name: /reverse shot on v1/i }).nth(0);
     await shot1.click();
     await xInput.fill('-372');
     await xInput.press('Enter');
     await expect
-      .poll(async () => {
-        const snap = await project.snapshot();
-        const c1 = snap.document.tracks
-          .flatMap((t) => t.clips)
-          .find((c) => c.id === clipsAfterSplit[0]!.id);
-        return framingOf(c1?.attrs);
-      })
-      .toContain('"x"');
+      .poll(async () => parsedFraming((await clipById(shot1Id))?.attrs)?.x ?? 0)
+      .toBeGreaterThan(1.2);
 
-    // Seek to 0:01.000 and capture Shot 1.
+    // Seek to 0:01.000 and capture Shot 1 after preview finishes seeking.
     await seek.evaluate((el) => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
       setter.call(el, '1');
@@ -153,38 +165,31 @@ test('splits reverse-shot clip, applies distinct per-shot pan/zoom, undoes, redo
       el.dispatchEvent(new Event('change', { bubbles: true }));
     });
     if (shots) {
+      await waitForSeekedFrame(page, 1);
       await page.screenshot({ path: path.join(shots, 'reframe-shot1-cyan.png') });
     }
 
-    // Shot 2 (right amber speaker at source x=1540): X = -3156 px centers it at stage x=540.
+    // Shot 2 (right amber speaker at source x=1540): X = -3156 px centers it at stage x=540 (x ~= -1.2889).
     const shot2 = page.getByRole('button', { name: /reverse shot on v1/i }).nth(1);
     await shot2.click();
     await xInput.fill('-3156');
     await xInput.press('Enter');
-    const shot2Rev = await project.revision();
-
     await expect
-      .poll(async () => {
-        const snap = await project.snapshot();
-        const c2 = snap.document.tracks
-          .flatMap((t) => t.clips)
-          .find((c) => c.id === clipsAfterSplit[1]!.id);
-        return framingOf(c2?.attrs);
-      })
-      .toContain('"x"');
+      .poll(async () => parsedFraming((await clipById(shot2Id))?.attrs)?.x ?? 0)
+      .toBeLessThan(-1.2);
 
-    const bothFramed = (await project.snapshot()).document.tracks
-      .flatMap((t) => t.clips)
-      .filter((c) => c.tag === 'video')
-      .sort((a, b) => Number(a.at.ticks) - Number(b.at.ticks));
-    const f1 = JSON.parse(framingOf(bothFramed[0]!.attrs)) as { x: number; zoom: number };
-    const f2 = JSON.parse(framingOf(bothFramed[1]!.attrs)) as { x: number; zoom: number };
+    const bothFramed = await videoClipsSorted();
+    const f1 = parsedFraming(bothFramed[0]!.attrs)!;
+    const f2 = parsedFraming(bothFramed[1]!.attrs)!;
     expect(f1.zoom).toBeCloseTo(1.35, 2);
     expect(f2.zoom).toBeCloseTo(1.35, 2);
-    expect(f1.x).toBeGreaterThan(0);
-    expect(f2.x).toBeLessThan(0);
+    expect(f1.x).toBeGreaterThan(1.2);
+    expect(f2.x).toBeLessThan(-1.2);
+    const shot2Raw = framingOf(bothFramed[1]!.attrs);
+    const shot1Raw = framingOf(bothFramed[0]!.attrs);
+    const shot2Rev = await project.revision();
 
-    // Seek to 0:03.000 and capture Shot 2.
+    // Seek to 0:03.000 and capture Shot 2 after preview finishes seeking.
     await seek.evaluate((el) => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
       setter.call(el, '3');
@@ -192,43 +197,43 @@ test('splits reverse-shot clip, applies distinct per-shot pan/zoom, undoes, redo
       el.dispatchEvent(new Event('change', { bubbles: true }));
     });
     if (shots) {
+      await waitForSeekedFrame(page, 3);
       await page.screenshot({ path: path.join(shots, 'reframe-shot2-amber.png') });
     }
 
-    // Undo reverts Shot 2 framing while keeping Shot 1 framing intact.
+    // Undo reverts Shot 2 framing back to x=0 while keeping Shot 1 framing intact.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Control+z');
-    await expect.poll(() => project.revision()).not.toBe(shot2Rev);
-    const afterUndo = (await project.snapshot()).document.tracks
-      .flatMap((t) => t.clips)
-      .filter((c) => c.tag === 'video')
-      .sort((a, b) => Number(a.at.ticks) - Number(b.at.ticks));
-    const u1 = JSON.parse(framingOf(afterUndo[0]!.attrs)) as { x: number };
-    const u2 = JSON.parse(framingOf(afterUndo[1]!.attrs)) as { x: number };
-    expect(u1.x).toBeCloseTo(f1.x, 3);
-    expect(u2.x).toBeCloseTo(0, 3);
-
-    // Redo restores Shot 2 framing.
-    await page.keyboard.press('Control+Shift+z');
     await expect
       .poll(async () => {
-        const snap = await project.snapshot();
-        const c2 = snap.document.tracks
-          .flatMap((t) => t.clips)
-          .find((c) => c.id === clipsAfterSplit[1]!.id);
-        return framingOf(c2?.attrs);
+        const rev = await project.revision();
+        const u1 = parsedFraming((await clipById(shot1Id))?.attrs);
+        const u2 = parsedFraming((await clipById(shot2Id))?.attrs);
+        return {
+          revChanged: rev !== shot2Rev,
+          shot1Kept: u1 !== null && Math.abs(u1.x - f1.x) < 0.001,
+          shot2Reset: u2 !== null && Math.abs(u2.x) < 0.001,
+        };
       })
-      .toBe(framingOf(bothFramed[1]!.attrs));
+      .toEqual({ revChanged: true, shot1Kept: true, shot2Reset: true });
 
-    // Reload / reopen preserves distinct per-shot framing on both clips.
+    // Redo restores Shot 2 framing exactly.
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(async () => framingOf((await clipById(shot2Id))?.attrs)).toBe(shot2Raw);
+
+    // Page reload (not a server project close/reopen) persists distinct framing AND hydrates Inspector X.
     await page.reload();
     await waitForMediaSettled(page);
-    const afterReload = (await project.snapshot()).document.tracks
-      .flatMap((t) => t.clips)
-      .filter((c) => c.tag === 'video')
-      .sort((a, b) => Number(a.at.ticks) - Number(b.at.ticks));
-    expect(framingOf(afterReload[0]!.attrs)).toBe(framingOf(bothFramed[0]!.attrs));
-    expect(framingOf(afterReload[1]!.attrs)).toBe(framingOf(bothFramed[1]!.attrs));
+    const afterReload = await videoClipsSorted();
+    expect(framingOf(afterReload[0]!.attrs)).toBe(shot1Raw);
+    expect(framingOf(afterReload[1]!.attrs)).toBe(shot2Raw);
+
+    const reloadedClips = page.getByRole('button', { name: /reverse shot on v1/i });
+    await expect(reloadedClips).toHaveCount(2);
+    await reloadedClips.nth(0).click();
+    await expect(xInput).toHaveValue('-372');
+    await reloadedClips.nth(1).click();
+    await expect(xInput).toHaveValue('-3156');
   } finally {
     await project.stop();
   }
