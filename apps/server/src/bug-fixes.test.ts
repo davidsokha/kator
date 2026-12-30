@@ -1057,4 +1057,248 @@ describe('@kator/server bug regressions', () => {
       reopened.manager.close();
     }
   });
+
+  it('rolls back consecutive interrupted mutations at the same fromRevision and distinguishes retry vs new journal', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-consecutive');
+    const baselineHtml = manager.readState().filmHtml;
+
+    // First interrupted mutation (jrnl-1) -> rollback commit R1.
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-consecutive',
+          baseRevision: 'rev-0001',
+          requestId: 'req-consec-1',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'first-01',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('24', 24, 1),
+              templateId: 'editorial_title',
+              version: 1,
+              props: { text: 'First Interrupted' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+    const jrnl1 = manager.store.getOpenRecoveryJournals('proj-rb-consecutive')[0]!;
+    fs.writeFileSync(path.join(projectDir, 'shots', 'user-note.txt'), 'keep-across-all\n');
+
+    const rec1 = await manager.reconcileRecovery('rollback');
+    expect(rec1.activeRevision).toBe('rev-0001');
+    expect(fs.existsSync(path.join(projectDir, 'shots', 'first-01.html'))).toBe(false);
+
+    // Second new mutation at the SAME fromRevision (jrnl-2) interrupted after_rename_before_git.
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-consecutive',
+          baseRevision: 'rev-0001',
+          requestId: 'req-consec-rename',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'rename-02',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('24', 24, 1),
+              templateId: 'callout',
+              version: 1,
+              props: { text: 'Second Rename Interrupted' },
+            },
+          ],
+        },
+        'after_rename_before_git',
+      ),
+    ).rejects.toThrow(/Simulated crash after filesystem rename/);
+    const countBeforeRenameRollback = execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+      cwd: projectDir,
+      encoding: 'utf8',
+    }).trim();
+    const recRename = await manager.reconcileRecovery('rollback');
+    expect(recRename.activeRevision).toBe('rev-0001');
+    expect(fs.existsSync(path.join(projectDir, 'shots', 'rename-02.html'))).toBe(false);
+    expect(
+      execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+        cwd: projectDir,
+        encoding: 'utf8',
+      }).trim(),
+    ).toBe(countBeforeRenameRollback);
+
+    // Third new mutation at the SAME fromRevision (jrnl-3) interrupted after_git_before_journal_commit.
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-consecutive',
+          baseRevision: 'rev-0001',
+          requestId: 'req-consec-3',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'third-03',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('36', 24, 1),
+              templateId: 'callout',
+              version: 1,
+              props: { text: 'Third Git Interrupted' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+    const jrnl3 = manager.store.getOpenRecoveryJournals('proj-rb-consecutive')[0]!;
+    expect(jrnl3.journalId).not.toBe(jrnl1.journalId);
+    manager.close();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      const rec3 = await reopened.manager.reconcileRecovery('rollback');
+      expect(rec3.activeRevision).toBe('rev-0001');
+      expect(reopened.manager.readState().filmHtml).toBe(baselineHtml);
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'third-03.html'))).toBe(false);
+      expect(fs.readFileSync(path.join(projectDir, 'shots', 'user-note.txt'), 'utf8')).toBe(
+        'keep-across-all\n',
+      );
+      const r2Subject = execFileSync('git', ['log', '-1', '--format=%s'], {
+        cwd: projectDir,
+        encoding: 'utf8',
+      }).trim();
+      expect(r2Subject).toContain(jrnl3.journalId);
+
+      // Replaying jrnl-3 (retry of same journal) must be idempotent with no duplicate commit.
+      const countAfterRec3 = execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+        cwd: projectDir,
+        encoding: 'utf8',
+      }).trim();
+      reopened.manager.store.upsertRecoveryJournal({
+        ...jrnl3,
+        state: 'unreconciled',
+        updatedAt: new Date().toISOString(),
+      });
+      const rec3Retry = await reopened.manager.reconcileRecovery('rollback');
+      expect(rec3Retry.activeRevision).toBe('rev-0001');
+      expect(
+        execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+          cwd: projectDir,
+          encoding: 'utf8',
+        }).trim(),
+      ).toBe(countAfterRec3);
+
+      // A normal edit afterwards succeeds cleanly as rev-0002.
+      const normal = await reopened.manager.applyHumanEdit({
+        projectId: 'proj-rb-consecutive',
+        baseRevision: 'rev-0001',
+        requestId: 'req-consec-ok',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'trim',
+            clipId: 'clip-01',
+            sourceIn: createRationalTime('0', 24, 1),
+            sourceOut: createRationalTime('72', 24, 1),
+          },
+        ],
+      });
+      expect(normal.revisionId).toBe('rev-0002');
+      expect(normal.checkpoint.parentRevisionId).toBe('rev-0001');
+    } finally {
+      reopened.manager.close();
+    }
+  });
+
+  it('refuses a forged rollback commit whose journalId is not recorded as rolled_back', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-rb-forged');
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-forged',
+          baseRevision: 'rev-0001',
+          requestId: 'req-forged-1',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'forged-01',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('24', 24, 1),
+              templateId: 'callout',
+              version: 1,
+              props: { text: 'First' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+    await manager.reconcileRecovery('rollback');
+
+    // Commit a fake rollback-looking commit on top with an unknown journal ID.
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Other',
+        '-c',
+        'user.email=other@localhost',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'Rollback interrupted rev-0002 to rev-0001 (jrnl-unrecorded)',
+      ],
+      { cwd: projectDir },
+    );
+
+    await expect(
+      manager.applyHumanEdit(
+        {
+          projectId: 'proj-rb-forged',
+          baseRevision: 'rev-0001',
+          requestId: 'req-forged-2',
+          actor: 'human',
+          commands: [
+            {
+              kind: 'applyTemplate',
+              clipId: 'forged-02',
+              trackId: 't1',
+              at: createRationalTime('0', 24, 1),
+              duration: createRationalTime('24', 24, 1),
+              templateId: 'callout',
+              version: 1,
+              props: { text: 'Second' },
+            },
+          ],
+        },
+        'after_git_before_journal_commit',
+      ),
+    ).rejects.toThrow(/Simulated crash after Git checkpoint/);
+    const headBefore = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: projectDir,
+      encoding: 'utf8',
+    }).trim();
+    manager.close();
+
+    const reopened = ProjectManager.open(projectDir, runtimeDir);
+    try {
+      await expect(reopened.manager.reconcileRecovery('rollback')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(
+        execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectDir, encoding: 'utf8' }).trim(),
+      ).toBe(headBefore);
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'forged-02.html'))).toBe(true);
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-rb-forged')).toHaveLength(1);
+    } finally {
+      reopened.manager.close();
+    }
+  });
 });

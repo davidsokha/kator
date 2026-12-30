@@ -260,18 +260,82 @@ function readRollbackBaseline(
   return { filmHtml, projectJson, trackedShots };
 }
 
+function rollbackCommitSubject(
+  journal: Pick<StoredJournalDetails, 'journalId' | 'fromRevision' | 'targetRevision'>,
+): string {
+  return `Rollback interrupted ${journal.targetRevision} to ${journal.fromRevision} (${journal.journalId})`;
+}
+
+function rollbackSubjectJournalId(subject: string): string | null {
+  const match = /^Rollback interrupted .+ to .+ \(([^()]+)\)$/.exec(subject);
+  return match?.[1] ?? null;
+}
+
+function assertOnlyOwnedCommitPaths(
+  projectDir: string,
+  journalId: string,
+  baseCommit: string,
+  commitSha: string,
+): string[] {
+  const allChanged = readGitCommitList(projectDir, [
+    'diff-tree',
+    '--no-commit-id',
+    '--name-only',
+    '-r',
+    baseCommit,
+    commitSha,
+  ]);
+  for (const relPath of allChanged) {
+    if (relPath !== 'film.html' && relPath !== 'project.json' && !relPath.startsWith('shots/')) {
+      throw new ServerOperationError(
+        'UNRECONCILED_RECOVERY_STATE',
+        `Cannot roll back "${journalId}": Git commit ${commitSha} contains unrelated file "${relPath}"`,
+        409,
+      );
+    }
+  }
+  return allChanged;
+}
+
+function assertMatchesBaselineOwnedPaths(
+  projectDir: string,
+  journal: StoredJournalDetails,
+  baselineCommit: string,
+  commitSha: string,
+): void {
+  const remainingDiff = readGitCommitList(projectDir, [
+    'diff-tree',
+    '--no-commit-id',
+    '--name-only',
+    '-r',
+    baselineCommit,
+    commitSha,
+    '--',
+    'film.html',
+    'project.json',
+    'shots',
+  ]);
+  if (remainingDiff.length > 0) {
+    throw new ServerOperationError(
+      'UNRECONCILED_RECOVERY_STATE',
+      `Cannot roll back "${journal.journalId}": rollback commit ${commitSha} diverges from baseline ${journal.fromRevision}`,
+      409,
+    );
+  }
+}
+
 function verifyOwnedInterruptedCommit(
   projectDir: string,
   journal: StoredJournalDetails,
-  rollbackCommit: string,
+  baseCommit: string,
   commitSha: string,
   stagedShotFiles: ReadonlySet<string> | null,
 ): string[] {
   const parent = singleGitParent(projectDir, commitSha);
-  if (parent !== rollbackCommit) {
+  if (parent !== baseCommit) {
     throw new ServerOperationError(
       'UNRECONCILED_RECOVERY_STATE',
-      `Cannot roll back "${journal.journalId}": Git HEAD ${commitSha} does not descend directly from baseline checkpoint ${rollbackCommit}`,
+      `Cannot roll back "${journal.journalId}": Git HEAD ${commitSha} does not descend directly from ${baseCommit}`,
       409,
     );
   }
@@ -298,23 +362,12 @@ function verifyOwnedInterruptedCommit(
     journal.targetRevision,
     `Interrupted commit ${commitSha}`,
   );
-  const allChanged = readGitCommitList(projectDir, [
-    'diff-tree',
-    '--no-commit-id',
-    '--name-only',
-    '-r',
-    rollbackCommit,
+  const allChanged = assertOnlyOwnedCommitPaths(
+    projectDir,
+    journal.journalId,
+    baseCommit,
     commitSha,
-  ]);
-  for (const relPath of allChanged) {
-    if (relPath !== 'film.html' && relPath !== 'project.json' && !relPath.startsWith('shots/')) {
-      throw new ServerOperationError(
-        'UNRECONCILED_RECOVERY_STATE',
-        `Cannot roll back "${journal.journalId}": Git HEAD ${commitSha} contains unrelated file "${relPath}"`,
-        409,
-      );
-    }
-  }
+  );
   if (stagedShotFiles) {
     const addedOrModifiedShots = readGitCommitList(projectDir, [
       'diff-tree',
@@ -322,7 +375,7 @@ function verifyOwnedInterruptedCommit(
       '--name-only',
       '--diff-filter=AM',
       '-r',
-      rollbackCommit,
+      baseCommit,
       commitSha,
       '--',
       'shots',
@@ -340,53 +393,120 @@ function verifyOwnedInterruptedCommit(
   return allChanged.filter((relPath) => relPath.startsWith('shots/'));
 }
 
-function verifyInterruptedHead(
+function verifyRolledBackBaselineChain(
   projectDir: string,
   journal: StoredJournalDetails,
-  rollbackCommit: string,
+  baselineCommit: string,
+  startCommit: string,
+  rolledBackById: ReadonlyMap<string, StoredJournalDetails>,
+): void {
+  const seenJournalIds = new Set<string>([journal.journalId]);
+  let cursor = startCommit;
+  while (cursor !== baselineCommit) {
+    const subject = runGit(projectDir, ['log', '-1', '--format=%s', cursor]);
+    const priorId = rollbackSubjectJournalId(subject);
+    const prior = priorId ? rolledBackById.get(priorId) : undefined;
+    if (
+      !priorId ||
+      !prior ||
+      seenJournalIds.has(priorId) ||
+      subject !== rollbackCommitSubject(prior)
+    ) {
+      throw new ServerOperationError(
+        'UNRECONCILED_RECOVERY_STATE',
+        `Cannot roll back "${journal.journalId}": Git commit ${cursor} does not match a recorded rollback for ${journal.fromRevision}`,
+        409,
+      );
+    }
+    seenJournalIds.add(priorId);
+    assertMatchesBaselineOwnedPaths(projectDir, journal, baselineCommit, cursor);
+    const interruptedCommit = singleGitParent(projectDir, cursor);
+    const baseBeforeInterrupted = interruptedCommit
+      ? singleGitParent(projectDir, interruptedCommit)
+      : null;
+    if (!interruptedCommit || !baseBeforeInterrupted) {
+      throw new ServerOperationError(
+        'UNRECONCILED_RECOVERY_STATE',
+        `Cannot roll back "${journal.journalId}": rollback commit ${cursor} has unexpected history`,
+        409,
+      );
+    }
+    assertOnlyOwnedCommitPaths(projectDir, journal.journalId, interruptedCommit, cursor);
+    verifyOwnedInterruptedCommit(projectDir, prior, baseBeforeInterrupted, interruptedCommit, null);
+    cursor = baseBeforeInterrupted;
+  }
+}
+
+function verifyHeadForRollback(
+  projectDir: string,
+  journal: StoredJournalDetails,
+  baselineCommit: string,
   currentHead: string,
+  rolledBackById: ReadonlyMap<string, StoredJournalDetails>,
   stagedShotFiles: ReadonlySet<string> | null,
-): string[] {
-  const expectedRollbackSubject = `Rollback interrupted ${journal.targetRevision} to ${journal.fromRevision}`;
+): { readonly needsCommit: boolean; readonly interruptedCommitShotFiles: string[] } {
+  if (currentHead === baselineCommit) {
+    return { needsCommit: false, interruptedCommitShotFiles: [] };
+  }
   const subject = runGit(projectDir, ['log', '-1', '--format=%s', currentHead]);
-  if (subject === expectedRollbackSubject) {
-    const parent = singleGitParent(projectDir, currentHead);
-    if (!parent) {
+  if (subject === rollbackCommitSubject(journal)) {
+    const interruptedCommit = singleGitParent(projectDir, currentHead);
+    const baseBeforeInterrupted = interruptedCommit
+      ? singleGitParent(projectDir, interruptedCommit)
+      : null;
+    if (!interruptedCommit || !baseBeforeInterrupted) {
       throw new ServerOperationError(
         'UNRECONCILED_RECOVERY_STATE',
         `Cannot roll back "${journal.journalId}": prior rollback commit ${currentHead} has unexpected history`,
         409,
       );
     }
-    verifyOwnedInterruptedCommit(projectDir, journal, rollbackCommit, parent, stagedShotFiles);
-    const remainingDiff = readGitCommitList(projectDir, [
-      'diff-tree',
-      '--no-commit-id',
-      '--name-only',
-      '-r',
-      rollbackCommit,
-      currentHead,
-      '--',
-      'film.html',
-      'project.json',
-      'shots',
-    ]);
-    if (remainingDiff.length > 0) {
-      throw new ServerOperationError(
-        'UNRECONCILED_RECOVERY_STATE',
-        `Cannot roll back "${journal.journalId}": prior rollback commit ${currentHead} diverges from baseline ${journal.fromRevision}`,
-        409,
-      );
-    }
-    return [];
+    assertOnlyOwnedCommitPaths(projectDir, journal.journalId, interruptedCommit, currentHead);
+    assertMatchesBaselineOwnedPaths(projectDir, journal, baselineCommit, currentHead);
+    verifyRolledBackBaselineChain(
+      projectDir,
+      journal,
+      baselineCommit,
+      baseBeforeInterrupted,
+      rolledBackById,
+    );
+    verifyOwnedInterruptedCommit(
+      projectDir,
+      journal,
+      baseBeforeInterrupted,
+      interruptedCommit,
+      stagedShotFiles,
+    );
+    return { needsCommit: false, interruptedCommitShotFiles: [] };
   }
-  return verifyOwnedInterruptedCommit(
+  const priorId = rollbackSubjectJournalId(subject);
+  if (priorId && priorId !== journal.journalId && rolledBackById.has(priorId)) {
+    verifyRolledBackBaselineChain(projectDir, journal, baselineCommit, currentHead, rolledBackById);
+    return { needsCommit: false, interruptedCommitShotFiles: [] };
+  }
+  const baseBeforeInterrupted = singleGitParent(projectDir, currentHead);
+  if (!baseBeforeInterrupted) {
+    throw new ServerOperationError(
+      'UNRECONCILED_RECOVERY_STATE',
+      `Cannot roll back "${journal.journalId}": Git HEAD ${currentHead} has unexpected history`,
+      409,
+    );
+  }
+  verifyRolledBackBaselineChain(
     projectDir,
     journal,
-    rollbackCommit,
+    baselineCommit,
+    baseBeforeInterrupted,
+    rolledBackById,
+  );
+  const interruptedCommitShotFiles = verifyOwnedInterruptedCommit(
+    projectDir,
+    journal,
+    baseBeforeInterrupted,
     currentHead,
     stagedShotFiles,
   );
+  return { needsCommit: true, interruptedCommitShotFiles };
 }
 
 function readGitBlobs(projectDir: string, specs: readonly string[]): ReadonlyMap<string, string> {
@@ -790,16 +910,19 @@ export class ProjectManager {
     const stagedShotFiles =
       hasStagingDir && journal.stagingPath ? listRelativeFiles(journal.stagingPath, 'shots') : [];
     const currentHead = runGit(this.projectDir, ['rev-parse', 'HEAD']);
-    const headAdvanced = currentHead !== recordedRollbackCommit;
-    const interruptedCommitShotFiles = headAdvanced
-      ? verifyInterruptedHead(
-          this.projectDir,
-          journal,
-          recordedRollbackCommit,
-          currentHead,
-          hasStagingDir ? new Set(stagedShotFiles) : null,
-        )
-      : [];
+    const rolledBackById = new Map(
+      this.store
+        .listRolledBackRecoveryJournals(journal.projectId, journal.fromRevision)
+        .map((entry) => [entry.journalId, entry]),
+    );
+    const { needsCommit, interruptedCommitShotFiles } = verifyHeadForRollback(
+      this.projectDir,
+      journal,
+      recordedRollbackCommit,
+      currentHead,
+      rolledBackById,
+      hasStagingDir ? new Set(stagedShotFiles) : null,
+    );
 
     const ownedAddedShots = new Set(
       [...interruptedCommitShotFiles, ...stagedShotFiles].filter(
@@ -825,7 +948,7 @@ export class ProjectManager {
         ...interruptedCommitShotFiles,
       ]),
     ];
-    if (headAdvanced) {
+    if (needsCommit) {
       runGit(this.projectDir, ['add', '-A', '--', ...ownedPaths]);
       const scopedStatus = runGit(this.projectDir, ['status', '--porcelain', '--', ...ownedPaths]);
       if (scopedStatus) {
@@ -837,7 +960,7 @@ export class ProjectManager {
           'commit',
           '--only',
           '-m',
-          `Rollback interrupted ${journal.targetRevision} to ${journal.fromRevision}`,
+          rollbackCommitSubject(journal),
           '--',
           ...ownedPaths,
         ]);
