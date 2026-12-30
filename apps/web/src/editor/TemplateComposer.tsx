@@ -139,6 +139,7 @@ export function TemplateComposer({
   const [packTone, setPackTone] = useState<TitlePackTone>('light_text');
   const [whoosh, setWhoosh] = useState(false);
   const [adding, setAdding] = useState(false);
+  const fieldDisabled = disabled || adding;
   const submitTokenRef = useRef<object | null>(null);
   useEffect(
     () => () => {
@@ -371,7 +372,7 @@ export function TemplateComposer({
           value={templateId}
           options={templateOptions}
           onChange={handleStyleChange}
-          disabled={disabled}
+          disabled={fieldDisabled}
         />
       </div>
 
@@ -383,7 +384,7 @@ export function TemplateComposer({
               ariaLabel={t(primaryAriaKey)}
               placeholder={t('common.optional')}
               value={packPrimary}
-              disabled={disabled}
+              disabled={fieldDisabled}
               onValueChange={(v) => setPackPrimary(v.slice(0, MAX_FREE_TITLE_CHARS))}
             />
           </label>
@@ -393,7 +394,7 @@ export function TemplateComposer({
               ariaLabel={t(secondaryAriaKey)}
               placeholder={t('common.optional')}
               value={packSecondary}
-              disabled={disabled}
+              disabled={fieldDisabled}
               onValueChange={(v) => setPackSecondary(v.slice(0, MAX_FREE_TITLE_CHARS))}
             />
           </label>
@@ -406,7 +407,7 @@ export function TemplateComposer({
                     ariaLabel={t(badgeAriaKey)}
                     placeholder={t('common.optional')}
                     value={packBadge}
-                    disabled={disabled}
+                    disabled={fieldDisabled}
                     onValueChange={(v) => setPackBadge(v.slice(0, badgeMaxLength))}
                   />
                 </label>
@@ -418,7 +419,7 @@ export function TemplateComposer({
                     ariaLabel={t(eyebrowAriaKey)}
                     placeholder={t('common.optional')}
                     value={packEyebrow}
-                    disabled={disabled}
+                    disabled={fieldDisabled}
                     onValueChange={(v) => setPackEyebrow(v.slice(0, MAX_FREE_TITLE_CHARS))}
                   />
                 </label>
@@ -432,7 +433,7 @@ export function TemplateComposer({
                 ariaLabel={t(footerAriaKey)}
                 placeholder={t('common.optional')}
                 value={packFooter}
-                disabled={disabled}
+                disabled={fieldDisabled}
                 onValueChange={(v) => setPackFooter(v.slice(0, 60))}
               />
             </label>
@@ -442,7 +443,7 @@ export function TemplateComposer({
             <Segmented
               ariaLabel={t('template.pack.toneAria')}
               value={packTone}
-              disabled={disabled}
+              disabled={fieldDisabled}
               options={[
                 { value: 'light_text', label: t('template.pack.lightText') },
                 { value: 'dark_text', label: t('template.pack.darkText') },
@@ -460,7 +461,7 @@ export function TemplateComposer({
                 max={15}
                 step={0.5}
                 unit="s"
-                readOnly={disabled}
+                readOnly={fieldDisabled}
                 onValueChange={setDurationSeconds}
               />
             </div>
@@ -483,7 +484,7 @@ export function TemplateComposer({
                 rows={2}
                 placeholder={t('template.placeholderTitle')}
                 value={text}
-                disabled={disabled}
+                disabled={fieldDisabled}
                 onChange={(event) => setText(event.target.value.slice(0, limits.text))}
               />
             ) : (
@@ -495,14 +496,14 @@ export function TemplateComposer({
                     : t('template.placeholderTitle')
                 }
                 value={text}
-                disabled={disabled}
+                disabled={fieldDisabled}
                 onValueChange={(v) => setText(v.slice(0, limits.text))}
               />
             )}
           </label>
 
           {free ? (
-            <FreeTitleFields style={style} disabled={disabled} onChange={setStyle} />
+            <FreeTitleFields style={style} disabled={fieldDisabled} onChange={setStyle} />
           ) : (
             <label className="kator-template-composer__field">
               <div className="kator-template-composer__label-row">
@@ -515,7 +516,7 @@ export function TemplateComposer({
                 ariaLabel={t('template.secondLineAria')}
                 placeholder={t('common.optional')}
                 value={subtitle}
-                disabled={disabled}
+                disabled={fieldDisabled}
                 onValueChange={(v) => setSubtitle(v.slice(0, limits.subtitle))}
               />
             </label>
@@ -532,7 +533,7 @@ export function TemplateComposer({
                 ...motions.map((value) => ({ value, label: t(`template.motion.${value}`) })),
               ]}
               onChange={setMotion}
-              disabled={disabled}
+              disabled={fieldDisabled}
             />
           </div>
 
@@ -540,7 +541,7 @@ export function TemplateComposer({
             <SwitchField
               label={t('template.whoosh')}
               checked={whoosh}
-              disabled={disabled || adding}
+              disabled={fieldDisabled}
               onChange={setWhoosh}
             />
           ) : null}
@@ -555,7 +556,7 @@ export function TemplateComposer({
                   value={anchor}
                   options={anchorOptions}
                   onChange={setAnchor}
-                  disabled={disabled}
+                  disabled={fieldDisabled}
                 />
               </div>
             ) : null}
@@ -569,7 +570,7 @@ export function TemplateComposer({
                 max={15}
                 step={0.5}
                 unit="s"
-                readOnly={disabled}
+                readOnly={fieldDisabled}
                 onValueChange={setDurationSeconds}
               />
             </div>
