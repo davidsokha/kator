@@ -18,7 +18,11 @@ const remember = (name: string) => {
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-library-'));
-  library = new ProjectLibrary({ stateDir: stateDir(), roots: [root] });
+  library = new ProjectLibrary({
+    stateDir: stateDir(),
+    projectsDir: path.join(root, 'projects'),
+    roots: [root],
+  });
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -97,4 +101,76 @@ it('offers a drive plugged in later, and still refuses its hidden folders', asyn
   expect(listing.entries.map((entry) => entry.name)).toEqual(['Footage']);
   expect(listing.roots).toHaveLength(2);
   expect(() => resolveBrowsable(path.join(drive, '.secret'), browsing.roots)).toThrow();
+});
+
+const makeProject = (name: string) => {
+  const { manager } = library.create({ name, width: 1920, height: 1080 });
+  library.remember(manager.projectDir, name);
+  return manager;
+};
+
+it('deletes a project folder that holds only what Kator made', () => {
+  const manager = makeProject('Mine');
+  manager.close();
+  const made = path.join(manager.projectDir, 'media', 'kator');
+  fs.mkdirSync(made, { recursive: true });
+  fs.writeFileSync(path.join(made, 'voice.wav'), 'made');
+  library.delete(manager.projectDir);
+  expect(fs.existsSync(manager.projectDir)).toBe(false);
+  expect(names()).toEqual([]);
+});
+
+it('keeps every file a person put in a deleted project folder', () => {
+  const manager = makeProject('Mine');
+  manager.close();
+  const dir = manager.projectDir;
+  const own = ['original.mp4', 'media/holiday.mp4', 'shots/notes.txt', 'exports/final.mp4'];
+  for (const file of own) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), file);
+  }
+  fs.writeFileSync(path.join(dir, 'shots', 'title.html'), 'made');
+  library.delete(dir);
+  for (const file of own) expect(fs.readFileSync(path.join(dir, file), 'utf8')).toBe(file);
+  expect(fs.readdirSync(dir).sort()).toEqual(['exports', 'media', 'original.mp4', 'shots']);
+  expect(fs.readdirSync(path.join(dir, 'shots'))).toEqual(['notes.txt']);
+  expect(names()).toEqual([]);
+});
+
+it('refuses to delete a project that is open elsewhere', () => {
+  const manager = makeProject('Mine');
+  const before = fs.readdirSync(manager.projectDir);
+  expect(() => library.delete(manager.projectDir)).toThrow(/already open/);
+  expect(fs.readdirSync(manager.projectDir)).toEqual(before);
+  expect(names()).toEqual(['Mine']);
+  manager.close();
+});
+
+it('keeps the sounds and clips that a copy of the deleted project still uses', () => {
+  const first = makeProject('First');
+  const copy = makeProject('Copy');
+  first.close();
+  copy.close();
+  const voice = path.join(first.projectDir, 'media', 'kator', 'voice.wav');
+  fs.mkdirSync(path.dirname(voice), { recursive: true });
+  fs.writeFileSync(voice, 'made');
+  const file = path.join(copy.projectDir, 'project.json');
+  const metadata = JSON.parse(fs.readFileSync(file, 'utf8')) as object;
+  fs.writeFileSync(file, JSON.stringify({ ...metadata, assets: [{ locator: voice }] }));
+  library.delete(first.projectDir);
+  expect(fs.existsSync(voice)).toBe(true);
+  expect(fs.existsSync(path.join(first.projectDir, 'project.json'))).toBe(false);
+});
+
+it.skipIf(process.platform === 'win32')('does not follow links when deleting a project', () => {
+  const manager = makeProject('Mine');
+  manager.close();
+  const outside = path.join(root, 'outside');
+  fs.mkdirSync(path.join(outside, 'kator'), { recursive: true });
+  fs.writeFileSync(path.join(outside, 'kator', 'mine.html'), 'mine');
+  fs.rmSync(path.join(manager.projectDir, 'shots'), { recursive: true });
+  fs.symlinkSync(path.join(outside, 'kator'), path.join(manager.projectDir, 'shots'));
+  fs.symlinkSync(outside, path.join(manager.projectDir, 'media'));
+  library.delete(manager.projectDir);
+  expect(fs.readFileSync(path.join(outside, 'kator', 'mine.html'), 'utf8')).toBe('mine');
 });

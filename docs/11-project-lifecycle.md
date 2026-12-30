@@ -23,6 +23,10 @@ Import policy explicitly distinguishes linking existing media versus copying to 
 - Media linked from outside the project folder stays where it is. On another computer it is missing until the person finds it.
 - A copied project keeps using the first project's files while they exist at the recorded paths.
 
+### Deleting a project
+
+**Delete project** removes only what Kator made in the project folder: `project.json`, `film.html`, `.git`, `.gitignore`, the pages in `shots` and `media/kator`. Any other file stays, and the folder is removed only when nothing is left in it. Links are not followed. A project that is open anywhere is refused. `media/kator` stays when a project on the recent list uses it, or when a listed project cannot be read. A copy that is no longer on the list is not known to Kator.
+
 ### Managed browser uploads
 
 A browser page receives file bytes without a path, so it cannot link an original. `POST /api/projects/:id/media-upload` streams one file to `<state directory>/uploads/<sha256>/<name>`, outside every project and Git worktree, and then imports it through the same revision-checked path as a linked file. The managed copy is the project's source from then on; the file the user chose is never touched.

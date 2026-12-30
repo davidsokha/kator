@@ -18,7 +18,8 @@ import {
   ServerOperationError,
   type AppliedMutationResult,
 } from './project/project-manager.js';
-import type { ProjectLock } from './project-lock.js';
+import { MADE_MEDIA_DIR } from './project/locate-media.js';
+import { ProjectLock } from './project-lock.js';
 import { recordUploadUse } from './upload-usage.js';
 
 /**
@@ -31,6 +32,17 @@ import { recordUploadUse } from './upload-usage.js';
 
 const MAX_RECENT = 20;
 const MAX_LISTED_ENTRIES = 2000;
+/** Retries, because Windows briefly refuses files that another program is still reading. */
+const REMOVE = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 } as const;
+
+/** False for a link, whose target is not part of the project. */
+function isRealFolder(dir: string): boolean {
+  return fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+function removeIfEmpty(dir: string): void {
+  if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+}
 
 function existingRealPaths(candidates: readonly string[]): string[] {
   const out = new Set<string>();
@@ -479,22 +491,70 @@ export class ProjectLibrary {
   }
 
   /**
-   * Permanently deletes a verified Kator project folder from disk and removes it from the recent
-   * list. Linked original media outside the project folder is never touched.
+   * Permanently deletes a project: only the files Kator made. Footage, exports or anything else a
+   * person keeps in the folder stays, and so does the folder then. Refused while it is open.
    */
   delete(projectDir: string): void {
     if (!isExistingProject(projectDir)) {
       throw new ServerOperationError('MISSING_ASSET', 'No Kator project is in that folder', 404);
     }
-    const realDir = fs.realpathSync(projectDir);
-    fs.rmSync(realDir, { recursive: true, force: false });
+    const lock = ProjectLock.acquire(this.#stateDir, projectDir);
+    try {
+      const realDir = fs.realpathSync(projectDir);
+      if (!this.#madeMediaIsShared(realDir)) {
+        const media = path.join(realDir, 'media');
+        if (isRealFolder(media)) {
+          const made = path.join(realDir, MADE_MEDIA_DIR);
+          fs.rmSync(made, REMOVE);
+          removeIfEmpty(media);
+        }
+      }
+      const shots = path.join(realDir, 'shots');
+      if (isRealFolder(shots)) {
+        for (const name of fs.readdirSync(shots)) {
+          if (name.endsWith('.html')) fs.rmSync(path.join(shots, name), REMOVE);
+        }
+        removeIfEmpty(shots);
+      }
+      // project.json goes last, so a deletion that fails halfway can be tried again.
+      for (const name of ['.git', '.gitignore', 'film.html', 'project.json']) {
+        fs.rmSync(path.join(realDir, name), REMOVE);
+      }
+      removeIfEmpty(realDir);
+    } finally {
+      lock.release();
+    }
     if (!this.#updateRecent((projects) => projects.filter((entry) => entry.path !== projectDir))) {
       throw new ServerOperationError(
         'PERMISSION_DENIED',
-        'Kator deleted the folder, but could not update the project list.',
+        'Kator deleted the project, but could not update the project list.',
         403,
       );
     }
+  }
+
+  /**
+   * A copied project keeps using the sounds and clips Kator made for the first one. True when a
+   * listed project does, or when that cannot be ruled out.
+   */
+  #madeMediaIsShared(realDir: string): boolean {
+    const { state, projects } = this.#readRecent();
+    if (state !== 'ok') return true;
+    const made = path.join(realDir, MADE_MEDIA_DIR);
+    return projects.some((entry) => {
+      if (entry.path === realDir) return false;
+      try {
+        const metadata = JSON.parse(
+          fs.readFileSync(path.join(entry.path, 'project.json'), 'utf8'),
+        ) as ProjectMetadata;
+        return metadata.assets.some((asset) => {
+          const relative = path.relative(made, asset.locator);
+          return !relative.startsWith('..') && !path.isAbsolute(relative);
+        });
+      } catch {
+        return true;
+      }
+    });
   }
 
   /** Runs `action` on a listed project: the open one, or one opened only for this. */

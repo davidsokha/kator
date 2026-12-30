@@ -153,7 +153,9 @@ it('deletes a project only after confirmation and keeps the open project undelet
   fireEvent.click(del);
   const dialog = await screen.findByRole('dialog', { hidden: true });
   expect(dialog.textContent).toContain('Delete “Other”?');
-  expect(dialog.textContent).toContain('Original media files outside it are not touched.');
+  expect(dialog.textContent).toContain(
+    'Your original media and any other files in its folder are kept.',
+  );
   fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Delete project' }));
   await waitFor(() => expect(onDelete).toHaveBeenCalledWith('/p/Other'));
 });

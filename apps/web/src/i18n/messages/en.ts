@@ -181,7 +181,7 @@ export const EN_MESSAGES = {
   'start.delete': 'Delete project…',
   'start.deleteTitle': 'Delete “{name}”?',
   'start.deleteHint':
-    'This permanently deletes the project folder. Original media files outside it are not touched.',
+    'This permanently deletes the project. Your original media and any other files in its folder are kept.',
   'start.deleteAction': 'Delete project',
   'start.viewAria': 'Project view',
   'start.cardView': 'Cards',

@@ -75,7 +75,7 @@ export function projectMenuItems({
         label: t('start.delete'),
         icon: <TrashIcon size={16} />,
         tone: 'danger',
-        agentConfirm: 'Permanently deletes this project folder from disk',
+        agentConfirm: 'Permanently deletes this project from disk',
         onSelect: () => onAsk('delete'),
       });
     }
@@ -155,7 +155,7 @@ export function ProjectQuestionDialog({
               renaming
                 ? 'Renames this project'
                 : deleting
-                  ? 'Permanently deletes this project folder from disk'
+                  ? 'Permanently deletes this project from disk'
                   : 'Removes this project from the list'
             }
             onClick={() => void submit()}
