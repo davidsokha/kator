@@ -542,4 +542,140 @@ describe('one-click subtitle translation', () => {
     });
     expect(await screen.findByText('FRESH SECOND')).toBeTruthy();
   });
+
+  it('waits for Apply translation commit, prevents duplicates, preserves preview on rejection, and supports retry', async () => {
+    let call = 0;
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: () => void;
+    const onSubmitEdit = vi.fn(() => {
+      call += 1;
+      if (call === 1) {
+        return new Promise<void>((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      return new Promise<void>((resolve) => {
+        resolveSecond = resolve;
+      });
+    });
+    const onTranslate = vi.fn().mockResolvedValue({
+      targetLanguage: 'km',
+      model: 'mock-model',
+      cues: [{ id: 'c1', text: 'សួស្តីពិភពលោក' }],
+    });
+    render(
+      <I18nProvider locale="en">
+        <CaptionsPanel
+          project={makeProject([{ clipId: 'c1', startMs: 0, endMs: 2000, text: 'Hello world' }])}
+          playheadSeconds={0}
+          mediaEndSeconds={5}
+          selectedClipIds={[]}
+          disabled={false}
+          onSeekSeconds={vi.fn()}
+          onPlayLine={vi.fn()}
+          onSelectClip={vi.fn()}
+          onDraft={vi.fn()}
+          onSubmitEdit={onSubmitEdit}
+          onTranslate={onTranslate}
+          translationModelLabel="mock-model"
+        />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
+    const apply = (await screen.findByRole('button', {
+      name: 'Apply translation',
+    })) as HTMLButtonElement;
+
+    // Double-clicking sends only once and shows no premature success.
+    fireEvent.click(apply);
+    fireEvent.click(apply);
+    expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+    expect(apply.disabled).toBe(true);
+    expect(screen.queryByText(/Translated 1/)).toBeNull();
+
+    // Rejection preserves the reviewed preview, surfaces the real error, and allows retry.
+    rejectFirst(new Error('STALE_REVISION: Revision changed elsewhere.'));
+    expect(await screen.findByText('Revision changed elsewhere.')).toBeTruthy();
+    expect(screen.queryByText(/Translated 1/)).toBeNull();
+    expect(screen.getByText('សួស្តីពិភពលោក')).toBeTruthy();
+    expect(apply.disabled).toBe(false);
+
+    // Retry succeeds and clears the preview only after resolution.
+    fireEvent.click(apply);
+    expect(onSubmitEdit).toHaveBeenCalledTimes(2);
+    expect(apply.disabled).toBe(true);
+    expect(screen.queryByText(/Translated 1/)).toBeNull();
+    resolveSecond();
+    expect(await screen.findByText(/Translated 1 lines to Khmer with mock-model/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Apply translation' })).toBeNull();
+  });
+
+  it('invalidates pending Apply translation identity across A -> B -> A project switches', async () => {
+    const editResolvers: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
+    const onSubmitEdit = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          editResolvers.push({ resolve, reject });
+        }),
+    );
+    const onTranslate = vi.fn().mockResolvedValue({
+      targetLanguage: 'km',
+      model: 'mock-model',
+      cues: [{ id: 'c1', text: 'សួស្តី' }],
+    });
+    const projectA = makeProject([{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'Proj A' }]);
+    const projectB: WorkspaceProjectView = {
+      ...makeProject([{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'Proj B' }]),
+      projectId: 'proj-b',
+    };
+    const renderView = (project: WorkspaceProjectView) => (
+      <I18nProvider locale="en">
+        <CaptionsPanel
+          project={project}
+          playheadSeconds={0}
+          mediaEndSeconds={5}
+          selectedClipIds={[]}
+          disabled={false}
+          onSeekSeconds={vi.fn()}
+          onPlayLine={vi.fn()}
+          onSelectClip={vi.fn()}
+          onDraft={vi.fn()}
+          onSubmitEdit={onSubmitEdit}
+          onTranslate={onTranslate}
+          translationModelLabel="mock-model"
+        />
+      </I18nProvider>
+    );
+
+    // Start apply #1 on project A.
+    const view = render(renderView(projectA));
+    fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply translation' }));
+    expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+
+    // Switch A -> B -> A while apply #1 is still pending.
+    view.rerender(renderView(projectB));
+    view.rerender(renderView(projectA));
+
+    // Start apply #2 on returned project A.
+    fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
+    const apply2 = (await screen.findByRole('button', {
+      name: 'Apply translation',
+    })) as HTMLButtonElement;
+    fireEvent.click(apply2);
+    expect(onSubmitEdit).toHaveBeenCalledTimes(2);
+    expect(apply2.disabled).toBe(true);
+
+    // Late rejection of apply #1 must not clear apply #2's pending state or show an error.
+    editResolvers[0]!.reject(new Error('OLD_PROJECT_FAILURE'));
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('OLD_PROJECT_FAILURE')).toBeNull();
+    expect(apply2.disabled).toBe(true);
+
+    // Resolving apply #2 clears preview and shows the success banner.
+    editResolvers[1]!.resolve();
+    expect(await screen.findByText(/Translated 1 lines to Khmer with mock-model/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Apply translation' })).toBeNull();
+  });
 });
