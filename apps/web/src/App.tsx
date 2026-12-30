@@ -356,7 +356,9 @@ export function App() {
   const historyPressesRef = useRef<('undo' | 'redo')[]>([]);
   // Edits shown on screen but not yet confirmed by the server, oldest first.
   const editQueueRef = useRef<QueuedEdit[]>([]);
-  const editQueueProcessingRef = useRef(false);
+  // Incremented on project switch/unmount so an abandoned drain never strands, clobbers, or refreshes a new queue.
+  const activeQueueEpochRef = useRef(0);
+  const processingQueueEpochRef = useRef<number | null>(null);
   // How many edits are waiting, for the "Saving…" indicator.
   const [pendingEdits, setPendingEdits] = useState(0);
   const [requestedSettings, setRequestedSettings] = useState<
@@ -1496,6 +1498,9 @@ export function App() {
     historyPressesRef.current = [];
     acceptedHistoryState.current = null;
     confirmedRef.current = null;
+    activeQueueEpochRef.current += 1;
+    processingQueueEpochRef.current = null;
+    mutationInFlightRef.current = restoreInFlightRef.current;
     discardEditQueue(new Error('The open project changed before this edit could be saved.'));
     snapVersionRef.current += 1;
     setEditError(null);
@@ -1944,6 +1949,8 @@ export function App() {
 
   useEffect(
     () => () => {
+      activeQueueEpochRef.current += 1;
+      processingQueueEpochRef.current = null;
       discardEditQueue(new Error('The editor closed before this edit could be saved.'), false);
     },
     [],
@@ -2038,11 +2045,17 @@ export function App() {
 
   /** Sends queued edits to the server one at a time, in order. */
   async function processEditQueue() {
-    if (editQueueProcessingRef.current || !client) return;
-    editQueueProcessingRef.current = true;
+    const epoch = activeQueueEpochRef.current;
+    if (processingQueueEpochRef.current === epoch || !client) return;
+    processingQueueEpochRef.current = epoch;
     mutationInFlightRef.current = true;
+    let stale = false;
     try {
       while (editQueueRef.current.length > 0) {
+        if (activeQueueEpochRef.current !== epoch) {
+          stale = true;
+          break;
+        }
         const job = editQueueRef.current[0]!;
         const confirmed = confirmedRef.current;
         if (!confirmed) {
@@ -2059,9 +2072,11 @@ export function App() {
             commands: job.commands,
           });
           if (
+            activeQueueEpochRef.current !== epoch ||
             editQueueRef.current[0] !== job ||
             confirmedRef.current?.metadata.projectId !== activeProjectId
           ) {
+            stale = activeQueueEpochRef.current !== epoch;
             break;
           }
           editQueueRef.current.shift();
@@ -2122,9 +2137,11 @@ export function App() {
           settleEdit(job, { ok: true });
         } catch (err) {
           if (
+            activeQueueEpochRef.current !== epoch ||
             editQueueRef.current[0] !== job ||
             confirmedRef.current?.metadata.projectId !== activeProjectId
           ) {
+            stale = activeQueueEpochRef.current !== epoch;
             break;
           }
           const error = err instanceof Error ? err : new Error(String(err));
@@ -2146,9 +2163,12 @@ export function App() {
         }
       }
     } finally {
-      editQueueProcessingRef.current = false;
-      endMutation();
+      if (processingQueueEpochRef.current === epoch) {
+        processingQueueEpochRef.current = null;
+        endMutation();
+      }
     }
+    if (stale || activeQueueEpochRef.current !== epoch) return;
     // Checkpoints and proposal status, and the project itself if it moved on.
     await handleRefreshProject();
   }

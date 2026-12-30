@@ -1732,4 +1732,179 @@ describe('Apply translation acknowledgement through real App edit queue', () => 
       process.off('unhandledRejection', onUnhandled);
     }
   });
+
+  it('does not strand project B edits, leak stale refresh, or fail B when project A finishes after switch', async () => {
+    seedCaptionProject();
+    HTMLElement.prototype.showPopover ??= () => {};
+    HTMLElement.prototype.hidePopover ??= () => {};
+    localStorage.setItem('kator.projects.sidebar.open.v1', 'true');
+
+    const compileWithCaption = (projectId: string, rev: string, text: string) =>
+      validateAndCompileEditBatch({
+        html: serializeFilmComposition(parseFilmComposition(FILM, TB)),
+        metadata: { ...metadata(rev), projectId, name: projectId },
+        currentRevision: rev,
+        request: {
+          projectId,
+          baseRevision: rev,
+          requestId: `seed-${projectId}`,
+          actor: 'human',
+          commands: [
+            {
+              kind: 'setCaptions',
+              trackId: 't-captions',
+              style: DEFAULT_CAPTION_STYLE,
+              cues: [{ clipId: 'c1', startMs: 0, endMs: 2000, text }],
+            },
+          ],
+        },
+      }).nextHtml;
+
+    let openName = 'one';
+    let proj2Html = compileWithCaption('proj-2', 'rev-0001', 'Hello two');
+    let proj2Rev = 1;
+    const revStr = (n: number) => `rev-${String(n).padStart(4, '0')}`;
+    const snapFor = (projectId: string, html: string, rev: number) => ({
+      metadata: { ...metadata(revStr(rev)), projectId, name: projectId },
+      document: parseFilmComposition(html, TB),
+      checkpoints: [],
+      proposals: [],
+      sessions: [],
+      availableProviders: ['codex'] as ProviderKind[],
+      providerCatalog: server.providerCatalog,
+      unreconciledJournals: [],
+    });
+
+    let releaseOpen!: () => void;
+    let releaseCmdA!: () => void;
+    let releaseCmdB!: () => void;
+    const cmdRequests: string[] = [];
+    const proj1GetsAfterSwitch: string[] = [];
+    let switched = false;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/library/open')) {
+        await new Promise<void>((resolve) => {
+          releaseOpen = resolve;
+        });
+        openName = 'two';
+        switched = true;
+        return json({ projectId: 'proj-2' });
+      }
+      if (url.endsWith('/api/library')) {
+        return json({
+          projectId: openName === 'one' ? 'proj-1' : 'proj-2',
+          projectPath: `/p/${openName}`,
+          projectsDir: '/p',
+          projects: ['one', 'two'].map((name) => ({
+            path: `/p/${name}`,
+            name,
+            openedAt: '2026-12-30T10:00:00Z',
+            available: true,
+          })),
+          backgroundAgents: [],
+        });
+      }
+      if (url.endsWith('/api/projects/proj-1') && (init?.method ?? 'GET') === 'GET') {
+        if (switched) proj1GetsAfterSwitch.push(url);
+        return json(snapFor('proj-1', server.html, server.revision));
+      }
+      if (url.endsWith('/api/projects/proj-2') && (init?.method ?? 'GET') === 'GET') {
+        return json(snapFor('proj-2', proj2Html, proj2Rev));
+      }
+      if (url.endsWith('/api/projects/proj-1/commands')) {
+        cmdRequests.push('proj-1');
+        await new Promise<void>((resolve) => {
+          releaseCmdA = resolve;
+        });
+        return json({ error: 'STALE_REVISION', message: 'OLD_PROJECT_FAILURE' }, 409);
+      }
+      if (url.endsWith('/api/projects/proj-2/commands')) {
+        const req = JSON.parse(String(init?.body)) as EditRequest;
+        cmdRequests.push('proj-2');
+        await new Promise<void>((resolve) => {
+          releaseCmdB = resolve;
+        });
+        const compiled = validateAndCompileEditBatch({
+          html: proj2Html,
+          metadata: { ...metadata(revStr(proj2Rev)), projectId: 'proj-2', name: 'proj-2' },
+          currentRevision: revStr(proj2Rev),
+          request: req,
+        });
+        proj2Html = compiled.nextHtml;
+        proj2Rev += 1;
+        return json({
+          revisionId: revStr(proj2Rev),
+          metadata: { ...metadata(revStr(proj2Rev)), projectId: 'proj-2', name: 'proj-2' },
+          document: parseFilmComposition(proj2Html, TB),
+          filmHtml: proj2Html,
+          deduplicated: false,
+        });
+      }
+      return server.fetch(input, init);
+    });
+
+    try {
+      const applyA = await openSubtitlesAndTranslate();
+
+      // Begin opening project B while A's queue is empty (passes assertCanSwitchProject).
+      const twoBtn = () =>
+        document.querySelector<HTMLButtonElement>('.kator-start__project[title="/p/two"]');
+      await waitFor(() => expect(twoBtn()?.disabled).toBe(false));
+      fireEvent.click(twoBtn()!);
+      await waitFor(() => expect(releaseOpen).toBeTypeOf('function'));
+
+      // While openProject is still pending, submit A1 on project A.
+      fireEvent.click(applyA);
+      await waitFor(() => expect(cmdRequests).toEqual(['proj-1']));
+
+      // Complete openProject so showOpenedProject('proj-2') runs while A1 is still in flight.
+      await act(async () => {
+        releaseOpen();
+      });
+      await waitFor(() =>
+        expect((screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement).value).toBe(
+          'Hello two',
+        ),
+      );
+
+      // Queue B1 on project B while A1 is still hanging on the wire.
+      fireEvent.click(await screen.findByRole('button', { name: 'Translate to Khmer' }));
+      const applyB = (await screen.findByRole('button', {
+        name: 'Apply translation',
+      })) as HTMLButtonElement;
+      fireEvent.click(applyB);
+      // B1 must start immediately and not be stranded behind A1's processing flag.
+      await waitFor(() => expect(cmdRequests).toEqual(['proj-1', 'proj-2']));
+      expect(applyB.disabled).toBe(true);
+
+      // Release A1 with a late 409; it must not fail B, clear B's pending button, or refresh proj-1.
+      await act(async () => {
+        releaseCmdA();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(screen.queryByText(/OLD_PROJECT_FAILURE/i)).toBeNull();
+      expect(proj1GetsAfterSwitch).toEqual([]);
+      expect(applyB.disabled).toBe(true);
+
+      // Release B1 with 200; B1 commits cleanly on proj-2.
+      await act(async () => {
+        releaseCmdB();
+      });
+      expect(await screen.findByText(/Translated 1 lines to Khmer with gpt-test/i)).toBeTruthy();
+      expect((screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement).value).toBe(
+        'សួស្តីពិភពលោក',
+      );
+      expect(proj2Rev).toBe(2);
+      expect(proj1GetsAfterSwitch).toEqual([]);
+    } finally {
+      localStorage.removeItem('kator.projects.sidebar.open.v1');
+    }
+  });
 });
