@@ -519,8 +519,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -795,13 +795,29 @@ describe('edits of a turn in this chat', () => {
   it.each(['full', 'propose'] as const)(
     'goes on when another project is opened, in %s mode',
     async (mode) => {
-      const { state, answered, row, open } = withSecondProject();
-      await startTurn(mode);
-      state.away = 'working';
-      await waitFor(() => expect(row('two')?.disabled).toBe(false));
-
+      const { state, answered, row } = withSecondProject();
       useFakeAppTimers();
       try {
+        localStorage.setItem('kator.agent.editMode', mode);
+        server.answersAgent = true;
+        server.holdsTurns = true;
+        server.availableProviders = ['codex'];
+        server.providerCatalog = [
+          { provider: 'codex', models: [{ id: 'large', label: 'large', reasoningEfforts: [] }] },
+        ];
+        render(<App />);
+        await tick(20);
+        expect(clip('clip-02')).not.toBeNull();
+        fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+        fireEvent.change(screen.getByRole('textbox', { name: 'Message the agent' }), {
+          target: { value: 'cut it' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+        await tick(20);
+        expect(screen.getByRole('button', { name: 'Stop the agent' })).toBeTruthy();
+
+        state.away = 'working';
+        expect(row('two')?.disabled).toBe(false);
         fireEvent.click(row('two'));
         await tick(20);
         expect(row('two').getAttribute('aria-current')).toBe('true');
@@ -824,16 +840,20 @@ describe('edits of a turn in this chat', () => {
         await tick(1500);
         expect(row('one').textContent).toContain('Done');
         expect(server.rev).toBe('rev-0001');
+
+        expect(row('one')?.disabled).toBe(false);
+        fireEvent.click(row('one'));
+        await tick(20);
+        expect(row('one').getAttribute('aria-current')).toBe('true');
+        expect(screen.getByText('Reply 1')).toBeTruthy();
+        expect(row('one').textContent).not.toContain('Done');
+        if (mode === 'full') expect(clip('clip-02')).toBeNull();
+        else expect(card()).not.toBeNull();
+        expect(server.rev).toBe(mode === 'full' ? 'rev-0002' : 'rev-0001');
       } finally {
+        cleanup();
         vi.useRealTimers();
       }
-
-      await open('one');
-      await screen.findByText('Reply 1');
-      expect(row('one').textContent).not.toContain('Done');
-      if (mode === 'full') await waitFor(() => expect(clip('clip-02')).toBeNull());
-      else await waitFor(() => expect(card()).not.toBeNull());
-      expect(server.rev).toBe(mode === 'full' ? 'rev-0002' : 'rev-0001');
     },
     15_000,
   );
@@ -1434,6 +1454,7 @@ describe('a turn that is still going, stops or fails', () => {
       await tick(180 * 5);
       expect(screen.queryByRole('alert')).toBeNull();
     } finally {
+      cleanup();
       vi.useRealTimers();
     }
   });
