@@ -101,4 +101,32 @@ test('clicking a modal button over an enclosing split handle reaches the button 
   // Pressing and releasing directly on the backdrop must still dismiss the modal.
   await page.mouse.click(backdropX, backdropY);
   await expect(dialog).toBeHidden();
+
+  // Reopen the modal to verify existing keyboard/focus behavior (focus enters dialog, Escape closes and restores focus).
+  const trigger = page.getByRole('button', { name: 'Subtitle file…' });
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  // Normal pointer drag on the enclosing split handle must still resize after modal dismissal.
+  const boxAfter = await handle.boundingBox();
+  expect(boxAfter).not.toBeNull();
+  const handleValueBeforeDrag = Number(await handle.getAttribute('aria-valuenow'));
+  const dragX = boxAfter!.x + boxAfter!.width / 2;
+  const dragY = boxAfter!.y + boxAfter!.height / 2;
+  await page.mouse.move(dragX, dragY);
+  await page.mouse.down();
+  await page.mouse.move(dragX, dragY - 50, { steps: 5 });
+  await page.mouse.up();
+  // Dragging up shrinks the top pane, so aria-valuenow decreases and the handle moves upward.
+  await expect
+    .poll(async () => Number(await handle.getAttribute('aria-valuenow')))
+    .toBeLessThan(handleValueBeforeDrag);
+  const movedBox = await handle.boundingBox();
+  expect(movedBox).not.toBeNull();
+  expect(movedBox!.y).toBeLessThan(boxAfter!.y);
 });
