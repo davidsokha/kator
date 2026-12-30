@@ -181,7 +181,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'start.removeHint': 'គ្មានឯកសារណាត្រូវបានលុបទេ។',
   'start.delete': 'លុបគម្រោង…',
   'start.deleteTitle': 'លុប “{name}”?',
-  'start.deleteHint': 'វានឹងលុបថតគម្រោងជាអចិន្ត្រៃយ៍។ ឯកសារមេឌៀដើមនៅខាងក្រៅនឹងមិនត្រូវបានប៉ះពាល់ទេ។',
+  'start.deleteHint': 'វានឹងលុបគម្រោងជាអចិន្ត្រៃយ៍។ ឯកសារមេឌៀដើម និងឯកសារផ្សេងទៀតក្នុងថតនឹងត្រូវរក្សាទុក។',
   'start.deleteAction': 'លុបគម្រោង',
   'start.viewAria': 'ទិដ្ឋភាពគម្រោង',
   'start.cardView': 'កាត',
