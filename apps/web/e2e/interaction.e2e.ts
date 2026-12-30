@@ -760,7 +760,11 @@ test('a message sent while the agent starts waits for its turn', async ({ page, 
   } finally {
     release();
   }
-  await expect(page.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(2);
+  // The second message refines the waiting edit, so its edit replaces the first one.
+  await expect(
+    page.getByRole('log', { name: 'Agent chat' }).getByText('Replaced', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(1);
   await expect(page.locator('.kator-chat-bubble')).toHaveText([
     'Trim clip-04',
     'Trim clip-04 again',
