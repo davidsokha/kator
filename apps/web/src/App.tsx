@@ -1045,6 +1045,9 @@ export function App() {
     refreshOnReturn.current(),
   );
 
+  const templatePropsRef = useRef<ProjectSnapshotResponse['templateProps']>(undefined);
+  templatePropsRef.current = projectSnap?.templateProps;
+
   /** Returns the snapshot it put on screen, or nothing when it was refused or out of date. */
   async function handleRefreshProject(options?: {
     readonly background: boolean;
@@ -1060,6 +1063,7 @@ export function App() {
       if (
         snapVersionRef.current !== startedAt ||
         editQueueRef.current.length > 0 ||
+        restoreInFlightRef.current ||
         owner !== chatHistoryOwnerRef.current
       )
         return undefined;
@@ -1666,7 +1670,16 @@ export function App() {
   }
 
   /** Records a checkpoint restore or proposal approval; its undo restores `prevRevision`. */
-  function recordRestoreStep(prevRevision: string, result: unknown, proposalId?: string) {
+  function recordRestoreStep(
+    prevRevision: string,
+    result: unknown,
+    proposalId?: string,
+    preview?: {
+      readonly metadata: ProjectMetadata;
+      readonly document: ParsedFilmDocument;
+      readonly templateProps?: ProjectSnapshotResponse['templateProps'];
+    } | null,
+  ) {
     if (!isAcceptedMutation(result)) return;
     updateHistory({
       undo: pushHistoryStep(historyRef.current.undo, {
@@ -1676,6 +1689,7 @@ export function App() {
         expectedStateId: result.metadata.activeRevision,
         restoredStateId: historyStateId(prevRevision),
         ...(proposalId ? { proposalId } : {}),
+        ...(preview ? { preview } : {}),
       }),
       redo: [],
     });
@@ -1686,12 +1700,18 @@ export function App() {
     metadata: ProjectMetadata,
     document: ParsedFilmDocument,
     designs: NonNullable<ProjectSnapshotResponse['templateProps']> = {},
+    replaceDesigns = false,
   ) {
     displayRef.current = { metadata, document };
     snapVersionRef.current += 1;
     setProjectSnap((prev) =>
       prev
-        ? { ...prev, metadata, document, templateProps: { ...prev.templateProps, ...designs } }
+        ? {
+            ...prev,
+            metadata,
+            document,
+            templateProps: replaceDesigns ? designs : { ...prev.templateProps, ...designs },
+          }
         : prev,
     );
   }
@@ -1700,6 +1720,9 @@ export function App() {
   async function handleRestoreRevision(targetRevisionId: string) {
     if (!client || !projectSnap || mutationInFlightRef.current) return;
     const prevRevision = projectSnap.metadata.activeRevision;
+    const beforeState = displayRef.current
+      ? { ...displayRef.current, templateProps: templatePropsRef.current }
+      : null;
     setRpcError(null);
     mutationInFlightRef.current = true;
     try {
@@ -1709,7 +1732,7 @@ export function App() {
         { expectedRevision: prevRevision },
       );
       const shown = applyAcceptedState(restored);
-      recordRestoreStep(prevRevision, restored);
+      recordRestoreStep(prevRevision, restored, undefined, beforeState);
       if (shown) void handleRefreshProject();
       else await handleRefreshProject();
     } catch (e) {
@@ -1766,6 +1789,7 @@ export function App() {
       commands,
       label,
       historyBefore: history,
+      beforeTemplateProps: templatePropsRef.current,
       reverse,
       reversing,
     });
@@ -1841,6 +1865,7 @@ export function App() {
               expectedRevision: newRevision,
               expectedStateId: afterStateId,
               restoredStateId: beforeStateId,
+              preview: { ...confirmed, templateProps: job.beforeTemplateProps },
             });
           }
           confirmedRef.current = { metadata: result.metadata, document: result.document };
@@ -1930,13 +1955,34 @@ export function App() {
     const shown = displayRef.current;
     if (!client || !shown || mutationInFlightRef.current) return;
     const { projectId: activeProjectId } = shown.metadata;
+    const shownTemplateProps = templatePropsRef.current;
     const other = direction === 'undo' ? 'redo' : 'undo';
     mutationInFlightRef.current = true;
     restoreInFlightRef.current = true;
     setEditError(null);
     setRpcError(null);
+    const currentRevision = shown.metadata.activeRevision;
+    // Show the target state immediately so checkpoint-backed undo/redo feels instant; if the
+    // server refuses (e.g. stale revision), we roll back to `shown`.
+    if (step.preview) {
+      showProjectState(
+        {
+          ...step.preview.metadata,
+          name: shown.metadata.name,
+          assets: [
+            ...step.preview.metadata.assets,
+            ...shown.metadata.assets.filter(
+              (asset) =>
+                !step.preview!.metadata.assets.some((known) => known.assetId === asset.assetId),
+            ),
+          ],
+        },
+        step.preview.document,
+        step.preview.templateProps ?? {},
+        step.preview.templateProps !== undefined,
+      );
+    }
     try {
-      const currentRevision = shown.metadata.activeRevision;
       const expectedRevision =
         historyStateId(currentRevision) === step.expectedStateId
           ? currentRevision
@@ -1944,6 +1990,7 @@ export function App() {
       const result = await client.restoreCheckpoint(activeProjectId, step.revisionId, {
         expectedRevision,
       });
+      if (chatHistoryOwnerRef.current !== activeProjectId) return;
       if (isAcceptedMutation(result)) {
         const history = historyRef.current;
         const newRevision = result.metadata.activeRevision;
@@ -1958,12 +2005,22 @@ export function App() {
             expectedStateId: step.restoredStateId,
             restoredStateId: step.expectedStateId,
             ...(step.proposalId ? { proposalId: step.proposalId } : {}),
+            preview: { ...shown, templateProps: shownTemplateProps },
           }),
         } as EditHistory);
         applyAcceptedState(result);
       }
     } catch (err) {
+      if (chatHistoryOwnerRef.current !== activeProjectId) return;
       historyPressesRef.current = [];
+      if (step.preview) {
+        showProjectState(
+          shown.metadata,
+          shown.document,
+          shownTemplateProps ?? {},
+          shownTemplateProps !== undefined,
+        );
+      }
       const message = err instanceof Error ? err.message : String(err);
       if (message.startsWith('STALE_REVISION:')) {
         const history = historyRef.current;
@@ -1978,7 +2035,9 @@ export function App() {
       restoreInFlightRef.current = false;
       endMutation();
     }
-    await handleRefreshProject();
+    if (chatHistoryOwnerRef.current === activeProjectId) {
+      await handleRefreshProject();
+    }
   }
 
   /** Queues one manual edit; it shows at once and the server confirms it in the background. */
@@ -2019,7 +2078,10 @@ export function App() {
       ) {
         const result = await client.approveProposal(owner, proposalId, activeRevision);
         if (displayRef.current?.metadata.projectId !== owner) return true;
-        recordRestoreStep(activeRevision, result);
+        recordRestoreStep(activeRevision, result, proposalId, {
+          ...shown,
+          templateProps: templatePropsRef.current,
+        });
         added = applyAcceptedState(result);
       }
     } catch {
@@ -2101,9 +2163,12 @@ export function App() {
         ) {
           throw new Error(t('agent.checkProposal'));
         }
+        const beforeApprove = displayRef.current
+          ? { ...displayRef.current, templateProps: templatePropsRef.current }
+          : null;
         const result = await client.approveProposal(projectId, proposalId, activeRevision);
         if (chatHistoryOwnerRef.current !== projectId) return;
-        recordRestoreStep(activeRevision, result, proposalId);
+        recordRestoreStep(activeRevision, result, proposalId, beforeApprove);
         applyAcceptedState(result);
       }
       if (chatHistoryOwnerRef.current !== projectId) return;
