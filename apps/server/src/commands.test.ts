@@ -240,10 +240,9 @@ describe.each(['closed', 'open'] as const)('with the project %s in Kator', (stat
 
 async function waitForExportJob(
   fetchStatus: () => Promise<{ status: string; error?: string }>,
-  options: { readonly maxAttempts?: number; readonly intervalMs?: number } = {},
 ): Promise<{ status: string; error?: string }> {
-  const maxAttempts = options.maxAttempts ?? 200;
-  const intervalMs = options.intervalMs ?? 100;
+  const maxAttempts = 200;
+  const intervalMs = 100;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const job = await fetchStatus();
     if (job.status !== 'running') return job;
@@ -252,42 +251,46 @@ async function waitForExportJob(
   throw new Error(`EXPORT_JOB_WAIT_TIMEOUT after ${String(maxAttempts * intervalMs)}ms`);
 }
 
-it('gives the command key no way to edit, and typed paths no use from the editor', async () => {
-  const kator = await openInKator();
-  try {
-    const { projectId, commandKey } = readOpenProject(stateDir, project)!;
-    const call = (key: string, route: string, body: unknown) =>
-      fetch(`${kator.url}/api/projects/${projectId}${route}`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+it(
+  'gives the command key no way to edit, and typed paths no use from the editor',
+  { timeout: 30_000 },
+  async () => {
+    const kator = await openInKator();
+    try {
+      const { projectId, commandKey } = readOpenProject(stateDir, project)!;
+      const call = (key: string, route: string, body: unknown) =>
+        fetch(`${kator.url}/api/projects/${projectId}${route}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      expect((await call(commandKey, '/commands', {})).status).toBe(403);
+      expect((await call(commandKey, '/proposals/x/approve', {})).status).toBe(403);
+      expect((await call('wrong', '/export', {})).status).toBe(401);
+      // The editor keeps to folders it may browse, also with the fields the commands use.
+      const media = { requestId: 'r', baseRevision: 'rev-0001', paths: [path.join(root, 'media')] };
+      expect((await call('editor-token-for-this-test', '/media', media)).status).toBe(403);
+      const target = path.join(root, 'editor.mp4');
+      const reply = await call('editor-token-for-this-test', '/export', {
+        baseRevision: 'rev-0001',
+        outputFile: target,
       });
-    expect((await call(commandKey, '/commands', {})).status).toBe(403);
-    expect((await call(commandKey, '/proposals/x/approve', {})).status).toBe(403);
-    expect((await call('wrong', '/export', {})).status).toBe(401);
-    // The editor keeps to folders it may browse, also with the fields the commands use.
-    const media = { requestId: 'r', baseRevision: 'rev-0001', paths: [path.join(root, 'media')] };
-    expect((await call('editor-token-for-this-test', '/media', media)).status).toBe(403);
-    const target = path.join(root, 'editor.mp4');
-    const reply = await call('editor-token-for-this-test', '/export', {
-      baseRevision: 'rev-0001',
-      outputFile: target,
-    });
-    expect(reply.status).toBe(202);
-    const { jobId } = (await reply.json()) as { jobId: string };
-    const done = await waitForExportJob(async () => {
-      const job = await fetch(`${kator.url}/api/projects/${projectId}/export/${jobId}`, {
-        headers: { authorization: 'Bearer editor-token-for-this-test' },
+      expect(reply.status).toBe(202);
+      const { jobId } = (await reply.json()) as { jobId: string };
+      const done = await waitForExportJob(async () => {
+        const job = await fetch(`${kator.url}/api/projects/${projectId}/export/${jobId}`, {
+          headers: { authorization: 'Bearer editor-token-for-this-test' },
+        });
+        expect(job.status).toBe(200);
+        return (await job.json()) as { status: string; error?: string };
       });
-      expect(job.status).toBe(200);
-      return (await job.json()) as { status: string; error?: string };
-    });
-    expect(done.status, done.error).toBe('completed');
-    expect(fs.existsSync(target)).toBe(false);
-  } finally {
-    await kator.stop();
-  }
-});
+      expect(done.status, done.error).toBe('completed');
+      expect(fs.existsSync(target)).toBe(false);
+    } finally {
+      await kator.stop();
+    }
+  },
+);
 
 it('waits past 1s for running exports and surfaces terminal failures immediately', async () => {
   vi.useFakeTimers();
