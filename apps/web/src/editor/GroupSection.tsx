@@ -28,7 +28,7 @@ export function GroupSection({
   const draft = useInspectorTextDraft(clip.label);
   const errorId = useId();
   const commit = () => {
-    if (draft.conflicted) return;
+    if (disabled || draft.conflicted) return;
     const plan = planNameGroup(clip, draft.value);
     if (plan.ok) {
       draft.markSubmitted(draft.value.trim());

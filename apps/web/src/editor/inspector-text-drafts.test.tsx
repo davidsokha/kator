@@ -82,10 +82,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function setupServer(initialHtml: string, locks: ProjectMetadata['locks'] = []) {
+function setupServer(initialHtml: string, initialLocks: ProjectMetadata['locks'] = []) {
   let revNum = 1;
   const rev = () => `rev-${String(revNum).padStart(4, '0')}`;
   let html = initialHtml;
+  let locks = initialLocks;
   const checkpoints = new Map<string, string>([[rev(), html]]);
   const received: EditRequest[] = [];
 
@@ -154,6 +155,10 @@ function setupServer(initialHtml: string, locks: ProjectMetadata['locks'] = []) 
   return {
     get received() {
       return received;
+    },
+    setLocks(nextLocks: ProjectMetadata['locks']) {
+      locks = nextLocks;
+      revNum += 1;
     },
     applyExternal(commands: readonly EditCommand[]) {
       html = compile(html, commands, rev(), locks);
@@ -255,6 +260,33 @@ describe('Inspector text field dirty-draft protection', () => {
     const input = (await screen.findByLabelText('Group name')) as HTMLInputElement;
     expect(input.disabled).toBe(true);
     expect(input.value).toBe('Locked Group');
+  });
+
+  it('refuses GroupSection blur and Enter writes if the group becomes locked while dirty', async () => {
+    const startHtml = compile(BASE_FILM, [
+      {
+        kind: 'makeGroup',
+        groupId: 'grp-01',
+        clipIds: ['clip-01'],
+        name: 'Unlocked Group',
+        middle: { x: 0.5, y: 0.5 },
+      },
+    ]);
+    const server = setupServer(startHtml);
+    render(<App />);
+
+    await selectClip('grp-01');
+    const input = (await screen.findByLabelText('Group name')) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'Draft Before Lock' } });
+
+    server.setLocks([{ clipId: 'grp-01', property: '*' }]);
+    await server.triggerFocusRefresh();
+    await waitFor(() => expect(input.disabled).toBe(true));
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.blur(input);
+    expect(server.received).toHaveLength(0);
+    expect(input.value).toBe('Draft Before Lock');
   });
 
   it('protects dirty ShapeTextField mask text across external refresh, refuses blur/Enter, reloads on Escape, and preserves clean edit and undo', async () => {
