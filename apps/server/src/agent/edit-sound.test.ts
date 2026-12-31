@@ -27,6 +27,7 @@ describe('listen_to_edit', () => {
   let dir: string;
   let project: ReturnType<typeof createProjectFromMedia>;
   let router: ScopedProjectToolRouter;
+  const sessionManagers: SessionManager[] = [];
 
   beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-edit-sound-test-'));
@@ -51,7 +52,12 @@ describe('listen_to_edit', () => {
     });
     router = new ScopedProjectToolRouter(project.manager);
   }, 60_000);
-  afterAll(() => {
+  afterAll(async () => {
+    while (sessionManagers.length > 0) {
+      const sm = sessionManagers.pop()!;
+      sm.diagnostics.stopIdleRetention();
+      await sm.diagnostics.flush();
+    }
     project.manager.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -210,6 +216,7 @@ describe('listen_to_edit', () => {
         { provider: 'mock', models: [{ ...model('ears'), hearsAudio: true }, model('deaf')] },
       ],
     });
+    sessionManagers.push(sm);
     const { store } = project.manager;
     const answer = async (sessionId: string, approved: boolean) => {
       const asked = await vi.waitFor(() => {
