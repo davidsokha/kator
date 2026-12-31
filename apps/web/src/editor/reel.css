@@ -2402,6 +2402,12 @@
   z-index: 22;
 }
 
+/* Nothing to say yet: the last picture is still up. Once there is, that picture would be wrong. */
+.kator-preview-stage__clip:has(> .kator-preview-proxy:not([data-proxy-state='pending']))
+  > :is(.kator-preview-held, [data-stale]) {
+  display: none;
+}
+
 .kator-preview-proxy > strong {
   max-width: 100%;
   overflow: hidden;

@@ -1,3 +1,4 @@
+import type { ProxyPreparationStatus } from '../agent-client.js';
 import {
   SmoothMediaTime,
   useDrawnTime,
@@ -1701,6 +1702,8 @@ export function PreviewMonitor({
   // Keep the approximate overlay visible across the scrub->commit transition until the
   // committed frame is presented (or a short safety timeout expires).
   useEffect(() => {
+    // The last tile stays up until it is known whether the clip's preview has to be built.
+    if (!activeScrubTile && activePreviewPending) return undefined;
     if (activeScrubTile) {
       if (commitClearTimerRef.current !== null) {
         clearTimeout(commitClearTimerRef.current);
@@ -1740,7 +1743,7 @@ export function PreviewMonitor({
       };
     }
     return undefined;
-  }, [activeScrubTile, awaitingCommittedFrame, frameStep]);
+  }, [activeScrubTile, awaitingCommittedFrame, frameStep, activePreviewPending]);
 
   const displayedScrubOverlay =
     activeScrubTile && resolvedContactSheet
@@ -1779,6 +1782,7 @@ export function PreviewMonitor({
   function releaseHeldFrame() {
     if (heldFrameRef.current) delete heldFrameRef.current.dataset.held;
   }
+  const lastVideoRef = useRef<HTMLVideoElement | null>(null);
   /** The file the frame in the canvas is of. */
   const copiedSourceRef = useRef<string | null>(null);
   function copyPicture(video: HTMLVideoElement): boolean {
@@ -1801,6 +1805,23 @@ export function PreviewMonitor({
   }
   useEffect(releaseHeldFrame, [activeSlot, currentProjectId]);
 
+  // While the server is asked for a clip's preview there is no video at all, and the one that comes
+  // after it starts empty. The last picture stays up through both, or once the wait is long enough
+  // to say so, the panel does. Before paint, as the video before is already gone from the page.
+  const [panelStays, setPanelStays] = useState(false);
+  const lastPanelRef = useRef<{ url: string; label: string; status?: ProxyPreparationStatus }>(
+    null,
+  );
+  useLayoutEffect(() => {
+    if (!activePreviewPending) return;
+    if (lastVideoRef.current) holdPicture(lastVideoRef.current);
+    lastVideoRef.current = null;
+    setPanelStays(true);
+  }, [activePreviewPending]);
+  useLayoutEffect(() => {
+    if (videoRef.current) lastVideoRef.current = videoRef.current;
+  });
+
   useEffect(() => {
     const element = videoSlotRefs.current[0];
     const url = slotUrls[0];
@@ -1819,6 +1840,7 @@ export function PreviewMonitor({
       () => {
         if (replaced || activeSlotRef.current !== 0) return;
         releaseHeldFrame();
+        setPanelStays(false);
         copyPicture(element);
       },
     );
@@ -1848,6 +1870,7 @@ export function PreviewMonitor({
       () => {
         if (replaced || activeSlotRef.current !== 1) return;
         releaseHeldFrame();
+        setPanelStays(false);
         copyPicture(element);
       },
     );
@@ -1858,6 +1881,13 @@ export function PreviewMonitor({
       teardownMediaElement(element);
     };
   }, [slotUrls[1]]);
+
+  // A photo, a gap or a file that failed has no video whose first frame would end the wait.
+  useEffect(() => {
+    if (isVideoClip || activePreviewPending) return;
+    releaseHeldFrame();
+    setPanelStays(false);
+  });
 
   // After the effects above, so that they still read how the picture before this one was drawn.
   useEffect(() => {
@@ -2316,6 +2346,17 @@ export function PreviewMonitor({
     projectDuration,
   ]);
 
+  if (activePendingProxyUrl && active) {
+    const status = proxies.statusOf(activePendingProxyUrl);
+    lastPanelRef.current = {
+      url: activePendingProxyUrl,
+      label: active.clip.label,
+      ...(status ? { status } : {}),
+    };
+  }
+  const shownPanel =
+    activePendingProxyUrl || (panelStays && isVideoClip) ? lastPanelRef.current : null;
+
   // One that plays in the standby slot has no second video here.
   const pictureLayers = inFixedOrder(extraVisualClips, upcomingVisualClips).filter(
     ({ item }) => item.clip.id !== joinedClipId,
@@ -2583,14 +2624,6 @@ export function PreviewMonitor({
                       {timecode} · {fpsLabel}
                     </span>
                   </>
-                ) : activePendingProxyUrl && active ? (
-                  <ProxyPreparationPanel
-                    status={proxies.statusOf(activePendingProxyUrl)}
-                    label={active.clip.label}
-                    onCancel={() => proxies.cancel(activePendingProxyUrl)}
-                    onRetry={() => proxies.retry(activePendingProxyUrl)}
-                    onOpenStorage={onOpenPreviewStorage}
-                  />
                 ) : activePreviewUrl && active?.media?.kind === 'image' ? (
                   <div className="kator-preview-group" style={primaryGroupStyle}>
                     <img
@@ -2759,14 +2792,6 @@ export function PreviewMonitor({
                         </div>
                       );
                     })}
-                    <div className="kator-preview-held" style={primaryGroupStyle}>
-                      <canvas
-                        ref={heldFrameRef}
-                        className="kator-preview-held-frame"
-                        data-hidden={pictureHidden ? 'true' : undefined}
-                        aria-hidden="true"
-                      />
-                    </div>
                   </>
                 ) : active?.clip.missing ? (
                   <>
@@ -2793,7 +2818,28 @@ export function PreviewMonitor({
                     {emptyAction}
                   </div>
                 ) : null}
+                {project ? (
+                  // Kept while there is no video, so that it can stand in for one.
+                  <div className="kator-preview-held" style={primaryGroupStyle}>
+                    <canvas
+                      ref={heldFrameRef}
+                      className="kator-preview-held-frame"
+                      data-hidden={pictureHidden ? 'true' : undefined}
+                      aria-hidden="true"
+                    />
+                  </div>
+                ) : null}
+                {shownPanel ? (
+                  <ProxyPreparationPanel
+                    status={shownPanel.status}
+                    label={shownPanel.label}
+                    onCancel={() => proxies.cancel(shownPanel.url)}
+                    onRetry={() => proxies.retry(shownPanel.url)}
+                    onOpenStorage={onOpenPreviewStorage}
+                  />
+                ) : null}
                 {isVideoClip &&
+                !shownPanel &&
                 mountedVideoUrl &&
                 !pictureHidden &&
                 loadedVideoUrl !== mountedVideoUrl ? (
@@ -2802,6 +2848,7 @@ export function PreviewMonitor({
                 {displayedScrubOverlay ? (
                   <div
                     data-contact-sheet-overlay="true"
+                    data-stale={activeScrubTile ? undefined : 'true'}
                     aria-label={t('preview.scrubPreviewAria')}
                     style={{
                       position: 'absolute',
