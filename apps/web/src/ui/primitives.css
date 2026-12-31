@@ -1028,7 +1028,6 @@ a.kator-btn {
   color: var(--kator-text-primary);
   font-family: var(--kator-font-sans);
   font-size: var(--kator-size-title);
-  animation: kator-modal-in var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
 .kator-modal--sm {
