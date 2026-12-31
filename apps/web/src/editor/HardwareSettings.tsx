@@ -10,7 +10,7 @@ import {
   MemoryIcon,
   MicrophoneIcon,
 } from '../ui/icons.js';
-import { Button, InlineError } from '../ui/primitives.js';
+import { Button, InlineError, Progress, StatusBadge } from '../ui/primitives.js';
 import { ProviderCheck } from './ProviderList.js';
 
 export interface HardwareApi {
@@ -51,12 +51,33 @@ export function HardwareSettings({
 
   const info = shown?.info;
   const uses = info?.uses;
-  const runsOn = (backend: 'gpu' | 'cuda' | 'vulkan' | 'cpu' | null) =>
-    backend === null
-      ? t('settings.localAi.status.unavailable')
-      : backend === 'cpu'
-        ? t('settings.hardware.processor')
-        : `${uses?.gpu ?? t('settings.hardware.graphicsCard')}${backend === 'cuda' ? ' · CUDA' : ''}`;
+  const memoryUsedBytes = info ? Math.max(0, info.memory.totalBytes - info.memory.freeBytes) : 0;
+  const memoryUsedPct =
+    info && info.memory.totalBytes > 0
+      ? Math.round((memoryUsedBytes / info.memory.totalBytes) * 100)
+      : undefined;
+  const storageUsedBytes = info?.storage
+    ? Math.max(0, info.storage.totalBytes - info.storage.freeBytes)
+    : 0;
+  const storageUsedPct =
+    info?.storage && info.storage.totalBytes > 0
+      ? Math.round((storageUsedBytes / info.storage.totalBytes) * 100)
+      : undefined;
+
+  const backendBadge = (backend: 'gpu' | 'cuda' | 'vulkan' | 'cpu' | null) => {
+    if (backend === null) {
+      return null;
+    }
+    if (backend === 'cpu') {
+      return <StatusBadge tone="neutral" label="CPU" />;
+    }
+    return (
+      <StatusBadge
+        tone="success"
+        label={backend === 'cuda' ? 'CUDA' : backend === 'vulkan' ? 'Vulkan' : 'GPU'}
+      />
+    );
+  };
 
   return (
     <section className="kator-settings__section" aria-labelledby="kator-settings-hardware">
@@ -120,19 +141,41 @@ export function HardwareSettings({
             <Row
               icon={<MemoryIcon size={16} />}
               value={formatBytes(info.memory.totalBytes)}
-              label={t('settings.hardware.memory')}
+              label={`${t('settings.hardware.memory')} · ${formatBytes(memoryUsedBytes)} used`}
               detail={t('settings.localAi.free', { size: formatBytes(info.memory.freeBytes) })}
+              meter={
+                memoryUsedPct !== undefined ? (
+                  <Progress
+                    value={memoryUsedPct}
+                    ariaLabel={t('settings.hardware.memory')}
+                    className="kator-hardware__meter"
+                  />
+                ) : null
+              }
             />
             <Row
               icon={<HardDriveIcon size={16} />}
               value={
                 info.storage ? formatBytes(info.storage.totalBytes) : t('settings.hardware.unknown')
               }
-              label={t('settings.hardware.storage')}
+              label={
+                info.storage
+                  ? `${t('settings.hardware.storage')} · ${formatBytes(storageUsedBytes)} used`
+                  : t('settings.hardware.storage')
+              }
               detail={
                 info.storage
                   ? t('settings.localAi.free', { size: formatBytes(info.storage.freeBytes) })
                   : null
+              }
+              meter={
+                storageUsedPct !== undefined ? (
+                  <Progress
+                    value={storageUsedPct}
+                    ariaLabel={t('settings.hardware.storage')}
+                    className="kator-hardware__meter"
+                  />
+                ) : null
               }
             />
             <Row
@@ -149,26 +192,42 @@ export function HardwareSettings({
           <ul className="kator-provider-list" aria-label={t('settings.hardware.uses')}>
             <Row
               icon={<MicrophoneIcon size={16} />}
-              value={runsOn(uses.transcription)}
+              value={
+                uses.transcription === null
+                  ? t('settings.localAi.status.unavailable')
+                  : uses.transcription === 'cpu'
+                    ? t('settings.hardware.processor')
+                    : (uses.gpu ?? t('settings.hardware.graphicsCard'))
+              }
               label={t('settings.hardware.transcription')}
               detail={uses.transcription ? null : t('settings.hardware.engineMissing')}
+              action={backendBadge(uses.transcription)}
             />
             <Row
               icon={<AudioWaveformIcon size={16} />}
-              value={runsOn(uses.voice)}
+              value={
+                uses.voice === null
+                  ? t('settings.localAi.status.unavailable')
+                  : uses.voice === 'cpu'
+                    ? t('settings.hardware.processor')
+                    : `${uses.gpu ?? t('settings.hardware.graphicsCard')}${uses.voice === 'cuda' ? ' · CUDA' : ''}`
+              }
               label={t('settings.hardware.voices')}
               detail={uses.voice ? null : t('settings.hardware.engineMissing')}
               action={
-                uses.canAddCuda && onSpeedUpVoices ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    aria-label={t('settings.hardware.speedUpAria')}
-                    onClick={onSpeedUpVoices}
-                  >
-                    {t('settings.hardware.speedUp')}
-                  </Button>
-                ) : null
+                <div className="kator-hardware__actions">
+                  {backendBadge(uses.voice)}
+                  {uses.canAddCuda && onSpeedUpVoices ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-label={t('settings.hardware.speedUpAria')}
+                      onClick={onSpeedUpVoices}
+                    >
+                      {t('settings.hardware.speedUp')}
+                    </Button>
+                  ) : null}
+                </div>
               }
             />
           </ul>
@@ -184,12 +243,14 @@ function Row({
   label,
   detail = null,
   action = null,
+  meter = null,
 }: {
   readonly icon: ReactNode;
   readonly value: string;
   readonly label: string;
   readonly detail?: string | null;
   readonly action?: ReactNode;
+  readonly meter?: ReactNode;
 }) {
   return (
     <li className="kator-provider-item">
@@ -200,6 +261,7 @@ function Row({
         <div className="kator-provider-row__copy">
           <span className="kator-settings__row-label">{value}</span>
           <span className="kator-provider-row__summary">{label}</span>
+          {meter}
         </div>
         {detail !== null ? (
           <span className="kator-local-row__state kator-num">{detail}</span>

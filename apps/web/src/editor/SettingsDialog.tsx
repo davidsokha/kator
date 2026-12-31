@@ -105,14 +105,6 @@ const SETTINGS_SECTIONS: readonly {
       'whisper krama cohere nano crispasr kokoro english voxcpm2 voxpocket pyannote htdemucs pp-ocrv6 nvidia cuda gpu acceleration speed up faster download downloads transcription transcribe transcript subtitles speaker identification separation dub dubbing voices hugging face offline model models install verify remove import folder ocr speech voice storage AI ក្នុងម៉ាស៊ីន ម៉ូដែល',
   },
   {
-    id: 'hardware',
-    label: 'Hardware',
-    labelKey: 'settings.section.hardware',
-    group: 'Preferences',
-    terms:
-      'speed up driver operating computer spec cpu processor gpu graphics card nvidia memory ram storage disk system ផ្នែករឹង កុំព្យូទ័រ អង្គចងចាំ',
-  },
-  {
     id: 'shortcuts',
     label: 'Shortcuts',
     labelKey: 'settings.section.shortcuts',
@@ -141,6 +133,14 @@ const SETTINGS_SECTIONS: readonly {
     group: 'Agents',
     terms:
       'mcp server command external outside agent claude code codex cursor disconnect connected ភ្ជាប់ ភ្នាក់ងារ ផ្ដាច់',
+  },
+  {
+    id: 'hardware',
+    label: 'Hardware',
+    labelKey: 'settings.section.hardware',
+    group: 'Resources',
+    terms:
+      'speed up driver operating computer spec cpu processor gpu graphics card nvidia memory ram storage disk system ផ្នែករឹង កុំព្យូទ័រ អង្គចងចាំ',
   },
   {
     id: 'maintenance',

@@ -5691,6 +5691,18 @@
   gap: var(--kator-space-2);
 }
 
+.kator-hardware__meter {
+  margin-top: var(--kator-space-2);
+  max-width: 240px;
+}
+
+.kator-hardware__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  flex: none;
+}
+
 .kator-runtime__title-row,
 .kator-runtime__header-actions {
   display: flex;
