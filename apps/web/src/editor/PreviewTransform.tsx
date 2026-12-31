@@ -111,6 +111,21 @@ export function dragAngle(
 const CURSORS = ['ns-resize', 'nesw-resize', 'ew-resize', 'nwse-resize'] as const;
 /** The resize cursor for a handle that points `degrees` clockwise from up, once turned. */
 const cursorAt = (degrees: number) => CURSORS[((Math.round(degrees / 45) % 4) + 4) % 4]!;
+/**
+ * A curved double arrow, bent around a corner that points `degrees` clockwise from up. Browsers
+ * have no such cursor; this one is drawn like the system's resize arrows, white with a black edge.
+ */
+const turnCursor = (degrees: number) => {
+  const arc = 'M5 13.5Q12 6.5 19 13.5';
+  const heads = 'M1.5 17V8.5L10 17ZM22.5 17V8.5L14 17Z';
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+    `<g transform="rotate(${String(Math.round(degrees))} 12 12)" fill="none">` +
+    `<path d="${arc}" stroke="black" stroke-width="4.4"/>` +
+    `<path d="${heads}" fill="black" stroke="black" stroke-width="1.8"/>` +
+    `<path d="${arc}" stroke="white" stroke-width="2.6"/><path d="${heads}" fill="white"/></g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, grab`;
+};
 const CORNER_AT: Readonly<Record<Corner, number>> = { ne: 45, se: 135, sw: 225, nw: 315 };
 
 /** Moves a covered area, or pulls one corner, keeping it inside the picture. */
@@ -176,7 +191,8 @@ export function scaleShape(
 
 /**
  * Handles over the preview for the selected clip: drag the picture to reframe it, pull a corner
- * to zoom, a side to crop or the knob to turn it, and drag or resize its covered areas. Its mask
+ * to zoom, a side to crop, or the knob or just outside a corner to turn it, and drag or resize
+ * its covered areas. Its mask
  * has a grip in the middle, so that the picture can still be dragged through it. A label
  * under the picture shows its size. The Inspector offers the same controls as fields.
  */
@@ -266,7 +282,9 @@ export function PreviewTransform({
       else handlers.onCancel();
     };
     const up = () => {
-      const clicked = last === null && subject === 'picture';
+      // Nothing is drawn outside the corners, so a click there also selects what is under it.
+      const clicked =
+        last === null && (subject === 'picture' || target.dataset['pictureTurn'] !== undefined);
       finish(true);
       if (clicked) onPickAt?.(clientX, clientY);
     };
@@ -301,6 +319,26 @@ export function PreviewTransform({
   const knobOutside = knobX > 0 && knobX < stage.width && knobY > 0 && knobY < stage.height;
 
   const stageBox = () => rootRef.current?.getBoundingClientRect();
+
+  /** Turns the picture around its middle, from the knob or from just outside a corner. */
+  const startTurn = (event: ReactPointerEvent<HTMLElement>) => {
+    const box = stageBox();
+    if (!box) return;
+    const middle = {
+      x: box.left + ((rect.x + rect.width / 2) / stage.width) * box.width,
+      y: box.top + ((rect.y + rect.height / 2) / stage.height) * box.height,
+    };
+    const from = { x: event.clientX - middle.x, y: event.clientY - middle.y };
+    startDrag(
+      event,
+      'angle',
+      1,
+      1,
+      (x, y, shift) => dragAngle(framing, from, { x, y }, shift),
+      (value) => handlers.onDraftFraming(clip.id, value),
+      (value) => handlers.onCommitFraming(clip.id, value),
+    );
+  };
 
   return (
     <div
@@ -396,6 +434,17 @@ export function PreviewTransform({
       ) : null}
       <div className="kator-transform__visible" style={pictureStyle}>
         <div className="kator-transform__handles" style={rectStyle(shownBox, rect)}>
+          {/* First, so that every other handle lies above these. */}
+          {CORNERS.map((corner) => (
+            <span
+              key={corner}
+              className={`kator-transform__turn kator-transform__turn--${corner}`}
+              data-picture-turn={corner}
+              style={{ cursor: turnCursor(CORNER_AT[corner] + angle) }}
+              title={t('transform.rotateTitle')}
+              onPointerDown={startTurn}
+            />
+          ))}
           {CORNERS.map((corner) => (
             <span
               key={corner}
@@ -454,24 +503,8 @@ export function PreviewTransform({
             className="kator-transform__knob"
             data-inside={!knobOutside}
             title={t('transform.rotateTitle')}
-            onPointerDown={(event) => {
-              const box = stageBox();
-              if (!box) return;
-              const middle = {
-                x: box.left + ((rect.x + rect.width / 2) / stage.width) * box.width,
-                y: box.top + ((rect.y + rect.height / 2) / stage.height) * box.height,
-              };
-              const from = { x: event.clientX - middle.x, y: event.clientY - middle.y };
-              startDrag(
-                event,
-                'angle',
-                1,
-                1,
-                (x, y, shift) => dragAngle(framing, from, { x, y }, shift),
-                (value) => handlers.onDraftFraming(clip.id, value),
-                (value) => handlers.onCommitFraming(clip.id, value),
-              );
-            }}
+            style={{ cursor: turnCursor(angle) }}
+            onPointerDown={startTurn}
           >
             <RotateIcon size={10} />
           </span>

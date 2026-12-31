@@ -313,6 +313,88 @@ test.describe('clip editing', () => {
     await page.screenshot({ path: test.info().outputPath('inspector-lower.png') });
   });
 
+  test('turns a picture by dragging just outside its corners', async ({ page, project }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await openEditor(page);
+    await expect(page.locator('.kator-preview-stage video').first()).toBeVisible();
+    await page.locator('[data-clip-id]').first().click();
+    const revision = async () => revisionNumber(await project.revision());
+    const field = page.getByRole('textbox', { name: 'Angle, degrees clockwise', exact: true });
+    const angle = () => field.inputValue().then(Number);
+    const width = page.getByRole('textbox', { name: 'Picture width, pixels', exact: true });
+    const outline = page.locator('.kator-transform__outline');
+    const enter = async (box: typeof field, value: string) => {
+      const before = await revision();
+      await box.fill(value);
+      await box.press('Enter');
+      await expect.poll(revision).toBe(before + 1);
+    };
+    const grab = async (corner: string, out: number) => {
+      const box = (await outline.boundingBox())!;
+      const x = corner.includes('e') ? box.x + box.width + out : box.x - out;
+      const y = corner.includes('s') ? box.y + box.height + out : box.y - out;
+      const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      // A quarter of the way round it, clockwise, at the same distance from the middle.
+      const turn = (degrees: number) => {
+        const r = (degrees * Math.PI) / 180;
+        const [dx, dy] = [x - centre.x, y - centre.y];
+        return [
+          centre.x + dx * Math.cos(r) - dy * Math.sin(r),
+          centre.y + dx * Math.sin(r) + dy * Math.cos(r),
+        ] as const;
+      };
+      await page.mouse.move(x, y);
+      expect(
+        await page.evaluate(
+          ([px, py]) => getComputedStyle(document.elementFromPoint(px!, py!)!).cursor,
+          [x, y],
+        ),
+      ).toContain('data:image/svg+xml');
+      await page.mouse.down();
+      return turn;
+    };
+
+    // The first clip fills the frame, so its corners lie at the edge of the stage.
+    for (const size of [null, '320']) {
+      if (size) await enter(width, size);
+      for (const corner of ['nw', 'ne', 'sw', 'se']) {
+        const before = await revision();
+        const turn = await grab(corner, 18);
+        await page.mouse.move(...turn(30), { steps: 6 });
+        if (corner === 'ne')
+          await page.screenshot({ path: test.info().outputPath(`turning-${size ?? 'full'}.png`) });
+        await page.mouse.up();
+        await expect.poll(revision).toBe(before + 1);
+        expect(Math.abs((await angle()) - 30)).toBeLessThan(1.5);
+        await enter(field, '0');
+      }
+    }
+
+    // Shift goes in steps, Escape puts it back, and a corner itself still zooms.
+    const before = await revision();
+    let turn = await grab('se', 18);
+    await page.keyboard.down('Shift');
+    await page.mouse.move(...turn(41), { steps: 6 });
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    await expect.poll(revision).toBe(before + 1);
+    expect(await angle()).toBe(45);
+    await enter(field, '0');
+    turn = await grab('se', 18);
+    await page.mouse.move(...turn(60), { steps: 6 });
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect.poll(angle).toBe(0);
+    expect(await revision()).toBe(before + 2);
+    const box = (await outline.boundingBox())!;
+    await page.mouse.move(box.x + box.width + 4, box.y + box.height + 4);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 44, box.y + box.height + 30, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => width.inputValue().then(Number)).toBeGreaterThan(320);
+    expect(await angle()).toBe(0);
+  });
+
   test('keeps a picture under the pointer while earlier drags are being saved', async ({
     page,
     project,

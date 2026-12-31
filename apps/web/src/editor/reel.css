@@ -2152,7 +2152,6 @@
   transform: translateX(-50%);
   background-color: var(--kator-transform);
   color: var(--kator-on-transform);
-  cursor: grab;
 }
 
 .kator-transform__knob[data-inside='true'] {
@@ -2160,8 +2159,35 @@
   bottom: auto;
 }
 
-.kator-transform__knob:active {
-  cursor: grabbing;
+/* Dragging just outside a corner turns the picture. The quarter over the picture is left out. */
+.kator-transform__turn {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+}
+
+.kator-transform__turn--nw {
+  top: -28px;
+  left: -28px;
+  clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 50%, 50% 100%, 0 100%);
+}
+
+.kator-transform__turn--ne {
+  top: -28px;
+  right: -28px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 100%, 50% 50%, 0 50%);
+}
+
+.kator-transform__turn--sw {
+  bottom: -28px;
+  left: -28px;
+  clip-path: polygon(0 0, 50% 0, 50% 50%, 100% 50%, 100% 100%, 0 100%);
+}
+
+.kator-transform__turn--se {
+  right: -28px;
+  bottom: -28px;
+  clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%, 0 50%, 50% 50%);
 }
 
 /* The picture's size, upright under it however it is turned. */
