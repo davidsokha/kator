@@ -5766,9 +5766,8 @@
   flex-direction: column;
   gap: var(--kator-space-3);
   padding: var(--kator-space-3) var(--kator-space-4);
-  border-radius: var(--kator-radius-lg);
-  background: transparent;
-  border: 1px solid var(--kator-border-subtle);
+  background: var(--kator-surface-base);
+  border-top: 1px solid var(--kator-border-subtle);
 }
 
 .kator-runtime__history-head {
@@ -5879,7 +5878,9 @@
 .kator-runtime__health-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--kator-space-2);
+  gap: 1px;
+  background: var(--kator-border-subtle);
+  border-top: 1px solid var(--kator-border-subtle);
 }
 
 .kator-runtime__health-card {
@@ -5887,9 +5888,7 @@
   flex-direction: column;
   gap: var(--kator-space-2);
   padding: var(--kator-space-3) var(--kator-space-4);
-  border-radius: var(--kator-radius-lg);
-  background: transparent;
-  border: 1px solid var(--kator-border-subtle);
+  background: var(--kator-surface-base);
 }
 
 .kator-runtime__health-head {

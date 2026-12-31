@@ -363,117 +363,117 @@ export function RuntimeResourceMonitor({
                 </div>
               ))}
             </div>
-          </div>
 
-          {history && history.buckets.length > 0 ? (
-            <div className="kator-runtime__history">
-              <div className="kator-runtime__history-head">
-                <div className="kator-runtime__history-meta">
-                  <span className="kator-runtime__card-title">
-                    {t('settings.diagnostics.historyTitle')}
-                  </span>
-                  <span className="kator-muted kator-num">
-                    {historyMetric === 'cpu'
-                      ? `${Math.max(...history.buckets.map((b) => b.cpuPercent)).toFixed(1)}% peak`
-                      : `${formatBytes(Math.max(...history.buckets.map((b) => b.memoryBytes)))} peak`}
-                  </span>
+            {history && history.buckets.length > 0 ? (
+              <div className="kator-runtime__history">
+                <div className="kator-runtime__history-head">
+                  <div className="kator-runtime__history-meta">
+                    <span className="kator-runtime__card-title">
+                      {t('settings.diagnostics.historyTitle')}
+                    </span>
+                    <span className="kator-muted kator-num">
+                      {historyMetric === 'cpu'
+                        ? `${Math.max(...history.buckets.map((b) => b.cpuPercent)).toFixed(1)}% peak`
+                        : `${formatBytes(Math.max(...history.buckets.map((b) => b.memoryBytes)))} peak`}
+                    </span>
+                  </div>
+                  <div className="kator-runtime__history-controls">
+                    <Segmented<HistoryMetric>
+                      ariaLabel={t('settings.diagnostics.historyMetricAria')}
+                      value={historyMetric}
+                      onChange={setHistoryMetric}
+                      options={[
+                        { value: 'cpu', label: 'CPU' },
+                        { value: 'memory', label: t('settings.diagnostics.memShort') },
+                      ]}
+                    />
+                    <Segmented<HistoryWindowSecs>
+                      ariaLabel={t('settings.diagnostics.historyWindowAria')}
+                      value={historyWindow}
+                      onChange={setHistoryWindow}
+                      options={[
+                        { value: '300', label: '5m' },
+                        { value: '900', label: '15m' },
+                        { value: '1800', label: '30m' },
+                        { value: '3600', label: '60m' },
+                      ]}
+                    />
+                  </div>
                 </div>
-                <div className="kator-runtime__history-controls">
-                  <Segmented<HistoryMetric>
-                    ariaLabel={t('settings.diagnostics.historyMetricAria')}
-                    value={historyMetric}
-                    onChange={setHistoryMetric}
-                    options={[
-                      { value: 'cpu', label: 'CPU' },
-                      { value: 'memory', label: t('settings.diagnostics.memShort') },
-                    ]}
-                  />
-                  <Segmented<HistoryWindowSecs>
-                    ariaLabel={t('settings.diagnostics.historyWindowAria')}
-                    value={historyWindow}
-                    onChange={setHistoryWindow}
-                    options={[
-                      { value: '300', label: '5m' },
-                      { value: '900', label: '15m' },
-                      { value: '1800', label: '30m' },
-                      { value: '3600', label: '60m' },
-                    ]}
-                  />
-                </div>
-              </div>
-              <div
-                className="kator-runtime__bars"
-                role="img"
-                aria-label={t('settings.diagnostics.historyChartAria')}
-              >
-                {(() => {
-                  const values = history.buckets.map((bucket) =>
-                    historyMetric === 'cpu' ? bucket.cpuPercent : bucket.memoryBytes,
-                  );
-                  const maxVal = Math.max(
-                    historyMetric === 'cpu' ? 10 : 64 * 1024 * 1024,
-                    ...values,
-                  );
-                  return history.buckets.map((bucket, idx) => {
-                    const val = values[idx] ?? 0;
-                    const active = val > 0;
-                    const heightPct = active
-                      ? Math.max(12, Math.min(100, Math.round((val / maxVal) * 100)))
-                      : 4;
-                    return (
-                      <span
-                        key={idx}
-                        className="kator-runtime__bar"
-                        data-active={active}
-                        style={{ height: `${heightPct}%` }}
-                        title={`${bucket.cpuPercent.toFixed(1)}% CPU · ${formatBytes(bucket.memoryBytes)}`}
-                      />
+                <div
+                  className="kator-runtime__bars"
+                  role="img"
+                  aria-label={t('settings.diagnostics.historyChartAria')}
+                >
+                  {(() => {
+                    const values = history.buckets.map((bucket) =>
+                      historyMetric === 'cpu' ? bucket.cpuPercent : bucket.memoryBytes,
                     );
-                  });
-                })()}
+                    const maxVal = Math.max(
+                      historyMetric === 'cpu' ? 10 : 64 * 1024 * 1024,
+                      ...values,
+                    );
+                    return history.buckets.map((bucket, idx) => {
+                      const val = values[idx] ?? 0;
+                      const active = val > 0;
+                      const heightPct = active
+                        ? Math.max(12, Math.min(100, Math.round((val / maxVal) * 100)))
+                        : 4;
+                      return (
+                        <span
+                          key={idx}
+                          className="kator-runtime__bar"
+                          data-active={active}
+                          style={{ height: `${heightPct}%` }}
+                          title={`${bucket.cpuPercent.toFixed(1)}% CPU · ${formatBytes(bucket.memoryBytes)}`}
+                        />
+                      );
+                    });
+                  })()}
+                </div>
               </div>
-            </div>
-          ) : null}
+            ) : null}
 
-          <div className="kator-runtime__health-grid">
-            <div className="kator-runtime__health-card">
-              <div className="kator-runtime__health-head">
-                <span className="kator-settings__row-label">
-                  {t('settings.diagnostics.diskSpaceLabel')}
+            <div className="kator-runtime__health-grid">
+              <div className="kator-runtime__health-card">
+                <div className="kator-runtime__health-head">
+                  <span className="kator-settings__row-label">
+                    {t('settings.diagnostics.diskSpaceLabel')}
+                  </span>
+                  <StatusBadge tone={diskTone} label={diskLabel} />
+                </div>
+                <span className="kator-muted kator-num">
+                  {snapshot.disk.availableBytes !== null && snapshot.disk.totalBytes !== null
+                    ? t('settings.diagnostics.diskSpaceValue', {
+                        free: formatBytes(snapshot.disk.availableBytes),
+                        total: formatBytes(snapshot.disk.totalBytes),
+                      })
+                    : t('settings.diagnostics.unavailable')}
                 </span>
-                <StatusBadge tone={diskTone} label={diskLabel} />
+                {diskUsedPct !== undefined ? (
+                  <Progress
+                    value={diskUsedPct}
+                    ariaLabel={t('settings.diagnostics.diskSpaceLabel')}
+                  />
+                ) : null}
               </div>
-              <span className="kator-muted kator-num">
-                {snapshot.disk.availableBytes !== null && snapshot.disk.totalBytes !== null
-                  ? t('settings.diagnostics.diskSpaceValue', {
-                      free: formatBytes(snapshot.disk.availableBytes),
-                      total: formatBytes(snapshot.disk.totalBytes),
-                    })
-                  : t('settings.diagnostics.unavailable')}
-              </span>
-              {diskUsedPct !== undefined ? (
-                <Progress
-                  value={diskUsedPct}
-                  ariaLabel={t('settings.diagnostics.diskSpaceLabel')}
-                />
-              ) : null}
-            </div>
 
-            <div className="kator-runtime__health-card">
-              <div className="kator-runtime__health-head">
-                <span className="kator-settings__row-label">
-                  {t('settings.diagnostics.collectionHealthLabel')}
+              <div className="kator-runtime__health-card">
+                <div className="kator-runtime__health-head">
+                  <span className="kator-settings__row-label">
+                    {t('settings.diagnostics.collectionHealthLabel')}
+                  </span>
+                  <StatusBadge
+                    tone={snapshot.healthy ? 'success' : 'neutral'}
+                    label={t('settings.diagnostics.monitorHealthy')}
+                  />
+                </div>
+                <span className="kator-muted kator-num">
+                  {t('settings.diagnostics.collectionTimeValue', {
+                    ms: snapshot.collectionMs.toFixed(1),
+                  })}
                 </span>
-                <StatusBadge
-                  tone={snapshot.healthy ? 'success' : 'neutral'}
-                  label={t('settings.diagnostics.monitorHealthy')}
-                />
               </div>
-              <span className="kator-muted kator-num">
-                {t('settings.diagnostics.collectionTimeValue', {
-                  ms: snapshot.collectionMs.toFixed(1),
-                })}
-              </span>
             </div>
           </div>
 
