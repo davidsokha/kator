@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionManager } from './agent/session-manager.js';
 import { execute, parseRange, type CommandName } from './commands.js';
 import { createDefaultServerConfig, startLocalServer, type LocalServerHandle } from './index.js';
@@ -238,6 +238,20 @@ describe.each(['closed', 'open'] as const)('with the project %s in Kator', (stat
   });
 });
 
+async function waitForExportJob(
+  fetchStatus: () => Promise<{ status: string; error?: string }>,
+  options: { readonly maxAttempts?: number; readonly intervalMs?: number } = {},
+): Promise<{ status: string; error?: string }> {
+  const maxAttempts = options.maxAttempts ?? 200;
+  const intervalMs = options.intervalMs ?? 100;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const job = await fetchStatus();
+    if (job.status !== 'running') return job;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  throw new Error(`EXPORT_JOB_WAIT_TIMEOUT after ${String(maxAttempts * intervalMs)}ms`);
+}
+
 it('gives the command key no way to edit, and typed paths no use from the editor', async () => {
   const kator = await openInKator();
   try {
@@ -261,17 +275,41 @@ it('gives the command key no way to edit, and typed paths no use from the editor
     });
     expect(reply.status).toBe(202);
     const { jobId } = (await reply.json()) as { jobId: string };
-    await expect
-      .poll(async () => {
-        const job = await fetch(`${kator.url}/api/projects/${projectId}/export/${jobId}`, {
-          headers: { authorization: 'Bearer editor-token-for-this-test' },
-        });
-        return ((await job.json()) as { status: string }).status;
-      })
-      .toBe('completed');
+    const done = await waitForExportJob(async () => {
+      const job = await fetch(`${kator.url}/api/projects/${projectId}/export/${jobId}`, {
+        headers: { authorization: 'Bearer editor-token-for-this-test' },
+      });
+      expect(job.status).toBe(200);
+      return (await job.json()) as { status: string; error?: string };
+    });
+    expect(done.status, done.error).toBe('completed');
     expect(fs.existsSync(target)).toBe(false);
   } finally {
     await kator.stop();
+  }
+});
+
+it('waits past 1s for running exports and surfaces terminal failures immediately', async () => {
+  vi.useFakeTimers();
+  try {
+    let slowCalls = 0;
+    const slowPromise = waitForExportJob(async () => {
+      slowCalls += 1;
+      return { status: slowCalls >= 13 ? 'completed' : 'running' };
+    });
+    await vi.advanceTimersByTimeAsync(1200);
+    await expect(slowPromise).resolves.toEqual({ status: 'completed' });
+    expect(slowCalls).toBe(13);
+
+    let failCalls = 0;
+    const failed = await waitForExportJob(async () => {
+      failCalls += 1;
+      return { status: 'failed', error: 'SYNTHETIC_EXPORT_FAILURE' };
+    });
+    expect(failed).toEqual({ status: 'failed', error: 'SYNTHETIC_EXPORT_FAILURE' });
+    expect(failCalls).toBe(1);
+  } finally {
+    vi.useRealTimers();
   }
 });
 
