@@ -235,6 +235,17 @@ interface QueuedExport {
 /** About a second of status checks. */
 const POLL_FAILURES_SHOWN = 5;
 
+class StaleProjectOperationError extends Error {
+  constructor() {
+    super('The open project changed.');
+  }
+}
+
+function ignoreStaleProjectOperation(err: unknown): void {
+  if (err instanceof StaleProjectOperationError) return;
+  throw err;
+}
+
 export function App() {
   const { t, locale } = useI18n();
   useEffect(() => {
@@ -1640,17 +1651,17 @@ export function App() {
   async function addKatorMedia(
     add: (metadata: ProjectMetadata) => Promise<MediaImportResponse>,
     failure: string,
-  ): Promise<{ readonly view: WorkspaceProjectView; readonly mediaId: string } | null> {
+  ): Promise<{ readonly view: WorkspaceProjectView; readonly mediaId: string }> {
     if (!client || !projectSnap) throw new Error('Open a project first.');
     const epoch = activeQueueEpochRef.current;
     let metadata: ProjectMetadata;
     try {
       ({ metadata } = await settledProject(projectSnap.metadata.projectId));
     } catch (err) {
-      if (activeQueueEpochRef.current !== epoch) return null;
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
       throw err;
     }
-    if (activeQueueEpochRef.current !== epoch) return null;
+    if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
     let view: WorkspaceProjectView | null = null;
     let mediaId: string | undefined;
     const op = {};
@@ -1658,7 +1669,7 @@ export function App() {
     mutationInFlightRef.current = true;
     try {
       const added = await add(metadata);
-      if (activeQueueEpochRef.current !== epoch) return null;
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
       mediaId = [...added.importedIds, ...added.relinkedIds, ...added.existingIds][0];
       if (added.result) {
         // The timeline is unchanged, so steps that undo by restoring still apply to it.
@@ -1677,7 +1688,7 @@ export function App() {
         });
       }
     } catch (err) {
-      if (activeQueueEpochRef.current !== epoch) return null;
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
       throw err;
     } finally {
       if (katorMediaOwnerRef.current === op) {
@@ -1688,20 +1699,18 @@ export function App() {
         }
       }
     }
-    if (activeQueueEpochRef.current !== epoch) return null;
+    if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
     if (!view || !mediaId) throw new Error(failure);
     return { view, mediaId };
   }
 
   /** Makes a picture of a video frame, then cuts it into the timeline as one undoable edit. */
   async function handleFreezeFrame(request: FreezeFrameRequest): Promise<void> {
-    const added = await addKatorMedia(
+    const { view, mediaId } = await addKatorMedia(
       ({ projectId, activeRevision }) =>
         client!.takeStillFrame(projectId, activeRevision, request.mediaId, request.atSeconds),
       'That frame could not be read.',
     );
-    if (!added) return;
-    const { view, mediaId } = added;
     const group = openGroup(view, groupHolding(view, request.clipId));
     const plan = group
       ? inOpenGroup(group, planFreezeFrame(group, request, mediaId))
@@ -1714,12 +1723,10 @@ export function App() {
   async function handleAddSound(
     ...[soundId, frame, options]: Parameters<SoundLibraryApi['add']>
   ): Promise<void> {
-    const added = await addKatorMedia(
+    const { view, mediaId } = await addKatorMedia(
       ({ projectId, activeRevision }) => client!.addSoundEffect(projectId, activeRevision, soundId),
       'That sound could not be added.',
     );
-    if (!added) return;
-    const { view, mediaId } = added;
     const plan = planPlaceSound(view, mediaId, frame, options);
     if (!plan.ok) throw new Error(plan.reason);
     enqueueEdit(plan.commands, 'edit');
@@ -2571,7 +2578,8 @@ export function App() {
   const freezeFrameRef = useRef(handleFreezeFrame);
   freezeFrameRef.current = handleFreezeFrame;
   const stableFreezeFrame = useCallback(
-    (request: FreezeFrameRequest) => freezeFrameRef.current(request),
+    (request: FreezeFrameRequest) =>
+      freezeFrameRef.current(request).catch(ignoreStaleProjectOperation),
     [],
   );
   const projectSnapId = projectSnap?.metadata.projectId;
@@ -2582,7 +2590,7 @@ export function App() {
       client && projectSnapId
         ? {
             load: (soundId) => client.fetchSoundEffect(projectSnapId, soundId),
-            add: (...sound) => addSoundRef.current(...sound),
+            add: (...sound) => addSoundRef.current(...sound).catch(ignoreStaleProjectOperation),
           }
         : undefined,
     [client, projectSnapId],
