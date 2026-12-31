@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
   type MediaAssetRecord,
@@ -24,6 +24,7 @@ import {
 const tempDirs: string[] = [];
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
@@ -79,6 +80,11 @@ function createEvalProject(root: string): {
   assetA: MediaAssetRecord;
   assetB: MediaAssetRecord;
 } {
+  const cacheTmp = path.join(root, 'tmp');
+  fs.mkdirSync(cacheTmp, { recursive: true });
+  vi.stubEnv('TMPDIR', cacheTmp);
+  vi.stubEnv('TMP', cacheTmp);
+  vi.stubEnv('TEMP', cacheTmp);
   const mediaDir = path.join(root, 'media');
   fs.mkdirSync(mediaDir, { recursive: true });
   const clipA = path.join(mediaDir, 'clip_a.mp4');
@@ -298,6 +304,9 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
       expect(bundle.summary.outputTokens).toBeNull();
       expect(bundle.summary.estimatedCostUsd).toBeNull();
       expect(bundle.summary.costProvenance).toBe('unavailable');
+      expect(fs.existsSync(path.join(root, 'tmp', 'kator-derived-cache', 'proj-gate5-eval'))).toBe(
+        true,
+      );
     } finally {
       pm.close();
     }

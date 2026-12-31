@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectMetadata } from '@kator/contracts';
 import {
   createRationalTime,
@@ -24,6 +24,7 @@ const tempDirs: string[] = [];
 
 afterEach(() => {
   closeTrackedProjects();
+  vi.unstubAllEnvs();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
@@ -33,6 +34,11 @@ afterEach(() => {
 function createReviewServerFixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-review-srv-'));
   tempDirs.push(root);
+  const cacheTmp = path.join(root, 'tmp');
+  fs.mkdirSync(cacheTmp, { recursive: true });
+  vi.stubEnv('TMPDIR', cacheTmp);
+  vi.stubEnv('TMP', cacheTmp);
+  vi.stubEnv('TEMP', cacheTmp);
   const projectDir = path.join(root, 'Review.kator');
   const runtimeDir = path.join(root, 'runtime');
   const originalsDir = path.join(root, 'originals');
@@ -82,7 +88,7 @@ function createReviewServerFixture() {
 
 describe('Gate 5 PR F: proposal review endpoints & stale refusal', () => {
   it('serves revision-derived comparison and non-destructive proposed template PNG, and refuses stale approval after a human edit', async () => {
-    const { pm, runtimeDir } = createReviewServerFixture();
+    const { root, pm, runtimeDir } = createReviewServerFixture();
     const sm = new SessionManager(pm, {
       adapters: [new MockProviderAdapter()],
     });
@@ -150,6 +156,7 @@ describe('Gate 5 PR F: proposal review endpoints & stale refusal', () => {
       );
       expect(tplRes.status).toBe(200);
       expect(tplRes.headers.get('content-type')).toBe('image/png');
+      expect(fs.existsSync(path.join(root, 'tmp', 'kator-derived-cache', 'proj-rev'))).toBe(true);
       expect(Number(tplRes.headers.get('x-kator-template-duration'))).toBe(2);
       expect(fs.existsSync(path.join(pm.projectDir, 'shots', 'tpl-review.html'))).toBe(false);
       expect(pm.readState().filmHtml).toBe(beforeHtml);
