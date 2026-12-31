@@ -1926,7 +1926,7 @@ export const EN_MESSAGES = {
   'settings.diagnostics.title': 'Privacy and diagnostics',
   'settings.diagnostics.localLabel': 'Local diagnostics',
   'settings.diagnostics.localDesc':
-    'Saves allowlisted error codes, counts and timings on this computer only. Never logs prompts, media, transcripts, paths or credentials, and sends nothing automatically.',
+    'Saves error codes, counts and timings on this computer only. No prompts, media, paths or credentials.',
   'settings.diagnostics.reportLabel': 'Diagnostic report',
   'settings.diagnostics.hint': 'Kept on this computer only. Inspect before sharing.',
   'settings.diagnostics.storage.one': '{count} event · {used} of {max} · kept up to {days} days',

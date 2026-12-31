@@ -520,9 +520,9 @@ function ProjectStatus({
               />
             </svg>
           ) : state === 'offline' ? (
-            <AlertTriangleIcon size={14} />
+            <AlertTriangleIcon size={16} />
           ) : (
-            <CheckIcon size={14} />
+            <CheckIcon size={16} />
           )}
         </span>
         {t(SAVE_STATE_KEYS[state])}
@@ -703,7 +703,7 @@ const EditorHeader = memo(function EditorHeader({
                 aria-label={t('header.projectsTitle')}
                 title={t('header.projectsTitle')}
               >
-                <PanelLeftIcon size={18} />
+                <PanelLeftIcon size={16} />
               </ToggleButton>
             ) : null}
             {project && onToggleHome && !showHome ? (
@@ -756,7 +756,7 @@ const EditorHeader = memo(function EditorHeader({
                       title={sidebarOpen ? t('header.hideSidebar') : t('header.showSidebar')}
                       onClick={() => onToggleSidebar()}
                     >
-                      <PanelLeftIcon size={18} />
+                      <PanelLeftIcon size={16} />
                       {agentBusy ? (
                         <span className="kator-sidebar-trigger__busy" aria-hidden="true" />
                       ) : null}
@@ -770,7 +770,7 @@ const EditorHeader = memo(function EditorHeader({
                       data-agent-confirm="Reverses the last edit and creates a new project revision"
                       onClick={onUndo}
                     >
-                      <UndoIcon size={18} />
+                      <UndoIcon size={16} />
                     </IconButton>
                     <IconButton
                       variant="ghost"
@@ -781,7 +781,7 @@ const EditorHeader = memo(function EditorHeader({
                       data-agent-confirm="Re-applies a reversed edit and creates a new project revision"
                       onClick={onRedo}
                     >
-                      <RedoIcon size={18} />
+                      <RedoIcon size={16} />
                     </IconButton>
                   </>
                 ) : null}
@@ -822,7 +822,7 @@ const EditorHeader = memo(function EditorHeader({
                 aria-description={reviewPending ? t('common.pendingReview') : undefined}
                 title={reviewPending ? t('header.historyPending') : t('header.history')}
               >
-                <HistoryIcon size={18} />
+                <HistoryIcon size={16} />
                 {reviewPending ? (
                   <span className="kator-history-trigger__dot" aria-hidden="true" />
                 ) : null}
@@ -838,7 +838,7 @@ const EditorHeader = memo(function EditorHeader({
                 onOpenDialog('settings');
               }}
             >
-              <GearIcon size={18} />
+              <GearIcon size={16} />
             </IconButton>
             {!showHome && (project || !projects) ? (
               <>
@@ -867,7 +867,7 @@ const EditorHeader = memo(function EditorHeader({
                         : t('header.exportFromOriginalsTitle')
                   }
                 >
-                  <DownloadIcon size={18} />
+                  <DownloadIcon size={16} />
                   {exportState?.status === 'running'
                     ? t('header.exportingPercent', {
                         pct: Math.round(exportState.progress * 100),
@@ -3467,7 +3467,7 @@ export function EditorShell({
                             emptyAction={
                               canImport && canSubmitEdits ? (
                                 <Button variant="primary" onClick={handleOpenImport}>
-                                  <FolderOpenIcon size={14} />
+                                  <FolderOpenIcon size={16} />
                                   {t('import.title')}
                                 </Button>
                               ) : undefined
@@ -3524,7 +3524,7 @@ export function EditorShell({
                                             {
                                               value: 'tts' as const,
                                               label: 'Speak',
-                                              icon: <UserSoundIcon size={14} />,
+                                              icon: <UserSoundIcon size={16} />,
                                             },
                                           ]
                                         : []),
@@ -3533,7 +3533,7 @@ export function EditorShell({
                                             {
                                               value: 'dub' as const,
                                               label: 'Dub',
-                                              icon: <TranslateIcon size={14} />,
+                                              icon: <TranslateIcon size={16} />,
                                             },
                                           ]
                                         : []),

@@ -581,7 +581,7 @@ function ProjectVoicePanel({
                     disabled={disabled || busy}
                     onClick={() => void pasteFromClipboard()}
                   >
-                    <PasteIcon size={14} /> Paste
+                    <PasteIcon size={16} /> Paste
                   </Button>
                   {text.length > 0 ? (
                     <Button
@@ -590,7 +590,7 @@ function ProjectVoicePanel({
                       disabled={disabled || busy}
                       onClick={() => setText('')}
                     >
-                      <CloseIcon size={14} /> Clear
+                      <CloseIcon size={16} /> Clear
                     </Button>
                   ) : null}
                 </div>

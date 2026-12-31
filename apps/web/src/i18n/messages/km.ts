@@ -1876,7 +1876,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.diagnostics.title': 'ឯកជនភាព និងវិនិច្ឆ័យ',
   'settings.diagnostics.localLabel': 'កំណត់ហេតុវិនិច្ឆ័យក្នុងម៉ាស៊ីន',
   'settings.diagnostics.localDesc':
-    'រក្សាទុកតែលេខកូដកំហុស ចំនួន និងរយៈពេលដែលបានអនុញ្ញាតលើកុំព្យូទ័រនេះប៉ុណ្ណោះ។ មិនកត់ត្រាសំណួរ មេឌៀ អត្ថបទសន្ទនា ទីតាំងឯកសារ ឬព័ត៌មានសម្ងាត់ទេ ហើយមិនផ្ញើអ្វីដោយស្វ័យប្រវត្តិឡើយ។',
+    'រក្សាទុកលេខកូដកំហុស ចំនួន និងរយៈពេលលើកុំព្យូទ័រនេះប៉ុណ្ណោះ។ គ្មានសំណួរ មេឌៀ ទីតាំងឯកសារ ឬព័ត៌មានសម្ងាត់ទេ។',
   'settings.diagnostics.reportLabel': 'របាយការណ៍វិនិច្ឆ័យ',
   'settings.diagnostics.hint': 'រក្សាទុកលើកុំព្យូទ័រនេះប៉ុណ្ណោះ។ សូមពិនិត្យមុនពេលចែករំលែក។',
   'settings.diagnostics.storage.one':

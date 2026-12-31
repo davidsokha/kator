@@ -5134,18 +5134,14 @@
 
 /* Settings dialog: two-pane layout inside Modal */
 .kator-settings-dialog {
-  --kator-settings-rail: var(--kator-surface-subtle);
-  --kator-settings-active-page: var(--kator-surface-active);
   --kator-settings-edge: var(--kator-space-6);
   /* Fills the height under the title bar. The side gaps grow with the window. */
   --kator-settings-side: clamp(var(--kator-settings-edge), calc((100vw - 900px) / 4), 320px);
   width: calc(100vw - 2 * var(--kator-settings-side));
   height: calc(100dvh - var(--kator-header-height, 0px) - 2 * var(--kator-settings-edge));
   max-height: none;
-}
-
-:root[data-theme='light'] .kator-settings-dialog {
-  --kator-settings-active-page: var(--kator-surface-elevated);
+  /* The dialog sits on the workspace base; the sidebar and rows step up from it. */
+  background-color: var(--kator-surface-base);
 }
 
 .kator-settings-dialog .kator-modal__header {
@@ -5177,7 +5173,7 @@
   padding: calc(1.5 * var(--kator-space-4)) var(--kator-space-4) var(--kator-space-4);
   overflow-y: auto;
   border-inline-end: 1px solid var(--kator-border-subtle);
-  background-color: var(--kator-settings-rail);
+  background-color: var(--kator-surface-base);
 }
 
 .kator-settings__search {
@@ -5250,7 +5246,7 @@
 }
 
 .kator-settings__nav-item[aria-current='page'] {
-  background-color: var(--kator-settings-active-page);
+  background-color: var(--kator-surface-selected);
   color: var(--kator-text-primary);
   font-weight: 600;
 }
@@ -5348,7 +5344,7 @@
   min-height: 64px;
   padding: var(--kator-space-3);
   border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-base);
+  background-color: var(--kator-surface-elevated);
 }
 
 /* One card for related rows, separated by a subtle line. */
@@ -5358,7 +5354,7 @@
   overflow: hidden;
   border: 1px solid var(--kator-border-subtle);
   border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-base);
+  background-color: var(--kator-surface-elevated);
 }
 
 .kator-settings__card > .kator-settings__row {
@@ -5381,7 +5377,7 @@
 
 .kator-provider-item {
   border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-base);
+  background-color: var(--kator-surface-elevated);
 }
 
 .kator-provider-row {
@@ -5471,7 +5467,7 @@
   min-height: var(--kator-control-sm);
   padding-inline: var(--kator-space-2);
   border-radius: var(--kator-radius-sm);
-  background-color: var(--kator-surface-subtle);
+  background-color: var(--kator-surface-control);
   font-size: var(--kator-size-base);
   overflow-wrap: anywhere;
   user-select: all;
@@ -5483,7 +5479,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-subtle);
+  background-color: var(--kator-surface-control);
   color: var(--kator-text-primary);
   flex: none;
 }
@@ -6130,7 +6126,7 @@
   gap: var(--kator-space-3);
   padding: var(--kator-space-3);
   border-radius: var(--kator-radius-sm);
-  background-color: var(--kator-surface-base);
+  background-color: var(--kator-surface-elevated);
 }
 
 .kator-local-model__copy {

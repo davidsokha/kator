@@ -473,7 +473,7 @@ export function PreviewTransform({
               );
             }}
           >
-            <RotateIcon size={10} />
+            <RotateIcon size={12} />
           </span>
         </div>
       </div>

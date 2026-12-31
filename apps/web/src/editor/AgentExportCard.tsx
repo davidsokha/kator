@@ -68,7 +68,7 @@ export function AgentExportCard({
                   );
                 }}
               >
-                <FolderOpenIcon size={14} />
+                <FolderOpenIcon size={16} />
                 {t('export.openFolder')}
               </Button>
             </div>

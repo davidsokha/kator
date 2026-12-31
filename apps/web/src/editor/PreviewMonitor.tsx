@@ -477,7 +477,7 @@ const SafeZoneToggle = memo(function SafeZoneToggle({
       title={portrait ? t('preview.safeZonesPortrait') : t('preview.safeZonesLandscape')}
       onClick={() => onChange((current) => !current)}
     >
-      <CropIcon size={14} />
+      <CropIcon size={16} />
       {t('preview.safeButton')}
     </ToggleButton>
   );
@@ -2479,7 +2479,7 @@ export function PreviewMonitor({
               id: 'play-pause',
               label: isPlaying ? t('preview.ctx.pause') : t('preview.ctx.play'),
               shortcut: 'Space',
-              icon: isPlaying ? <PauseIcon size={14} /> : <PlayIcon size={14} />,
+              icon: isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />,
               disabled: transportDisabled,
               onSelect: onTogglePlay,
             },
@@ -2487,7 +2487,7 @@ export function PreviewMonitor({
               id: 'jump-start',
               label: t('preview.jumpStartAria'),
               shortcut: 'Home',
-              icon: <SkipBackIcon size={14} />,
+              icon: <SkipBackIcon size={16} />,
               disabled: transportDisabled,
               onSelect: onJumpStart,
             },
@@ -2495,7 +2495,7 @@ export function PreviewMonitor({
               id: 'jump-end',
               label: t('preview.jumpEndAria'),
               shortcut: 'End',
-              icon: <SkipForwardIcon size={14} />,
+              icon: <SkipForwardIcon size={16} />,
               disabled: transportDisabled,
               onSelect: onJumpEnd,
             },
@@ -2503,13 +2503,13 @@ export function PreviewMonitor({
             {
               id: 'safe-zones',
               label: showSafeZones ? t('preview.safeZonesOn') : t('preview.safeZonesOff'),
-              icon: <CropIcon size={14} />,
+              icon: <CropIcon size={16} />,
               onSelect: () => setShowSafeZones((prev) => !prev),
             },
             {
               id: 'mute-preview',
               label: muted ? t('preview.unmuteAudio') : t('preview.muteAudio'),
-              icon: muted ? <VolumeIcon size={14} /> : <VolumeXIcon size={14} />,
+              icon: muted ? <VolumeIcon size={16} /> : <VolumeXIcon size={16} />,
               disabled: transportDisabled,
               onSelect: () => setMuted((prev) => !prev),
             },
@@ -2553,7 +2553,7 @@ export function PreviewMonitor({
               <div className="kator-preview-stage__clip">
                 {!project ? (
                   <div className="kator-preview-onboarding">
-                    <KatorMark size={28} />
+                    <KatorMark size={32} />
                     <strong className="kator-preview-onboarding__title">
                       {t('preview.notConnectedTitle')}
                     </strong>
