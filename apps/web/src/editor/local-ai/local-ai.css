@@ -585,7 +585,7 @@
   border-radius: var(--kator-radius-xs);
   background: var(--kator-overlay-plate);
   color: var(--kator-on-overlay);
-  font-size: clamp(13px, 2.35cqw, 26px);
+  font-size: clamp(14px, 2.35cqw, 26px);
   line-height: 1.65;
   text-align: center;
   text-wrap: balance;
@@ -604,7 +604,7 @@
 
 .kator-la-subtitle--missing {
   color: var(--kator-on-overlay-muted);
-  font-size: clamp(11px, 1.6cqw, 16px);
+  font-size: clamp(12px, 1.6cqw, 16px);
   font-style: italic;
 }
 
@@ -830,7 +830,7 @@
   border-radius: var(--kator-radius-xs);
   background: transparent;
   color: var(--kator-text-muted);
-  font-size: 9px;
+  font-size: var(--kator-size-micro);
   font-weight: 600;
   cursor: pointer;
 }

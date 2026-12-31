@@ -72,7 +72,7 @@ export function toolLabel(name: string, tense: 'now' | 'past', locale: Supported
 
 export function ToolIcon({ name }: { readonly name: string }) {
   const Icon = isKnownTool(name) ? TOOL_ICONS[name] : FilmIcon;
-  return <Icon size={14} />;
+  return <Icon size={16} />;
 }
 
 /** One line for the actions that ended; null while none has. */
@@ -89,7 +89,7 @@ export function summarizeCalls(
       text: translate(locale, last.state === 'failed' ? 'agent.toolFailed' : 'agent.toolStopped', {
         action: toolLabel(last.name, 'now', locale),
       }),
-      icon: <AlertTriangleIcon size={14} />,
+      icon: <AlertTriangleIcon size={16} />,
     };
   }
   const counts = new Map<string, number>();

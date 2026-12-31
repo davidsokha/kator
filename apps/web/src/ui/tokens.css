@@ -161,12 +161,12 @@
      titles, section labels and the main action. */
   --kator-size-hero: 28px; /* the home screen's headline only */
   --kator-size-page: 20px; /* start page headings */
-  --kator-size-heading: 18px; /* dialogs and large empty states */
-  --kator-size-large: 14px; /* playhead time, subtitle text */
-  --kator-size-title: 13px; /* panel titles, the project and clip name, chat */
+  --kator-size-heading: 16px; /* dialogs, empty states and section groups */
+  --kator-size-large: 14px; /* playhead time, subtitle text, row labels */
+  --kator-size-title: 14px; /* panel titles, the project and clip name, chat */
   --kator-size-base: 12px; /* controls, labels and values */
-  --kator-size-small: 11px; /* secondary details beside something larger */
-  --kator-size-micro: 10px; /* ruler, level meter and track codes only */
+  --kator-size-small: 12px; /* secondary details use colour and weight, not another size */
+  --kator-size-micro: 12px; /* ruler, level meter and track codes */
   --kator-weight-regular: 400;
   --kator-weight-medium: 500;
   --kator-weight-semibold: 600;
@@ -190,10 +190,12 @@
   --kator-control-sm: 28px;
   --kator-control-md: 32px;
   --kator-control-lg: 40px;
-  --kator-icon-xs: 12px;
-  --kator-icon-sm: 16px;
-  --kator-icon-md: 20px;
-  --kator-icon-lg: 24px;
+  --kator-icon-xs: 12px; /* dense glyphs */
+  --kator-icon-sm: 16px; /* default */
+  --kator-icon-md: 20px; /* emphasis */
+  --kator-icon-lg: 24px; /* large and brand marks */
+  --kator-icon-xl: 32px;
+  --kator-icon-2xl: 48px;
   --kator-duration-fast: 60ms;
   --kator-duration-normal: 100ms;
   --kator-ease-standard: cubic-bezier(0.2, 0, 0, 1);

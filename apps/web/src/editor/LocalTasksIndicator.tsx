@@ -170,18 +170,18 @@ export function LocalTasksIndicator({
   ) : onOpenDub && activeCount === 0 ? (
     <>
       {' '}
-      <AudioWaveformIcon size={14} /> Dubbing{' '}
+      <AudioWaveformIcon size={16} /> Dubbing{' '}
     </>
   ) : activeCount > 0 ? (
     <>
-      <AudioWaveformIcon size={14} />
+      <AudioWaveformIcon size={16} />
       <span>
         Processing · {activeCount} {activeCount === 1 ? 'task' : 'tasks'}
       </span>
     </>
   ) : (
     <>
-      <AudioWaveformIcon size={14} />
+      <AudioWaveformIcon size={16} />
       <span>Task failed</span>
     </>
   );

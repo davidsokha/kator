@@ -247,7 +247,7 @@ export function SourceMonitor({
               title={range ? t('source.addRangeTitle') : t('source.addTitle')}
               onClick={() => insert('both')}
             >
-              <PlusIcon size={14} />
+              <PlusIcon size={16} />
               {t('source.add')}
             </Button>
             {media.kind === 'video' ? (
@@ -257,18 +257,18 @@ export function SourceMonitor({
                 variant="secondary"
                 align="end"
                 triggerClassName="kator-btn--icon"
-                triggerLabel={<ChevronDownIcon size={14} />}
+                triggerLabel={<ChevronDownIcon size={16} />}
                 items={[
                   {
                     id: 'add-video-only',
                     label: t('media.insertVideoOnly'),
-                    icon: <FilmIcon size={14} />,
+                    icon: <FilmIcon size={16} />,
                     onSelect: () => insert('video'),
                   },
                   {
                     id: 'add-audio-only',
                     label: t('media.insertAudioOnly'),
-                    icon: <AudioWaveformIcon size={14} />,
+                    icon: <AudioWaveformIcon size={16} />,
                     disabled: !canInsertPart(media, 'audio'),
                     onSelect: () => insert('audio'),
                   },
@@ -285,7 +285,7 @@ export function SourceMonitor({
           title={t('source.closeTitle')}
           onClick={onClose}
         >
-          <CloseIcon size={14} />
+          <CloseIcon size={16} />
         </IconButton>
       </header>
 
@@ -417,7 +417,7 @@ export function SourceMonitor({
                     title={t('source.clearRange')}
                     onClick={() => onRangeChange(null)}
                   >
-                    <CloseIcon size={14} />
+                    <CloseIcon size={16} />
                   </IconButton>
                 </>
               ) : null}
