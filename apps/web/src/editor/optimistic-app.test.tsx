@@ -783,6 +783,87 @@ describe('TemplateComposer acknowledgement through real App edit queue', () => {
       'Whoosh Title',
     );
   });
+
+  it('closes and resets the title composer draft across project switch while preserving same-project drafts', async () => {
+    let openName: 'one' | 'two' = 'one';
+    const proj2Html = serializeFilmComposition(parseFilmComposition(FILM, TB));
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    let proj2Commands = 0;
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/library/open')) {
+        const body = JSON.parse(String(init?.body)) as { path: string };
+        openName = body.path.endsWith('/two') ? 'two' : 'one';
+        return json({ projectId: openName === 'one' ? 'proj-1' : 'proj-2' });
+      }
+      if (url.endsWith('/api/library')) {
+        return json({
+          projectId: openName === 'one' ? 'proj-1' : 'proj-2',
+          projectPath: `/p/${openName}`,
+          projectsDir: '/p',
+          projects: ['one', 'two'].map((name) => ({
+            path: `/p/${name}`,
+            name,
+            openedAt: '2026-12-30T10:00:00Z',
+            available: true,
+          })),
+          backgroundAgents: [],
+        });
+      }
+      if (url.endsWith('/api/projects/proj-2') && (init?.method ?? 'GET') === 'GET') {
+        return json({
+          metadata: { ...metadata('rev-0001'), projectId: 'proj-2', name: 'Project Two' },
+          document: parseFilmComposition(proj2Html, TB),
+          checkpoints: [],
+          proposals: [],
+          sessions: [],
+          availableProviders: [],
+          unreconciledJournals: [],
+        });
+      }
+      if (url.endsWith('/api/projects/proj-2/commands')) {
+        proj2Commands += 1;
+        return json({ error: 'STALE_REVISION', message: 'unexpected' }, 409);
+      }
+      return server.fetch(input, init);
+    });
+
+    await openTitlePopover();
+    const textInput = screen.getByLabelText('Title or subtitle text') as HTMLInputElement;
+    fireEvent.input(textInput, { target: { value: 'Project One Secret' } });
+
+    // Same-project refresh must preserve the open composer draft.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Project One Secret',
+    );
+
+    // Switch to Project Two: composer must close so Project One's draft cannot leak or submit.
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }));
+    const projTwoBtn = await waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('.kator-start__project[title="/p/two"]');
+      if (!el) throw new Error('missing project two button');
+      return el;
+    });
+    fireEvent.click(projTwoBtn);
+    await screen.findByRole('button', { name: /Project Two/ });
+
+    expect(screen.queryByLabelText('Title or subtitle text')).toBeNull();
+    expect(proj2Commands).toBe(0);
+
+    // Re-opening Add title on Project Two must start clean with no carried-over text.
+    fireEvent.click(await screen.findByRole('button', { name: 'Add title' }));
+    const freshInput = (await screen.findByLabelText('Title or subtitle text')) as HTMLInputElement;
+    expect(freshInput.value).toBe('');
+  });
 });
 
 describe('changes made by a kator command', () => {

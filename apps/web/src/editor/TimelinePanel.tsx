@@ -2200,6 +2200,10 @@ export const TimelinePanel = memo(function TimelinePanel({
   const { t, tPlural } = useI18n();
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [titleComposerOpen, setTitleComposerOpen] = useState(false);
+  useEffect(() => {
+    setTitleComposerOpen(false);
+    setDropNotice(null);
+  }, [project?.projectId]);
   const [snapping, setSnapping] = useState(true);
   const [rippleTrim, setRippleTrim] = useState(readRippleTrim);
   useEffect(() => writeRippleTrim(rippleTrim), [rippleTrim]);
@@ -2624,6 +2628,7 @@ export const TimelinePanel = memo(function TimelinePanel({
             >
               {project ? (
                 <TemplateComposer
+                  key={project.projectId}
                   project={project}
                   frame={playheadFrameRef.current}
                   submitLabel={t('timeline.insertAtPlayhead')}
