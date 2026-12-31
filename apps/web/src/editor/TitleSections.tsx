@@ -2,6 +2,7 @@ import type { WorkspaceDraft } from './clip-draft.js';
 import type { EditPlan, PlannedEdit } from './edit-planning.js';
 import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
 import { LookSection } from './LookSections.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import { PositionSection } from './PictureSections.js';
 import { ShapeSection } from './ShapeSection.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
@@ -20,7 +21,7 @@ export function TitleSections({
   readonly clip: TimelineClipView;
   readonly disabled: boolean;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
-  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  readonly onSubmitEdit: (plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>;
   readonly keyframeTools?: KeyframeTools | undefined;
 }) {
   const onSend = (plan: EditPlan) => {
@@ -31,7 +32,12 @@ export function TitleSections({
   return (
     <>
       <PositionSection {...common} onDraft={onDraft} keyframeTools={keyframeTools} />
-      <ShapeSection {...common} onDraft={onDraft} keyframeTools={keyframeTools} />
+      <ShapeSection
+        {...common}
+        onCommitText={(plan) => onSubmitEdit(plan, { waitForCommit: true })}
+        onDraft={onDraft}
+        keyframeTools={keyframeTools}
+      />
       <LookSection
         part="appearance"
         project={keyframeTools?.saved ?? project}
