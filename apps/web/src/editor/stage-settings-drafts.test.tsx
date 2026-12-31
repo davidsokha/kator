@@ -225,11 +225,29 @@ describe('StageSettings dirty-draft protection', () => {
     expect(server.received).toHaveLength(0);
     expect(widthInput.value).toBe('1080');
 
+    // Choosing a preset while conflicted must refuse silently discarding the draft.
+    fireEvent.click(screen.getByRole('combobox', { name: 'Stage size' }));
+    fireEvent.click(screen.getByRole('option', { name: /Square 1:1/i, hidden: true }));
+    expect(server.received).toHaveLength(0);
+    expect(widthInput.value).toBe('1080');
+    expect(heightInput.value).toBe('1080');
+    expect(screen.getByRole('alert').textContent).toContain(
+      'The stage size changed elsewhere while you were editing.',
+    );
+
     // Escape reloads the latest stage size and clears the alert.
     fireEvent.keyDown(widthInput, { key: 'Escape' });
     expect(widthInput.value).toBe('1440');
     expect(heightInput.value).toBe('1080');
     expect(screen.queryByRole('alert')).toBeNull();
+
+    // Choosing a preset works normally once the conflict is cleared.
+    fireEvent.click(screen.getByRole('combobox', { name: 'Stage size' }));
+    fireEvent.click(screen.getByRole('option', { name: /Square 1:1/i, hidden: true }));
+    await waitFor(() => expect(server.received).toHaveLength(1));
+    expect(server.received[0]!.commands).toEqual([{ kind: 'setStage', width: 1080, height: 1080 }]);
+    await waitFor(() => expect(widthInput.value).toBe('1080'));
+    expect(heightInput.value).toBe('1080');
   });
 
   it('keeps dirty height draft when external refresh changes only width and updates clean width', async () => {

@@ -130,7 +130,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
   }
 
   function onPresetChange(id: PresetId) {
-    if (id === 'custom') return;
+    if (readOnly || conflicted || id === 'custom') return;
     const size = id === 'original' ? original : PRESETS.find((p) => p.id === id)?.size;
     if (size) submit(size);
   }
