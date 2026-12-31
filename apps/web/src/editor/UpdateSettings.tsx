@@ -110,116 +110,118 @@ export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
   return (
     <div className="kator-settings__group">
       <h4 className="kator-settings__group-title">{t('settings.update.group')}</h4>
-      <div className="kator-settings__row kator-update__status">
-        <div className="kator-settings__row-copy kator-update__copy">
-          <div className="kator-settings__row-copy" role="status">
-            <span className="kator-settings__row-label">{title}</span>
-            {detail ? <span className="kator-muted">{detail}</span> : null}
+      <div className="kator-settings__card">
+        <div className="kator-settings__row kator-update__status">
+          <div className="kator-settings__row-copy kator-update__copy">
+            <div className="kator-settings__row-copy" role="status">
+              <span className="kator-settings__row-label">{title}</span>
+              {detail ? <span className="kator-muted">{detail}</span> : null}
+            </div>
+            {status.phase === 'downloading' ? (
+              <Progress
+                ariaLabel={t('settings.update.progress')}
+                label={t('settings.update.progressBytes', {
+                  received: formatBytes(status.receivedBytes),
+                  total: size,
+                })}
+                value={
+                  status.totalBytes > 0 ? (status.receivedBytes / status.totalBytes) * 100 : null
+                }
+              />
+            ) : null}
+            {status.error ? <InlineError>{t(ERROR_KEYS[status.error])}</InlineError> : null}
+            {blockedBy.length > 0 ? (
+              <Notice tone="warning">
+                {t('settings.update.blocked', {
+                  work: blockedBy.map((kind) => t(ACTIVITY_KEYS[kind])).join(', '),
+                })}
+              </Notice>
+            ) : null}
+            {status.replacesVoiceRuntime ? (
+              <Notice>{t('settings.update.voiceRuntime')}</Notice>
+            ) : null}
           </div>
-          {status.phase === 'downloading' ? (
-            <Progress
-              ariaLabel={t('settings.update.progress')}
-              label={t('settings.update.progressBytes', {
-                received: formatBytes(status.receivedBytes),
-                total: size,
-              })}
-              value={
-                status.totalBytes > 0 ? (status.receivedBytes / status.totalBytes) * 100 : null
-              }
-            />
-          ) : null}
-          {status.error ? <InlineError>{t(ERROR_KEYS[status.error])}</InlineError> : null}
-          {blockedBy.length > 0 ? (
-            <Notice tone="warning">
-              {t('settings.update.blocked', {
-                work: blockedBy.map((kind) => t(ACTIVITY_KEYS[kind])).join(', '),
-              })}
-            </Notice>
-          ) : null}
-          {status.replacesVoiceRuntime ? (
-            <Notice>{t('settings.update.voiceRuntime')}</Notice>
+          {status.supported ? (
+            <div className="kator-update__actions">
+              <LinkButton
+                href={`https://github.com/davidsokha/kator/releases/tag/v${status.version ?? status.currentVersion}`}
+                target="_blank"
+                rel="noreferrer"
+                size="sm"
+                variant="ghost"
+              >
+                {t('settings.update.notes')}
+              </LinkButton>
+              {action}
+            </div>
           ) : null}
         </div>
         {status.supported ? (
-          <div className="kator-update__actions">
-            <LinkButton
-              href={`https://github.com/davidsokha/kator/releases/tag/v${status.version ?? status.currentVersion}`}
-              target="_blank"
-              rel="noreferrer"
-              size="sm"
-              variant="ghost"
-            >
-              {t('settings.update.notes')}
-            </LinkButton>
-            {action}
+          <>
+            <div className="kator-settings__row">
+              <SwitchField
+                label={t('settings.update.auto')}
+                description={t('settings.update.autoHint')}
+                checked={update.autoUpdate}
+                onChange={update.setAutoUpdate}
+              />
+            </div>
+            <div className="kator-settings__row">
+              <SwitchField
+                label={t('settings.update.testChannel')}
+                description={t('settings.update.testChannelHint')}
+                checked={status.testChannel}
+                disabled={['downloading', 'ready', 'installing'].includes(status.phase)}
+                onChange={update.setTestChannel}
+              />
+            </div>
+          </>
+        ) : null}
+        {previous ? (
+          <div className="kator-settings__row">
+            <div className="kator-settings__row-copy">
+              <span className="kator-settings__row-label">
+                {t('settings.update.previous', { version: previous.version })}
+              </span>
+              <span className="kator-muted">
+                {!previous.canReadData
+                  ? t('settings.update.previousBlocked')
+                  : confirmGoBack
+                    ? t('settings.update.goBackConfirm', { version: previous.version })
+                    : t('settings.update.previousHint')}
+                {confirmGoBack && previous.replacesVoiceRuntime
+                  ? ` ${t('settings.update.goBackVoiceRuntime')}`
+                  : null}
+              </span>
+            </div>
+            {!previous.canReadData ? null : confirmGoBack ? (
+              <div className="kator-update__actions">
+                <Button size="sm" variant="ghost" onClick={() => setConfirmGoBack(false)}>
+                  {t('settings.update.cancel')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  data-agent-confirm={`Closes Kator, goes back to ${previous.version} and restarts`}
+                  onClick={update.goBack}
+                >
+                  {t('settings.update.goBackRestart')}
+                </Button>
+              </div>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setConfirmGoBack(true)}
+              >
+                {t('settings.update.goBack')}
+              </Button>
+            )}
           </div>
         ) : null}
       </div>
-      {status.supported ? (
-        <>
-          <div className="kator-settings__row">
-            <SwitchField
-              label={t('settings.update.auto')}
-              description={t('settings.update.autoHint')}
-              checked={update.autoUpdate}
-              onChange={update.setAutoUpdate}
-            />
-          </div>
-          <div className="kator-settings__row">
-            <SwitchField
-              label={t('settings.update.testChannel')}
-              description={t('settings.update.testChannelHint')}
-              checked={status.testChannel}
-              disabled={['downloading', 'ready', 'installing'].includes(status.phase)}
-              onChange={update.setTestChannel}
-            />
-          </div>
-        </>
-      ) : null}
-      {previous ? (
-        <div className="kator-settings__row">
-          <div className="kator-settings__row-copy">
-            <span className="kator-settings__row-label">
-              {t('settings.update.previous', { version: previous.version })}
-            </span>
-            <span className="kator-muted">
-              {!previous.canReadData
-                ? t('settings.update.previousBlocked')
-                : confirmGoBack
-                  ? t('settings.update.goBackConfirm', { version: previous.version })
-                  : t('settings.update.previousHint')}
-              {confirmGoBack && previous.replacesVoiceRuntime
-                ? ` ${t('settings.update.goBackVoiceRuntime')}`
-                : null}
-            </span>
-          </div>
-          {!previous.canReadData ? null : confirmGoBack ? (
-            <div className="kator-update__actions">
-              <Button size="sm" variant="ghost" onClick={() => setConfirmGoBack(false)}>
-                {t('settings.update.cancel')}
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={busy}
-                data-agent-confirm={`Closes Kator, goes back to ${previous.version} and restarts`}
-                onClick={update.goBack}
-              >
-                {t('settings.update.goBackRestart')}
-              </Button>
-            </div>
-          ) : (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => setConfirmGoBack(true)}
-            >
-              {t('settings.update.goBack')}
-            </Button>
-          )}
-        </div>
-      ) : null}
     </div>
   );
 }
