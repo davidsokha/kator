@@ -180,29 +180,29 @@ function filterAndSortMedia(
 function CategoryIcon({ category }: { readonly category: AssetCategoryId }) {
   switch (category) {
     case 'media':
-      return <FilmIcon size={14} />;
+      return <FilmIcon size={16} />;
     case 'builtin':
-      return <LayoutGridIcon size={14} />;
+      return <LayoutGridIcon size={16} />;
     case 'voices':
-      return <MicrophoneIcon size={14} />;
+      return <MicrophoneIcon size={16} />;
     case 'templates':
-      return <LayoutGridIcon size={14} />;
+      return <LayoutGridIcon size={16} />;
     case 'sounds':
-      return <AudioWaveformIcon size={14} />;
+      return <AudioWaveformIcon size={16} />;
     case 'music':
-      return <MusicIcon size={14} />;
+      return <MusicIcon size={16} />;
     case 'text':
-      return <TextTIcon size={14} />;
+      return <TextTIcon size={16} />;
     case 'shapes':
-      return <ShapesIcon size={14} />;
+      return <ShapesIcon size={16} />;
     case 'stickers':
-      return <ImageIcon size={14} />;
+      return <ImageIcon size={16} />;
     case 'filters':
-      return <FunnelIcon size={14} />;
+      return <FunnelIcon size={16} />;
     case 'effects':
-      return <SlidersIcon size={14} />;
+      return <SlidersIcon size={16} />;
     case 'transitions':
-      return <TransitionsIcon size={14} />;
+      return <TransitionsIcon size={16} />;
   }
 }
 
@@ -454,7 +454,7 @@ export const MediaPanel = memo(function MediaPanel({
           action={
             onImport ? (
               <Button size="sm" variant="primary" onClick={onImport}>
-                <FolderOpenIcon size={14} />
+                <FolderOpenIcon size={16} />
                 <span>{t('header.importMedia')}</span>
               </Button>
             ) : undefined

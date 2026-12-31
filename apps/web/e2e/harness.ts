@@ -367,7 +367,8 @@ export async function waitForMediaSettled(page: Page): Promise<void> {
             images.every((img) => img.complete) &&
             // A proxy-backed clip shows a progress panel instead of a <video> until the
             // server has built its preview proxy (ADR-M1-03), so wait for that too.
-            !document.querySelector('.kator-preview-proxy') &&
+            // A clip above another is left out until then, under a notice.
+            !document.querySelector('.kator-preview-proxy, .kator-preview-preparing') &&
             videos.every((video) => !video.currentSrc || video.readyState >= 2)
           );
         }),

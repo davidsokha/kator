@@ -204,7 +204,7 @@ export function ClipInspector({
                 )
               }
             >
-              <PlusIcon size={14} />
+              <PlusIcon size={16} />
               <span>{t('inspector.coverSubtitles')}</span>
             </Button>
           }
@@ -257,7 +257,7 @@ export function ClipInspector({
                         )
                       }
                     >
-                      <TrashIcon size={14} />
+                      <TrashIcon size={16} />
                     </IconButton>
                   </li>
                 ))}
@@ -308,7 +308,7 @@ export function ClipInspector({
                   )
                 }
               >
-                {soundOff ? <VolumeIcon size={14} /> : <AudioWaveformIcon size={14} />}
+                {soundOff ? <VolumeIcon size={16} /> : <AudioWaveformIcon size={16} />}
                 <span>
                   {soundOff ? t('timeline.ctx.useClipSound') : t('timeline.ctx.separateAudio')}
                 </span>

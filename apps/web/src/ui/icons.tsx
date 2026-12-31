@@ -117,6 +117,13 @@ const ICON_WEIGHT = 'bold';
 /** Playback transport glyphs are simple solid shapes, so they stay legible filled. */
 const TRANSPORT_ICON_WEIGHT = 'fill';
 
+/**
+ * One icon scale: 12 dense glyphs, 16 default, 20 emphasis, 24 large and brand marks,
+ * 32/48 empty-state illustrations. Icon callers pass a value from this list only.
+ */
+export const ICON_SIZES = [12, 16, 20, 24, 32, 48] as const;
+export type IconSize = (typeof ICON_SIZES)[number];
+
 export function SystemThemeIcon({ size = 16 }: IconProps) {
   return <Desktop size={size} weight={ICON_WEIGHT} aria-hidden="true" />;
 }
@@ -130,13 +137,13 @@ export function DarkThemeIcon({ size = 16 }: IconProps) {
 }
 
 export interface IconProps {
-  readonly size?: number | undefined;
+  readonly size?: IconSize | undefined;
   readonly className?: string | undefined;
   readonly style?: CSSProperties | undefined;
 }
 
 /** Official Kator brand symbol (assets/brand/symbol.svg). */
-export function KatorMark({ size = 18, className, style }: IconProps) {
+export function KatorMark({ size = 20, className, style }: IconProps) {
   return (
     <svg
       width={size}
@@ -557,7 +564,7 @@ function AntigravityColorMark({
   size,
   className,
 }: {
-  readonly size: number;
+  readonly size: IconSize;
   readonly className?: string | undefined;
 }) {
   const uid = useId().replace(/:/g, '');

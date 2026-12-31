@@ -530,7 +530,7 @@ describe('ProposalReviewPanel', () => {
     expect(screen.queryByRole('region', { name: 'Version history' })).toBeNull();
   });
 
-  it('opens subtitles from the timeline toolbar in place of the Inspector', () => {
+  it('opens subtitles from the preview panel in place of the Inspector', () => {
     render(
       <EditorShell
         initialProject={{
@@ -546,7 +546,8 @@ describe('ProposalReviewPanel', () => {
         }}
       />,
     );
-    const toolbar = screen.getByRole('toolbar', { name: 'Side panels' });
+    const preview = screen.getByRole('region', { name: 'Preview monitor' });
+    const toolbar = within(preview).getByRole('toolbar', { name: 'Side panels' });
     const button = within(toolbar).getByRole('button', { name: 'Subtitles' });
     // Panels that are not available have no button.
     expect(within(toolbar).getAllByRole('button')).toEqual([button]);

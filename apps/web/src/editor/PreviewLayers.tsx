@@ -478,6 +478,7 @@ export function OverlayVisualLayer({
   if (item.media?.kind === 'image') {
     return (
       <img
+        decoding="sync"
         data-preview-layer="overlay"
         data-clip-id={item.clip.id}
         data-hidden={item.trackHidden ? 'true' : undefined}

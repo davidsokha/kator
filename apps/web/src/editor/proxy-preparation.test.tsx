@@ -293,15 +293,17 @@ describe('preview while a proxy is prepared', () => {
     // The queued line names the job actually holding the slot, not a guess.
     expect(screen.getByText(/Waiting for scrubbing thumbnails to finish/)).not.toBeNull();
     expect(view.container.querySelector('video')).toBeNull();
-    await tick();
+    // Asked again soon at first, as a short clip is ready in a moment, then less and less often.
+    await tick(100);
     expect(screen.getByText(/Checking the original/)).not.toBeNull();
-    await tick();
+    await tick(200);
     expect(screen.getByText(/Making the preview/)).not.toBeNull();
     // The bar shows FFmpeg's own number, not a guess.
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('42');
     expect(view.container.querySelector('video')).toBeNull();
-    await tick();
-    await tick();
+    await tick(400);
+    expect(view.container.querySelector('video')).toBeNull();
+    await tick(800);
     const video = view.container.querySelector('video.kator-preview-video');
     expect(video).not.toBeNull();
     expect(video?.getAttribute('src')).toBe(PROXY);

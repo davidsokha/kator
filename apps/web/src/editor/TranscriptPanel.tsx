@@ -739,7 +739,7 @@ function ReadSubtitles({
                   )
                 }
               >
-                <CaptionsIcon size={14} />
+                <CaptionsIcon size={16} />
                 Transcribe speech
               </Button>
               {asrCheckFailed ? (
@@ -905,7 +905,7 @@ function ReadSubtitles({
                         )
                       }
                     >
-                      <CaptionsIcon size={14} />
+                      <CaptionsIcon size={16} />
                       {t('transcript.ocr.readBtn')}
                     </Button>
                   </div>
@@ -952,7 +952,7 @@ function ReadSubtitles({
                   setPicking(true);
                 }}
               >
-                <CaptionsIcon size={14} />
+                <CaptionsIcon size={16} />
                 {t('transcript.subtitleFileBtn')}
               </Button>
             </Field>
@@ -2087,7 +2087,7 @@ export function TranscriptPanel({
             {applyNotice && showAddedActions ? (
               <div className="kator-transcript__added" role="status">
                 <span className="kator-transcript__added-text">
-                  <CheckIcon size={14} />
+                  <CheckIcon size={16} />
                   {applyNotice}
                 </span>
                 {onOpenSubtitles || onUndo ? (

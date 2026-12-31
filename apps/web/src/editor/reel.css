@@ -187,7 +187,7 @@
 
 .kator-start__title {
   margin: 0;
-  font-size: 36px;
+  font-size: var(--kator-size-hero);
   font-weight: var(--kator-weight-semibold);
   line-height: var(--kator-line-height-tight);
   letter-spacing: -0.025em;
@@ -721,7 +721,7 @@
 .kator-start__time {
   flex: none;
   color: var(--kator-text-muted);
-  font-size: 12px;
+  font-size: var(--kator-size-base);
   white-space: nowrap;
 }
 
@@ -812,7 +812,7 @@
 }
 
 .kator-start__name {
-  font-size: 16px;
+  font-size: var(--kator-size-title);
   font-weight: var(--kator-weight-medium);
 }
 
@@ -872,7 +872,7 @@
 
 .kator-start__detail {
   color: var(--kator-text-muted);
-  font-size: 12px;
+  font-size: var(--kator-size-base);
 }
 
 /* The highlight of a row reaches past its content; the text stays on the page's edge. */
@@ -1520,7 +1520,7 @@
   border-radius: 4px;
   flex: 0 0 auto;
   font-family: 'Kator Caption Khmer', var(--kator-font-sans);
-  font-size: 10px;
+  font-size: var(--kator-size-micro);
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0;
@@ -2140,28 +2140,35 @@
   right: -2px;
 }
 
-.kator-transform__knob {
+/* Dragging just outside a corner turns the picture. The quarter over the picture is left out. */
+.kator-transform__turn {
   position: absolute;
-  bottom: calc(100% + 10px);
-  left: 50%;
-  display: grid;
-  width: 16px;
-  height: 16px;
-  place-items: center;
-  border-radius: 50%;
-  transform: translateX(-50%);
-  background-color: var(--kator-transform);
-  color: var(--kator-on-transform);
-  cursor: grab;
+  width: 56px;
+  height: 56px;
 }
 
-.kator-transform__knob[data-inside='true'] {
-  top: 14px;
-  bottom: auto;
+.kator-transform__turn--nw {
+  top: -28px;
+  left: -28px;
+  clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 50%, 50% 100%, 0 100%);
 }
 
-.kator-transform__knob:active {
-  cursor: grabbing;
+.kator-transform__turn--ne {
+  top: -28px;
+  right: -28px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 100%, 50% 50%, 0 50%);
+}
+
+.kator-transform__turn--sw {
+  bottom: -28px;
+  left: -28px;
+  clip-path: polygon(0 0, 50% 0, 50% 50%, 100% 50%, 100% 100%, 0 100%);
+}
+
+.kator-transform__turn--se {
+  right: -28px;
+  bottom: -28px;
+  clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%, 0 50%, 50% 50%);
 }
 
 /* The picture's size, upright under it however it is turned. */
@@ -2301,12 +2308,6 @@
   container: kator-transform-box / size;
 }
 
-.kator-transform__knob::before {
-  content: '';
-  position: absolute;
-  inset: -4px;
-}
-
 @container kator-transform-box (max-width: 80px) {
   .kator-transform__side--top,
   .kator-transform__side--bottom {
@@ -2399,6 +2400,12 @@
   gap: var(--kator-space-2);
   pointer-events: auto;
   z-index: 22;
+}
+
+/* Nothing to say yet: the last picture is still up. Once there is, that picture would be wrong. */
+.kator-preview-stage__clip:has(> .kator-preview-proxy:not([data-proxy-state='pending']))
+  > :is(.kator-preview-held, [data-stale]) {
+  display: none;
 }
 
 .kator-preview-proxy > strong {
