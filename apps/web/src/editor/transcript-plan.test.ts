@@ -395,6 +395,106 @@ describe('planTranscriptApplication', () => {
     });
     expect(explicit.result.cues?.map((cue) => cue.text)).toEqual(['first']);
   });
+
+  it('preserves originalText and translatedText on existing cues across auto-fit and non-overlapping additions', () => {
+    const existingProject = project({
+      clips: [
+        ...project().clips,
+        {
+          id: 'cap-orig',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Caption 1',
+          startTime: ms(1000),
+          durationTime: ms(1000),
+          locked: true,
+          missing: false,
+          caption: {
+            startMs: 1000,
+            endMs: 2000,
+            text: 'សួស្តី',
+            originalText: 'Hello',
+          },
+        },
+        {
+          id: 'cap-trans',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Caption 2',
+          startTime: ms(3000),
+          durationTime: ms(1000),
+          locked: false,
+          missing: false,
+          caption: {
+            startMs: 3000,
+            endMs: 4000,
+            text: 'Line 2',
+            translatedText: 'សួស្តី ២',
+          },
+        },
+        {
+          id: 'cap-plain',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Caption 3',
+          startTime: ms(5000),
+          durationTime: ms(1000),
+          locked: false,
+          missing: false,
+          caption: {
+            startMs: 5000,
+            endMs: 6000,
+            text: 'Plain',
+          },
+        },
+      ],
+    });
+    const planned = apply(existingProject, [
+      effective('overlap', 11_500, 12_500, 'After orig'),
+      effective('skip-inside', 13_200, 13_800, 'Inside trans'),
+      effective('fresh', 17_000, 18_000, 'Fresh line'),
+    ]);
+    expect(planned.result.unresolved).toEqual([]);
+    const cues = planned.result.cues ?? [];
+    expect(cues.find((cue) => cue.clipId === 'cap-orig')).toEqual({
+      clipId: 'cap-orig',
+      startMs: 1000,
+      endMs: 2000,
+      text: 'សួស្តី',
+      originalText: 'Hello',
+    });
+    expect('translatedText' in cues.find((cue) => cue.clipId === 'cap-orig')!).toBe(false);
+    expect(cues.find((cue) => cue.clipId === 'cap-trans')).toEqual({
+      clipId: 'cap-trans',
+      startMs: 3000,
+      endMs: 4000,
+      text: 'Line 2',
+      translatedText: 'សួស្តី ២',
+    });
+    expect('originalText' in cues.find((cue) => cue.clipId === 'cap-trans')!).toBe(false);
+    expect(cues.find((cue) => cue.clipId === 'cap-plain')).toEqual({
+      clipId: 'cap-plain',
+      startMs: 5000,
+      endMs: 6000,
+      text: 'Plain',
+    });
+    const added = cues.filter((cue) => planned.result.added.includes(cue.clipId));
+    expect(added.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['After orig', 2000, 2500],
+      ['Fresh line', 7000, 8000],
+    ]);
+    for (const item of added) {
+      expect('originalText' in item).toBe(false);
+      expect('translatedText' in item).toBe(false);
+    }
+
+    const editPlan = planAddTranscriptCaptions(existingProject, cues, planned.result.added.length);
+    expect(editPlan.ok && editPlan.commands[0]).toMatchObject({
+      kind: 'setCaptions',
+      trackId: 't1',
+      cues,
+    });
+  });
 });
 
 describe('planAddTranscriptCaptions', () => {
