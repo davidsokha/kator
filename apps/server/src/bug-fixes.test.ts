@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EditCommand, ProjectMetadata } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import {
@@ -1315,6 +1315,125 @@ describe('@kator/server bug regressions', () => {
     expect(git(projectDir, 'status', '--porcelain')).toBe('');
     expect(manager.store.getOpenRecoveryJournals('proj-cc-then-rb')).toHaveLength(0);
     manager.close();
+  });
+
+  it('commits normal finalization atomically so failures roll back cleanly for rollback or complete_commit', async () => {
+    const setupFailTrigger = async (projectId: string, triggerSql: string) => {
+      const ctx = createProject(projectId);
+      const transitions: string[] = [];
+      ctx.manager.setProposalTransitionListener((outcome) => transitions.push(outcome));
+      const proposal = await ctx.manager.stageProposal({
+        sessionId: null,
+        summary: 'Atomic save proposal',
+        request: {
+          projectId,
+          baseRevision: 'rev-0001',
+          requestId: 'req-atomic-save',
+          actor: 'agent',
+          commands: [trimCmd('60')],
+        },
+      });
+      const db = storeDb(ctx.manager) as unknown as { exec: (sql: string) => void };
+      db.exec(triggerSql);
+      await expect(ctx.manager.approveProposal(proposal.proposalId, 'rev-0001')).rejects.toThrow(
+        /forced atomic failure/,
+      );
+      db.exec('DROP TRIGGER fail_save;');
+      expect(transitions).toEqual(['staged']);
+      expect(ctx.manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+      expect(
+        ctx.manager.store.getIdempotencyRecord(projectId, `approve:${proposal.proposalId}`),
+      ).toBeNull();
+      expect(ctx.manager.store.getProposal(proposal.proposalId)?.status).toBe('reviewable');
+      expect(fs.readdirSync(path.join(ctx.runtimeDir, 'staging')).length).toBeGreaterThan(0);
+      ctx.manager.close();
+      return { ...ctx, proposal };
+    };
+
+    // 1. Failure on idempotency insert -> reopen -> rollback -> next edit succeeds without UNIQUE error.
+    const c1 = await setupFailTrigger(
+      'proj-atom-rb',
+      "CREATE TRIGGER fail_save BEFORE INSERT ON idempotency_keys BEGIN SELECT RAISE(ABORT, 'forced atomic failure'); END;",
+    );
+    await withReopened(c1.projectDir, c1.runtimeDir, async (reopened) => {
+      expect(reopened.unreconciledJournals).toHaveLength(1);
+      expect(await reopened.manager.reconcileRecovery('rollback')).toMatchObject({
+        activeRevision: 'rev-0001',
+        strategy: 'rollback',
+      });
+      expect(reopened.manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+      const next = await applyEdit(reopened.manager, 'proj-atom-rb', 'rev-0001', 'req-after-rb', [
+        trimCmd('72'),
+      ]);
+      expect(next.revisionId).toBe('rev-0002');
+    });
+
+    // 2. Failure on proposal update -> reopen -> complete_commit -> applied status, single notification, replay.
+    const c2 = await setupFailTrigger(
+      'proj-atom-cc',
+      "CREATE TRIGGER fail_save BEFORE UPDATE OF status ON proposals BEGIN SELECT RAISE(ABORT, 'forced atomic failure'); END;",
+    );
+    await withReopened(c2.projectDir, c2.runtimeDir, async (reopened) => {
+      const transitions: string[] = [];
+      reopened.manager.setProposalTransitionListener((outcome) => transitions.push(outcome));
+      expect(reopened.unreconciledJournals).toHaveLength(1);
+      expect(await reopened.manager.reconcileRecovery('complete_commit')).toMatchObject({
+        activeRevision: 'rev-0002',
+        strategy: 'complete_commit',
+      });
+      expect(reopened.manager.store.getProposal(c2.proposal.proposalId)?.status).toBe('applied');
+      expect(transitions).toEqual(['applied']);
+      const replay = await reopened.manager.approveProposal(c2.proposal.proposalId, 'rev-0001');
+      expect(replay.revisionId).toBe('rev-0002');
+      expect(replay.deduplicated).toBe(true);
+      expect(transitions).toEqual(['applied']);
+    });
+  });
+
+  it('keeps durable commit result and applied notification when post-commit staging cleanup fails', async () => {
+    const { runtimeDir, manager } = createProject('proj-atom-cleanup-fail');
+    const transitions: string[] = [];
+    manager.setProposalTransitionListener((outcome) => transitions.push(outcome));
+    const proposal = await manager.stageProposal({
+      sessionId: null,
+      summary: 'Cleanup fail proposal',
+      request: {
+        projectId: 'proj-atom-cleanup-fail',
+        baseRevision: 'rev-0001',
+        requestId: 'req-cleanup-fail',
+        actor: 'agent',
+        commands: [trimCmd('60')],
+      },
+    });
+    const stagingDir = path.join(runtimeDir, 'staging');
+    const origRmSync = fs.rmSync.bind(fs);
+    const rmSpy = vi.spyOn(fs, 'rmSync').mockImplementation((target, opts) => {
+      if (opts?.recursive === true && String(target).startsWith(stagingDir)) {
+        throw new Error('simulated staging cleanup EACCES');
+      }
+      origRmSync(target, opts);
+    });
+    try {
+      const applied = await manager.approveProposal(proposal.proposalId, 'rev-0001');
+      expect(applied.revisionId).toBe('rev-0002');
+      expect(applied.deduplicated).toBe(false);
+      expect(manager.store.getProposal(proposal.proposalId)?.status).toBe('applied');
+      expect(transitions).toEqual(['staged', 'applied']);
+      expect(manager.store.getOpenRecoveryJournals('proj-atom-cleanup-fail')).toHaveLength(0);
+      expect(
+        manager.store.getIdempotencyRecord(
+          'proj-atom-cleanup-fail',
+          `approve:${proposal.proposalId}`,
+        ),
+      ).not.toBeNull();
+      const replay = await manager.approveProposal(proposal.proposalId, 'rev-0001');
+      expect(replay.revisionId).toBe('rev-0002');
+      expect(replay.deduplicated).toBe(true);
+      expect(transitions).toEqual(['staged', 'applied']);
+    } finally {
+      rmSpy.mockRestore();
+      manager.close();
+    }
   });
 
   it('preserves restore metadata on complete_commit and rolls back SQLite completion atomically on error', async () => {
