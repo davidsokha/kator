@@ -59,7 +59,7 @@ jobs:
         id: ffmpeg
         shell: bash
         run: |
-          if ! sudo timeout --kill-after=10s 60s apt-get update; then
+          if ! sudo timeout --kill-after=10s 60s apt-get -o APT::Update::Error-Mode=any update; then
             mirrors=/etc/apt/apt-mirrors.txt
             if [[ -f "$mirrors" && "$RUNNER_ARCH" == X64 ]]; then
               backup=$(mktemp)
@@ -67,7 +67,7 @@ jobs:
               trap 'sudo cp "$backup" "$mirrors"; rm -f "$backup"' EXIT
               echo 'https://archive.ubuntu.com/ubuntu/' | sudo tee "$mirrors"
             fi
-            sudo timeout --kill-after=10s 60s apt-get update
+            sudo timeout --kill-after=10s 60s apt-get -o APT::Update::Error-Mode=any update
           fi
           plan=$(apt-get --simulate install --no-install-recommends ffmpeg | awk '/^Inst /')
           echo "key=$(printf '%s' "$plan" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -97,11 +97,12 @@ jobs:
               cp "$mirrors" "$backup"
               trap 'sudo cp "$backup" "$mirrors"; rm -f "$backup"' EXIT
               echo 'https://archive.ubuntu.com/ubuntu/' | sudo tee "$mirrors"
-              sudo timeout --kill-after=10s 60s apt-get update
+              sudo timeout --kill-after=10s 60s apt-get -o APT::Update::Error-Mode=any update
               new_plan=$(apt-get --simulate install --no-install-recommends ffmpeg | awk '/^Inst /')
               new_key=$(printf '%s' "$new_plan" | sha256sum | cut -d' ' -f1)
               if [[ "$new_key" != "$FFMPEG_CACHE_KEY" ]]; then
-                rm -f "$archives"/*.deb "$archives"/partial/*
+                sudo rm -rf "$archives/partial"
+                sudo find "$archives" -maxdepth 1 -type f -name '*.deb' -delete
                 save_cache=false
               fi
             fi
