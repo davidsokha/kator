@@ -247,7 +247,7 @@ test.describe('clip editing', () => {
     await expect.poll(async () => revisionNumber(await project.revision())).toBe(first + 3);
     await page.screenshot({ path: test.info().outputPath('inspector.png') });
 
-    // The knob turns it, a side handle crops it, and each drag is one edit.
+    // Just outside a corner turns it, a side handle crops it, and each drag is one edit.
     const pull = async (handle: string, dx: number, dy: number, during?: string) => {
       const before = revisionNumber(await project.revision());
       const box = (await page.locator(handle).boundingBox())!;
@@ -261,7 +261,19 @@ test.describe('clip editing', () => {
     };
     const value = (name: string) =>
       page.getByRole('textbox', { name, exact: true }).inputValue().then(Number);
-    await pull('.kator-transform__knob', 60, 40, 'inspector-turning.png');
+    const turned = revisionNumber(await project.revision());
+    const corner = (await page.locator('[data-picture-corner="ne"]').boundingBox())!;
+    const centre = (await outline.boundingBox())!;
+    const [cx, cy] = [corner.x + corner.width / 2, corner.y + corner.height / 2];
+    const [mx, my] = [centre.x + centre.width / 2, centre.y + centre.height / 2];
+    const out = 1 + 18 / Math.hypot(cx - mx, cy - my);
+    const from = { x: mx + (cx - mx) * out, y: my + (cy - my) * out };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 20, from.y + 60, { steps: 6 });
+    await page.screenshot({ path: test.info().outputPath('inspector-turning.png') });
+    await page.mouse.up();
+    await expect.poll(async () => revisionNumber(await project.revision())).toBe(turned + 1);
     expect(await value('Angle, degrees clockwise')).toBeGreaterThan(25);
     await pull('[data-picture-side="right"]', -40, -20, 'inspector-cropping.png');
     expect(await value('Crop from the right, percent')).toBeGreaterThan(25);
@@ -301,10 +313,9 @@ test.describe('clip editing', () => {
     expect(await value('Picture width, pixels')).toBe(64);
     await pull('[data-picture-corner="se"]', 60, 40);
     expect(await value('Picture width, pixels')).toBeGreaterThan(64);
-    // A picture as large as the frame has its knob inside, within reach.
+    // A picture as large as the frame.
     await page.locator('[data-clip-id]').nth(1).click();
     await page.keyboard.press('ArrowDown');
-    await expect(page.locator('.kator-transform__knob')).toHaveAttribute('data-inside', 'true');
     await page.screenshot({ path: test.info().outputPath('inspector-full.png') });
     await page.keyboard.press('Home');
     await page.locator('[data-clip-id]').first().click();

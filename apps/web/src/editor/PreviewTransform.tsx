@@ -19,7 +19,7 @@ import {
   type PixelRect,
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
-import { MoveIcon, RotateIcon } from '../ui/icons.js';
+import { MoveIcon } from '../ui/icons.js';
 import {
   isSheet,
   pictureRect,
@@ -191,7 +191,7 @@ export function scaleShape(
 
 /**
  * Handles over the preview for the selected clip: drag the picture to reframe it, pull a corner
- * to zoom, a side to crop, or the knob or just outside a corner to turn it, and drag or resize
+ * to zoom, a side to crop, or just outside a corner to turn it, and drag or resize
  * its covered areas. Its mask
  * has a grip in the middle, so that the picture can still be dragged through it. A label
  * under the picture shows its size. The Inspector offers the same controls as fields.
@@ -306,21 +306,10 @@ export function PreviewTransform({
   const labelTop = (bounds.y + bounds.height) / stage.height;
   const labelLeft = clamp((bounds.x + bounds.width / 2) / stage.width, 0.1, 0.9);
   const labelFits = labelTop > 0 && labelTop < 0.92;
-  // The knob stands off the top side, or inside it when that would be off the stage.
-  const knob = turnVector(
-    {
-      x: shownBox.x + shownBox.width / 2 - rect.width / 2,
-      y: shownBox.y - rect.height / 2 - stage.height * 0.07,
-    },
-    angle,
-  );
-  const knobX = rect.x + rect.width / 2 + knob.x;
-  const knobY = rect.y + rect.height / 2 + knob.y;
-  const knobOutside = knobX > 0 && knobX < stage.width && knobY > 0 && knobY < stage.height;
 
   const stageBox = () => rootRef.current?.getBoundingClientRect();
 
-  /** Turns the picture around its middle, from the knob or from just outside a corner. */
+  /** Turns the picture around its middle, from just outside a corner. */
   const startTurn = (event: ReactPointerEvent<HTMLElement>) => {
     const box = stageBox();
     if (!box) return;
@@ -499,15 +488,6 @@ export function PreviewTransform({
               }}
             />
           ))}
-          <span
-            className="kator-transform__knob"
-            data-inside={!knobOutside}
-            title={t('transform.rotateTitle')}
-            style={{ cursor: turnCursor(angle) }}
-            onPointerDown={startTurn}
-          >
-            <RotateIcon size={10} />
-          </span>
         </div>
       </div>
       <span
