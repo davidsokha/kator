@@ -272,6 +272,7 @@ describe('resolveTranscriptApply', () => {
         key: 'a@c1|b@c1',
         resolution: { kind: 'trim', target: 'a@c1' },
         automatic: true,
+        overlapMs: 500,
       },
     ]);
 
@@ -289,6 +290,21 @@ describe('resolveTranscriptApply', () => {
       ['second', 2000, 3000],
     ]);
     expect(fallback.resolutions[0]?.resolution).toEqual({ kind: 'trim', target: 'b@c1' });
+    expect(fallback.resolutions[0]?.overlapMs).toBe(1000);
+
+    const nested = plan([cue('a', 1000, 3000, 'outer'), cue('b', 1200, 1500, 'inner')]);
+    const nestedResult = resolveTranscriptApply({
+      candidates: nested.candidates,
+      include: everything(nested.candidates),
+      existing: [],
+      resolutions: {},
+      autoFitNewOverlaps: true,
+    });
+    expect(nestedResult.resolutions[0]).toMatchObject({
+      resolution: { kind: 'trim', target: 'a@c1' },
+      automatic: true,
+      overlapMs: 300,
+    });
   });
 
   it('keeps existing captions untouched and skips a new line that cannot be fitted', () => {
@@ -516,7 +532,7 @@ describe('resolveTranscriptApply', () => {
       ['second', 1500, 2500],
     ]);
     expect(result.resolutions).toEqual([
-      { key: 'a@c1|b@c1', resolution: { kind: 'trim', target: 'a@c1' } },
+      { key: 'a@c1|b@c1', resolution: { kind: 'trim', target: 'a@c1' }, overlapMs: 500 },
     ]);
   });
 

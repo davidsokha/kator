@@ -365,6 +365,8 @@ export interface AppliedResolution {
   readonly resolution: OverlapResolution;
   /** True when Kator chose this automatically because automatic timing fit was enabled. */
   readonly automatic?: boolean;
+  /** Derived in-memory overlap duration (ms) measured right before a trim; never persisted. */
+  readonly overlapMs?: number;
 }
 
 export interface TranscriptApplyResult {
@@ -542,13 +544,25 @@ export function resolveTranscriptApply(input: {
       unresolved = collectUnresolved(working);
       break;
     }
+    const overlapMs =
+      accepted.kind === 'trim'
+        ? Math.max(
+            0,
+            Math.min(earlier.endMs, later.endMs) - Math.max(earlier.startMs, later.startMs),
+          )
+        : undefined;
     const failure = applyResolution(working, earlier, later, accepted);
     if (failure) {
       rejected.push({ key, reason: failure });
       unresolved = collectUnresolved(working);
       break;
     }
-    applied.push({ key, resolution: accepted, ...(automatic ? { automatic: true } : {}) });
+    applied.push({
+      key,
+      resolution: accepted,
+      ...(automatic ? { automatic: true } : {}),
+      ...(overlapMs !== undefined ? { overlapMs } : {}),
+    });
   }
 
   const added = working.filter((item) => item.isNew).map((item) => item.captionId);

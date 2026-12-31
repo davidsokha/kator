@@ -268,6 +268,102 @@ describe('planTranscriptApplication', () => {
     expect(plan.skipped).toEqual([{ cueId: 'b', clipId: null, reason: 'outside-clips' }]);
   });
 
+  it('does not count a one-frame touch against an existing caption as an overlap fit', () => {
+    const existingProject = project({
+      clips: [
+        ...project().clips,
+        {
+          id: 'ex1',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Existing',
+          startTime: ms(1000),
+          durationTime: ms(1000),
+          locked: false,
+          missing: false,
+          caption: { startMs: 1000, endMs: 2000, text: 'Existing' },
+        },
+      ],
+    });
+    const planned = apply(existingProject, [effective('a', 11_967, 13_000, 'Touching')]);
+    expect(planned.autoFitted).toBe(0);
+    expect(planned.autoSkipped).toBe(0);
+    expect(planned.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['Existing', 1000, 2000],
+      ['Touching', 2000, 3000],
+    ]);
+  });
+
+  it('does not count a trim on a cue that is subsequently skipped to fit timing', () => {
+    const existingProject = project({
+      clips: [
+        ...project().clips,
+        {
+          id: 'ex1',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Existing',
+          startTime: ms(1000),
+          durationTime: ms(500),
+          locked: false,
+          missing: false,
+          caption: { startMs: 1000, endMs: 1500, text: 'Existing' },
+        },
+      ],
+    });
+    // b (1400..1800) is trimmed against ex1 first, then skipped against c (1520..1850).
+    const planned = apply(existingProject, [
+      effective('b', 11_400, 11_800, 'B'),
+      effective('c', 11_520, 11_850, 'C'),
+    ]);
+    expect(planned.autoFitted).toBe(0);
+    expect(planned.autoSkipped).toBe(1);
+    expect(planned.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['Existing', 1000, 1500],
+      ['C', 1500, 1866],
+    ]);
+  });
+
+  it('counts two genuine trims on one surviving cue as two overlap adjustments', () => {
+    const existingProject = project({
+      clips: [
+        ...project().clips,
+        {
+          id: 'ex1',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Existing',
+          startTime: ms(1000),
+          durationTime: ms(400),
+          locked: false,
+          missing: false,
+          caption: { startMs: 1000, endMs: 1400, text: 'Existing' },
+        },
+      ],
+    });
+    // b (1200..2200) is trimmed at start by ex1 (1000..1400) AND at end by c (1900..2500).
+    const planned = apply(existingProject, [
+      effective('b', 11_200, 12_200, 'B'),
+      effective('c', 11_900, 12_500, 'C'),
+    ]);
+    expect(planned.autoFitted).toBe(2);
+    expect(planned.autoSkipped).toBe(0);
+    expect(
+      planned.result.resolutions.map((item) => [
+        item.resolution.kind === 'trim' ? item.resolution.target : null,
+        item.overlapMs,
+      ]),
+    ).toEqual([
+      ['b@c1', 200],
+      ['b@c1', 300],
+    ]);
+    expect(planned.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['Existing', 1000, 1400],
+      ['B', 1400, 1900],
+      ['C', 1900, 2500],
+    ]);
+  });
+
   it('leaves out lines skipped in review and counts them', () => {
     const plan = apply(project(), [
       effective('a', 12_000, 13_000, 'keep'),
