@@ -77,8 +77,8 @@ for (const quality of ['original', 'proxy'] as const) {
             getComputedStyle(video).opacity !== '0') ||
           (shows('.kator-preview-held-frame') && heldHasPicture()) ||
           shows('[data-contact-sheet-overlay]') ||
-          // A preview that is still being built says so.
-          shows('.kator-preview-proxy');
+          // A preview that is still being built says so; until then the panel is empty.
+          shows('.kator-preview-proxy:not([data-proxy-state="pending"])');
         samples.total += 1;
         if (!visible) samples.blank += 1;
         requestAnimationFrame(look);
@@ -103,5 +103,13 @@ for (const quality of ['original', 'proxy'] as const) {
     // Once the new file has its frame, that is what is seen.
     await expect(page.locator('.kator-preview-held-frame')).toBeHidden();
     await expect(page.locator('.kator-preview-group > video').first()).toHaveCSS('opacity', '1');
+    // A photo has no first video frame to wait for, and must not stay under the picture before it.
+    const photo = (await page
+      .locator('.kator-timeline-clip[data-clip-id="clip-04"]')
+      .boundingBox())!;
+    await page.mouse.click(photo.x + 6, y);
+    await expect(page.locator('.kator-preview-video--image')).toBeVisible();
+    await expect(page.locator('.kator-preview-held-frame')).toBeHidden();
+    await expect(page.locator('.kator-preview-proxy')).toHaveCount(0);
   });
 }

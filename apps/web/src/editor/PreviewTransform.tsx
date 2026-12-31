@@ -19,7 +19,7 @@ import {
   type PixelRect,
 } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
-import { MoveIcon, RotateIcon } from '../ui/icons.js';
+import { MoveIcon } from '../ui/icons.js';
 import {
   isSheet,
   pictureRect,
@@ -111,6 +111,21 @@ export function dragAngle(
 const CURSORS = ['ns-resize', 'nesw-resize', 'ew-resize', 'nwse-resize'] as const;
 /** The resize cursor for a handle that points `degrees` clockwise from up, once turned. */
 const cursorAt = (degrees: number) => CURSORS[((Math.round(degrees / 45) % 4) + 4) % 4]!;
+/**
+ * A curved double arrow, bent around a corner that points `degrees` clockwise from up. Browsers
+ * have no such cursor; this one is drawn like the system's resize arrows, white with a black edge.
+ */
+const turnCursor = (degrees: number) => {
+  const arc = 'M6.5 13Q12 7 17.5 13';
+  const heads = 'M4.5 15.5V10.5L9.5 15.5ZM19.5 15.5V10.5L14.5 15.5Z';
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+    `<g transform="rotate(${String(Math.round(degrees))} 12 12)" fill="none">` +
+    `<path d="${arc}" stroke="black" stroke-width="3.4"/>` +
+    `<path d="${heads}" fill="black" stroke="black" stroke-width="1.6"/>` +
+    `<path d="${arc}" stroke="white" stroke-width="1.8"/><path d="${heads}" fill="white"/></g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, grab`;
+};
 const CORNER_AT: Readonly<Record<Corner, number>> = { ne: 45, se: 135, sw: 225, nw: 315 };
 
 /** Moves a covered area, or pulls one corner, keeping it inside the picture. */
@@ -176,7 +191,8 @@ export function scaleShape(
 
 /**
  * Handles over the preview for the selected clip: drag the picture to reframe it, pull a corner
- * to zoom, a side to crop or the knob to turn it, and drag or resize its covered areas. Its mask
+ * to zoom, a side to crop, or just outside a corner to turn it, and drag or resize
+ * its covered areas. Its mask
  * has a grip in the middle, so that the picture can still be dragged through it. A label
  * under the picture shows its size. The Inspector offers the same controls as fields.
  */
@@ -266,7 +282,9 @@ export function PreviewTransform({
       else handlers.onCancel();
     };
     const up = () => {
-      const clicked = last === null && subject === 'picture';
+      // Nothing is drawn outside the corners, so a click there also selects what is under it.
+      const clicked =
+        last === null && (subject === 'picture' || target.dataset['pictureTurn'] !== undefined);
       finish(true);
       if (clicked) onPickAt?.(clientX, clientY);
     };
@@ -288,19 +306,28 @@ export function PreviewTransform({
   const labelTop = (bounds.y + bounds.height) / stage.height;
   const labelLeft = clamp((bounds.x + bounds.width / 2) / stage.width, 0.1, 0.9);
   const labelFits = labelTop > 0 && labelTop < 0.92;
-  // The knob stands off the top side, or inside it when that would be off the stage.
-  const knob = turnVector(
-    {
-      x: shownBox.x + shownBox.width / 2 - rect.width / 2,
-      y: shownBox.y - rect.height / 2 - stage.height * 0.07,
-    },
-    angle,
-  );
-  const knobX = rect.x + rect.width / 2 + knob.x;
-  const knobY = rect.y + rect.height / 2 + knob.y;
-  const knobOutside = knobX > 0 && knobX < stage.width && knobY > 0 && knobY < stage.height;
 
   const stageBox = () => rootRef.current?.getBoundingClientRect();
+
+  /** Turns the picture around its middle, from just outside a corner. */
+  const startTurn = (event: ReactPointerEvent<HTMLElement>) => {
+    const box = stageBox();
+    if (!box) return;
+    const middle = {
+      x: box.left + ((rect.x + rect.width / 2) / stage.width) * box.width,
+      y: box.top + ((rect.y + rect.height / 2) / stage.height) * box.height,
+    };
+    const from = { x: event.clientX - middle.x, y: event.clientY - middle.y };
+    startDrag(
+      event,
+      'angle',
+      1,
+      1,
+      (x, y, shift) => dragAngle(framing, from, { x, y }, shift),
+      (value) => handlers.onDraftFraming(clip.id, value),
+      (value) => handlers.onCommitFraming(clip.id, value),
+    );
+  };
 
   return (
     <div
@@ -396,6 +423,17 @@ export function PreviewTransform({
       ) : null}
       <div className="kator-transform__visible" style={pictureStyle}>
         <div className="kator-transform__handles" style={rectStyle(shownBox, rect)}>
+          {/* First, so that every other handle lies above these. */}
+          {CORNERS.map((corner) => (
+            <span
+              key={corner}
+              className={`kator-transform__turn kator-transform__turn--${corner}`}
+              data-picture-turn={corner}
+              style={{ cursor: turnCursor(CORNER_AT[corner] + angle) }}
+              title={t('transform.rotateTitle')}
+              onPointerDown={startTurn}
+            />
+          ))}
           {CORNERS.map((corner) => (
             <span
               key={corner}
@@ -450,31 +488,6 @@ export function PreviewTransform({
               }}
             />
           ))}
-          <span
-            className="kator-transform__knob"
-            data-inside={!knobOutside}
-            title={t('transform.rotateTitle')}
-            onPointerDown={(event) => {
-              const box = stageBox();
-              if (!box) return;
-              const middle = {
-                x: box.left + ((rect.x + rect.width / 2) / stage.width) * box.width,
-                y: box.top + ((rect.y + rect.height / 2) / stage.height) * box.height,
-              };
-              const from = { x: event.clientX - middle.x, y: event.clientY - middle.y };
-              startDrag(
-                event,
-                'angle',
-                1,
-                1,
-                (x, y, shift) => dragAngle(framing, from, { x, y }, shift),
-                (value) => handlers.onDraftFraming(clip.id, value),
-                (value) => handlers.onCommitFraming(clip.id, value),
-              );
-            }}
-          >
-            <RotateIcon size={12} />
-          </span>
         </div>
       </div>
       <span
