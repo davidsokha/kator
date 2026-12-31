@@ -1927,21 +1927,50 @@ describe('@kator/server bug regressions', () => {
       expect(git(c3.projectDir, 'rev-parse', 'HEAD')).toBe(c3HeadBefore);
       expect(c3.manager.store.getOpenRecoveryJournals('proj-co-ctrl')).toHaveLength(0);
 
-      // Commit a newline-containing shot directly in Git and verify restore + recovery fail closed.
-      const badPath = path.join(c3.projectDir, 'shots', 'bad\nname.html');
-      fs.writeFileSync(badPath, '<p>External Bad</p>\n');
-      git(c3.projectDir, 'add', 'shots/bad\nname.html');
-      git(
-        c3.projectDir,
-        '-c',
-        'user.name=User',
-        '-c',
-        'user.email=user@localhost',
-        'commit',
-        '-m',
-        'External newline shot',
-      );
-      const badHead = git(c3.projectDir, 'rev-parse', 'HEAD');
+      // Construct a commit containing a newline-named shot via Git plumbing (no illegal worktree
+      // filename on Windows) and verify restore + recovery fail closed before mutation.
+      const blobSha = execFileSync(
+        'git',
+        ['-c', 'core.hooksPath=/dev/null', 'hash-object', '-w', '--stdin'],
+        { cwd: c3.projectDir, input: '<p>External Bad</p>\n', encoding: 'utf8' },
+      ).trim();
+      const shotsTreeSha = execFileSync('git', ['-c', 'core.hooksPath=/dev/null', 'mktree', '-z'], {
+        cwd: c3.projectDir,
+        input: `100644 blob ${blobSha}\tbad\nname.html\0`,
+        encoding: 'utf8',
+      }).trim();
+      const rootEntries = execFileSync(
+        'git',
+        ['-c', 'core.hooksPath=/dev/null', 'ls-tree', '-z', c3HeadBefore],
+        { cwd: c3.projectDir, encoding: 'utf8' },
+      )
+        .split('\0')
+        .filter((entry) => entry && !entry.endsWith('\tshots'));
+      rootEntries.push(`040000 tree ${shotsTreeSha}\tshots`);
+      const rootTreeSha = execFileSync('git', ['-c', 'core.hooksPath=/dev/null', 'mktree', '-z'], {
+        cwd: c3.projectDir,
+        input: `${rootEntries.join('\0')}\0`,
+        encoding: 'utf8',
+      }).trim();
+      const badHead = execFileSync(
+        'git',
+        [
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'user.name=User',
+          '-c',
+          'user.email=user@localhost',
+          'commit-tree',
+          rootTreeSha,
+          '-p',
+          c3HeadBefore,
+          '-m',
+          'External newline shot',
+        ],
+        { cwd: c3.projectDir, encoding: 'utf8' },
+      ).trim();
+      git(c3.projectDir, 'update-ref', 'HEAD', badHead);
       c3.manager.store.saveCheckpoint({
         checkpointId: 'cp-bad-ctrl',
         revisionId: 'rev-0001-bad',
