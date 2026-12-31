@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { secondsToRationalTime } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import {
@@ -43,6 +50,8 @@ export interface SourceMonitorProps {
   readonly proxyPreparation?: ProxyPreparationApi | undefined;
   readonly controlsRef: RefObject<SourceControls | null>;
   readonly onClose: () => void;
+  /** Opens Subtitles, Transcript or Voice beside the preview. */
+  readonly panelButtons?: ReactNode;
   /** The marked part, or null for the whole source. A viewer choice: it never edits the project. */
   readonly range: SourceRange | null;
   readonly onRangeChange: (range: SourceRange | null) => void;
@@ -62,6 +71,7 @@ export function SourceMonitor({
   proxyPreparation,
   controlsRef,
   onClose,
+  panelButtons,
   range,
   onRangeChange,
   onInsert,
@@ -237,7 +247,7 @@ export function SourceMonitor({
               title={range ? t('source.addRangeTitle') : t('source.addTitle')}
               onClick={() => insert('both')}
             >
-              <PlusIcon size={14} />
+              <PlusIcon size={16} />
               {t('source.add')}
             </Button>
             {media.kind === 'video' ? (
@@ -247,18 +257,18 @@ export function SourceMonitor({
                 variant="secondary"
                 align="end"
                 triggerClassName="kator-btn--icon"
-                triggerLabel={<ChevronDownIcon size={14} />}
+                triggerLabel={<ChevronDownIcon size={16} />}
                 items={[
                   {
                     id: 'add-video-only',
                     label: t('media.insertVideoOnly'),
-                    icon: <FilmIcon size={14} />,
+                    icon: <FilmIcon size={16} />,
                     onSelect: () => insert('video'),
                   },
                   {
                     id: 'add-audio-only',
                     label: t('media.insertAudioOnly'),
-                    icon: <AudioWaveformIcon size={14} />,
+                    icon: <AudioWaveformIcon size={16} />,
                     disabled: !canInsertPart(media, 'audio'),
                     onSelect: () => insert('audio'),
                   },
@@ -267,6 +277,7 @@ export function SourceMonitor({
             ) : null}
           </span>
         ) : null}
+        {panelButtons}
         <IconButton
           size="sm"
           variant="ghost"
@@ -274,7 +285,7 @@ export function SourceMonitor({
           title={t('source.closeTitle')}
           onClick={onClose}
         >
-          <CloseIcon size={14} />
+          <CloseIcon size={16} />
         </IconButton>
       </header>
 
@@ -406,7 +417,7 @@ export function SourceMonitor({
                     title={t('source.clearRange')}
                     onClick={() => onRangeChange(null)}
                   >
-                    <CloseIcon size={14} />
+                    <CloseIcon size={16} />
                   </IconButton>
                 </>
               ) : null}

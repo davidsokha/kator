@@ -554,7 +554,7 @@ const CueRow = memo(function CueRow({
           if (!disabled) onRemove(cue.clipId);
         }}
       >
-        <TrashIcon size={14} />
+        <TrashIcon size={16} />
       </IconButton>
       {error ? (
         <InlineError className="kator-cue__note">{error}</InlineError>
@@ -1105,7 +1105,7 @@ export function CaptionsPanel({
     <div className="kator-captions" data-table={table ? 'true' : undefined}>
       <div className="kator-captions__bar">
         <Button size="sm" variant="primary" disabled={locked} onClick={startAdding}>
-          <PlusIcon size={14} />
+          <PlusIcon size={16} />
           <span>{t('captions.addAtPlayhead')}</span>
         </Button>
         {cues.length > 0 ? (
@@ -1141,7 +1141,7 @@ export function CaptionsPanel({
                   }
                   onClick={() => void translateAll()}
                 >
-                  <TranslateIcon size={14} />
+                  <TranslateIcon size={16} />
                   <span>
                     {t(
                       targetLang === 'km'
@@ -1159,7 +1159,7 @@ export function CaptionsPanel({
                 title={t('captions.style')}
                 onPressedChange={setStyleOpen}
               >
-                <SlidersIcon size={14} />
+                <SlidersIcon size={16} />
                 <span>{t('captions.style')}</span>
               </ToggleButton>
               <ToggleButton
@@ -1173,7 +1173,7 @@ export function CaptionsPanel({
                   else closeFind();
                 }}
               >
-                <SearchIcon size={14} />
+                <SearchIcon size={16} />
               </ToggleButton>
             </>
           ) : null}
@@ -1186,7 +1186,7 @@ export function CaptionsPanel({
             }
             onClick={() => fileRef.current?.click()}
           >
-            <FolderOpenIcon size={14} />
+            <FolderOpenIcon size={16} />
             <span>{t('captions.importBtn')}</span>
           </Button>
           <Button
@@ -1196,7 +1196,7 @@ export function CaptionsPanel({
             title={t('captions.exportSrtTitle')}
             onClick={saveSrt}
           >
-            <DownloadIcon size={14} />
+            <DownloadIcon size={16} />
             <span>{t('captions.saveBtn')}</span>
           </Button>
         </div>

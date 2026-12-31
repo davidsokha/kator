@@ -427,6 +427,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Preview stage, transport, zoom, safe zones, cues and transient overlays.',
   },
   {
+    name: 'PanelButtons',
+    displayName: 'PanelButtons',
+    source: 'apps/web/src/editor/PanelButtons.tsx',
+    group: 'preview',
+    summary: 'Subtitles, Transcript and Voice buttons above the preview.',
+  },
+  {
     name: 'SourceMonitor',
     displayName: 'SourceMonitor',
     source: 'apps/web/src/editor/SourceMonitor.tsx',
@@ -860,6 +867,14 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     source: 'apps/web/src/editor/DiagnosticsSettings.tsx',
     group: 'dialogs',
     summary: 'Settings section to toggle, inspect, save and clear local diagnostic logs.',
+  },
+  {
+    name: 'RuntimeResourceMonitor',
+    displayName: 'RuntimeResourceMonitor',
+    source: 'apps/web/src/editor/RuntimeResourceMonitor.tsx',
+    group: 'dialogs',
+    summary:
+      'Live Rust-backed resource monitor for Kator processes, memory, CPU, disk I/O and storage space.',
   },
   {
     name: 'TelemetryNotice',

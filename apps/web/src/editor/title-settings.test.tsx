@@ -206,8 +206,8 @@ describe('a title in the preview', () => {
       />,
     );
     expect(container.querySelectorAll('[data-picture-corner]')).toHaveLength(4);
+    expect(container.querySelectorAll('[data-picture-turn]')).toHaveLength(4);
     expect(container.querySelectorAll('[data-picture-side]')).toHaveLength(0);
-    expect(container.querySelector('.kator-transform__knob')).toBeTruthy();
     expect(container.querySelector('[data-shape-kind="rectangle"]')).toBeTruthy();
     // The mask is measured on the whole stage, twice as large around the words.
     expect(shapeRect(clipOf(view), undefined, stageOf(view))).toMatchObject({
