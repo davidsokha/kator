@@ -100,7 +100,7 @@ import { TemplateComposer, type TemplateComposerProps } from './TemplateComposer
 import { speakerColors } from './script-lines.js';
 import { planFades } from './look-planning.js';
 import { planTransitionType } from './transition-planning.js';
-import { shouldSuppressShortcut, type EditIntent } from './shortcuts.js';
+import { isTextEntryTarget, shouldSuppressShortcut, type EditIntent } from './shortcuts.js';
 import { keyframeParts } from './keyframe-view.js';
 import { TimelineKeyframes } from './TimelineKeyframes.js';
 import { Filmstrip, filmstripFrameCount, filmstripSpriteUrl } from './filmstrip.js';
@@ -2476,6 +2476,14 @@ export const TimelinePanel = memo(function TimelinePanel({
   function handleRulerPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || !project) return;
     event.preventDefault();
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      isTextEntryTarget(active) &&
+      !active.closest('[aria-modal="true"], dialog, [role="dialog"]')
+    ) {
+      bodyRef.current?.focus({ preventScroll: true });
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     scrubRef.current.active = true;
     scrubRef.current.rect = rect;
@@ -2831,6 +2839,7 @@ export const TimelinePanel = memo(function TimelinePanel({
       <div
         ref={bodyRef}
         className="kator-timeline-body"
+        tabIndex={-1}
         onKeyDown={(event) => {
           // Ctrl/Cmd+A inside the timeline selects every clip; Delete then removes them together.
           if (
