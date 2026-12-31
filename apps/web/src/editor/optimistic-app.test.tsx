@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { EditRequest, ProjectMetadata, ProposalRecord, ProviderKind } from '@kator/contracts';
 import {
+  DEFAULT_CAPTION_STYLE,
   createRationalTime,
   parseFilmComposition,
   serializeFilmComposition,
@@ -54,6 +55,16 @@ class FakeServer {
   html = serializeFilmComposition(parseFilmComposition(FILM, TB));
   revision = 1;
   refuseNext: string | null = null;
+  refuseNextCode = 'LOCKED_PROPERTY';
+  /** Optional raw reply for the next /commands request (e.g. accepted without document). */
+  rawNextCommandReply: { status: number; body: unknown } | null = null;
+  /** Optional translation response returned by POST /captions/translate. */
+  translationReply: {
+    targetLanguage: 'km' | 'en';
+    provider: string;
+    model: string;
+    cues: { id: string; text: string }[];
+  } | null = null;
   availableProviders: ProviderKind[] = [];
   providerCatalog: ProjectSnapshotResponse['providerCatalog'] = [];
   readonly received: EditRequest[] = [];
@@ -463,6 +474,16 @@ class FakeServer {
       this.checkpoints.set(this.rev, this.html);
       return json(this.snapshot());
     }
+    if (url.endsWith('/captions/translate') && init?.method === 'POST') {
+      return json(
+        this.translationReply ?? {
+          targetLanguage: 'km',
+          provider: 'codex',
+          model: 'gpt-test',
+          cues: [],
+        },
+      );
+    }
     if (url.endsWith('/commands')) {
       const request = JSON.parse(String(init?.body)) as EditRequest;
       this.received.push(request);
@@ -480,10 +501,17 @@ class FakeServer {
         response.json = () => parse().finally(markRead);
         return response;
       };
+      if (this.rawNextCommandReply) {
+        const { body, status } = this.rawNextCommandReply;
+        this.rawNextCommandReply = null;
+        return reply(body, status);
+      }
       if (this.refuseNext) {
         const message = this.refuseNext;
+        const error = this.refuseNextCode;
+        this.refuseNextCode = 'LOCKED_PROPERTY';
         this.refuseNext = null;
-        return reply({ error: 'LOCKED_PROPERTY', message }, 409);
+        return reply({ error, message }, 409);
       }
       try {
         const compiled = validateAndCompileEditBatch({
@@ -520,8 +548,19 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+function useFakeAppTimers() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+}
+
+async function tick(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
 
 // Clips are labelled with their media name, so find them by ID.
 const clip = (id: string) => document.querySelector<HTMLElement>(`[data-clip-id="${id}"]`);
@@ -598,6 +637,243 @@ describe('edits show before the server answers', () => {
       { kind: 'move', clipId: 'clip-01', trackId: 'v1', at: f(0) },
     ]);
     expect(leftOf('clip-01')).toBe(start);
+  });
+});
+
+describe('TemplateComposer acknowledgement through real App edit queue', () => {
+  async function openTitlePopover() {
+    Element.prototype.getAnimations ??= () => [];
+    render(<App />);
+    const trigger = await screen.findByRole('button', { name: 'Add title' });
+    fireEvent.click(trigger);
+    await screen.findByRole('button', { name: 'Insert at playhead' });
+  }
+
+  it('keeps single title form open with text on 409, deduplicates pending submit, disables inputs while keeping Cancel usable, and closes on retry commit', async () => {
+    await openTitlePopover();
+    const textInput = screen.getByLabelText('Title or subtitle text') as HTMLInputElement;
+    fireEvent.input(textInput, { target: { value: 'Episode One' } });
+    const submitBtn = screen.getByRole('button', {
+      name: 'Insert at playhead',
+    }) as HTMLButtonElement;
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    // Submit once and click again while deferred /commands is pending: inputs locked, Cancel enabled, no duplicate.
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(submitBtn.disabled).toBe(true);
+    expect(textInput.disabled).toBe(true);
+    expect(cancelBtn.disabled).toBe(false);
+    fireEvent.click(submitBtn);
+    expect(server.received).toHaveLength(1);
+    expect(screen.getByLabelText('Title or subtitle text')).toBeTruthy();
+
+    // 409 rolls back, re-enables editing, and preserves the user's input and error alert.
+    await server.release();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    const retryInput = screen.getByLabelText('Title or subtitle text') as HTMLInputElement;
+    expect(retryInput.value).toBe('Episode One');
+    expect(retryInput.disabled).toBe(false);
+    expect(
+      (screen.getByRole('button', { name: 'Insert at playhead' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Retry commits on HTTP 200 and closes the popover.
+    fireEvent.click(screen.getByRole('button', { name: 'Insert at playhead' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    await server.release();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Insert at playhead' })).toBeNull(),
+    );
+    expect(server.revision).toBe(2);
+  });
+
+  it('keeps title pack form open with inputs on 409 and closes only after retry commits', async () => {
+    await openTitlePopover();
+    fireEvent.click(screen.getByRole('combobox', { name: 'Title or subtitle style' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Sela opener', hidden: true }));
+    const primaryInput = (await screen.findByRole('textbox', {
+      name: 'Primary title text',
+    })) as HTMLInputElement;
+    fireEvent.input(primaryInput, { target: { value: 'សិល្បៈចម្លាក់' } });
+    const submitBtn = screen.getByRole('button', {
+      name: 'Insert at playhead',
+    }) as HTMLButtonElement;
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(submitBtn.disabled).toBe(true);
+    expect(primaryInput.disabled).toBe(true);
+    expect(cancelBtn.disabled).toBe(false);
+
+    await server.release();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    const retryPrimary = screen.getByRole('textbox', {
+      name: 'Primary title text',
+    }) as HTMLInputElement;
+    expect(retryPrimary.value).toBe('សិល្បៈចម្លាក់');
+    expect(retryPrimary.disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Insert at playhead' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    await server.release();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Insert at playhead' })).toBeNull(),
+    );
+    expect(server.revision).toBe(2);
+  });
+
+  it('waits for the combined title+whoosh /commands commit before closing', async () => {
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/sound-effect')) {
+        const soundMeta = {
+          ...metadata(server.rev),
+          assets: [
+            ...metadata(server.rev).assets,
+            {
+              assetId: 'asset-whoosh',
+              aliasPath: 'assets/originals/whoosh-low.wav',
+              locator: '/readonly/whoosh-low.wav',
+              sha256: 'b'.repeat(64),
+              duration: f(15),
+              codec: 'pcm_s16le',
+              readOnly: true,
+            },
+          ],
+        };
+        return json({
+          result: { metadata: soundMeta, document: parseFilmComposition(server.html, TB) },
+          importedIds: ['asset-whoosh'],
+          existingIds: [],
+          relinkedIds: [],
+          unreadable: [],
+          refusedLogos: [],
+          logosWithText: [],
+        });
+      }
+      return server.fetch(input, init);
+    });
+
+    await openTitlePopover();
+    fireEvent.input(screen.getByLabelText('Title or subtitle text'), {
+      target: { value: 'Whoosh Title' },
+    });
+    fireEvent.click(screen.getByRole('combobox', { name: 'How the title enters' }));
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Slide in from the right', hidden: true }),
+    );
+    fireEvent.click(await screen.findByRole('switch', { name: 'Add a soft whoosh' }));
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    const submitBtn = screen.getByRole('button', {
+      name: 'Insert at playhead',
+    }) as HTMLButtonElement;
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(submitBtn.disabled).toBe(true);
+    expect(screen.getByLabelText('Title or subtitle text')).toBeTruthy();
+
+    await server.release();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Whoosh Title',
+    );
+  });
+
+  it('closes and resets the title composer draft across project switch while preserving same-project drafts', async () => {
+    let openName: 'one' | 'two' = 'one';
+    const proj2Html = serializeFilmComposition(parseFilmComposition(FILM, TB));
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    let proj2Commands = 0;
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/library/open')) {
+        const body = JSON.parse(String(init?.body)) as { path: string };
+        openName = body.path.endsWith('/two') ? 'two' : 'one';
+        return json({ projectId: openName === 'one' ? 'proj-1' : 'proj-2' });
+      }
+      if (url.endsWith('/api/library')) {
+        return json({
+          projectId: openName === 'one' ? 'proj-1' : 'proj-2',
+          projectPath: `/p/${openName}`,
+          projectsDir: '/p',
+          projects: ['one', 'two'].map((name) => ({
+            path: `/p/${name}`,
+            name,
+            openedAt: '2026-12-30T10:00:00Z',
+            available: true,
+          })),
+          backgroundAgents: [],
+        });
+      }
+      if (url.endsWith('/api/projects/proj-2') && (init?.method ?? 'GET') === 'GET') {
+        return json({
+          metadata: { ...metadata('rev-0001'), projectId: 'proj-2', name: 'Project Two' },
+          document: parseFilmComposition(proj2Html, TB),
+          checkpoints: [],
+          proposals: [],
+          sessions: [],
+          availableProviders: [],
+          unreconciledJournals: [],
+        });
+      }
+      if (url.endsWith('/api/projects/proj-2/commands')) {
+        proj2Commands += 1;
+        return json({ error: 'STALE_REVISION', message: 'unexpected' }, 409);
+      }
+      return server.fetch(input, init);
+    });
+
+    await openTitlePopover();
+    const textInput = screen.getByLabelText('Title or subtitle text') as HTMLInputElement;
+    fireEvent.input(textInput, { target: { value: 'Project One Secret' } });
+
+    // Same-project refresh must preserve the open composer draft.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Project One Secret',
+    );
+
+    // Switch to Project Two: composer must close so Project One's draft cannot leak or submit.
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }));
+    const projTwoBtn = await waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('.kator-start__project[title="/p/two"]');
+      if (!el) throw new Error('missing project two button');
+      return el;
+    });
+    fireEvent.click(projTwoBtn);
+    await screen.findByRole('button', { name: /Project Two/ });
+
+    expect(screen.queryByLabelText('Title or subtitle text')).toBeNull();
+    expect(proj2Commands).toBe(0);
+
+    // Re-opening Add title on Project Two must start clean with no carried-over text.
+    fireEvent.click(await screen.findByRole('button', { name: 'Add title' }));
+    const freshInput = (await screen.findByLabelText('Title or subtitle text')) as HTMLInputElement;
+    expect(freshInput.value).toBe('');
   });
 });
 
@@ -784,35 +1060,65 @@ describe('edits of a turn in this chat', () => {
   it.each(['full', 'propose'] as const)(
     'goes on when another project is opened, in %s mode',
     async (mode) => {
-      const { state, answered, row, open } = withSecondProject();
-      await startTurn(mode);
-      state.away = 'working';
-      await open('two');
-      expect(row('one').textContent).toContain('Working');
-      expect(screen.queryByRole('button', { name: 'Stop the agent' })).toBeNull();
-
-      server.askToExport();
-      state.away = 'waiting';
-      if (mode === 'full') {
-        await waitFor(() => expect(answered).toHaveBeenCalledOnce(), { timeout: 4000 });
-      } else {
-        await waitFor(() => expect(row('one').textContent).toContain('Needs approval'), {
-          timeout: 4000,
+      const { state, answered, row } = withSecondProject();
+      useFakeAppTimers();
+      try {
+        localStorage.setItem('kator.agent.editMode', mode);
+        server.answersAgent = true;
+        server.holdsTurns = true;
+        server.availableProviders = ['codex'];
+        server.providerCatalog = [
+          { provider: 'codex', models: [{ id: 'large', label: 'large', reasoningEfforts: [] }] },
+        ];
+        render(<App />);
+        await tick(20);
+        expect(clip('clip-02')).not.toBeNull();
+        fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+        fireEvent.change(screen.getByRole('textbox', { name: 'Message the agent' }), {
+          target: { value: 'cut it' },
         });
-        expect(answered).not.toHaveBeenCalled();
-      }
-      server.exportAsked = false;
-      server.finishWithEdit('prop-1');
-      state.away = null;
-      await waitFor(() => expect(row('one').textContent).toContain('Done'), { timeout: 4000 });
-      expect(server.rev).toBe('rev-0001');
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+        await tick(20);
+        expect(screen.getByRole('button', { name: 'Stop the agent' })).toBeTruthy();
 
-      await open('one');
-      await screen.findByText('Reply 1');
-      expect(row('one').textContent).not.toContain('Done');
-      if (mode === 'full') await waitFor(() => expect(clip('clip-02')).toBeNull());
-      else await waitFor(() => expect(card()).not.toBeNull());
-      expect(server.rev).toBe(mode === 'full' ? 'rev-0002' : 'rev-0001');
+        state.away = 'working';
+        expect(row('two')?.disabled).toBe(false);
+        fireEvent.click(row('two'));
+        await tick(20);
+        expect(row('two').getAttribute('aria-current')).toBe('true');
+        expect(row('one').textContent).toContain('Working');
+        expect(screen.queryByRole('button', { name: 'Stop the agent' })).toBeNull();
+
+        server.askToExport();
+        state.away = 'waiting';
+        await tick(1500);
+        if (mode === 'full') {
+          await tick(1500);
+          expect(answered).toHaveBeenCalledOnce();
+        } else {
+          expect(row('one').textContent).toContain('Needs approval');
+          expect(answered).not.toHaveBeenCalled();
+        }
+        server.exportAsked = false;
+        server.finishWithEdit('prop-1');
+        state.away = null;
+        await tick(1500);
+        expect(row('one').textContent).toContain('Done');
+        expect(server.rev).toBe('rev-0001');
+
+        expect(row('one')?.disabled).toBe(false);
+        fireEvent.click(row('one'));
+        await tick(20);
+        expect(row('one').getAttribute('aria-current')).toBe('true');
+        expect(screen.getByText('Reply 1')).toBeTruthy();
+        expect(row('one').textContent).not.toContain('Done');
+        if (mode === 'full') expect(clip('clip-02')).toBeNull();
+        else expect(card()).not.toBeNull();
+        expect(server.rev).toBe(mode === 'full' ? 'rev-0002' : 'rev-0001');
+      } finally {
+        cleanup();
+        vi.useRealTimers();
+      }
     },
     15_000,
   );
@@ -1391,12 +1697,31 @@ describe('a turn that is still going, stops or fails', () => {
   });
 
   it('shows a lost connection only while it lasts', async () => {
-    await startTurn();
-    server.failingChecks = 9;
-    expect((await screen.findByRole('alert', {}, { timeout: 3000 })).textContent).toBe(
-      'TEST: Connection lost',
-    );
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull(), { timeout: 3000 });
+    window.localStorage.clear();
+    server.answersAgent = true;
+    server.holdsTurns = true;
+    server.availableProviders = ['claude'];
+    useFakeAppTimers();
+    try {
+      render(<App />);
+      await tick(20);
+      expect(clip('clip-01')).not.toBeNull();
+      fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+      write('make a reel');
+      await tick(20);
+      expect(screen.getByRole('button', { name: 'Stop the agent' })).toBeTruthy();
+
+      server.failingChecks = 9;
+      await tick(180 * 4);
+      expect(screen.queryByRole('alert')).toBeNull();
+      await tick(180);
+      expect(screen.getByRole('alert').textContent).toBe('TEST: Connection lost');
+      await tick(180 * 5);
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -1481,5 +1806,648 @@ describe('a video started from a prompt on Home', () => {
     await waitFor(async () => expect(await chatBox()).toHaveProperty('value', PROMPT));
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(server.prompts).toEqual([]);
+  });
+});
+
+describe('Apply translation acknowledgement through real App edit queue', () => {
+  function seedCaptionProject() {
+    const compiled = validateAndCompileEditBatch({
+      html: server.html,
+      metadata: metadata(server.rev),
+      currentRevision: server.rev,
+      request: {
+        projectId: 'proj-1',
+        baseRevision: server.rev,
+        requestId: 'seed-captions',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'setCaptions',
+            trackId: 't-captions',
+            style: DEFAULT_CAPTION_STYLE,
+            cues: [{ clipId: 'c1', startMs: 0, endMs: 2000, text: 'Hello world' }],
+          },
+        ],
+      },
+    });
+    server.html = compiled.nextHtml;
+    server.availableProviders = ['codex'];
+    server.providerCatalog = [
+      {
+        provider: 'codex',
+        models: [{ id: 'gpt-test', label: 'GPT Test', isDefault: true, reasoningEfforts: [] }],
+      },
+    ];
+    server.translationReply = {
+      targetLanguage: 'km',
+      provider: 'codex',
+      model: 'gpt-test',
+      cues: [{ id: 'c1', text: 'សួស្តីពិភពលោក' }],
+    };
+  }
+
+  async function openSubtitlesAndTranslate() {
+    render(<App />);
+    const tab = await screen.findByRole('button', { name: 'Subtitles' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    const translateBtn = await screen.findByRole('button', { name: 'Translate to Khmer' });
+    fireEvent.click(translateBtn);
+    const applyBtn = (await screen.findByRole('button', {
+      name: 'Apply translation',
+    })) as HTMLButtonElement;
+    return applyBtn;
+  }
+
+  it('shows optimistic edit while pending, rolls back on 409 preserving preview, and commits on retry', async () => {
+    seedCaptionProject();
+    const applyBtn = await openSubtitlesAndTranslate();
+    const captionInput = () => screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+    expect(captionInput().value).toBe('Hello world');
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    // Click Apply translation: optimistic update appears immediately, NO premature success notice, button disabled.
+    fireEvent.click(applyBtn);
+    await waitFor(() => expect(captionInput().value).toBe('សួស្តីពិភពលោក'));
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(applyBtn.disabled).toBe(true);
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+
+    // Server returns 409: optimistic update rolls back, preview stays preserved, error displays, retry enabled.
+    await server.release();
+    await waitFor(() => expect(captionInput().value).toBe('Hello world'));
+    expect(await screen.findByText(/Base revision "rev-0001" is stale/i)).toBeTruthy();
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Apply translation' })).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Apply translation' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Retry succeeds: optimistic update appears, success banner waits for HTTP 200 commit, preview clears.
+    fireEvent.click(screen.getByRole('button', { name: 'Apply translation' }));
+    await waitFor(() => expect(captionInput().value).toBe('សួស្តីពិភពលោក'));
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+
+    await server.release();
+    expect(await screen.findByText(/Translated 1 lines to Khmer with gpt-test/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Apply translation' })).toBeNull();
+    expect(captionInput().value).toBe('សួស្តីពិភពលោក');
+    expect(server.revision).toBe(2);
+  });
+
+  it('rejects Apply translation on preflight refusal while an earlier edit is still saving', async () => {
+    seedCaptionProject();
+    render(<App />);
+    // Select clip-02 before opening Subtitles so deleting it does not switch away from the panel.
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    fireEvent.click(clip('clip-02')!);
+    const tab = await screen.findByRole('button', { name: 'Subtitles' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    fireEvent.click(await screen.findByRole('button', { name: 'Translate to Khmer' }));
+    const applyBtn = (await screen.findByRole('button', {
+      name: 'Apply translation',
+    })) as HTMLButtonElement;
+    const subtitles = () => within(screen.getByRole('region', { name: 'Subtitles' }));
+    const captionInput = () => subtitles().getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+
+    // Start an unrelated deletion (no command inverse) that will be refused so rev-0001 stays current.
+    server.refuseNext = 'Property "delete" on clip "clip-02" is manually locked';
+    press('Delete');
+    await waitFor(() => expect(server.pending).toBe(1));
+
+    // Clicking Apply translation while the earlier edit has no inverse triggers preflight refusal.
+    fireEvent.click(applyBtn);
+    expect(
+      await subtitles().findByText(
+        /Wait for the previous edit to finish saving before editing again\./i,
+      ),
+    ).toBeTruthy();
+    expect(subtitles().queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+    expect(captionInput().value).toBe('Hello world');
+    expect(server.received).toHaveLength(1);
+    expect(
+      (subtitles().getByRole('button', { name: 'Apply translation' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+
+    // Once the refused deletion finishes and rolls back, retry Apply translation against rev-0001.
+    await server.release();
+    await waitFor(() => expect(server.pending).toBe(0));
+    fireEvent.click(subtitles().getByRole('button', { name: 'Apply translation' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    await server.release();
+    expect(await subtitles().findByText(/Translated 1 lines to Khmer with gpt-test/i)).toBeTruthy();
+    expect(captionInput().value).toBe('សួស្តីពិភពលោក');
+    expect(server.revision).toBe(2);
+  });
+
+  it('rejects Apply translation when the server replies without updated project state', async () => {
+    seedCaptionProject();
+    const applyBtn = await openSubtitlesAndTranslate();
+    const captionInput = () => screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+
+    server.rawNextCommandReply = { status: 200, body: { ok: true } };
+    fireEvent.click(applyBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+
+    await server.release();
+    expect(await screen.findByText(/did not return the updated project state/i)).toBeTruthy();
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: 'Apply translation' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    // Refreshes from the server instead of claiming the unconfirmed optimistic text committed.
+    await waitFor(() => expect(captionInput().value).toBe('Hello world'));
+  });
+
+  it('settles cleanly on unmount without throwing when the deferred server reply later resolves', async () => {
+    seedCaptionProject();
+    const { unmount } = render(<App />);
+    const tab = await screen.findByRole('button', { name: 'Subtitles' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    fireEvent.click(await screen.findByRole('button', { name: 'Translate to Khmer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply translation' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+
+    unmount();
+    await server.release();
+    expect(server.received).toHaveLength(1);
+  });
+
+  it('keeps non-translation subtitle edits fire-and-forget on 409 without unhandled rejections', async () => {
+    const compiled = validateAndCompileEditBatch({
+      html: server.html,
+      metadata: metadata(server.rev),
+      currentRevision: server.rev,
+      request: {
+        projectId: 'proj-1',
+        baseRevision: server.rev,
+        requestId: 'seed-bilingual',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'setCaptions',
+            trackId: 't-captions',
+            style: DEFAULT_CAPTION_STYLE,
+            cues: [
+              {
+                clipId: 'c1',
+                startMs: 0,
+                endMs: 2000,
+                text: 'សួស្តី',
+                originalText: 'Hello',
+              },
+            ],
+          },
+        ],
+      },
+    });
+    server.html = compiled.nextHtml;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      render(<App />);
+      const tab = await screen.findByRole('button', { name: 'Subtitles' });
+      if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+      const captionInput = () => screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+      expect(captionInput().value).toBe('សួស្តី');
+
+      server.refuseNextCode = 'STALE_REVISION';
+      server.refuseNext = 'Base revision "rev-0001" is stale';
+      fireEvent.click(screen.getByRole('button', { name: 'Original' }));
+      await waitFor(() => expect(captionInput().value).toBe('Hello'));
+
+      await server.release();
+      await waitFor(() => expect(captionInput().value).toBe('សួស្តី'));
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('does not strand project B edits, leak stale refresh, or fail B when project A finishes after switch', async () => {
+    seedCaptionProject();
+    HTMLElement.prototype.showPopover ??= () => {};
+    HTMLElement.prototype.hidePopover ??= () => {};
+    localStorage.setItem('kator.projects.sidebar.open.v1', 'true');
+
+    const compileWithCaption = (projectId: string, rev: string, text: string) =>
+      validateAndCompileEditBatch({
+        html: serializeFilmComposition(parseFilmComposition(FILM, TB)),
+        metadata: { ...metadata(rev), projectId, name: projectId },
+        currentRevision: rev,
+        request: {
+          projectId,
+          baseRevision: rev,
+          requestId: `seed-${projectId}`,
+          actor: 'human',
+          commands: [
+            {
+              kind: 'setCaptions',
+              trackId: 't-captions',
+              style: DEFAULT_CAPTION_STYLE,
+              cues: [{ clipId: 'c1', startMs: 0, endMs: 2000, text }],
+            },
+          ],
+        },
+      }).nextHtml;
+
+    let openName = 'one';
+    let proj2Html = compileWithCaption('proj-2', 'rev-0001', 'Hello two');
+    let proj2Rev = 1;
+    const revStr = (n: number) => `rev-${String(n).padStart(4, '0')}`;
+    const snapFor = (projectId: string, html: string, rev: number) => ({
+      metadata: { ...metadata(revStr(rev)), projectId, name: projectId },
+      document: parseFilmComposition(html, TB),
+      checkpoints: [],
+      proposals: [],
+      sessions: [],
+      availableProviders: ['codex'] as ProviderKind[],
+      providerCatalog: server.providerCatalog,
+      unreconciledJournals: [],
+    });
+
+    let releaseOpen!: () => void;
+    let releaseCmdA!: () => void;
+    let releaseCmdB!: () => void;
+    const cmdRequests: string[] = [];
+    const proj1GetsAfterSwitch: string[] = [];
+    let switched = false;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/library/open')) {
+        await new Promise<void>((resolve) => {
+          releaseOpen = resolve;
+        });
+        openName = 'two';
+        switched = true;
+        return json({ projectId: 'proj-2' });
+      }
+      if (url.endsWith('/api/library')) {
+        return json({
+          projectId: openName === 'one' ? 'proj-1' : 'proj-2',
+          projectPath: `/p/${openName}`,
+          projectsDir: '/p',
+          projects: ['one', 'two'].map((name) => ({
+            path: `/p/${name}`,
+            name,
+            openedAt: '2026-12-30T10:00:00Z',
+            available: true,
+          })),
+          backgroundAgents: [],
+        });
+      }
+      if (url.endsWith('/api/projects/proj-1') && (init?.method ?? 'GET') === 'GET') {
+        if (switched) proj1GetsAfterSwitch.push(url);
+        return json(snapFor('proj-1', server.html, server.revision));
+      }
+      if (url.endsWith('/api/projects/proj-2') && (init?.method ?? 'GET') === 'GET') {
+        return json(snapFor('proj-2', proj2Html, proj2Rev));
+      }
+      if (url.endsWith('/api/projects/proj-1/commands')) {
+        cmdRequests.push('proj-1');
+        await new Promise<void>((resolve) => {
+          releaseCmdA = resolve;
+        });
+        return json({ error: 'STALE_REVISION', message: 'OLD_PROJECT_FAILURE' }, 409);
+      }
+      if (url.endsWith('/api/projects/proj-2/commands')) {
+        const req = JSON.parse(String(init?.body)) as EditRequest;
+        cmdRequests.push('proj-2');
+        await new Promise<void>((resolve) => {
+          releaseCmdB = resolve;
+        });
+        const compiled = validateAndCompileEditBatch({
+          html: proj2Html,
+          metadata: { ...metadata(revStr(proj2Rev)), projectId: 'proj-2', name: 'proj-2' },
+          currentRevision: revStr(proj2Rev),
+          request: req,
+        });
+        proj2Html = compiled.nextHtml;
+        proj2Rev += 1;
+        return json({
+          revisionId: revStr(proj2Rev),
+          metadata: { ...metadata(revStr(proj2Rev)), projectId: 'proj-2', name: 'proj-2' },
+          document: parseFilmComposition(proj2Html, TB),
+          filmHtml: proj2Html,
+          deduplicated: false,
+        });
+      }
+      return server.fetch(input, init);
+    });
+
+    try {
+      const applyA = await openSubtitlesAndTranslate();
+
+      // Begin opening project B while A's queue is empty (passes assertCanSwitchProject).
+      const twoBtn = () =>
+        document.querySelector<HTMLButtonElement>('.kator-start__project[title="/p/two"]');
+      await waitFor(() => expect(twoBtn()?.disabled).toBe(false));
+      fireEvent.click(twoBtn()!);
+      await waitFor(() => expect(releaseOpen).toBeTypeOf('function'));
+
+      // While openProject is still pending, submit A1 on project A.
+      fireEvent.click(applyA);
+      await waitFor(() => expect(cmdRequests).toEqual(['proj-1']));
+
+      // Complete openProject so showOpenedProject('proj-2') runs while A1 is still in flight.
+      await act(async () => {
+        releaseOpen();
+      });
+      await waitFor(() =>
+        expect((screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement).value).toBe(
+          'Hello two',
+        ),
+      );
+
+      // Queue B1 on project B while A1 is still hanging on the wire.
+      fireEvent.click(await screen.findByRole('button', { name: 'Translate to Khmer' }));
+      const applyB = (await screen.findByRole('button', {
+        name: 'Apply translation',
+      })) as HTMLButtonElement;
+      fireEvent.click(applyB);
+      // B1 must start immediately and not be stranded behind A1's processing flag.
+      await waitFor(() => expect(cmdRequests).toEqual(['proj-1', 'proj-2']));
+      expect(applyB.disabled).toBe(true);
+
+      // Release A1 with a late 409; it must not fail B, clear B's pending button, or refresh proj-1.
+      await act(async () => {
+        releaseCmdA();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(screen.queryByText(/OLD_PROJECT_FAILURE/i)).toBeNull();
+      expect(proj1GetsAfterSwitch).toEqual([]);
+      expect(applyB.disabled).toBe(true);
+
+      // Release B1 with 200; B1 commits cleanly on proj-2.
+      await act(async () => {
+        releaseCmdB();
+      });
+      expect(await screen.findByText(/Translated 1 lines to Khmer with gpt-test/i)).toBeTruthy();
+      expect((screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement).value).toBe(
+        'សួស្តីពិភពលោក',
+      );
+      expect(proj2Rev).toBe(2);
+      expect(proj1GetsAfterSwitch).toEqual([]);
+    } finally {
+      localStorage.removeItem('kator.projects.sidebar.open.v1');
+    }
+  });
+});
+
+describe('TranscriptPanel add acknowledgement through real App edit queue', () => {
+  it('waits for commit, hides added actions on 409, surfaces error, and succeeds on retry', async () => {
+    const trId = 'tr-0123456789abcdef';
+    const msTime = (v: number) => createRationalTime(String(v), 1000, 1);
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/projects/proj-1/transcripts')) {
+        return json({
+          transcripts: [
+            {
+              transcriptId: trId,
+              assetId: 'asset-a',
+              origin: { kind: 'external-file', format: 'srt', sourceName: 'ep1.srt' },
+              language: { tag: 'en', basis: 'user' },
+              cueCount: 1,
+              dropped: 0,
+              supersedes: null,
+              status: 'current',
+              acquiredAt: '2026-12-14T00:00:00.000Z',
+            },
+          ],
+        });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trId}/review`)) {
+        return json({
+          status: 'current',
+          review: {
+            schemaVersion: 'kator.transcript-review.v1',
+            transcriptId: trId,
+            baseContentHash: 'c'.repeat(64),
+            version: 1,
+            cues: { 'cue-00001': { status: 'reviewed' } },
+          },
+        });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trId}`)) {
+        return json({
+          status: 'current',
+          transcript: {
+            schemaVersion: 'kator.source-transcript.v1',
+            transcriptId: trId,
+            supersedes: null,
+            asset: { assetId: 'asset-a', sha256: 'a'.repeat(64) },
+            origin: {
+              kind: 'external-file',
+              fileSha256: 'b'.repeat(64),
+              format: 'srt',
+              offset: null,
+              parserVersion: 'p1',
+            },
+            language: { tag: 'en', basis: 'user' },
+            timePrecision: { rateNumerator: 1000, rateDenominator: 1 },
+            cues: [
+              {
+                cueId: 'cue-00001',
+                ordinal: 0,
+                start: msTime(1000),
+                end: msTime(2000),
+                text: 'Transcript line',
+                speaker: null,
+              },
+            ],
+            report: { dropped: 0, ignoredConstructs: {}, warnings: [], truncated: false },
+            contentHash: 'c'.repeat(64),
+          },
+        });
+      }
+      return server.fetch(input, init);
+    });
+
+    render(<App />);
+    const tab = await screen.findByRole('button', { name: 'Transcript' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    const list = await screen.findByRole('list', { name: 'Transcripts' });
+    fireEvent.click(within(list).getByRole('button', { name: /^ep1\.srt/ }));
+    const addBtn = (await screen.findByRole('button', {
+      name: 'Add 1 subtitle',
+    })) as HTMLButtonElement;
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    // Click Add 1 subtitle: while deferred /commands is pending, no false success or added actions.
+    fireEvent.click(addBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(addBtn.disabled).toBe(true);
+    expect(screen.queryByText(/1 subtitle added/i)).toBeNull();
+    expect(screen.queryByText(/already/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Subtitles' })).toBeNull();
+
+    // Server refuses with 409: error shown, no false success, retry stays available.
+    await server.release();
+    expect(await screen.findByText(/Base revision "rev-0001" is stale/i)).toBeTruthy();
+    expect(screen.queryByText(/1 subtitle added/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Subtitles' })).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: 'Add 1 subtitle' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Retry commits on HTTP 200 and only then displays success summary and added actions.
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 subtitle' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(screen.queryByText(/1 subtitle added/i)).toBeNull();
+    await server.release();
+    expect(await screen.findByText(/1 subtitle added/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open Subtitles' })).toBeTruthy();
+    expect(server.revision).toBe(2);
+  });
+
+  it('invalidates deferred apply when switching to another transcript in the same project', async () => {
+    const trA = 'tr-0123456789abcdea';
+    const trB = 'tr-0123456789abcdeb';
+    const msTime = (v: number) => createRationalTime(String(v), 1000, 1);
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    const makeTranscript = (id: string, cueId: string, text: string, startMs = 1000) => ({
+      schemaVersion: 'kator.source-transcript.v1',
+      transcriptId: id,
+      supersedes: null,
+      asset: { assetId: 'asset-a', sha256: 'a'.repeat(64) },
+      origin: {
+        kind: 'external-file',
+        fileSha256: 'b'.repeat(64),
+        format: 'srt',
+        offset: null,
+        parserVersion: 'p1',
+      },
+      language: { tag: 'en', basis: 'user' },
+      timePrecision: { rateNumerator: 1000, rateDenominator: 1 },
+      cues: [
+        {
+          cueId,
+          ordinal: 0,
+          start: msTime(startMs),
+          end: msTime(startMs + 1000),
+          text,
+          speaker: null,
+        },
+      ],
+      report: { dropped: 0, ignoredConstructs: {}, warnings: [], truncated: false },
+      contentHash: 'c'.repeat(64),
+    });
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/projects/proj-1/transcripts')) {
+        return json({
+          transcripts: [
+            {
+              transcriptId: trA,
+              assetId: 'asset-a',
+              origin: { kind: 'external-file', format: 'srt', sourceName: 'ep1.srt' },
+              language: { tag: 'en', basis: 'user' },
+              cueCount: 1,
+              dropped: 0,
+              supersedes: null,
+              status: 'current',
+              acquiredAt: '2026-12-14T00:00:00.000Z',
+            },
+            {
+              transcriptId: trB,
+              assetId: 'asset-a',
+              origin: { kind: 'external-file', format: 'srt', sourceName: 'ep2.srt' },
+              language: { tag: 'en', basis: 'user' },
+              cueCount: 1,
+              dropped: 0,
+              supersedes: null,
+              status: 'current',
+              acquiredAt: '2026-12-14T00:01:00.000Z',
+            },
+          ],
+        });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trA}/review`)) {
+        return json({
+          status: 'current',
+          review: {
+            schemaVersion: 'kator.transcript-review.v1',
+            transcriptId: trA,
+            baseContentHash: 'c'.repeat(64),
+            version: 1,
+            cues: { 'cue-a': { status: 'reviewed' } },
+          },
+        });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trB}/review`)) {
+        return json({
+          status: 'current',
+          review: {
+            schemaVersion: 'kator.transcript-review.v1',
+            transcriptId: trB,
+            baseContentHash: 'c'.repeat(64),
+            version: 1,
+            cues: { 'cue-b': { status: 'reviewed' } },
+          },
+        });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trA}`)) {
+        return json({ status: 'current', transcript: makeTranscript(trA, 'cue-a', 'Line A') });
+      }
+      if (url.endsWith(`/api/projects/proj-1/transcripts/${trB}`)) {
+        return json({
+          status: 'current',
+          transcript: makeTranscript(trB, 'cue-b', 'Line B', 4500),
+        });
+      }
+      return server.fetch(input, init);
+    });
+
+    render(<App />);
+    const tab = await screen.findByRole('button', { name: 'Transcript' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    const list = await screen.findByRole('list', { name: 'Transcripts' });
+    fireEvent.click(within(list).getByRole('button', { name: /^ep1\.srt/ }));
+    const addA = (await screen.findByRole('button', {
+      name: 'Add 1 subtitle',
+    })) as HTMLButtonElement;
+
+    // Start deferred apply on transcript A.
+    fireEvent.click(addA);
+    await waitFor(() => expect(server.pending).toBe(1));
+
+    // Switch to transcript B while A's commit is still in flight.
+    fireEvent.click(within(list).getByRole('button', { name: /^ep2\.srt/ }));
+    await waitFor(() => expect(screen.getByText(/Line B/i)).toBeTruthy());
+
+    // Transcript B's Add button must not stay disabled by A's pending apply.
+    const addB = screen.getByRole('button', { name: 'Add 1 subtitle' });
+    expect((addB as HTMLButtonElement).disabled).toBe(false);
+
+    // Late completion of A must not show success notice or Open Subtitles action on B.
+    await server.release();
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByText(/1 subtitle added/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Subtitles' })).toBeNull();
   });
 });

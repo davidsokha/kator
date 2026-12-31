@@ -327,3 +327,74 @@ test('a reviewed transcript survives cache cleanup, a restart and a missing subt
     }
   });
 });
+
+test('filters cues to placed timeline clips by keyboard without creating a revision', async ({
+  page,
+}) => {
+  await withProject(async (project) => {
+    const snap = await project.snapshot();
+    const firstVideoClip = snap.document.tracks
+      .flatMap((track) => track.clips)
+      .find((clip) => clip.tag === 'video');
+    expect(firstVideoClip).toBeTruthy();
+
+    const trimStatus = await project.postEdit(snap.metadata.activeRevision, [
+      {
+        kind: 'trim',
+        clipId: firstVideoClip!.id,
+        sourceIn: { ticks: '30', rateNumerator: 30, rateDenominator: 1 },
+        sourceOut: { ticks: '90', rateNumerator: 30, rateDenominator: 1 },
+      },
+    ]);
+    expect(trimStatus).toBe(200);
+    const trimmedRevision = await project.revision();
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openTranscriptTab(page);
+    await readSubtitleFile(page);
+    await openReview(page);
+
+    const toggle = page.getByRole('button', { name: 'In timeline 3' });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByLabel('Text at 0:03.60')).toBeVisible();
+
+    // Kator intentionally binds Space to play/pause even on buttons; Enter activates the toggle.
+    await toggle.focus();
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByLabel('Text at 0:00.50')).toBeVisible();
+    await expect(page.getByLabel('Text at 0:02.60')).toBeVisible();
+    await expect(page.getByLabel('Text at 0:03.60')).toHaveCount(0);
+    expect(await project.revision()).toBe(trimmedRevision);
+
+    const shots = process.env['KATOR_E2E_SHOTS'];
+    if (shots) {
+      fs.mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: path.join(shots, 'transcript-in-timeline-1280x800.png') });
+    }
+
+    const overflowStandard = await page.evaluate(() => {
+      const root = document.querySelector('#panel-transcript') as HTMLElement;
+      return root.scrollWidth - root.clientWidth;
+    });
+    expect(overflowStandard).toBe(0);
+
+    await page.setViewportSize({ width: 900, height: 670 });
+    await expect(toggle).toBeVisible();
+    const overflowCompact = await page.evaluate(() => {
+      const root = document.querySelector('#panel-transcript') as HTMLElement;
+      return root.scrollWidth - root.clientWidth;
+    });
+    expect(overflowCompact).toBe(0);
+    if (shots) {
+      await page.screenshot({ path: path.join(shots, 'transcript-in-timeline-900x670.png') });
+    }
+
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByLabel('Text at 0:03.60')).toBeVisible();
+    expect(await project.revision()).toBe(trimmedRevision);
+  });
+});

@@ -2,14 +2,17 @@ import { relative } from 'node:path';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
 import { weightedShards } from './scripts/weighted-shards.mjs';
 import durations from './scripts/server-durations.json' with { type: 'json' };
+import win32Durations from './scripts/server-durations-win32.json' with { type: 'json' };
 import { configDefaults, defineConfig } from 'vitest/config';
+
+const serverDurations = process.platform === 'win32' ? win32Durations : durations;
 
 class ServerSequencer extends BaseSequencer {
   override async shard(files: TestSpecification[]) {
     const { root, shard } = this.ctx.config;
     if (!shard) return files;
     const paths = files.map((file) => relative(root, file.moduleId).replaceAll('\\', '/'));
-    const selected = new Set(weightedShards(paths, shard.count, durations)[shard.index - 1]);
+    const selected = new Set(weightedShards(paths, shard.count, serverDurations)[shard.index - 1]);
     return files.filter((_, index) => selected.has(paths[index]));
   }
 }
