@@ -33,15 +33,15 @@ export function IconsPage() {
             <span>KatorMark</span>
           </div>
           <div className="kator-gallery__brand-mark">
-            <ProviderIcon provider="claude" size={18} />
+            <ProviderIcon provider="claude" size={16} />
             <span>ProviderIcon · claude</span>
           </div>
           <div className="kator-gallery__brand-mark">
-            <ProviderIcon provider="codex" size={18} />
+            <ProviderIcon provider="codex" size={16} />
             <span>ProviderIcon · codex</span>
           </div>
           <div className="kator-gallery__brand-mark">
-            <ProviderIcon provider="other" size={18} />
+            <ProviderIcon provider="other" size={16} />
             <span>ProviderIcon · fallback</span>
           </div>
         </div>

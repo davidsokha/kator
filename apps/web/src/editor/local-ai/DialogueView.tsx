@@ -318,14 +318,14 @@ export function DialogueView({
           aria-controls="kator-la-character-rail"
           title={railOpen ? 'Collapse character controls' : 'Show character controls'}
         >
-          <PanelRightIcon size={14} />
+          <PanelRightIcon size={16} />
           <span>
             Character
             {selectedCharacter ? ` · ${selectedCharacter.name}` : ''}
           </span>
         </ToggleButton>
         <Button size="sm" variant="secondary" onClick={onOpenTranslation}>
-          <TranslateIcon size={14} />
+          <TranslateIcon size={16} />
           Translate…
         </Button>
       </div>
@@ -598,7 +598,7 @@ export function DialogueView({
                     disabled={!selectedCharacter.voiceId}
                     onClick={() => onPreviewVoice(selectedCharacter.id)}
                   >
-                    <VolumeIcon size={14} />
+                    <VolumeIcon size={16} />
                     {playingVoiceId === selectedCharacter.id ? 'Playing sample…' : 'Preview voice'}
                   </Button>
                   <Button
@@ -620,7 +620,7 @@ export function DialogueView({
                     }
                     onClick={() => onGenerateCharacter(selectedCharacter.id)}
                   >
-                    <PlayIcon size={14} />
+                    <PlayIcon size={16} />
                     Generate lines
                   </Button>
                   <DropdownMenu
@@ -729,7 +729,7 @@ export function DialogueView({
               }
               onClick={onGenerateMissing}
             >
-              <PlusIcon size={14} />
+              <PlusIcon size={16} />
               Generate missing ({missingCount})
             </Button>
             <Button

@@ -952,7 +952,7 @@ export function Modal({
             title={t('common.closeEsc')}
             onClick={onClose}
           >
-            <CloseIcon size={18} />
+            <CloseIcon size={16} />
           </IconButton>
         </header>
         <div className="kator-modal__body">{children}</div>

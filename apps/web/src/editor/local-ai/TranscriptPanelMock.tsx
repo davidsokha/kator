@@ -205,7 +205,7 @@ export function TranscriptPanelMock({
                 disabled={sampleState === 'running'}
                 onClick={onTestSample}
               >
-                <PlayIcon size={14} />
+                <PlayIcon size={16} />
                 {sampleState === 'running' ? 'Testing…' : 'Test sample'}
               </Button>
               <Button size="sm" variant="ghost" onClick={onResetOcrRegion}>
@@ -222,7 +222,7 @@ export function TranscriptPanelMock({
                 </div>
                 <div className="kator-la-sample__copy">
                   <span className="kator-la-sample__title">
-                    <CheckIcon size={14} /> Text recognized
+                    <CheckIcon size={16} /> Text recognized
                   </span>
                   <span className="kator-la-sample__meta">
                     “你去哪儿？” · 94% confidence · 0.2 s sample

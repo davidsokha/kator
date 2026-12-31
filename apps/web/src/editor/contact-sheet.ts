@@ -94,6 +94,31 @@ export function resolveContactSheetTile(
 }
 
 /**
+ * Where a picture of `source` size lies within a tile. The server fits it in and fills the rest
+ * with bars, so a tile stretched over an upright or square video would squeeze it. Half a pixel is
+ * left off beside a bar, so that the bar does not shine through when the tile is enlarged.
+ */
+export function tilePicture(
+  tile: Pick<ContactSheetTile, 'tileWidth' | 'tileHeight'>,
+  source: { readonly width: number; readonly height: number } | null,
+): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } {
+  const { tileWidth, tileHeight } = tile;
+  if (!source || !(source.width > 0) || !(source.height > 0)) {
+    return { x: 0, y: 0, width: tileWidth, height: tileHeight };
+  }
+  const scale = Math.min(tileWidth / source.width, tileHeight / source.height);
+  const along = (size: number, whole: number) => {
+    const shown = Math.min(whole, Math.max(2, Math.round(size * scale)));
+    if (shown >= whole) return [0, whole] as const;
+    // FFmpeg starts and ends the picture on an even pixel, as colours are stored for two at a time.
+    return [2 * Math.floor((whole - shown) / 4) + 0.5, 2 * Math.floor(shown / 2) - 1] as const;
+  };
+  const [x, width] = along(source.width, tileWidth);
+  const [y, height] = along(source.height, tileHeight);
+  return { x, y, width, height };
+}
+
+/**
  * Bounded LRU cache of active/recent contact-sheet descriptors so fast-drag scrubbing
  * never retains unbounded sheet metadata or image references across large projects.
  */

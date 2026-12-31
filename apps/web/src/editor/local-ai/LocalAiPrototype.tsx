@@ -87,21 +87,21 @@ const RIGHT_TABS: readonly TabItem<RightTab>[] = [
     id: 'inspector',
     label: 'Inspector',
     panelId: 'la-panel-inspector',
-    icon: <SlidersIcon size={14} />,
+    icon: <SlidersIcon size={16} />,
   },
   {
     id: 'captions',
     label: 'Subtitles',
     panelId: 'la-panel-captions',
-    icon: <CaptionsIcon size={14} />,
+    icon: <CaptionsIcon size={16} />,
   },
   {
     id: 'transcript',
     label: 'Transcript',
     panelId: 'la-panel-transcript',
-    icon: <FileTextIcon size={14} />,
+    icon: <FileTextIcon size={16} />,
   },
-  { id: 'review', label: 'Review', panelId: 'la-panel-review', icon: <GitCompareIcon size={14} /> },
+  { id: 'review', label: 'Review', panelId: 'la-panel-review', icon: <GitCompareIcon size={16} /> },
 ];
 
 const DEFAULT_OCR_REGION: OcrRegion = { x: 29, y: 75, w: 42, h: 19 };
@@ -1142,7 +1142,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
         {
           id: 'extract',
           label: 'Extract subtitles',
-          icon: <CaptionsIcon size={14} />,
+          icon: <CaptionsIcon size={16} />,
           onSelect: () => {
             setSelectedMediaId(mediaId);
             goToScene('media');
@@ -1152,7 +1152,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
         {
           id: 'transcribe',
           label: 'Transcribe speech',
-          icon: <MicrophoneIcon size={14} />,
+          icon: <MicrophoneIcon size={16} />,
           onSelect: () => {
             setSelectedMediaId(mediaId);
             goToScene('media');
@@ -1168,7 +1168,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
         {
           id: 'separate',
           label: 'Separate dialogue',
-          icon: <AudioWaveformIcon size={14} />,
+          icon: <AudioWaveformIcon size={16} />,
           onSelect: () => {
             setSelectedMediaId(mediaId);
             goToScene('audio');
@@ -1181,7 +1181,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
         {
           id: 'transcribe',
           label: 'Transcribe speech',
-          icon: <MicrophoneIcon size={14} />,
+          icon: <MicrophoneIcon size={16} />,
           onSelect: () => {
             setSelectedMediaId(mediaId);
             goToScene('media');
@@ -1238,10 +1238,10 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
               title={leftOpen ? 'Hide sidebar' : 'Show sidebar'}
               onClick={() => setLeftOpen((open) => !open)}
             >
-              <PanelLeftIcon size={18} />
+              <PanelLeftIcon size={16} />
             </IconButton>
             <IconButton variant="ghost" size="sm" disabled aria-label="Undo" title="Undo (Ctrl+Z)">
-              <UndoIcon size={18} />
+              <UndoIcon size={16} />
             </IconButton>
             <IconButton
               variant="ghost"
@@ -1250,7 +1250,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
               aria-label="Redo"
               title="Redo (Ctrl+Shift+Z)"
             >
-              <RedoIcon size={18} />
+              <RedoIcon size={16} />
             </IconButton>
             <div className="kator-la-header__brand">
               <KatorMark size={20} />
@@ -1263,7 +1263,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
               <span className="kator-la-project__rev kator-num">24</span>
             </div>
             <span className="kator-la-save" role="status">
-              <CheckIcon size={14} />
+              <CheckIcon size={16} />
               Saved
             </span>
           </div>
@@ -1275,7 +1275,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
                 onOpenChange={setTasksOpen}
                 triggerLabel={
                   <>
-                    <AudioWaveformIcon size={14} />
+                    <AudioWaveformIcon size={16} />
                     <span>
                       Processing · {activeTasks.length}{' '}
                       {activeTasks.length === 1 ? 'task' : 'tasks'}
@@ -1351,11 +1351,11 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
               title="Settings (Ctrl+,)"
               onClick={openSettings}
             >
-              <GearIcon size={18} />
+              <GearIcon size={16} />
             </IconButton>
             {exported ? <StatusBadge tone="success" label="Exported" /> : null}
             <Button variant="export" size="sm" onClick={() => setExportOpen(true)}>
-              <DownloadIcon size={18} />
+              <DownloadIcon size={16} />
               Export
             </Button>
           </div>
@@ -1443,7 +1443,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
                               onClick={() => setSelectedMediaId(item.id)}
                             >
                               <span className="kator-la-media__thumb">
-                                <KindIcon size={22} />
+                                <KindIcon size={20} />
                               </span>
                               <span className="kator-la-media__copy">
                                 <span className="kator-la-media__name">{item.name}</span>
@@ -1481,7 +1481,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
                     {separationDone ? (
                       <li>
                         <button type="button" onClick={() => goToScene('audio')}>
-                          <AudioWaveformIcon size={14} />
+                          <AudioWaveformIcon size={16} />
                           <span className="kator-la-media__generated-name">Separated stems</span>
                           <StatusBadge
                             tone={separationApplied ? 'success' : 'info'}
@@ -1493,7 +1493,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
                     {generatedTakes > 0 ? (
                       <li>
                         <button type="button" onClick={() => goToScene('voices')}>
-                          <MicrophoneIcon size={14} />
+                          <MicrophoneIcon size={16} />
                           <span className="kator-la-media__generated-name">
                             Khmer dialogue takes
                           </span>

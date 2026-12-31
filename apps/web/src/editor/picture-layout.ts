@@ -239,6 +239,60 @@ export function rectStyle(rect: PixelRect, stage: StageSize): CSSProperties {
   };
 }
 
+/** Where the element is laid out: as recorded, around the same centre. It is turned afterwards. */
+function asRecorded(clip: TimelineClipView, rect: PixelRect): PixelRect {
+  return clip.look && clip.look.rotate % 180 !== 0
+    ? {
+        x: rect.x + (rect.width - rect.height) / 2,
+        y: rect.y + (rect.height - rect.width) / 2,
+        width: rect.height,
+        height: rect.width,
+      }
+    : rect;
+}
+
+/**
+ * Browsers put an upright video on whole pixels however it is moved, but not one that is turned.
+ * In degrees: over a picture 4000 pixels wide this is a tenth of a pixel.
+ */
+const UNSEEN_TURN = 0.002;
+
+/**
+ * A picture its keyframes move keeps one place in the layout and is moved and scaled from there.
+ * Browsers put each edge of a laid out box on a whole pixel, on its own, so a slow zoom that
+ * changed the box made the picture wobble.
+ */
+function movingPictureStyle(
+  clip: TimelineClipView,
+  media: MediaItemView | undefined,
+  stage: StageSize,
+  rect: PixelRect,
+): CSSProperties {
+  const framing = clip.framing ? { ...clip.framing, zoom: 1, x: 0, y: 0 } : null;
+  const home = framingRect(framing, shownSize(clip, media)!, stage, true);
+  const box = asRecorded(clip, home);
+  const across = rect.x + rect.width / 2 - (home.x + home.width / 2);
+  const down = rect.y + rect.height / 2 - (home.y + home.height / 2);
+  const look = lookStyle(clip);
+  return {
+    position: 'absolute',
+    right: 'auto',
+    bottom: 'auto',
+    objectFit: 'fill',
+    maxWidth: 'none',
+    ...rectStyle(box, stage),
+    ...cropStyle(clip, rect),
+    ...look,
+    transform: [
+      `translate(${pct(across, box.width)}, ${pct(down, box.height)})`,
+      `scale(${String(rect.width / home.width)})`,
+      ...(media?.kind === 'video' ? [`rotate(${String(UNSEEN_TURN)}deg)`] : []),
+      ...(look.transform ? [look.transform] : []),
+    ].join(' '),
+    ...(clip.shape ? { mask: shapeMaskUrl(clip.id) } : {}),
+  };
+}
+
 /** Extra style for a changed picture; null keeps the plain fitted picture. */
 export function framedPictureStyle(
   clip: TimelineClipView,
@@ -247,16 +301,8 @@ export function framedPictureStyle(
 ): CSSProperties | null {
   if (!isPlaced(clip)) return null;
   const rect = pictureRect(clip, media, stage);
-  // The element is laid out as recorded, around the same centre, and then turned.
-  const box =
-    rect && clip.look && clip.look.rotate % 180 !== 0
-      ? {
-          x: rect.x + (rect.width - rect.height) / 2,
-          y: rect.y + (rect.height - rect.width) / 2,
-          width: rect.height,
-          height: rect.width,
-        }
-      : rect;
+  if (rect && isMoving(clip)) return movingPictureStyle(clip, media, stage, rect);
+  const box = rect && asRecorded(clip, rect);
   return box
     ? {
         position: 'absolute',
