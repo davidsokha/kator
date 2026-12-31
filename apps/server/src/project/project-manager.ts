@@ -488,6 +488,7 @@ export class ProjectManager {
             {
               ...recoveryDeps,
               getCheckpoint: (rev) => this.store.getCheckpointByRevision(rev),
+              preflightCompletion: (input) => this.store.validateRecoveryCompletionRecords(input),
               completeAtomically: (input) => this.store.completeRecoveryJournalAtomically(input),
               createCheckpointId: () => randomUUID(),
             },

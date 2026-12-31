@@ -21,6 +21,19 @@ export interface RollbackRecoveryDeps {
 
 export interface CompleteCommitDeps extends RollbackRecoveryDeps {
   readonly getCheckpoint: (revisionId: string) => CheckpointRecord | null;
+  readonly preflightCompletion: (input: {
+    readonly journal: StoredJournalDetails;
+    readonly checkpoint: CheckpointRecord | null;
+    readonly expectedCommitSha: string | null;
+    readonly requireExactCheckpointMeta: boolean;
+    readonly idempotencyRecord?: {
+      readonly projectId: string;
+      readonly requestId: string;
+      readonly payloadHash: string;
+    } | null;
+    readonly appliedProposalId?: string | null;
+    readonly createError: (message: string) => Error;
+  }) => void;
   readonly completeAtomically: (input: {
     readonly journal: StoredJournalDetails;
     readonly now: string;
@@ -237,7 +250,10 @@ function verifyOwnedInterruptedCommit(
     );
   }
   const subject = deps.runGit(['log', '-1', '--format=%s', commitSha]);
-  if (!subject.startsWith(`${journal.targetRevision}: `)) {
+  if (
+    !subject.startsWith(`${journal.targetRevision}: `) &&
+    subject !== recoveredCommitSubject(journal)
+  ) {
     throw deps.createError(
       `Cannot roll back "${journal.journalId}": Git HEAD ${commitSha} does not match interrupted revision ${journal.targetRevision}`,
     );
@@ -719,6 +735,39 @@ export function completeRecoveryJournal(
     }
   }
 
+  const appliedProposalId =
+    hasCompleteMeta && journal.operationType === 'proposal_apply' && journal.sourceId
+      ? journal.sourceId
+      : null;
+  const preflightCheckpoint = deps.getCheckpoint(journal.targetRevision);
+  deps.preflightCompletion({
+    journal,
+    checkpoint: needsCommit
+      ? null
+      : {
+          checkpointId: preflightCheckpoint?.checkpointId ?? '',
+          revisionId: journal.targetRevision,
+          parentRevisionId: journal.fromRevision,
+          gitCommitSha: currentHead,
+          authorKind: journal.authorKind ?? 'human',
+          sourceId: journal.sourceId ?? journal.requestId,
+          summary: journal.summary ?? `Recovered checkpoint ${journal.targetRevision}`,
+          createdAt: preflightCheckpoint?.createdAt ?? now,
+        },
+    expectedCommitSha: needsCommit ? null : currentHead,
+    requireExactCheckpointMeta: hasCompleteMeta,
+    idempotencyRecord:
+      hasCompleteMeta && journal.payloadHash
+        ? {
+            projectId: journal.projectId,
+            requestId: journal.requestId,
+            payloadHash: journal.payloadHash,
+          }
+        : null,
+    appliedProposalId,
+    createError: deps.createError,
+  });
+
   if (needsCommit) {
     if (!hasStagingDir) {
       throw deps.createError(
@@ -775,10 +824,6 @@ export function completeRecoveryJournal(
             deduplicated: false,
           }),
         }
-      : null;
-  const appliedProposalId =
-    hasCompleteMeta && journal.operationType === 'proposal_apply' && journal.sourceId
-      ? journal.sourceId
       : null;
   const { appliedProposalTransition } = deps.completeAtomically({
     journal,

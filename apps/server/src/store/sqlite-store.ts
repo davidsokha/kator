@@ -673,6 +673,99 @@ export class KatorSqliteStore {
       );
   }
 
+  validateRecoveryCompletionRecords(input: {
+    readonly journal: StoredJournalDetails;
+    readonly checkpoint: CheckpointRecord | null;
+    readonly expectedCommitSha: string | null;
+    readonly requireExactCheckpointMeta: boolean;
+    readonly idempotencyRecord?: {
+      readonly projectId: string;
+      readonly requestId: string;
+      readonly payloadHash: string;
+    } | null;
+    readonly appliedProposalId?: string | null;
+    readonly createError: (message: string) => Error;
+  }): {
+    readonly existingCheckpoint: CheckpointRecord | null;
+    readonly proposal: ProposalRecord | null;
+  } {
+    const existingCheckpoint = this.getCheckpointByRevision(input.journal.targetRevision);
+    if (existingCheckpoint) {
+      if (!input.expectedCommitSha || !input.checkpoint) {
+        throw input.createError(
+          `Cannot complete "${input.journal.journalId}": checkpoint "${input.journal.targetRevision}" already exists before Git commit`,
+        );
+      }
+      const metaMismatch =
+        input.requireExactCheckpointMeta &&
+        (existingCheckpoint.authorKind !== input.checkpoint.authorKind ||
+          existingCheckpoint.sourceId !== input.checkpoint.sourceId ||
+          existingCheckpoint.summary !== input.checkpoint.summary);
+      if (
+        existingCheckpoint.parentRevisionId !== input.checkpoint.parentRevisionId ||
+        existingCheckpoint.gitCommitSha !== input.expectedCommitSha ||
+        metaMismatch
+      ) {
+        throw input.createError(
+          `Cannot complete "${input.journal.journalId}": existing checkpoint "${input.journal.targetRevision}" does not match journal metadata`,
+        );
+      }
+    }
+
+    if (input.idempotencyRecord) {
+      const existingIdemp = this.getIdempotencyRecord(
+        input.idempotencyRecord.projectId,
+        input.idempotencyRecord.requestId,
+      );
+      if (existingIdemp) {
+        let storedRevisionId: unknown;
+        let storedCommitSha: unknown;
+        try {
+          const parsed = JSON.parse(existingIdemp.responseJson) as {
+            revisionId?: unknown;
+            checkpoint?: { gitCommitSha?: unknown };
+          };
+          storedRevisionId = parsed.revisionId;
+          storedCommitSha = parsed.checkpoint?.gitCommitSha;
+        } catch {
+          throw input.createError(
+            `Cannot complete "${input.journal.journalId}": existing idempotency record for "${input.idempotencyRecord.requestId}" is invalid JSON`,
+          );
+        }
+        if (
+          existingIdemp.payloadHash !== input.idempotencyRecord.payloadHash ||
+          storedRevisionId !== input.journal.targetRevision ||
+          (input.expectedCommitSha !== null && storedCommitSha !== input.expectedCommitSha)
+        ) {
+          throw input.createError(
+            `Cannot complete "${input.journal.journalId}": existing idempotency record for "${input.idempotencyRecord.requestId}" does not match this revision`,
+          );
+        }
+      }
+    }
+
+    let proposal: ProposalRecord | null = null;
+    if (input.appliedProposalId) {
+      proposal = this.getProposal(input.appliedProposalId);
+      if (
+        !proposal ||
+        proposal.projectId !== input.journal.projectId ||
+        proposal.baseRevision !== input.journal.fromRevision
+      ) {
+        throw input.createError(
+          `Cannot complete "${input.journal.journalId}": proposal "${input.appliedProposalId}" is missing or does not match journal`,
+        );
+      }
+      if (proposal.status !== 'reviewable' && proposal.status !== 'applied') {
+        throw input.createError(
+          `Cannot complete "${input.journal.journalId}": proposal "${input.appliedProposalId}" has incompatible status "${proposal.status}"`,
+        );
+      }
+    }
+
+    return { existingCheckpoint, proposal };
+  }
+
   completeRecoveryJournalAtomically(input: {
     readonly journal: StoredJournalDetails;
     readonly now: string;
@@ -690,86 +783,37 @@ export class KatorSqliteStore {
   }): { readonly appliedProposalTransition: boolean } {
     this.db.exec('BEGIN IMMEDIATE;');
     try {
-      const existingCheckpoint = this.getCheckpointByRevision(input.checkpoint.revisionId);
-      if (existingCheckpoint) {
-        const metaMismatch =
-          input.requireExactCheckpointMeta &&
-          (existingCheckpoint.authorKind !== input.checkpoint.authorKind ||
-            existingCheckpoint.sourceId !== input.checkpoint.sourceId ||
-            existingCheckpoint.summary !== input.checkpoint.summary);
-        if (
-          existingCheckpoint.parentRevisionId !== input.checkpoint.parentRevisionId ||
-          existingCheckpoint.gitCommitSha !== input.checkpoint.gitCommitSha ||
-          metaMismatch
-        ) {
-          throw input.createError(
-            `Cannot complete "${input.journal.journalId}": existing checkpoint "${input.checkpoint.revisionId}" does not match journal metadata`,
-          );
-        }
-      } else {
+      const { existingCheckpoint, proposal } = this.validateRecoveryCompletionRecords({
+        journal: input.journal,
+        checkpoint: input.checkpoint,
+        expectedCommitSha: input.checkpoint.gitCommitSha,
+        requireExactCheckpointMeta: input.requireExactCheckpointMeta,
+        idempotencyRecord: input.idempotencyRecord ?? null,
+        appliedProposalId: input.appliedProposalId ?? null,
+        createError: input.createError,
+      });
+      if (!existingCheckpoint) {
         this.saveCheckpoint(input.checkpoint);
       }
-
-      if (input.idempotencyRecord) {
-        const existingIdemp = this.getIdempotencyRecord(
+      if (
+        input.idempotencyRecord &&
+        !this.getIdempotencyRecord(
           input.idempotencyRecord.projectId,
           input.idempotencyRecord.requestId,
+        )
+      ) {
+        this.saveIdempotencyRecord(
+          input.idempotencyRecord.projectId,
+          input.idempotencyRecord.requestId,
+          input.idempotencyRecord.payloadHash,
+          input.idempotencyRecord.responseJson,
+          input.now,
         );
-        if (existingIdemp) {
-          let storedRevisionId: unknown;
-          let storedCommitSha: unknown;
-          try {
-            const parsed = JSON.parse(existingIdemp.responseJson) as {
-              revisionId?: unknown;
-              checkpoint?: { gitCommitSha?: unknown };
-            };
-            storedRevisionId = parsed.revisionId;
-            storedCommitSha = parsed.checkpoint?.gitCommitSha;
-          } catch {
-            throw input.createError(
-              `Cannot complete "${input.journal.journalId}": existing idempotency record for "${input.idempotencyRecord.requestId}" is invalid JSON`,
-            );
-          }
-          if (
-            existingIdemp.payloadHash !== input.idempotencyRecord.payloadHash ||
-            storedRevisionId !== input.checkpoint.revisionId ||
-            storedCommitSha !== input.checkpoint.gitCommitSha
-          ) {
-            throw input.createError(
-              `Cannot complete "${input.journal.journalId}": existing idempotency record for "${input.idempotencyRecord.requestId}" does not match this revision`,
-            );
-          }
-        } else {
-          this.saveIdempotencyRecord(
-            input.idempotencyRecord.projectId,
-            input.idempotencyRecord.requestId,
-            input.idempotencyRecord.payloadHash,
-            input.idempotencyRecord.responseJson,
-            input.now,
-          );
-        }
       }
-
       let appliedProposalTransition = false;
-      if (input.appliedProposalId) {
-        const proposal = this.getProposal(input.appliedProposalId);
-        if (
-          !proposal ||
-          proposal.projectId !== input.journal.projectId ||
-          proposal.baseRevision !== input.journal.fromRevision
-        ) {
-          throw input.createError(
-            `Cannot complete "${input.journal.journalId}": proposal "${input.appliedProposalId}" is missing or does not match journal`,
-          );
-        }
-        if (proposal.status === 'reviewable') {
-          this.saveProposal({ ...proposal, status: 'applied', updatedAt: input.now });
-          appliedProposalTransition = true;
-        } else if (proposal.status !== 'applied') {
-          throw input.createError(
-            `Cannot complete "${input.journal.journalId}": proposal "${input.appliedProposalId}" has incompatible status "${proposal.status}"`,
-          );
-        }
+      if (proposal && proposal.status === 'reviewable') {
+        this.saveProposal({ ...proposal, status: 'applied', updatedAt: input.now });
+        appliedProposalTransition = true;
       }
 
       this.upsertRecoveryJournal({

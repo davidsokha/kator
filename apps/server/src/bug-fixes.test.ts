@@ -1227,6 +1227,92 @@ describe('@kator/server bug regressions', () => {
     ).toBeNull();
     expect(c3.manager.store.getOpenRecoveryJournals('proj-cc-bad-prop')).toHaveLength(1);
     c3.manager.close();
+
+    // 4. after_rename_before_git with rejected proposal leaves Git HEAD and index unchanged.
+    const c4 = createProject('proj-cc-preflight-prop');
+    const p4 = await c4.manager.stageProposal({
+      sessionId: null,
+      summary: 'Preflight reject',
+      request: {
+        projectId: 'proj-cc-preflight-prop',
+        baseRevision: 'rev-0001',
+        requestId: 'req-pf-prop',
+        actor: 'agent',
+        commands: [trimCmd('60')],
+      },
+    });
+    await expect(
+      c4.manager.approveProposal(p4.proposalId, 'rev-0001', 'after_rename_before_git'),
+    ).rejects.toThrow(/Simulated crash/);
+    await c4.manager.rejectProposal(p4.proposalId, 'no');
+    const head4 = git(c4.projectDir, 'rev-parse', 'HEAD');
+    const index4 = git(c4.projectDir, 'diff', '--cached', '--name-only');
+    await expect(c4.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    expect(git(c4.projectDir, 'rev-parse', 'HEAD')).toBe(head4);
+    expect(git(c4.projectDir, 'diff', '--cached', '--name-only')).toBe(index4);
+    c4.manager.close();
+
+    // 5. after_rename_before_git with conflicting idempotency key leaves Git HEAD and index unchanged.
+    const c5 = createProject('proj-cc-preflight-idemp');
+    await expectCrash(
+      c5.manager,
+      'proj-cc-preflight-idemp',
+      'rev-0001',
+      'req-pf-idemp',
+      [trimCmd('60')],
+      'after_rename_before_git',
+    );
+    c5.manager.store.saveIdempotencyRecord(
+      'proj-cc-preflight-idemp',
+      'req-pf-idemp',
+      'f'.repeat(64),
+      JSON.stringify({ revisionId: 'rev-0099' }),
+      new Date().toISOString(),
+    );
+    const head5 = git(c5.projectDir, 'rev-parse', 'HEAD');
+    const index5 = git(c5.projectDir, 'diff', '--cached', '--name-only');
+    await expect(c5.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    expect(git(c5.projectDir, 'rev-parse', 'HEAD')).toBe(head5);
+    expect(git(c5.projectDir, 'diff', '--cached', '--name-only')).toBe(index5);
+    c5.manager.close();
+  });
+
+  it('allows rollback after complete_commit committed a recovered commit before failing SQLite completion', async () => {
+    const { projectDir, manager } = createProject('proj-cc-then-rb');
+    const baselineHtml = manager.readState().filmHtml;
+    await expectCrash(
+      manager,
+      'proj-cc-then-rb',
+      'rev-0001',
+      'req-cc-then-rb',
+      [templateCmd('rec-01', 'Recovered Then Rolled Back', { duration: '24' })],
+      'after_rename_before_git',
+    );
+    const db = storeDb(manager);
+    (db as unknown as { exec: (sql: string) => void }).exec(
+      "CREATE TRIGGER fail_journal_after_git BEFORE UPDATE OF state ON recovery_journal BEGIN SELECT RAISE(ABORT, 'sql failed'); END;",
+    );
+    await expect(manager.reconcileRecovery('complete_commit')).rejects.toThrow(/sql failed/);
+    (db as unknown as { exec: (sql: string) => void }).exec('DROP TRIGGER fail_journal_after_git;');
+
+    expect(git(projectDir, 'log', '-1', '--format=%s')).toMatch(/^Recovered commit rev-0002 \(/);
+    expect(manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+
+    const rec = await manager.reconcileRecovery('rollback');
+    expect(rec).toMatchObject({
+      reconciledCount: 1,
+      activeRevision: 'rev-0001',
+      strategy: 'rollback',
+    });
+    expect(manager.readState().filmHtml).toBe(baselineHtml);
+    expect(fs.existsSync(path.join(projectDir, 'shots', 'rec-01.html'))).toBe(false);
+    expect(git(projectDir, 'status', '--porcelain')).toBe('');
+    expect(manager.store.getOpenRecoveryJournals('proj-cc-then-rb')).toHaveLength(0);
+    manager.close();
   });
 
   it('preserves restore metadata on complete_commit and rolls back SQLite completion atomically on error', async () => {
