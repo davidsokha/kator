@@ -170,7 +170,7 @@ describe('PR B tokens and CSS consistency', () => {
       /background-color:\s*var\(--kator-surface-base\)/,
     );
     expect(rule('.kator-settings__sidebar')).toMatch(
-      /background-color:\s*var\(--kator-surface-base\)/,
+      /background-color:\s*var\(--kator-surface-subtle\)/,
     );
     expect(rule('.kator-settings__nav-item:hover')).toMatch(
       /background-color:\s*var\(--kator-surface-hover\)/,

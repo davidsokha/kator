@@ -5179,7 +5179,7 @@
   padding: calc(1.5 * var(--kator-space-4)) var(--kator-space-4) var(--kator-space-4);
   overflow-y: auto;
   border-inline-end: 1px solid var(--kator-border-subtle);
-  background-color: var(--kator-surface-base);
+  background-color: var(--kator-surface-subtle);
 }
 
 .kator-settings__search {
