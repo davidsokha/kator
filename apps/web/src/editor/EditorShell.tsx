@@ -3182,7 +3182,7 @@ export function EditorShell({
         onOpenImport={handleOpenImport}
         onToggleSidebar={handleToggleSidebar}
         onToggleInspector={handleToggleInspector}
-        projectsSidebarOpen={projectsSidebarOpen}
+        projectsSidebarOpen={showWelcome || openDialog === 'settings' ? false : projectsSidebarOpen}
         onToggleProjectsSidebar={handleToggleProjectsSidebar}
         showHome={showHome}
         showWelcome={showWelcome || openDialog === 'settings'}
