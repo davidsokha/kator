@@ -40,6 +40,8 @@ This project uses React and ui-sdk (`@ui-sdk/react` and `@ui-sdk/core`, pinned i
 6. Seek owner approval for repository visibility changes, destructive operations, public releases, major architecture changes and budget escalation. Do not deploy or publish merely because a test passed.
 7. Use GitHub-generated release notes (`--generate-notes`) for every release, including prereleases. Preserve **What's Changed**, PR links, contributor credits and **Full Changelog**. Do not manually replace the generated notes. Keep recurring warnings and known limitations in the README.
 
+Follow the [commit and PR title convention](CONTRIBUTING.md#commit-and-pull-request-titles) and squash merge into `main`.
+
 ## Definition of done for Phase 0
 
 A user can import three clips, manually edit, start a real agent session, create and inspect a staged edit, accept or reject it, manually refine the project, preserve locks/originals, restore a checkpoint and export a valid MP4. The server rejects stale revisions and unsafe access. Test and benchmark evidence documents the exact integration paths, limitations, security status and economy model baseline. No extra feature is required to prove the concept.
