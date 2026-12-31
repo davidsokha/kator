@@ -1512,4 +1512,75 @@ describe('@kator/server bug regressions', () => {
     });
     manager.close();
   });
+
+  it('isolates normal and restore commitRevision commits from unrelated staged and worktree files', async () => {
+    // 1. Normal commit + restoreCheckpoint (replaceShotsDir) preserve unrelated index/worktree files
+    //    while committing intended shot additions and deletions.
+    const c1 = createProject('proj-co-restore');
+    await applyEdit(c1.manager, 'proj-co-restore', 'rev-0001', 'req-co-seed', [
+      templateCmd('seed-01', 'Keep', { duration: '24', templateId: 'editorial_title' }),
+    ]);
+    await applyEdit(c1.manager, 'proj-co-restore', 'rev-0002', 'req-co-later', [
+      templateCmd('later-02', 'Added Later', { at: '24', duration: '24' }),
+    ]);
+    fs.writeFileSync(path.join(c1.projectDir, 'unrelated-staged.txt'), 'staged\n');
+    fs.writeFileSync(path.join(c1.projectDir, 'shots', 'user-staged.txt'), 'user-staged\n');
+    fs.writeFileSync(path.join(c1.projectDir, 'shots', 'user-note.txt'), 'user-note\n');
+    git(c1.projectDir, 'add', 'unrelated-staged.txt', 'shots/user-staged.txt');
+
+    await applyEdit(c1.manager, 'proj-co-restore', 'rev-0003', 'req-co-trim', [trimCmd('72')]);
+    const editCommitted = git(c1.projectDir, 'show', '--pretty=format:', '--name-only', 'HEAD')
+      .split('\n')
+      .filter(Boolean);
+    expect(editCommitted).not.toContain('unrelated-staged.txt');
+    expect(editCommitted).not.toContain('shots/user-staged.txt');
+    expect(editCommitted).not.toContain('shots/user-note.txt');
+    expect(git(c1.projectDir, 'diff', '--cached', '--name-only').split('\n').sort()).toEqual([
+      'shots/user-staged.txt',
+      'unrelated-staged.txt',
+    ]);
+
+    await c1.manager.restoreCheckpoint('rev-0002', 'req-co-rest');
+    expect(fs.existsSync(path.join(c1.projectDir, 'shots', 'seed-01.html'))).toBe(true);
+    expect(fs.existsSync(path.join(c1.projectDir, 'shots', 'later-02.html'))).toBe(false);
+    expect(fs.readFileSync(path.join(c1.projectDir, 'shots', 'user-note.txt'), 'utf8')).toBe(
+      'user-note\n',
+    );
+    expect(git(c1.projectDir, 'diff', '--cached', '--name-only').split('\n').sort()).toEqual([
+      'shots/user-staged.txt',
+      'unrelated-staged.txt',
+    ]);
+    const restoreCommitted = git(c1.projectDir, 'show', '--pretty=format:', '--name-only', 'HEAD')
+      .split('\n')
+      .filter(Boolean);
+    expect(restoreCommitted).toContain('shots/later-02.html');
+    expect(restoreCommitted).not.toContain('unrelated-staged.txt');
+    expect(restoreCommitted).not.toContain('shots/user-staged.txt');
+    expect(restoreCommitted).not.toContain('shots/user-note.txt');
+    c1.manager.close();
+
+    // 2. Interrupted edits with unrelated staged files remain recoverable via both rollback and complete_commit.
+    for (const strategy of ['rollback', 'complete_commit'] as const) {
+      const pid = `proj-co-int-${strategy}`;
+      const ctx = createProject(pid);
+      fs.writeFileSync(path.join(ctx.projectDir, 'unrelated-staged.txt'), 'staged\n');
+      fs.writeFileSync(path.join(ctx.projectDir, 'shots', 'user-staged.txt'), 'user-staged\n');
+      git(ctx.projectDir, 'add', 'unrelated-staged.txt', 'shots/user-staged.txt');
+      await expectCrash(
+        ctx.manager,
+        pid,
+        'rev-0001',
+        'req-co-int',
+        [trimCmd('60'), templateCmd('owned-01', 'Owned', { duration: '24' })],
+        'after_git_before_journal_commit',
+      );
+      const rec = await ctx.manager.reconcileRecovery(strategy);
+      expect(rec.activeRevision).toBe(strategy === 'rollback' ? 'rev-0001' : 'rev-0002');
+      expect(git(ctx.projectDir, 'diff', '--cached', '--name-only').split('\n').sort()).toEqual([
+        'shots/user-staged.txt',
+        'unrelated-staged.txt',
+      ]);
+      ctx.manager.close();
+    }
+  });
 });

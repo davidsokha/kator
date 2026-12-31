@@ -1490,18 +1490,40 @@ export class ProjectManager {
       );
     }
 
+    const prevTrackedShots = input.replaceShotsDir
+      ? runGit(this.projectDir, [
+          '-c',
+          'core.quotePath=false',
+          'ls-tree',
+          '-r',
+          '--name-only',
+          'HEAD',
+          '--',
+          'shots',
+        ])
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean)
+      : [];
+
     // Promote staged artifacts atomically into contained canonical paths.
     writeAtomicSync(resolveContainedPath(this.projectDir, 'film.html'), input.nextFilmHtml);
     writeAtomicSync(resolveContainedPath(this.projectDir, 'project.json'), nextMetadataJson);
-    if (input.replaceShotsDir) {
-      fs.rmSync(shotsDir, { recursive: true, force: true });
-      fs.mkdirSync(shotsDir, { recursive: true });
-    }
     const touchedFiles = ['film.html', 'project.json'];
+    const nextShotPaths = new Set<string>();
     for (const [relPath, html] of Object.entries(input.shotFiles)) {
       const target = resolveContainedPath(this.projectDir, relPath);
       writeAtomicSync(target, html);
       touchedFiles.push(relPath);
+      nextShotPaths.add(relPath.replaceAll('\\', '/'));
+    }
+    if (input.replaceShotsDir) {
+      fs.mkdirSync(shotsDir, { recursive: true });
+      for (const relPath of prevTrackedShots) {
+        if (!nextShotPaths.has(relPath)) {
+          fs.rmSync(resolveContainedPath(this.projectDir, relPath), { force: true });
+        }
+      }
     }
 
     this.store.upsertRecoveryJournal({
@@ -1518,19 +1540,19 @@ export class ProjectManager {
       );
     }
 
-    if (input.replaceShotsDir) {
-      runGit(this.projectDir, ['add', '-A', '--', 'film.html', 'project.json', 'shots']);
-    } else {
-      runGit(this.projectDir, ['add', ...touchedFiles]);
-    }
+    const ownedPaths = [...new Set([...touchedFiles, ...prevTrackedShots])];
+    runGit(this.projectDir, ['add', '-A', '--', ...ownedPaths]);
     runGit(this.projectDir, [
       '-c',
       'user.name=Kator',
       '-c',
       'user.email=kator@localhost',
       'commit',
+      '--only',
       '-m',
       `${newRevision}: ${input.summary}`,
+      '--',
+      ...ownedPaths,
     ]);
     const commitSha = readGitHeadSha(this.projectDir);
 
