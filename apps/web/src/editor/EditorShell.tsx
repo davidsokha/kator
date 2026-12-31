@@ -3182,10 +3182,10 @@ export function EditorShell({
         onOpenImport={handleOpenImport}
         onToggleSidebar={handleToggleSidebar}
         onToggleInspector={handleToggleInspector}
-        projectsSidebarOpen={showWelcome || openDialog === 'settings' ? false : projectsSidebarOpen}
+        projectsSidebarOpen={projectsSidebarOpen}
         onToggleProjectsSidebar={handleToggleProjectsSidebar}
         showHome={showHome}
-        showWelcome={showWelcome || openDialog === 'settings'}
+        showWelcome={showWelcome}
         homeSearch={homeSearch}
         onHomeSearchChange={setHomeSearch}
         onToggleHome={handleToggleHome}
