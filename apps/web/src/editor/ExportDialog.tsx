@@ -407,7 +407,7 @@ export function ExportDialog({
                         disabled={!listFolder}
                         onClick={() => void chooseFolder()}
                       >
-                        <FolderOpenIcon size={14} />
+                        <FolderOpenIcon size={16} />
                         <span>{t('export.chooseFolder')}</span>
                       </Button>
                     </div>

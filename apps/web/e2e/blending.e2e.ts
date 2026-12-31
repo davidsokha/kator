@@ -226,6 +226,34 @@ test('draws a dissolve between blended clips as in the export', async ({ page, p
   );
 });
 
+/** A clip above another is not in the picture until its preview is there, which must be said. */
+test('says that an upper clip is still being prepared, then draws it as in the export', async ({
+  page,
+  project,
+}) => {
+  await pattern(project);
+  const { metadata } = await project.snapshot();
+  const upper = metadata.assets.find(({ aliasPath }) => aliasPath.includes('pattern_c'))!.assetId;
+  await page.addInitScript(() => {
+    window.localStorage.setItem('kator.previewProxyMode', 'proxy');
+  });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/proxy-prepare', async (route) => {
+    if (route.request().postData()?.includes(upper)) await held;
+    await route.continue();
+  });
+  await openEditor(page, { expectProject: false });
+  await expect(page.locator('.kator-preview-preparing')).toHaveText(/Preparing preview/);
+  await expect(page.locator('.kator-preview-stage video')).toHaveCount(1);
+  release();
+  await expect(page.locator('.kator-preview-preparing')).toHaveCount(0);
+  await expect(page.locator('.kator-preview-stage video[data-preview-layer]')).toHaveCount(1);
+  await compare(page, project, [['screen', 7]]);
+});
+
 /** Real input: the setting is chosen in the Inspector and undone. */
 test('blends a clip from the Inspector', async ({ page, project }) => {
   await pattern(project, [{ kind: 'setClipBlend', clipId: 'screen', blend: null }]);
