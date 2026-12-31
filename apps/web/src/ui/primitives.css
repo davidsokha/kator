@@ -1003,6 +1003,9 @@ a.kator-btn {
   padding: 0;
   border: none;
   background-color: var(--kator-backdrop-scrim);
+  backdrop-filter: blur(6px);
+  contain: strict;
+  transform: translateZ(0);
   animation: kator-fade-in var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
