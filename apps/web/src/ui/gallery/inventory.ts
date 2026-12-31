@@ -1,5 +1,4 @@
 import type { ComponentType } from 'react';
-import type { IconSize } from '../icons.js';
 import * as IconModules from '../icons.js';
 
 export const GALLERY_PAGES = [
@@ -218,7 +217,7 @@ export const PRIMITIVE_INVENTORY: readonly PrimitiveInventoryEntry[] = [
   },
 ] as const;
 
-export type IconComponent = ComponentType<{ readonly size?: IconSize }>;
+export type IconComponent = ComponentType<{ readonly size?: number }>;
 
 export interface IconInventoryEntry {
   readonly name: string;
