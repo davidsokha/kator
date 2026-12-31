@@ -945,4 +945,55 @@ describe('@kator/server bug regressions', () => {
       expect(reopened.manager.store.getOpenRecoveryJournals('proj-cc-isolate')).toHaveLength(0);
     });
   });
+
+  it('fails closed when staging is missing at baseline and still verifies all owned shots after Git commit', async () => {
+    // 1. Missing staging while HEAD is still at baseline rejects even when disk looks valid.
+    const { projectDir: p1, runtimeDir: r1, manager: m1 } = createProject('proj-cc-nostaging-base');
+    await expectCrash(
+      m1,
+      'proj-cc-nostaging-base',
+      'rev-0001',
+      'req-cc-nsb',
+      [templateCmd('nsb-01', 'No Staging', { duration: '24' })],
+      'after_rename_before_git',
+    );
+    fs.rmSync(path.join(r1, 'staging'), { recursive: true, force: true });
+    const head1 = git(p1, 'rev-parse', 'HEAD');
+    m1.close();
+    await withReopened(p1, r1, async (reopened) => {
+      await expect(reopened.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(git(p1, 'rev-parse', 'HEAD')).toBe(head1);
+      expect(reopened.manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-cc-nostaging-base')).toHaveLength(
+        1,
+      );
+    });
+
+    // 2. Missing staging after Git commit still catches tampered owned shot content on disk.
+    const { projectDir: p2, runtimeDir: r2, manager: m2 } = createProject('proj-cc-nostaging-git');
+    await expectCrash(
+      m2,
+      'proj-cc-nostaging-git',
+      'rev-0001',
+      'req-cc-nsg',
+      [templateCmd('nsg-01', 'Committed Shot', { duration: '24' })],
+      'after_git_before_journal_commit',
+    );
+    fs.rmSync(path.join(r2, 'staging'), { recursive: true, force: true });
+    fs.appendFileSync(path.join(p2, 'shots', 'nsg-01.html'), '<!-- tampered after commit -->\n');
+    const head2 = git(p2, 'rev-parse', 'HEAD');
+    m2.close();
+    await withReopened(p2, r2, async (reopened) => {
+      await expect(reopened.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(git(p2, 'rev-parse', 'HEAD')).toBe(head2);
+      expect(reopened.manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-cc-nostaging-git')).toHaveLength(
+        1,
+      );
+    });
+  });
 });

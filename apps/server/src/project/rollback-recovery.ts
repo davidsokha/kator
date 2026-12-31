@@ -469,21 +469,45 @@ export function rollbackRecoveryJournal(
 
 function assertDiskMatchesCommit(
   deps: RollbackRecoveryDeps,
+  baseCommit: string,
   commitSha: string,
   diskFilmHtml: string,
   diskProjectJson: string,
   stagedShotFiles: readonly string[],
 ): void {
+  const addedOrModifiedShots = readCommitList(deps, [
+    'diff-tree',
+    '--no-commit-id',
+    '--name-only',
+    '--diff-filter=AM',
+    '-r',
+    baseCommit,
+    commitSha,
+    '--',
+    'shots',
+  ]);
+  const deletedShots = readCommitList(deps, [
+    'diff-tree',
+    '--no-commit-id',
+    '--name-only',
+    '--diff-filter=D',
+    '-r',
+    baseCommit,
+    commitSha,
+    '--',
+    'shots',
+  ]);
+  const shotsToMatch = [...new Set([...stagedShotFiles, ...addedOrModifiedShots])];
   const filmSpec = `${commitSha}:film.html`;
   const metaSpec = `${commitSha}:project.json`;
-  const shotSpecs = stagedShotFiles.map((relPath) => `${commitSha}:${relPath}`);
+  const shotSpecs = shotsToMatch.map((relPath) => `${commitSha}:${relPath}`);
   const blobs = deps.readGitBlobs([filmSpec, metaSpec, ...shotSpecs]);
   if (blobs.get(filmSpec) !== diskFilmHtml || blobs.get(metaSpec) !== diskProjectJson) {
     throw deps.createError(
       `Disk project files do not match Git commit ${commitSha} during complete_commit`,
     );
   }
-  for (const relPath of stagedShotFiles) {
+  for (const relPath of shotsToMatch) {
     const diskPath = resolveContainedPath(deps.projectDir, relPath);
     if (
       !fs.existsSync(diskPath) ||
@@ -491,6 +515,13 @@ function assertDiskMatchesCommit(
     ) {
       throw deps.createError(
         `Disk shot "${relPath}" does not match Git commit ${commitSha} during complete_commit`,
+      );
+    }
+  }
+  for (const relPath of deletedShots) {
+    if (fs.existsSync(resolveContainedPath(deps.projectDir, relPath))) {
+      throw deps.createError(
+        `Disk shot "${relPath}" should be absent to match Git commit ${commitSha} during complete_commit`,
       );
     }
   }
@@ -645,11 +676,23 @@ export function completeRecoveryJournal(
           hasStagingDir ? new Set(stagedShotFiles) : null,
         );
       }
-      assertDiskMatchesCommit(deps, currentHead, diskFilmHtml, diskProjectJson, stagedShotFiles);
+      assertDiskMatchesCommit(
+        deps,
+        baseBeforeCurrent,
+        currentHead,
+        diskFilmHtml,
+        diskProjectJson,
+        stagedShotFiles,
+      );
     }
   }
 
   if (needsCommit) {
+    if (!hasStagingDir) {
+      throw deps.createError(
+        `Cannot complete "${journal.journalId}": staging snapshot is missing while Git HEAD is still at baseline; roll back instead`,
+      );
+    }
     const deletedShots = trackedBaselineShots.filter(
       (relPath) => !fs.existsSync(resolveContainedPath(deps.projectDir, relPath)),
     );
