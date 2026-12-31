@@ -113,7 +113,13 @@ describe('RuntimeResourceMonitor', () => {
         windowSecs: 300,
         buckets: [
           { startMs: 0, endMs: 1000, cpuPercent: 12, memoryBytes: 100_000_000, ioBytesPerSec: 0 },
-          { startMs: 1000, endMs: 2000, cpuPercent: 25, memoryBytes: 200_000_000, ioBytesPerSec: 0 },
+          {
+            startMs: 1000,
+            endMs: 2000,
+            cpuPercent: 25,
+            memoryBytes: 200_000_000,
+            ioBytesPerSec: 0,
+          },
         ],
       }),
       stopProcess: vi.fn().mockResolvedValue(undefined),

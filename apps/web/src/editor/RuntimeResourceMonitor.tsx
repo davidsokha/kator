@@ -173,7 +173,8 @@ export function RuntimeResourceMonitor({
     );
   }
 
-  const formatRate = (bytesPerSec: number) => `${formatBytes(Math.max(0, Math.round(bytesPerSec)))}/s`;
+  const formatRate = (bytesPerSec: number) =>
+    `${formatBytes(Math.max(0, Math.round(bytesPerSec)))}/s`;
   const categoryLabel = (category: ProcessCategory) => {
     switch (category) {
       case 'backend':
@@ -223,12 +224,7 @@ export function RuntimeResourceMonitor({
               })}
             </span>
           ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={refreshing}
-            onClick={() => void poll()}
-          >
+          <Button size="sm" variant="ghost" disabled={refreshing} onClick={() => void poll()}>
             {t('settings.diagnostics.monitorRefresh')}
           </Button>
         </div>
