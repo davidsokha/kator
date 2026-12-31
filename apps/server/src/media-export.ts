@@ -1607,7 +1607,9 @@ function alphaFilter(item: PlannedExportClip, headTrimSec: number): string {
   return [
     ',format=yuva420p',
     ...(opacity < 100 ? [`lutyuv=a='val*${(opacity / 100).toFixed(2)}'`] : []),
-    ...(fade.in > 0 || fade.out > 0 ? [`setpts=PTS-STARTPTS+${headTrimSec.toFixed(6)}/TB`] : []),
+    ...(fade.in > 0 || fade.out > 0
+      ? [`setpts=PTS-STARTPTS+round(${headTrimSec.toFixed(6)}/TB)`]
+      : []),
     ...(fade.in > 0 ? [`fade=t=in:st=0:d=${fade.in.toFixed(6)}:alpha=1`] : []),
     ...(fade.out > 0
       ? [
@@ -2439,7 +2441,7 @@ function buildComposition(
         ...(fade.in > 0 ? [`fade=t=in:st=0:d=${fade.in.toFixed(6)}:alpha=1,`] : []),
         ...(fade.out > 0 ? [`fade=t=out:st=${out}:d=${fade.out.toFixed(6)}:alpha=1,`] : []),
       ].join('');
-      const clock = fades ? `setpts=PTS-STARTPTS+${headTrim.toFixed(6)}/TB,${fades}` : '';
+      const clock = fades ? `setpts=PTS-STARTPTS+round(${headTrim.toFixed(6)}/TB),${fades}` : '';
       return `[${label}]format=rgba,${clock}setpts=PTS-STARTPTS`;
     };
 
