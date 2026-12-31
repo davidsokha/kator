@@ -821,6 +821,8 @@ export const EN_MESSAGES = {
   'group.ungroup': 'Ungroup',
   'group.ungroupTitle': 'Ungroup this?',
   'group.ungroupHint': 'Clips return to the timeline. Changes made to the group itself are lost.',
+  'group.changedExternally':
+    'This group name changed elsewhere while you were editing. Your draft was kept; press Escape to load the latest value.',
   'mask.title': 'Mask',
   'mask.kindAria': 'Mask shape',
   'mask.none': 'None',
@@ -832,6 +834,8 @@ export const EN_MESSAGES = {
   'mask.textProblem':
     'Use up to 5 lines and 100 characters of Khmer or Latin text, without { } or \\.',
   'mask.textUnavailable': 'The mask text could not be drawn',
+  'mask.textChangedExternally':
+    'This mask text changed elsewhere while you were editing. Your draft was kept; press Escape to load the latest value.',
   'mask.xAria': 'Mask position across, percent',
   'mask.yAria': 'Mask position down, percent',
   'mask.widthAria': 'Mask width, percent',
