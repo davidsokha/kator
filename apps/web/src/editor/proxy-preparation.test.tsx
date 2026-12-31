@@ -703,4 +703,108 @@ describe('project isolation for pending proxy panel and held frame', () => {
       Reflect.deleteProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback');
     }
   });
+
+  it('ignores a queued video frame callback from project A after switching to project B with a reused video node/source', async () => {
+    vi.useFakeTimers();
+    const frameCallbacks: VideoFrameRequestCallback[] = [];
+    const cancelled: number[] = [];
+    Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', {
+      configurable: true,
+      value: (cb: VideoFrameRequestCallback) => {
+        frameCallbacks.push(cb);
+        return frameCallbacks.length;
+      },
+    });
+    Object.defineProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback', {
+      configurable: true,
+      value: (id: number) => {
+        cancelled.push(id);
+      },
+    });
+    try {
+      const SHARED_READY = 'http://127.0.0.1:4173/shared-ready.mp4';
+      let resolveB!: (value: ProxyPreparationStatus) => void;
+      const api: ProxyPreparationApi = {
+        prepare: vi.fn((assetId: string) =>
+          assetId === 'ma'
+            ? Promise.resolve(status('ready', { audio: '1' }))
+            : new Promise<ProxyPreparationStatus>((resolve) => {
+                resolveB = resolve;
+              }),
+        ),
+        status: vi.fn(() => Promise.resolve(status('ready', { audio: '1' }))),
+        cancel: vi.fn(),
+      };
+      const projAReadyShared: WorkspaceProjectView = {
+        ...projectA,
+        media: [
+          {
+            ...PROJECT.media[0]!,
+            id: 'ma',
+            container: undefined,
+            audioStreamIndex: undefined,
+            previewUrl: SHARED_READY,
+          },
+        ],
+      };
+      const projBPendingThenReady: WorkspaceProjectView = {
+        ...projectBReady,
+        media: [
+          {
+            ...PROJECT.media[0]!,
+            id: 'mb',
+            container: undefined,
+            audioStreamIndex: undefined,
+            previewUrl: SHARED_READY,
+          },
+        ],
+      };
+      const projBPendingProxy: WorkspaceProjectView = {
+        ...projectBPending,
+        media: [{ ...PROJECT.media[0]!, id: 'mb', name: 'project-b.mkv', previewUrl: PROXY_B }],
+      };
+
+      const view = render(<PreviewMonitor {...propsWith(api, { project: projAReadyShared })} />);
+      await tick(0);
+      const videoA = view.container.querySelector('video.kator-preview-video')!;
+      expect(videoA).toBeTruthy();
+      expect(frameCallbacks.length).toBeGreaterThan(0);
+      const staleCallbackFromA = frameCallbacks[0]!;
+
+      // Switch to Project B reusing the same video element/URL.
+      view.rerender(<PreviewMonitor {...propsWith(api, { project: projBPendingThenReady })} />);
+      expect(cancelled.length).toBeGreaterThan(0);
+
+      // Now switch Project B to a pending proxy so B's panel is active, then fire A's stale callback.
+      view.rerender(<PreviewMonitor {...propsWith(api, { project: projBPendingProxy })} />);
+      await tick(1000);
+      expect(view.container.querySelector('.kator-preview-proxy')?.textContent).toContain(
+        'Project B Episode',
+      );
+      await act(async () => {
+        resolveB(status('ready', { audio: '1' }));
+        await Promise.resolve();
+      });
+      // B is now transitioning pending -> ready; A's stale callback must NOT clear B's panel!
+      await act(async () => {
+        staleCallbackFromA(0, {
+          presentationTime: 0,
+          expectedDisplayTime: 0,
+          width: 1920,
+          height: 1080,
+          mediaTime: 0,
+          presentedFrames: 1,
+          processingDuration: 0,
+        });
+        await Promise.resolve();
+      });
+      expect(view.container.querySelector('.kator-preview-proxy')?.textContent).toContain(
+        'Project B Episode',
+      );
+      view.unmount();
+    } finally {
+      Reflect.deleteProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback');
+      Reflect.deleteProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback');
+    }
+  });
 });
