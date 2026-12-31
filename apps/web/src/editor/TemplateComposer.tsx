@@ -153,6 +153,43 @@ export function TemplateComposer({
   }, [project.projectId]);
   const [durationSeconds, setDurationSeconds] = useState(initialDurationSeconds);
   const [error, setError] = useState<string | null>(null);
+  const externalKey = clipId
+    ? JSON.stringify([
+        initialTemplateId,
+        initialText,
+        initialSubtitle,
+        initialAnchor ?? '',
+        initialMotion,
+        initialStyle ?? null,
+        initialDurationSeconds,
+      ])
+    : null;
+  const lastExternalKeyRef = useRef<string | null>(externalKey);
+  const latestExternalKeyRef = useRef<string | null>(externalKey);
+  latestExternalKeyRef.current = externalKey;
+  useEffect(() => {
+    if (!clipId || externalKey === null || submitTokenRef.current !== null) return;
+    if (externalKey === lastExternalKeyRef.current) return;
+    lastExternalKeyRef.current = externalKey;
+    setTemplateId(initialTemplateId);
+    setText(initialText);
+    setSubtitle(initialSubtitle);
+    setAnchor(initialAnchor);
+    setMotion(initialMotion);
+    setStyle({ ...FREE_TITLE_DEFAULTS, shadow: true, ...initialStyle });
+    setDurationSeconds(initialDurationSeconds);
+    setError(null);
+  }, [
+    clipId,
+    externalKey,
+    initialTemplateId,
+    initialText,
+    initialSubtitle,
+    initialAnchor,
+    initialMotion,
+    initialStyle,
+    initialDurationSeconds,
+  ]);
   const isPack = !clipId && isTitlePackId(templateId);
   const singleTemplateId: TitleTemplateId = isTitlePackId(templateId) ? 'free_text' : templateId;
   const motions = templateMotionsFor(singleTemplateId);
@@ -294,6 +331,7 @@ export function TemplateComposer({
       () => {
         if (submitTokenRef.current !== op) return;
         submitTokenRef.current = null;
+        lastExternalKeyRef.current = latestExternalKeyRef.current;
         setAdding(false);
         onCancel?.();
       },
