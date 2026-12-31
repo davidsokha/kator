@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderAccount, ProviderKind } from '@kator/contracts';
 import {
@@ -85,7 +85,17 @@ function setup(first: ProviderAccount, locked = false) {
 const button = (name: string) => screen.findByRole('button', { name });
 
 describe('ProviderList', () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  async function advancePoll() {
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+  }
 
   it('shows the version and account, and signs out only after a confirmation', async () => {
     const api = setup(CLAUDE);
@@ -207,6 +217,7 @@ describe('ProviderList', () => {
   });
 
   it('installs a missing provider only after showing the command', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const command = 'curl -fsSL https://claude.ai/install.sh | bash';
     const missing: ProviderAccount = {
       ...SIGNED_OUT,
@@ -229,7 +240,8 @@ describe('ProviderList', () => {
     await screen.findByText(/^Installing Claude Code/);
     expect(api.install).toHaveBeenCalledWith('claude');
     // Polling finds the finished install, and the next step is signing in.
-    await screen.findByRole('button', { name: 'Sign in to Claude Code' }, { timeout: 4_000 });
+    await advancePoll();
+    await screen.findByRole('button', { name: 'Sign in to Claude Code' });
   });
 
   it('keeps the switch for a signed-out provider that works without an account', async () => {
@@ -239,6 +251,7 @@ describe('ProviderList', () => {
   });
 
   it('keeps a failed action on screen while polling continues', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const api = setup(WAITING);
     api.submitCode.mockRejectedValueOnce(new Error('PROVIDER_UNAVAILABLE: Not a valid code'));
     fireEvent.input(await screen.findByRole('textbox', { name: 'Sign-in code' }), {
@@ -249,9 +262,10 @@ describe('ProviderList', () => {
     fireEvent.click(submit);
     await screen.findByText('Not a valid code');
     const polls = api.list.mock.calls.length;
-    await vi.waitFor(() => expect(api.list.mock.calls.length).toBeGreaterThan(polls + 1), {
-      timeout: 4_000,
-    });
+    await advancePoll();
+    await vi.waitFor(() => expect(api.list.mock.calls.length).toBeGreaterThan(polls));
+    await advancePoll();
+    await vi.waitFor(() => expect(api.list.mock.calls.length).toBeGreaterThan(polls + 1));
     expect(screen.getByText('Not a valid code')).toBeTruthy();
   });
 

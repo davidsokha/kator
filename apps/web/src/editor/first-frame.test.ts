@@ -127,4 +127,59 @@ describe('a video that just got its file', () => {
     expect(fake.isHidden()).toBe(false);
     expect(fake.isWatched()).toBe(false);
   });
+
+  it('makes show idempotent and turns stale matched or unmatched frame callbacks into no-ops after disposal', () => {
+    const video = document.createElement('video');
+    const callbacks: Array<(now: number, meta: { mediaTime: number }) => void> = [];
+    const cancelled: number[] = [];
+    Object.assign(video, {
+      requestVideoFrameCallback: (callback: (now: number, meta: { mediaTime: number }) => void) => {
+        callbacks.push(callback);
+        return callbacks.length;
+      },
+      cancelVideoFrameCallback: (id: number) => {
+        cancelled.push(id);
+      },
+    });
+    const onShownA = vi.fn();
+    const disposeA = hideUntilFrame(
+      video,
+      () => 5,
+      () => 0.04,
+      () => false,
+      onShownA,
+    );
+    const staleCallbackA = callbacks[0]!;
+    expect(video.dataset.firstFrame).toBe('pending');
+
+    // Dispose A, then start B on the reused video node.
+    disposeA();
+    expect(onShownA).toHaveBeenCalledTimes(1);
+    const onShownB = vi.fn();
+    hideUntilFrame(
+      video,
+      () => 10,
+      () => 0.04,
+      () => false,
+      onShownB,
+    );
+    expect(video.dataset.firstFrame).toBe('pending');
+    const callbackCountBeforeStale = callbacks.length;
+
+    // Calling disposed A's show() again must be a no-op and preserve B's pending dataset.
+    disposeA();
+    expect(onShownA).toHaveBeenCalledTimes(1);
+    expect(video.dataset.firstFrame).toBe('pending');
+
+    // A stale matched frame callback from A must not delete B's dataset or call onShownA again.
+    staleCallbackA(0, { mediaTime: 5 });
+    expect(onShownA).toHaveBeenCalledTimes(1);
+    expect(onShownB).not.toHaveBeenCalled();
+    expect(video.dataset.firstFrame).toBe('pending');
+
+    // A stale unmatched frame callback from A must not re-register itself.
+    staleCallbackA(0, { mediaTime: 0 });
+    expect(callbacks.length).toBe(callbackCountBeforeStale);
+    expect(video.dataset.firstFrame).toBe('pending');
+  });
 });

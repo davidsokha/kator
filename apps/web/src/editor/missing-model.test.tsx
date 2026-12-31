@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
   LOCAL_MODEL_INVENTORY,
   type LocalModelId,
@@ -11,7 +11,27 @@ import { I18nProvider } from '../i18n/index.js';
 import type { LocalAiApi } from './local-models-store.js';
 import { MissingModel } from './MissingModel.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+async function flush() {
+  await act(async () => {
+    await new Promise((done) => setImmediate(done));
+  });
+}
+
+async function advancePoll(list: ReturnType<typeof vi.fn>) {
+  await flush();
+  const before = list.mock.calls.length;
+  expect(vi.getTimerCount()).toBeGreaterThanOrEqual(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(750);
+  });
+  await flush();
+  expect(list.mock.calls.length).toBe(before + 1);
+}
 
 const answer = (change: Partial<LocalModelStatus> = {}, free = 1e12) =>
   ({
@@ -47,7 +67,9 @@ function show(
 }
 
 it('downloads in place, shows measured progress, and says when it is installed', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   let now = answer();
+  const list = vi.fn(async () => now);
   const downloadModel = vi.fn(async () => {
     now = answer({
       activity: { phase: 'downloading', receivedBytes: 50, totalBytes: 100 },
@@ -55,52 +77,57 @@ it('downloads in place, shows measured progress, and says when it is installed',
     return now;
   });
   const { onInstalled } = show({
-    list: async () => now,
+    list,
     downloadModel,
     cancelDownload: async () => now,
   });
-  const button = await screen.findByRole('button', { name: /^Download Kokoro-82M \(.+\)$/ });
+  await flush();
+  const button = screen.getByRole('button', { name: /^Download Kokoro-82M \(.+\)$/ });
   expect(button.getAttribute('data-agent-confirm')).toContain('Hugging Face');
   expect(downloadModel).not.toHaveBeenCalled();
   fireEvent.click(button);
-  const bar = await screen.findByRole('progressbar');
-  await waitFor(() => expect(bar.getAttribute('aria-valuenow')).toBe('50'));
+  await flush();
+  const bar = screen.getByRole('progressbar');
+  expect(bar.getAttribute('aria-valuenow')).toBe('50');
   expect(screen.getByRole('button', { name: 'Cancel downloading Kokoro-82M' })).toBeTruthy();
   expect(onInstalled).not.toHaveBeenCalled();
   now = answer({ state: 'installed' });
-  await waitFor(() => expect(onInstalled).toHaveBeenCalled(), { timeout: 3000 });
+  await advancePoll(list);
+  expect(onInstalled).toHaveBeenCalled();
 });
 
 it('downloads everything a voice needs with one button, and waits for all of it', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const model = (id: LocalModelId, change: Partial<LocalModelStatus> = {}) => ({
     ...answer(change).models[0]!,
     package: LOCAL_MODEL_INVENTORY.find((item) => item.id === id)!,
   });
   let now = [model('kokoro-82m'), model('kokoro-voices-en')];
-  const list = async () => ({ ...answer(), models: now });
+  const list = vi.fn(async () => ({ ...answer(), models: now }));
   const downloadModel = vi.fn(async (id: string) => {
     now = now.map((item) =>
       item.package.id === id
         ? { ...item, activity: { phase: 'queued', receivedBytes: 0, totalBytes: 1 } }
         : item,
     ) as typeof now;
-    return list();
+    return { ...answer(), models: now };
   });
   const { onInstalled } = show({ list, downloadModel }, undefined, undefined, [
     'kokoro-82m',
     'kokoro-voices-en',
   ]);
+  await flush();
   fireEvent.click(
-    await screen.findByRole('button', { name: /^Download Kokoro-82M \+ Kokoro English voices/ }),
+    screen.getByRole('button', { name: /^Download Kokoro-82M \+ Kokoro English voices/ }),
   );
-  await waitFor(() =>
-    expect(downloadModel.mock.calls.map(([id]) => id)).toEqual(['kokoro-82m', 'kokoro-voices-en']),
-  );
+  await flush();
+  expect(downloadModel.mock.calls.map(([id]) => id)).toEqual(['kokoro-82m', 'kokoro-voices-en']);
   now = [model('kokoro-82m', { state: 'installed' }), now[1]!];
-  await new Promise((done) => setTimeout(done, 900));
+  await advancePoll(list);
   expect(onInstalled).not.toHaveBeenCalled();
   now = [now[0]!, model('kokoro-voices-en', { state: 'installed' })];
-  await waitFor(() => expect(onInstalled).toHaveBeenCalled(), { timeout: 3000 });
+  await advancePoll(list);
+  expect(onInstalled).toHaveBeenCalled();
 });
 
 it('says why a download failed and offers it again', async () => {

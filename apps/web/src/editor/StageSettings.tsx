@@ -1,8 +1,9 @@
-import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useI18n } from '../i18n/index.js';
 import { InlineError, Select, type SelectOption } from '../ui/primitives.js';
 import { InspectorSection } from './InspectorSection.js';
 import { planStageChange, type PlannedEdit } from './edit-planning.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import { stageOf, type StageSize, type WorkspaceProjectView } from './workspace-store.js';
 
 type PresetId =
@@ -22,7 +23,8 @@ const sizeText = (s: StageSize) => `${String(s.width)} × ${String(s.height)}`;
 export interface StageSettingsProps {
   readonly project: WorkspaceProjectView;
   /** Sends the change through the same edit path as timeline edits (a new project revision). */
-  readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  readonly onSubmitEdit?:
+    ((plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>) | undefined;
   readonly disabled?: boolean | undefined;
 }
 
@@ -33,18 +35,45 @@ export interface StageSettingsProps {
 export function StageSettings({ project, onSubmitEdit, disabled = false }: StageSettingsProps) {
   const { t } = useI18n();
   const stage = stageOf(project);
+  const stageWidth = String(stage.width);
+  const stageHeight = String(stage.height);
   const original = project.originalStage ?? null;
-  const [width, setWidth] = useState(String(stage.width));
-  const [height, setHeight] = useState(String(stage.height));
+  const [width, setWidth] = useState(stageWidth);
+  const [height, setHeight] = useState(stageHeight);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const submitTokenRef = useRef<object | null>(null);
+  const baseRef = useRef({ width: stageWidth, height: stageHeight });
   const errorId = useId();
   const readOnly = disabled || !onSubmitEdit;
+  const fieldDisabled = readOnly || saving;
 
-  // Follow the committed size (an undo, an agent edit, another window).
+  useEffect(
+    () => () => {
+      submitTokenRef.current = null;
+    },
+    [],
+  );
+
+  const widthDirty = width !== baseRef.current.width;
+  const heightDirty = height !== baseRef.current.height;
+  const conflicted =
+    (widthDirty && stageWidth !== baseRef.current.width) ||
+    (heightDirty && stageHeight !== baseRef.current.height);
+  const showConflict = !saving && conflicted;
+  const shownError = showConflict ? t('stage.changedExternally') : error;
+
+  // Follow each committed dimension independently without overwriting a dirty draft.
   useEffect(() => {
-    setWidth(String(stage.width));
-    setHeight(String(stage.height));
-  }, [stage.width, stage.height]);
+    if (!widthDirty && stageWidth !== baseRef.current.width) {
+      baseRef.current = { ...baseRef.current, width: stageWidth };
+      setWidth(stageWidth);
+    }
+    if (!heightDirty && stageHeight !== baseRef.current.height) {
+      baseRef.current = { ...baseRef.current, height: stageHeight };
+      setHeight(stageHeight);
+    }
+  }, [stageWidth, stageHeight, widthDirty, heightDirty]);
 
   const presetId: PresetId =
     original && sameSize(stage, original)
@@ -69,21 +98,50 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
       : []),
   ];
 
+  function reloadLatest(clearError = true) {
+    baseRef.current = { width: stageWidth, height: stageHeight };
+    setWidth(stageWidth);
+    setHeight(stageHeight);
+    if (clearError) setError(null);
+  }
+
   function submit(next: StageSize) {
-    if (!onSubmitEdit) return;
+    if (!onSubmitEdit || readOnly || saving || submitTokenRef.current !== null) return;
     const plan = planStageChange(project, next.width, next.height);
     if (!plan.ok) {
       if (!sameSize(next, stage)) setError(plan.reason);
-      setWidth(String(stage.width));
-      setHeight(String(stage.height));
+      reloadLatest(false);
       return;
     }
+    const nextWidth = String(next.width);
+    const nextHeight = String(next.height);
+    const op = {};
+    submitTokenRef.current = op;
+    setSaving(true);
     setError(null);
-    void onSubmitEdit(plan);
+    onSubmitEdit(plan, { waitForCommit: true }).then(
+      () => {
+        if (submitTokenRef.current !== op) return;
+        submitTokenRef.current = null;
+        setSaving(false);
+        baseRef.current = { width: nextWidth, height: nextHeight };
+        setWidth(nextWidth);
+        setHeight(nextHeight);
+      },
+      (err: unknown) => {
+        if (submitTokenRef.current !== op) return;
+        submitTokenRef.current = null;
+        setSaving(false);
+        setError(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
+      },
+    );
   }
 
   function commitFields() {
-    const next = { width: Number(width.trim()), height: Number(height.trim()) };
+    if (fieldDisabled || conflicted) return;
+    const effectiveWidth = widthDirty ? width : stageWidth;
+    const effectiveHeight = heightDirty ? height : stageHeight;
+    const next = { width: Number(effectiveWidth.trim()), height: Number(effectiveHeight.trim()) };
     if (sameSize(next, stage)) {
       setError(null);
       return;
@@ -92,18 +150,18 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
   }
 
   function onFieldKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (fieldDisabled) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       commitFields();
     } else if (event.key === 'Escape') {
-      setWidth(String(stage.width));
-      setHeight(String(stage.height));
-      setError(null);
+      event.stopPropagation();
+      reloadLatest();
     }
   }
 
   function onPresetChange(id: PresetId) {
-    if (id === 'custom') return;
+    if (fieldDisabled || conflicted || id === 'custom') return;
     const size = id === 'original' ? original : PRESETS.find((p) => p.id === id)?.size;
     if (size) submit(size);
   }
@@ -115,7 +173,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
         value={presetId}
         options={options}
         onChange={onPresetChange}
-        disabled={readOnly}
+        disabled={fieldDisabled}
         size="sm"
       />
       <div className="kator-field-pair">
@@ -125,10 +183,10 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
             className="kator-num"
             inputMode="numeric"
             aria-label={t('stage.widthAria')}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errorId : undefined}
+            aria-invalid={shownError ? true : undefined}
+            aria-describedby={shownError ? errorId : undefined}
             value={width}
-            disabled={readOnly}
+            disabled={fieldDisabled}
             onChange={(event) => setWidth(event.target.value)}
             onBlur={commitFields}
             onKeyDown={onFieldKeyDown}
@@ -141,10 +199,10 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
             className="kator-num"
             inputMode="numeric"
             aria-label={t('stage.heightAria')}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errorId : undefined}
+            aria-invalid={shownError ? true : undefined}
+            aria-describedby={shownError ? errorId : undefined}
             value={height}
-            disabled={readOnly}
+            disabled={fieldDisabled}
             onChange={(event) => setHeight(event.target.value)}
             onBlur={commitFields}
             onKeyDown={onFieldKeyDown}
@@ -152,7 +210,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
           <span className="kator-field-box__note">{t('stage.unitPx')}</span>
         </label>
       </div>
-      {error ? <InlineError id={errorId}>{error}</InlineError> : null}
+      {shownError ? <InlineError id={errorId}>{shownError}</InlineError> : null}
     </InspectorSection>
   );
 }
