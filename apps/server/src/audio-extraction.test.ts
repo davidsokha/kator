@@ -25,6 +25,8 @@ import {
   startLocalServer,
 } from './index.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
+import { enforceCacheBudget } from './media-proxy.js';
+import { runtimeDirFor } from './project-launch.js';
 import { StreamInventoryStore, parseStreamInventory } from './stream-inventory.js';
 
 function hasFfmpeg(): boolean {
@@ -68,6 +70,7 @@ afterEach(async () => {
     ),
   );
   closeTrackedProjects();
+  vi.unstubAllEnvs();
   while (tempDirs.length) {
     try {
       fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
@@ -1129,5 +1132,134 @@ describe.skipIf(!hasFfmpeg())('audio routes', () => {
     } finally {
       await server.close();
     }
+  });
+
+  it('isolates fallback audio caches across copied projects with the same projectId while keeping external runtime behavior', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-audio-iso-'));
+    tempDirs.push(root);
+    const cacheTmp = path.join(root, 'tmp');
+    const legacyDir = path.join(cacheTmp, 'kator-derived-cache', 'audio');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const legacySentinel = path.join(legacyDir, 'kator-audio-historical.wav');
+    fs.writeFileSync(legacySentinel, 'HISTORICAL');
+    vi.stubEnv('TMPDIR', cacheTmp);
+    vi.stubEnv('TMP', cacheTmp);
+    vi.stubEnv('TEMP', cacheTmp);
+
+    const mediaFile = path.join(root, 'clip.mp4');
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc=size=64x36:rate=10:duration=1',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:sample_rate=44100:duration=1',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      mediaFile,
+    ]);
+    const mediaSha = sha256Hex(fs.readFileSync(mediaFile));
+    const initHtml =
+      '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n<section id="a1">\n</section>\n</body>\n</html>\n';
+
+    const openAndPrepare = async (
+      projectDir: string,
+      runtimeDir: string,
+      projectId: string,
+    ): Promise<AudioArtifact> => {
+      const pm = trackProject(
+        ProjectManager.initialize({
+          projectDir,
+          runtimeDir,
+          metadata: {
+            schemaVersion: 1,
+            projectId,
+            name: path.basename(projectDir),
+            defaultTimebase: { rateNumerator: 10, rateDenominator: 1 },
+            activeRevision: 'rev-0001',
+            locks: [],
+            assets: [
+              {
+                assetId: 'a-audio',
+                aliasPath: 'assets/originals/clip.mp4',
+                locator: mediaFile,
+                sha256: mediaSha,
+                duration: createRationalTime('10', 10, 1),
+                codec: 'h264',
+                width: 64,
+                height: 36,
+                readOnly: true as const,
+              },
+            ],
+          },
+          initialFilmHtml: initHtml,
+        }),
+      );
+      const sm = new SessionManager(pm, { adapters: [new MockProviderAdapter()] });
+      const config = createDefaultServerConfig(0);
+      const server = await startLocalServer(config, { projectManager: pm, sessionManager: sm });
+      try {
+        const base = `${server.url}/api/projects/${projectId}`;
+        const issued = await new Promise<string>((resolve, reject) => {
+          const req = http.request(`${base}/media-grants`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${config.capabilityToken}` },
+          });
+          req.on('response', (res) => {
+            let body = '';
+            res.on('data', (c: Buffer) => (body += c.toString()));
+            res.on('end', () => resolve(body));
+          });
+          req.on('error', reject);
+          req.end();
+        });
+        const grantPath = (JSON.parse(issued) as { grants: { assetId: string; path: string }[] })
+          .grants[0]!.path;
+        const grant = new URL(`${server.url}${grantPath}`).searchParams.get('grant')!;
+        const prepared = await request(
+          `${base}/media/a-audio/audio?profile=analysis-v1&grant=${encodeURIComponent(grant)}`,
+        );
+        expect(prepared.status).toBe(200);
+        const body = JSON.parse(prepared.body.toString()) as {
+          status: string;
+          artifact: AudioArtifact;
+        };
+        expect(body.status).toBe('ready');
+        return body.artifact;
+      } finally {
+        await server.close();
+      }
+    };
+
+    const dirA = path.join(root, 'CopyA.kator');
+    const dirB = path.join(root, 'CopyB.kator');
+    const dirExt = path.join(root, 'External.kator');
+    const extRuntime = path.join(root, 'external-runtime');
+
+    const artA = await openAndPrepare(dirA, path.join(dirA, 'runtime'), 'proj-same-id');
+    const artB = await openAndPrepare(dirB, path.join(dirB, 'runtime'), 'proj-same-id');
+    const artExt = await openAndPrepare(dirExt, extRuntime, 'proj-ext');
+
+    const baseFallback = path.join(cacheTmp, 'kator-derived-cache');
+    const cacheA = path.join(runtimeDirFor(baseFallback, 'proj-same-id', dirA), 'audio');
+    const cacheB = path.join(runtimeDirFor(baseFallback, 'proj-same-id', dirB), 'audio');
+    const cacheExt = path.join(extRuntime, 'derived', 'audio');
+
+    expect(cacheA).not.toBe(cacheB);
+    expect(fs.existsSync(path.join(cacheA, `kator-audio-${artA.artifactId}.wav`))).toBe(true);
+    expect(fs.existsSync(path.join(cacheB, `kator-audio-${artB.artifactId}.wav`))).toBe(true);
+    expect(fs.existsSync(path.join(cacheExt, `kator-audio-${artExt.artifactId}.wav`))).toBe(true);
+    // Historical unscoped audio cache directory is untouched and receives no new files.
+    expect(fs.readdirSync(legacyDir)).toEqual(['kator-audio-historical.wav']);
+    expect(fs.readFileSync(legacySentinel, 'utf8')).toBe('HISTORICAL');
+
+    // Evicting Project B's cache cannot remove Project A's derived audio even with matching bytes.
+    enforceCacheBudget(cacheB, 0);
+    expect(fs.existsSync(path.join(cacheB, `kator-audio-${artB.artifactId}.wav`))).toBe(false);
+    expect(fs.existsSync(path.join(cacheA, `kator-audio-${artA.artifactId}.wav`))).toBe(true);
   });
 });
