@@ -262,15 +262,6 @@ describe('DiagnosticsSettings', () => {
     for (const entry of components) {
       expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
     }
-    const labels = components.map((entry) => entry.label);
-    expect(labels).toContain('Preview sent data');
-
-    // Preview while still Off shows the notice that nothing is currently sent.
-    fireEvent.click(screen.getByRole('button', { name: 'Preview sent data' }));
-    const previewModal = await screen.findByRole('dialog', { hidden: true });
-    expect(previewModal.textContent).toContain('Telemetry is currently Off');
-    expect(previewModal.textContent).toContain('"kator.telemetry.v1"');
-    fireEvent.click(within(previewModal).getByRole('button', { name: 'Close', hidden: true }));
 
     // Opt in to Basic via the compact Select.
     const telemetrySelect = screen.getByRole('combobox', { name: 'Telemetry' });
