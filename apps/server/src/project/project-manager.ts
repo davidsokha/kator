@@ -35,7 +35,13 @@ import {
 import { resolveContainedPath } from '../security.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
-import { completeRecoveryJournal, rollbackRecoveryJournal } from './rollback-recovery.js';
+import {
+  assertSupportedGitPaths,
+  completeRecoveryJournal,
+  literalGitSpecs,
+  readGitNullList,
+  rollbackRecoveryJournal,
+} from './rollback-recovery.js';
 import { selectionMatches } from '../audio-selection.js';
 import {
   keepSoundEffect,
@@ -103,7 +109,7 @@ function gitEnvironment(gitBinary: string): NodeJS.ProcessEnv {
 
 const GIT_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 
-function runGit(projectDir: string, args: readonly string[]): string {
+function runGitRaw(projectDir: string, args: readonly string[]): string {
   const gitBinary = resolveRuntimeTool('git');
   // This history is internal to Kator. Never run the user's global or repository hooks on it; they
   // could block a checkpoint, and the packaged Git has no shell to run them with.
@@ -116,7 +122,11 @@ function runGit(projectDir: string, args: readonly string[]): string {
     // command still carries them in its error.
     stdio: ['ignore', 'pipe', 'pipe'],
     env: gitEnvironment(gitBinary),
-  }).trim();
+  });
+}
+
+function runGit(projectDir: string, args: readonly string[]): string {
+  return runGitRaw(projectDir, args).trim();
 }
 
 /** Reads the current HEAD commit SHA directly from `.git` when possible to avoid a `git.exe` spawn. */
@@ -470,6 +480,7 @@ export class ProjectManager {
       const recoveryDeps = {
         projectDir: this.projectDir,
         runGit: (args: readonly string[]) => runGit(this.projectDir, args),
+        runGitRaw: (args: readonly string[]) => runGitRaw(this.projectDir, args),
         readGitBlobs: (specs: readonly string[]) => readGitBlobs(this.projectDir, specs),
         writeAtomicSync,
         getCheckpointCommit: (rev: string) =>
@@ -1333,20 +1344,11 @@ export class ProjectManager {
         throw new ServerOperationError('MISSING_ASSET', `Unknown checkpoint "${revisionId}"`, 404);
       }
 
-      const shotTreeList = runGit(this.projectDir, [
-        '-c',
-        'core.quotePath=false',
-        'ls-tree',
-        '-r',
-        '--name-only',
-        targetCp.gitCommitSha,
-        '--',
-        'shots',
-      ]);
-      const shotPaths = shotTreeList
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
+      const shotPaths = readGitNullList(
+        (args) => runGitRaw(this.projectDir, args),
+        ['ls-tree', '-r', '-z', '--name-only', targetCp.gitCommitSha, '--', 'shots'],
+        (message) => new ServerOperationError('UNRECONCILED_RECOVERY_STATE', message, 409),
+      );
       const filmSpec = `${targetCp.gitCommitSha}:film.html`;
       const metaSpec = `${targetCp.gitCommitSha}:project.json`;
       const shotSpecs = shotPaths.map((relPath) => `${targetCp.gitCommitSha}:${relPath}`);
@@ -1466,6 +1468,95 @@ export class ProjectManager {
       activeRevision: newRevision,
     };
     const nextMetadataJson = `${JSON.stringify(nextMetadata, null, 2)}\n`;
+    const createPathError = (message: string) =>
+      new ServerOperationError('UNRECONCILED_RECOVERY_STATE', message, 409);
+    const prevTrackedShots = readGitNullList(
+      (args) => runGitRaw(this.projectDir, args),
+      ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'shots'],
+      createPathError,
+    );
+    const prevTrackedShotSet = new Set(prevTrackedShots);
+    const nextShotPaths = Object.keys(input.shotFiles).map((relPath) =>
+      relPath.replaceAll('\\', '/'),
+    );
+    assertSupportedGitPaths(nextShotPaths, createPathError);
+    const nextShotPathSet = new Set(nextShotPaths);
+    const shotsToDelete = input.replaceShotsDir
+      ? prevTrackedShots.filter((relPath) => !nextShotPathSet.has(relPath))
+      : [];
+
+    // Fail closed before any journal, snapshot, disk, or index mutation when an owned shot path
+    // collides with an unrelated untracked, staged, or dirty user file.
+    const untrackedWrites = nextShotPaths.filter((relPath) => !prevTrackedShotSet.has(relPath));
+    for (const relPath of untrackedWrites) {
+      const target = resolveContainedPath(this.projectDir, relPath);
+      try {
+        fs.lstatSync(target);
+        throw new ServerOperationError(
+          'UNRECONCILED_RECOVERY_STATE',
+          `Refusing to overwrite unrelated file at "${relPath}"`,
+          409,
+        );
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
+    }
+    if (untrackedWrites.length > 0) {
+      const stagedOut = runGitRaw(this.projectDir, [
+        '-c',
+        'core.quotePath=false',
+        'diff',
+        '--cached',
+        '-z',
+        '--name-only',
+        '--',
+        ...literalGitSpecs(untrackedWrites),
+      ]);
+      const stagedCollision = stagedOut.split('\0').find(Boolean);
+      if (stagedCollision) {
+        throw new ServerOperationError(
+          'UNRECONCILED_RECOVERY_STATE',
+          `Refusing to overwrite staged file at "${stagedCollision}"`,
+          409,
+        );
+      }
+    }
+    const existingWrites = nextShotPaths.filter((relPath) => prevTrackedShotSet.has(relPath));
+    const pathsToCheckDirty = [...new Set([...existingWrites, ...shotsToDelete])];
+    if (pathsToCheckDirty.length > 0) {
+      const dirtyOut = runGitRaw(this.projectDir, [
+        '-c',
+        'core.quotePath=false',
+        'status',
+        '--porcelain',
+        '-z',
+        '--',
+        ...literalGitSpecs(pathsToCheckDirty),
+      ]);
+      const dirtyEntry = dirtyOut.split('\0').find(Boolean);
+      if (dirtyEntry) {
+        throw new ServerOperationError(
+          'UNRECONCILED_RECOVERY_STATE',
+          `Refusing to modify uncommitted changes at "${dirtyEntry.slice(3)}"`,
+          409,
+        );
+      }
+    }
+    for (const relPath of shotsToDelete) {
+      const target = resolveContainedPath(this.projectDir, relPath);
+      try {
+        if (fs.lstatSync(target).isSymbolicLink()) {
+          throw new ServerOperationError(
+            'UNRECONCILED_RECOVERY_STATE',
+            `Refusing to delete symlink at "${relPath}"`,
+            409,
+          );
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
+    }
+
     const journalId = `jrnl-${randomUUID().slice(0, 8)}`;
     const now = new Date().toISOString();
 
@@ -1525,15 +1616,17 @@ export class ProjectManager {
     // Promote staged artifacts atomically into contained canonical paths.
     writeAtomicSync(resolveContainedPath(this.projectDir, 'film.html'), input.nextFilmHtml);
     writeAtomicSync(resolveContainedPath(this.projectDir, 'project.json'), nextMetadataJson);
-    if (input.replaceShotsDir) {
-      fs.rmSync(shotsDir, { recursive: true, force: true });
-      fs.mkdirSync(shotsDir, { recursive: true });
-    }
     const touchedFiles = ['film.html', 'project.json'];
     for (const [relPath, html] of Object.entries(input.shotFiles)) {
       const target = resolveContainedPath(this.projectDir, relPath);
       writeAtomicSync(target, html);
-      touchedFiles.push(relPath);
+      touchedFiles.push(relPath.replaceAll('\\', '/'));
+    }
+    if (input.replaceShotsDir) {
+      fs.mkdirSync(shotsDir, { recursive: true });
+      for (const relPath of shotsToDelete) {
+        fs.rmSync(resolveContainedPath(this.projectDir, relPath), { force: true });
+      }
     }
 
     this.store.upsertRecoveryJournal({
@@ -1550,19 +1643,19 @@ export class ProjectManager {
       );
     }
 
-    if (input.replaceShotsDir) {
-      runGit(this.projectDir, ['add', '-A', '--', 'film.html', 'project.json', 'shots']);
-    } else {
-      runGit(this.projectDir, ['add', ...touchedFiles]);
-    }
+    const ownedLiteralSpecs = literalGitSpecs([...new Set([...touchedFiles, ...shotsToDelete])]);
+    runGit(this.projectDir, ['add', '-A', '--', ...ownedLiteralSpecs]);
     runGit(this.projectDir, [
       '-c',
       'user.name=Kator',
       '-c',
       'user.email=kator@localhost',
       'commit',
+      '--only',
       '-m',
       `${newRevision}: ${input.summary}`,
+      '--',
+      ...ownedLiteralSpecs,
     ]);
     const commitSha = readGitHeadSha(this.projectDir);
 
