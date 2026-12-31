@@ -43,7 +43,11 @@ import { planAddTranscriptCaptions } from './edit-planning.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { VoiceGenerationApi } from './VoicePanel.js';
-import { planTranscriptApplication, transcriptPlacements } from './transcript-plan.js';
+import {
+  cueIntersectsPlacements,
+  planTranscriptApplication,
+  transcriptPlacements,
+} from './transcript-plan.js';
 import type { PlannedEdit } from './edit-planning.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
@@ -1282,7 +1286,9 @@ export function TranscriptPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [inTimelineOnly, setInTimelineOnly] = useState(false);
   const [shown, setShown] = useState(PAGE);
+  const filterGroupRef = useRef<HTMLDivElement>(null);
   // Placements the user opted out of; every place the video plays is included by default.
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const [editingPlaces, setEditingPlaces] = useState(false);
@@ -1347,6 +1353,7 @@ export function TranscriptPanel({
   useEffect(() => {
     setShown(PAGE);
     setFilter('all');
+    setInTimelineOnly(false);
     setExcluded(new Set());
     setEditingPlaces(false);
     setApplyNotice(null);
@@ -1404,30 +1411,48 @@ export function TranscriptPanel({
     [loaded, transcript],
   );
 
-  const counts = useMemo(() => {
+  const placements = useMemo(
+    () => (transcript ? transcriptPlacements(project, transcript.asset.assetId) : []),
+    [project, transcript],
+  );
+  const placedCueIds = useMemo(() => {
+    if (placements.length === 0) return new Set<string>();
+    return new Set(
+      effective
+        .filter((item) => cueIntersectsPlacements(item.cue.start, item.cue.end, placements))
+        .map((item) => item.cue.cueId),
+    );
+  }, [effective, placements]);
+  const scoped = useMemo(
+    () =>
+      inTimelineOnly ? effective.filter((item) => placedCueIds.has(item.cue.cueId)) : effective,
+    [effective, inTimelineOnly, placedCueIds],
+  );
+  const reviewCounts = useMemo(() => {
     const total = effective.length;
     const reviewed = effective.filter((item) => item.status === 'reviewed').length;
     const skipped = effective.filter((item) => item.status === 'rejected').length;
-    return { total, reviewed, skipped, todo: total - reviewed - skipped };
+    return { total, reviewed, skipped };
   }, [effective]);
+  const counts = useMemo(() => {
+    const total = scoped.length;
+    const reviewed = scoped.filter((item) => item.status === 'reviewed').length;
+    const skipped = scoped.filter((item) => item.status === 'rejected').length;
+    return { total, reviewed, skipped, todo: total - reviewed - skipped };
+  }, [scoped]);
   const rows = useMemo(
     () =>
-      effective.filter((item) =>
+      scoped.filter((item) =>
         filter === 'all'
           ? true
           : filter === 'todo'
             ? item.status === 'unreviewed'
             : item.status === 'rejected',
       ),
-    [effective, filter],
+    [scoped, filter],
   );
 
   // ---- adding to the subtitles ------------------------------------------------------------
-
-  const placements = useMemo(
-    () => (transcript ? transcriptPlacements(project, transcript.asset.assetId) : []),
-    [project, transcript],
-  );
   const chosenClips = useMemo(
     () =>
       new Set(
@@ -1602,18 +1627,23 @@ export function TranscriptPanel({
               </Notice>
             ) : null}
             <p className="kator-inspector-hint" role="status">
-              {counts.skipped
+              {reviewCounts.skipped
                 ? t('transcript.reviewProgressSkipped', {
-                    reviewed: counts.reviewed,
-                    total: counts.total,
-                    skipped: counts.skipped,
+                    reviewed: reviewCounts.reviewed,
+                    total: reviewCounts.total,
+                    skipped: reviewCounts.skipped,
                   })
                 : t('transcript.reviewProgress', {
-                    reviewed: counts.reviewed,
-                    total: counts.total,
+                    reviewed: reviewCounts.reviewed,
+                    total: reviewCounts.total,
                   })}
             </p>
-            <div className="kator-script-bar" role="group" aria-label={t('captions.showLinesAria')}>
+            <div
+              ref={filterGroupRef}
+              className="kator-script-bar"
+              role="group"
+              aria-label={t('captions.showLinesAria')}
+            >
               {(
                 [
                   ['all', t('transcript.filterAll', { count: counts.total })],
@@ -1633,6 +1663,17 @@ export function TranscriptPanel({
                   <span>{label}</span>
                 </ToggleButton>
               ))}
+              <ToggleButton
+                variant="ghost"
+                data-filter="in-timeline"
+                pressed={inTimelineOnly}
+                onPressedChange={(next) => {
+                  setInTimelineOnly(next);
+                  setShown(PAGE);
+                }}
+              >
+                <span>{t('transcript.filterInTimeline', { count: placedCueIds.size })}</span>
+              </ToggleButton>
             </div>
             {notice ? <InlineError>{notice}</InlineError> : null}
             <ul className="kator-transcript__cues" aria-label={t('transcript.linesListAria')}>
@@ -1663,7 +1704,31 @@ export function TranscriptPanel({
               </Button>
             ) : null}
             {rows.length === 0 ? (
-              <p className="kator-inspector-hint">{t('transcript.nothingHere')}</p>
+              <div className="kator-transcript__row" role="status">
+                <p className="kator-inspector-hint">
+                  {inTimelineOnly && placements.length === 0
+                    ? t('transcript.nothingOnTimeline')
+                    : inTimelineOnly && placedCueIds.size === 0
+                      ? t('transcript.nothingInPlacedClips')
+                      : t('transcript.nothingHere')}
+                </p>
+                {inTimelineOnly ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setInTimelineOnly(false);
+                      setFilter('all');
+                      setShown(PAGE);
+                      filterGroupRef.current
+                        ?.querySelector<HTMLButtonElement>('[data-filter="in-timeline"]')
+                        ?.focus();
+                    }}
+                  >
+                    {t('transcript.showAllLines')}
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
           </InspectorSection>
 

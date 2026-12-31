@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { CaptionCue } from '@kator/contracts';
 import { createRationalTime, type EffectiveCue } from '@kator/core';
 import { planAddTranscriptCaptions } from './edit-planning.js';
-import { planTranscriptApplication, transcriptPlacements } from './transcript-plan.js';
+import {
+  cueIntersectsPlacements,
+  planTranscriptApplication,
+  transcriptPlacements,
+} from './transcript-plan.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const ms = (value: number) => createRationalTime(String(value), 1000, 1);
@@ -138,6 +142,116 @@ describe('transcriptPlacements', () => {
     expect(Number(placement!.sourceIn.ticks)).toBe(0);
     // Source zero for the clip's own length: 90 frames.
     expect(placement!.sourceOut).toEqual(expect.objectContaining({ ticks: '90' }));
+  });
+
+  it('uses explicit source bounds for speed-adjusted clips and preserves fixture fallback', () => {
+    const p = project({
+      clips: [
+        {
+          id: 'fast-explicit',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Fast',
+          startTime: frames(0),
+          durationTime: frames(150), // 5s on timeline at 2x playing source 10s..20s
+          sourceIn: frames(300),
+          sourceOut: frames(600),
+          speed: 2,
+          locked: false,
+          missing: false,
+        },
+        {
+          id: 'slow-explicit',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Slow',
+          startTime: frames(150),
+          durationTime: frames(300), // 10s on timeline at 0.5x playing source 30s..35s
+          sourceIn: frames(900),
+          sourceOut: frames(1050),
+          speed: 0.5,
+          locked: false,
+          missing: false,
+        },
+        {
+          id: 'fixture-no-source-out',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Fixture',
+          startTime: frames(450),
+          durationTime: frames(300), // canonical film.html always sets #t=start,end; fallback stays durationTime
+          speed: 2,
+          locked: false,
+          missing: false,
+        },
+      ],
+    });
+    const [fast, slow, fixture] = transcriptPlacements(p, 'm1');
+    // Fast clip covers source 10s..20s (not 10s..15s).
+    expect(cueIntersectsPlacements(ms(19_000), ms(20_000), [fast!])).toBe(true);
+    expect(cueIntersectsPlacements(ms(20_000), ms(21_000), [fast!])).toBe(false);
+    // Slow clip covers source 30s..35s (not 30s..40s).
+    expect(cueIntersectsPlacements(ms(34_900), ms(35_000), [slow!])).toBe(true);
+    expect(cueIntersectsPlacements(ms(35_000), ms(35_500), [slow!])).toBe(false);
+    // Persistent caption application and fixture fallback remain unchanged.
+    expect(fixture!.sourceOut).toEqual(expect.objectContaining({ ticks: '300' }));
+    const fastApp = apply(
+      p,
+      [
+        effective('in-fast', 14_000, 16_000, 'inside 2x'),
+        effective('after-fast', 20_000, 21_000, 'outside 2x'),
+      ],
+      ['fast-explicit'],
+    );
+    expect(fastApp.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['inside 2x', 2000, 3000],
+    ]);
+    const fixtureApp = apply(
+      p,
+      [
+        effective('in-fixture', 8_000, 9_000, 'in fixture'),
+        effective('after-fixture', 11_000, 12_000, 'past durationTime'),
+      ],
+      ['fixture-no-source-out'],
+    );
+    expect(fixtureApp.result.cues?.map((cue) => cue.text)).toEqual(['in fixture']);
+  });
+});
+
+describe('cueIntersectsPlacements', () => {
+  it('uses half-open [start, end) boundaries and ignores touching or invalid cues', () => {
+    const placements = transcriptPlacements(project(), 'm1'); // source 10s..20s
+    expect(cueIntersectsPlacements(ms(9_000), ms(10_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(20_000), ms(21_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(9_999), ms(10_001), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(19_999), ms(20_001), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(10_000), ms(10_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(12_000), ms(11_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(12_000), ms(13_000), [])).toBe(false);
+  });
+
+  it('matches cues overlapping any placement of a repeated source', () => {
+    const p = project({
+      clips: [
+        ...project().clips, // 10s..20s
+        {
+          id: 'c2',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Ep 1 later',
+          startTime: frames(300),
+          durationTime: frames(300),
+          sourceIn: frames(50_400), // 28:00
+          sourceOut: frames(51_300), // 28:30
+          locked: false,
+          missing: false,
+        },
+      ],
+    });
+    const placements = transcriptPlacements(p, 'm1');
+    expect(cueIntersectsPlacements(ms(15_000), ms(16_000), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(1_683_000), ms(1_685_000), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(600_000), ms(602_000), placements)).toBe(false);
   });
 });
 

@@ -1,7 +1,9 @@
-import type { CaptionCue } from '@kator/contracts';
+import type { CaptionCue, RationalTime } from '@kator/contracts';
 import {
   addRationalTime,
+  compareRationalTime,
   createRationalTime,
+  intervalsOverlap,
   planTranscriptCandidates,
   rationalTimeToSeconds,
   resolveTranscriptApply,
@@ -21,6 +23,19 @@ export interface PlacementChoice extends ApplyPlacement {
   readonly label: string;
   /** Where the clip starts on the timeline, in seconds, for display. */
   readonly startSeconds: number;
+}
+
+/** Returns true when a half-open cue `[cueStart, cueEnd)` overlaps any placed clip's source range. */
+export function cueIntersectsPlacements(
+  cueStart: RationalTime,
+  cueEnd: RationalTime,
+  placements: readonly Pick<ApplyPlacement, 'sourceIn' | 'sourceOut'>[],
+): boolean {
+  if (compareRationalTime(cueStart, cueEnd) >= 0) return false;
+  return placements.some((placement) => {
+    if (compareRationalTime(placement.sourceIn, placement.sourceOut) >= 0) return false;
+    return intervalsOverlap(cueStart, cueEnd, placement.sourceIn, placement.sourceOut);
+  });
 }
 
 /**
