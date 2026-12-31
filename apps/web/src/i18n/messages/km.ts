@@ -719,6 +719,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'stage.widthAria': 'ទទឹងផ្ទាំងគិតជាភីកសែល',
   'stage.heightAria': 'កម្ពស់ផ្ទាំងគិតជាភីកសែល',
   'stage.unitPx': 'px',
+  'stage.changedExternally':
+    'ទំហំផ្ទាំងវីដេអូបានផ្លាស់ប្តូរនៅកន្លែងផ្សេង ខណៈពេលអ្នកកំពុងកែ។ សេចក្តីព្រាងរបស់អ្នកត្រូវបានរក្សាទុក សូមចុច Escape ដើម្បីផ្ទុកទំហំថ្មីបំផុត។',
 
   // Clip inspector & audio tracks
   'inspector.position': 'ទីតាំង និងទំហំ',
@@ -805,6 +807,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'group.ungroup': 'បំបែកក្រុម',
   'group.ungroupTitle': 'បំបែកក្រុមនេះឬ?',
   'group.ungroupHint': 'បំណែកត្រឡប់ទៅបន្ទាត់ពេលវេលាវិញ។ ការកែប្រែលើក្រុមខ្លួនឯងនឹងបាត់បង់។',
+  'group.changedExternally':
+    'ឈ្មោះក្រុមនេះបានផ្លាស់ប្តូរនៅកន្លែងផ្សេង ខណៈពេលអ្នកកំពុងកែ។ សេចក្តីព្រាងរបស់អ្នកត្រូវបានរក្សាទុក សូមចុច Escape ដើម្បីផ្ទុកតម្លៃថ្មីបំផុត។',
   'mask.title': 'របាំង',
   'mask.kindAria': 'រូបរាងរបាំង',
   'mask.none': 'គ្មាន',
@@ -815,6 +819,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'mask.textAria': 'អត្ថបទរបាំង',
   'mask.textProblem': 'ប្រើអក្សរខ្មែរ ឬឡាតាំង មិនលើស 5 បន្ទាត់ និង 100 តួ ដោយគ្មាន { } ឬ \\ ។',
   'mask.textUnavailable': 'មិនអាចគូរអត្ថបទរបាំងបានទេ',
+  'mask.textChangedExternally':
+    'អត្ថបទរបាំងនេះបានផ្លាស់ប្តូរនៅកន្លែងផ្សេង ខណៈពេលអ្នកកំពុងកែ។ សេចក្តីព្រាងរបស់អ្នកត្រូវបានរក្សាទុក សូមចុច Escape ដើម្បីផ្ទុកតម្លៃថ្មីបំផុត។',
   'mask.xAria': 'ទីតាំងរបាំងតាមទទឹង គិតជាភាគរយ',
   'mask.yAria': 'ទីតាំងរបាំងតាមកម្ពស់ គិតជាភាគរយ',
   'mask.widthAria': 'ទទឹងរបាំង គិតជាភាគរយ',

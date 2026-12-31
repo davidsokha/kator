@@ -186,7 +186,7 @@ import {
   generateKhmerSpeech,
   speechInventory,
 } from './tts-generation.js';
-import { resolveStateDir } from './project-launch.js';
+import { resolveStateDir, runtimeDirFor } from './project-launch.js';
 import {
   findTemplateClip,
   readShotFiles,
@@ -723,8 +723,17 @@ function audioExtractionFor(runtime: ServerProjectRuntime): AudioExtractionStore
     const relative = path.relative(path.resolve(projectDir), runtimeCache);
     const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
     // Extracted audio is private, rebuildable and large: never inside the project folder.
+    // Scope the fallback by sanitized projectId and real projectDir hash so even copied projects
+    // with the same projectId keep independent leases, evictions, and temp sweeps.
     const cacheDir = insideProject
-      ? path.join(os.tmpdir(), 'kator-derived-cache', 'audio')
+      ? path.join(
+          runtimeDirFor(
+            path.join(os.tmpdir(), 'kator-derived-cache'),
+            runtime.projectManager.readState().metadata.projectId.replace(/[^A-Za-z0-9._-]/g, '_'),
+            projectDir,
+          ),
+          'audio',
+        )
       : runtimeCache;
     store = new AudioExtractionStore({ cacheDir, inventory: streamInventoryFor(runtime) });
     audioExtractionStores.set(runtime, store);
