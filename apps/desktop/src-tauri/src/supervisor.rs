@@ -290,6 +290,10 @@ impl SidecarSupervisor {
         &self.connection
     }
 
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn native_grant_secret(&self) -> &str {
         &self.native_grant_secret
     }

@@ -112,7 +112,7 @@ export function StartStarters({
             onClick={() => onSelect(starter)}
           >
             <span className="kator-start__starter-icon" aria-hidden="true">
-              <Icon size={14} />
+              <Icon size={16} />
             </span>
             <span className="kator-start__starter-title">{starter.title}</span>
           </button>

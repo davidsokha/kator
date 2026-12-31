@@ -209,7 +209,7 @@ export function LocalAiSettings({
                   <div className="kator-la-local-settings__group-head">
                     <h4 className="kator-settings__group-title">Models</h4>
                     <Button size="sm" variant="secondary" onClick={() => setImportOpen(true)}>
-                      <DownloadIcon size={14} />
+                      <DownloadIcon size={16} />
                       Import archive…
                     </Button>
                   </div>
@@ -250,7 +250,7 @@ export function LocalAiSettings({
                                 variant="secondary"
                                 onClick={() => setInstallTargetId(model.id)}
                               >
-                                <DownloadIcon size={14} />
+                                <DownloadIcon size={16} />
                                 Download
                               </Button>
                             ) : model.state === 'experimental' && model.installed ? (
