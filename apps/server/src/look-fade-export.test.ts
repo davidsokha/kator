@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { ClipFades, ClipLook, ClipTransition, ProjectMetadata } from '@kator/contracts';
 import { DEFAULT_LOOK, createRationalTime, validateAndCompileEditBatch } from '@kator/core';
 import {
@@ -73,6 +73,10 @@ beforeAll(() => {
     })),
   } as ProjectMetadata;
 });
+afterEach(() => {
+  frameCache.clear();
+  audioCache.clear();
+});
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const attr = (name: string, value: object) =>
@@ -106,12 +110,23 @@ const brightness = (file: string) => [
     ...['-f', 'rawvideo', '-'],
   ]),
 ];
+const frameCache = new Map<string, Buffer>();
+const audioCache = new Map<string, Buffer>();
+/** Decoded RGB24 frame one second in (cached per output file so multi-pixel checks decode once). */
+const frameAtOneSec = (file: string) => {
+  let raw = frameCache.get(file);
+  if (!raw) {
+    raw = execFileSync('ffmpeg', [
+      ...['-v', 'error', '-ss', '1', '-i', file, '-frames:v', '1'],
+      ...['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+    ]);
+    frameCache.set(file, raw);
+  }
+  return raw;
+};
 /** RGB of the exported picture one second in, at fractions of its width and height. */
 const pixel = (file: string, x: number, y: number) => {
-  const raw = execFileSync('ffmpeg', [
-    ...['-v', 'error', '-ss', '1', '-i', file, '-frames:v', '1'],
-    ...['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
-  ]);
+  const raw = frameAtOneSec(file);
   const at = (Math.floor(y * H) * W + Math.floor(x * W)) * 3;
   return [...raw.subarray(at, at + 3)];
 };
@@ -133,12 +148,18 @@ const layout = (file: string) =>
     .map(([x, y]) => named(pixel(file, x, y)))
     .join(' ');
 const peak = (file: string, from: number, to: number) => {
-  const raw = execFileSync('ffmpeg', [
-    ...['-v', 'error', '-i', file, '-af', `atrim=${String(from)}:${String(to)}`],
-    ...['-ac', '1', '-ar', '48000', '-f', 's16le', '-'],
-  ]);
+  let raw = audioCache.get(file);
+  if (!raw) {
+    raw = execFileSync('ffmpeg', [
+      ...['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '48000', '-f', 's16le', '-'],
+    ]);
+    audioCache.set(file, raw);
+  }
+  const start = Math.max(0, Math.round(from * 48_000)) * 2;
+  const end = Math.min(raw.length, Math.round(to * 48_000) * 2);
+  expect(end, `empty peak window [${String(from)}, ${String(to)}]`).toBeGreaterThan(start);
   let top = 0;
-  for (let i = 0; i < raw.length; i += 2) top = Math.max(top, Math.abs(raw.readInt16LE(i)));
+  for (let i = start; i + 1 < end; i += 2) top = Math.max(top, Math.abs(raw.readInt16LE(i)));
   return top;
 };
 const near = (actual: readonly number[], expected: readonly number[], within: number) =>

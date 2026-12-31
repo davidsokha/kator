@@ -15,6 +15,19 @@ export interface ProjectState {
   readonly document: ParsedFilmDocument;
 }
 
+/** Options controlling how `onSubmitEdit` settles for the caller. */
+export interface SubmitEditOptions {
+  /**
+   * When true, the returned promise waits for the server to confirm or refuse this edit through
+   * the existing edit queue (including preflight refusals, queue discards, and project switches).
+   * Callers that omit this keep fire-and-forget behavior so unhandled rejections never occur.
+   */
+  readonly waitForCommit?: boolean | undefined;
+}
+
+/** Final outcome of a queued edit for callers that opted in via `waitForCommit`. */
+export type EditSettlement = { readonly ok: true } | { readonly ok: false; readonly error: Error };
+
 /** An edit, undo or redo shown on screen and waiting for the server to confirm it. */
 export interface QueuedEdit {
   readonly commands: readonly EditCommand[];
@@ -26,6 +39,8 @@ export interface QueuedEdit {
   /** Title/shape props before this edit, cached for instant checkpoint-backed undo. */
   readonly beforeTemplateProps?:
     Readonly<Record<string, Readonly<Record<string, SafeScalar>>>> | undefined;
+  /** Optional settlement hook for callers that explicitly wait for server confirmation. */
+  readonly onSettled?: ((outcome: EditSettlement) => void) | undefined;
 }
 
 /** Edits that may wait for the server at once; more are refused until it catches up. */
