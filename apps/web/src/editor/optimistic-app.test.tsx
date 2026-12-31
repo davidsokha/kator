@@ -548,8 +548,19 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+function useFakeAppTimers() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+}
+
+async function tick(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
 
 // Clips are labelled with their media name, so find them by ID.
 const clip = (id: string) => document.querySelector<HTMLElement>(`[data-clip-id="${id}"]`);
@@ -812,35 +823,65 @@ describe('edits of a turn in this chat', () => {
   it.each(['full', 'propose'] as const)(
     'goes on when another project is opened, in %s mode',
     async (mode) => {
-      const { state, answered, row, open } = withSecondProject();
-      await startTurn(mode);
-      state.away = 'working';
-      await open('two');
-      expect(row('one').textContent).toContain('Working');
-      expect(screen.queryByRole('button', { name: 'Stop the agent' })).toBeNull();
-
-      server.askToExport();
-      state.away = 'waiting';
-      if (mode === 'full') {
-        await waitFor(() => expect(answered).toHaveBeenCalledOnce(), { timeout: 4000 });
-      } else {
-        await waitFor(() => expect(row('one').textContent).toContain('Needs approval'), {
-          timeout: 4000,
+      const { state, answered, row } = withSecondProject();
+      useFakeAppTimers();
+      try {
+        localStorage.setItem('kator.agent.editMode', mode);
+        server.answersAgent = true;
+        server.holdsTurns = true;
+        server.availableProviders = ['codex'];
+        server.providerCatalog = [
+          { provider: 'codex', models: [{ id: 'large', label: 'large', reasoningEfforts: [] }] },
+        ];
+        render(<App />);
+        await tick(20);
+        expect(clip('clip-02')).not.toBeNull();
+        fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+        fireEvent.change(screen.getByRole('textbox', { name: 'Message the agent' }), {
+          target: { value: 'cut it' },
         });
-        expect(answered).not.toHaveBeenCalled();
-      }
-      server.exportAsked = false;
-      server.finishWithEdit('prop-1');
-      state.away = null;
-      await waitFor(() => expect(row('one').textContent).toContain('Done'), { timeout: 4000 });
-      expect(server.rev).toBe('rev-0001');
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+        await tick(20);
+        expect(screen.getByRole('button', { name: 'Stop the agent' })).toBeTruthy();
 
-      await open('one');
-      await screen.findByText('Reply 1');
-      expect(row('one').textContent).not.toContain('Done');
-      if (mode === 'full') await waitFor(() => expect(clip('clip-02')).toBeNull());
-      else await waitFor(() => expect(card()).not.toBeNull());
-      expect(server.rev).toBe(mode === 'full' ? 'rev-0002' : 'rev-0001');
+        state.away = 'working';
+        expect(row('two')?.disabled).toBe(false);
+        fireEvent.click(row('two'));
+        await tick(20);
+        expect(row('two').getAttribute('aria-current')).toBe('true');
+        expect(row('one').textContent).toContain('Working');
+        expect(screen.queryByRole('button', { name: 'Stop the agent' })).toBeNull();
+
+        server.askToExport();
+        state.away = 'waiting';
+        await tick(1500);
+        if (mode === 'full') {
+          await tick(1500);
+          expect(answered).toHaveBeenCalledOnce();
+        } else {
+          expect(row('one').textContent).toContain('Needs approval');
+          expect(answered).not.toHaveBeenCalled();
+        }
+        server.exportAsked = false;
+        server.finishWithEdit('prop-1');
+        state.away = null;
+        await tick(1500);
+        expect(row('one').textContent).toContain('Done');
+        expect(server.rev).toBe('rev-0001');
+
+        expect(row('one')?.disabled).toBe(false);
+        fireEvent.click(row('one'));
+        await tick(20);
+        expect(row('one').getAttribute('aria-current')).toBe('true');
+        expect(screen.getByText('Reply 1')).toBeTruthy();
+        expect(row('one').textContent).not.toContain('Done');
+        if (mode === 'full') expect(clip('clip-02')).toBeNull();
+        else expect(card()).not.toBeNull();
+        expect(server.rev).toBe(mode === 'full' ? 'rev-0002' : 'rev-0001');
+      } finally {
+        cleanup();
+        vi.useRealTimers();
+      }
     },
     15_000,
   );
@@ -1419,12 +1460,31 @@ describe('a turn that is still going, stops or fails', () => {
   });
 
   it('shows a lost connection only while it lasts', async () => {
-    await startTurn();
-    server.failingChecks = 9;
-    expect((await screen.findByRole('alert', {}, { timeout: 3000 })).textContent).toBe(
-      'TEST: Connection lost',
-    );
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull(), { timeout: 3000 });
+    window.localStorage.clear();
+    server.answersAgent = true;
+    server.holdsTurns = true;
+    server.availableProviders = ['claude'];
+    useFakeAppTimers();
+    try {
+      render(<App />);
+      await tick(20);
+      expect(clip('clip-01')).not.toBeNull();
+      fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+      write('make a reel');
+      await tick(20);
+      expect(screen.getByRole('button', { name: 'Stop the agent' })).toBeTruthy();
+
+      server.failingChecks = 9;
+      await tick(180 * 4);
+      expect(screen.queryByRole('alert')).toBeNull();
+      await tick(180);
+      expect(screen.getByRole('alert').textContent).toBe('TEST: Connection lost');
+      await tick(180 * 5);
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 });
 
