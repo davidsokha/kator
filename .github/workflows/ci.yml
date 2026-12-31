@@ -54,11 +54,41 @@ jobs:
           node-version-file: '.node-version'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Resolve Ubuntu FFmpeg dependencies
+        if: runner.os == 'Linux' && matrix.job.suite == 'server'
+        id: ffmpeg
+        shell: bash
+        run: |
+          sudo apt-get update
+          plan=$(apt-get --simulate install --no-install-recommends ffmpeg | awk '/^Inst /')
+          echo "key=$(printf '%s' "$plan" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Cache Ubuntu FFmpeg packages
+        if: runner.os == 'Linux' && matrix.job.suite == 'server'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ffmpeg-apt/*.deb
+          key: ffmpeg-apt-v1-${{ runner.arch }}-${{ steps.ffmpeg.outputs.key }}
       - name: Install FFmpeg and FFprobe
         if: runner.os == 'Linux' && matrix.job.suite == 'server'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          archives="$RUNNER_TEMP/ffmpeg-apt"
+          mkdir -p "$archives"
+          apt=(apt-get -o "Dir::Cache::archives=$archives" -y --no-install-recommends)
+          # Bound only downloads. Never interrupt dpkg while it installs packages.
+          if ! sudo timeout 60s "${apt[@]}" --download-only install ffmpeg; then
+            mirrors=/etc/apt/apt-mirrors.txt
+            if [[ -f "$mirrors" && "$RUNNER_ARCH" == X64 ]]; then
+              # Keep the same package index and cache key. Only redirect the retry.
+              backup=$(mktemp)
+              cp "$mirrors" "$backup"
+              trap 'sudo cp "$backup" "$mirrors"; rm -f "$backup"' EXIT
+              echo 'https://archive.ubuntu.com/ubuntu/' | sudo tee "$mirrors"
+            fi
+            sudo timeout 60s "${apt[@]}" --download-only install ffmpeg
+          fi
+          sudo "${apt[@]}" --no-download install ffmpeg
+          ffmpeg -version
+          ffprobe -version
       - name: Fingerprint native pins
         if: runner.os == 'Windows' && matrix.job.suite == 'server'
         id: pins
