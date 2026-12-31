@@ -100,10 +100,16 @@ export function literalGitSpecs(paths: readonly string[]): string[] {
 export function assertSupportedGitPaths(
   paths: readonly string[],
   createError: (message: string) => Error,
+  platform: NodeJS.Platform = process.platform,
 ): void {
   for (const relPath of paths) {
     if (relPath.length === 0 || /[\0\r\n]/.test(relPath)) {
       throw createError(`Unsupported control character in Git path ${JSON.stringify(relPath)}`);
+    }
+    if (platform === 'win32' && relPath.split('/').some((seg) => /[ .]$/.test(seg))) {
+      throw createError(
+        `Unsupported Windows trailing space or dot in Git path ${JSON.stringify(relPath)}`,
+      );
     }
   }
 }

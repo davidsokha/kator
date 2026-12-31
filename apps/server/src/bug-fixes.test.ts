@@ -13,6 +13,7 @@ import {
   startLocalServer,
   type CrashFaultStage,
 } from './index.js';
+import { assertSupportedGitPaths } from './project/rollback-recovery.js';
 
 const tempDirs: string[] = [];
 
@@ -1730,42 +1731,83 @@ describe('@kator/server bug regressions', () => {
   });
 
   it('preserves trailing-space shot paths in restoreCheckpoint and literal pathspecs across recovery', async () => {
-    // 1. restoreCheckpoint preserves trailing-space shot path via raw NUL ls-tree parser.
+    // 1. restoreCheckpoint preserves trailing-space shot path via raw NUL ls-tree parser on POSIX;
+    //    on Windows, trailing space/dot segments fail closed before any journal, disk, or Git write.
     const c1 = createProject('proj-co-trailing');
-    const c1Commit = (
-      c1.manager as unknown as {
-        commitRevision: (input: Record<string, unknown>) => unknown;
+    try {
+      const c1Commit = (
+        c1.manager as unknown as {
+          commitRevision: (input: Record<string, unknown>) => unknown;
+        }
+      ).commitRevision.bind(c1.manager);
+      const trailingInput = {
+        metadata: c1.manager.readState().metadata,
+        nextFilmHtml: c1.manager.readState().filmHtml,
+        shotFiles: { 'shots/trailing.html ': '<p>Trailing Space</p>\n' },
+        operationType: 'command',
+        authorKind: 'human',
+        sourceId: 'req-tr-add',
+        requestId: 'req-tr-add',
+        payloadHash: sha256Hex('tr-add'),
+        summary: 'Add trailing space shot',
+      };
+      if (process.platform === 'win32') {
+        const siblingPath = path.join(c1.projectDir, 'shots', 'trailing.html');
+        fs.writeFileSync(siblingPath, 'NORMALIZED SIBLING\n');
+        git(c1.projectDir, 'add', 'shots/trailing.html');
+        git(
+          c1.projectDir,
+          '-c',
+          'user.name=User',
+          '-c',
+          'user.email=user@localhost',
+          'commit',
+          '-m',
+          'Add normalized sibling',
+        );
+        const headBefore = git(c1.projectDir, 'rev-parse', 'HEAD');
+        for (const badPath of ['shots/trailing.html ', 'shots/trailing.html.']) {
+          expect(() =>
+            c1Commit({ ...trailingInput, shotFiles: { [badPath]: '<p>Bad</p>\n' } }),
+          ).toThrow(/Unsupported Windows trailing space or dot/);
+        }
+        expect(fs.readFileSync(siblingPath, 'utf8')).toBe('NORMALIZED SIBLING\n');
+        expect(git(c1.projectDir, 'rev-parse', 'HEAD')).toBe(headBefore);
+        expect(c1.manager.store.getOpenRecoveryJournals('proj-co-trailing')).toHaveLength(0);
+      } else {
+        c1Commit(trailingInput);
+        c1Commit({
+          metadata: c1.manager.readState().metadata,
+          nextFilmHtml: c1.manager.readState().filmHtml,
+          shotFiles: {},
+          replaceShotsDir: true,
+          operationType: 'command',
+          authorKind: 'human',
+          sourceId: 'req-tr-del',
+          requestId: 'req-tr-del',
+          payloadHash: sha256Hex('tr-del'),
+          summary: 'Remove trailing space shot',
+        });
+        expect(fs.existsSync(path.join(c1.projectDir, 'shots', 'trailing.html '))).toBe(false);
+        await c1.manager.restoreCheckpoint('rev-0002', 'req-tr-restore');
+        expect(fs.readFileSync(path.join(c1.projectDir, 'shots', 'trailing.html '), 'utf8')).toBe(
+          '<p>Trailing Space</p>\n',
+        );
       }
-    ).commitRevision.bind(c1.manager);
-    c1Commit({
-      metadata: c1.manager.readState().metadata,
-      nextFilmHtml: c1.manager.readState().filmHtml,
-      shotFiles: { 'shots/trailing.html ': '<p>Trailing Space</p>\n' },
-      operationType: 'command',
-      authorKind: 'human',
-      sourceId: 'req-tr-add',
-      requestId: 'req-tr-add',
-      payloadHash: sha256Hex('tr-add'),
-      summary: 'Add trailing space shot',
-    });
-    c1Commit({
-      metadata: c1.manager.readState().metadata,
-      nextFilmHtml: c1.manager.readState().filmHtml,
-      shotFiles: {},
-      replaceShotsDir: true,
-      operationType: 'command',
-      authorKind: 'human',
-      sourceId: 'req-tr-del',
-      requestId: 'req-tr-del',
-      payloadHash: sha256Hex('tr-del'),
-      summary: 'Remove trailing space shot',
-    });
-    expect(fs.existsSync(path.join(c1.projectDir, 'shots', 'trailing.html '))).toBe(false);
-    await c1.manager.restoreCheckpoint('rev-0002', 'req-tr-restore');
-    expect(fs.readFileSync(path.join(c1.projectDir, 'shots', 'trailing.html '), 'utf8')).toBe(
-      '<p>Trailing Space</p>\n',
-    );
-    c1.manager.close();
+      // Exercise the Windows rejection guard on all platforms too.
+      for (const badPath of [
+        'shots/trailing.html ',
+        'shots/trailing.html.',
+        'shots/dir /clip.html',
+        'shots/dir./clip.html',
+      ]) {
+        expect(() => assertSupportedGitPaths([badPath], (msg) => new Error(msg), 'win32')).toThrow(
+          /Unsupported Windows trailing space or dot/,
+        );
+      }
+    } finally {
+      c1.manager.close();
+    }
 
     // 2. Interrupted bracketed restore with unrelated staged sibling preserves sibling across all
     //    three rollback/complete_commit Git pathspec branches.
@@ -1793,155 +1835,161 @@ describe('@kator/server bug regressions', () => {
     for (const tc of cases) {
       const pid = `proj-co-brk-${tc.name}`;
       const ctx = createProject(pid);
-      const commitFn = (
-        ctx.manager as unknown as {
-          commitRevision: (input: Record<string, unknown>) => unknown;
-        }
-      ).commitRevision.bind(ctx.manager);
-      commitFn({
-        metadata: ctx.manager.readState().metadata,
-        nextFilmHtml: ctx.manager.readState().filmHtml,
-        shotFiles: { 'shots/clip [1].html': '<p>Bracketed</p>\n' },
-        operationType: 'command',
-        authorKind: 'human',
-        sourceId: 'req-brk-add',
-        requestId: 'req-brk-add',
-        payloadHash: sha256Hex('brk-add'),
-        summary: 'Add bracketed shot',
-      });
-      const state2 = ctx.manager.readState();
-      expect(() =>
+      try {
+        const commitFn = (
+          ctx.manager as unknown as {
+            commitRevision: (input: Record<string, unknown>) => unknown;
+          }
+        ).commitRevision.bind(ctx.manager);
         commitFn({
-          metadata: state2.metadata,
-          nextFilmHtml: state2.filmHtml,
-          shotFiles: {},
-          replaceShotsDir: true,
-          operationType: 'checkpoint_restore',
-          authorKind: 'restore',
-          sourceId: 'rev-0001',
-          requestId: 'req-brk-restore',
-          payloadHash: sha256Hex('brk-restore'),
-          summary: 'Interrupted bracketed restore',
-          faultInjection: tc.fault,
-        }),
-      ).toThrow(/Simulated crash/);
+          metadata: ctx.manager.readState().metadata,
+          nextFilmHtml: ctx.manager.readState().filmHtml,
+          shotFiles: { 'shots/clip [1].html': '<p>Bracketed</p>\n' },
+          operationType: 'command',
+          authorKind: 'human',
+          sourceId: 'req-brk-add',
+          requestId: 'req-brk-add',
+          payloadHash: sha256Hex('brk-add'),
+          summary: 'Add bracketed shot',
+        });
+        const state2 = ctx.manager.readState();
+        expect(() =>
+          commitFn({
+            metadata: state2.metadata,
+            nextFilmHtml: state2.filmHtml,
+            shotFiles: {},
+            replaceShotsDir: true,
+            operationType: 'checkpoint_restore',
+            authorKind: 'restore',
+            sourceId: 'rev-0001',
+            requestId: 'req-brk-restore',
+            payloadHash: sha256Hex('brk-restore'),
+            summary: 'Interrupted bracketed restore',
+            faultInjection: tc.fault,
+          }),
+        ).toThrow(/Simulated crash/);
 
-      const siblingPath = path.join(ctx.projectDir, 'shots', 'clip 1.html');
-      fs.writeFileSync(siblingPath, 'SIBLING STAGED\n');
-      git(ctx.projectDir, 'add', 'shots/clip 1.html');
-      const headBefore = git(ctx.projectDir, 'rev-parse', 'HEAD');
+        const siblingPath = path.join(ctx.projectDir, 'shots', 'clip 1.html');
+        fs.writeFileSync(siblingPath, 'SIBLING STAGED\n');
+        git(ctx.projectDir, 'add', 'shots/clip 1.html');
+        const headBefore = git(ctx.projectDir, 'rev-parse', 'HEAD');
 
-      await ctx.manager.reconcileRecovery(tc.strategy);
-      expect(git(ctx.projectDir, 'diff', '--cached', '--name-only')).toBe('shots/clip 1.html');
-      expect(git(ctx.projectDir, 'show', ':shots/clip 1.html')).toBe('SIBLING STAGED');
-      expect(fs.readFileSync(siblingPath, 'utf8')).toBe('SIBLING STAGED\n');
+        await ctx.manager.reconcileRecovery(tc.strategy);
+        expect(git(ctx.projectDir, 'diff', '--cached', '--name-only')).toBe('shots/clip 1.html');
+        expect(git(ctx.projectDir, 'show', ':shots/clip 1.html')).toBe('SIBLING STAGED');
+        expect(fs.readFileSync(siblingPath, 'utf8')).toBe('SIBLING STAGED\n');
 
-      const headAfter = git(ctx.projectDir, 'rev-parse', 'HEAD');
-      if (tc.fault === 'after_rename_before_git' && tc.strategy === 'rollback') {
-        expect(headAfter).toBe(headBefore);
-      } else {
-        expect(headAfter).not.toBe(headBefore);
-        const committed = git(
-          ctx.projectDir,
-          'diff-tree',
-          '--no-commit-id',
-          '--name-only',
-          '-r',
-          'HEAD',
-        )
-          .split('\n')
-          .filter(Boolean);
-        expect(committed).not.toContain('shots/clip 1.html');
-        expect(committed).toContain('shots/clip [1].html');
+        const headAfter = git(ctx.projectDir, 'rev-parse', 'HEAD');
+        if (tc.fault === 'after_rename_before_git' && tc.strategy === 'rollback') {
+          expect(headAfter).toBe(headBefore);
+        } else {
+          expect(headAfter).not.toBe(headBefore);
+          const committed = git(
+            ctx.projectDir,
+            'diff-tree',
+            '--no-commit-id',
+            '--name-only',
+            '-r',
+            'HEAD',
+          )
+            .split('\n')
+            .filter(Boolean);
+          expect(committed).not.toContain('shots/clip 1.html');
+          expect(committed).toContain('shots/clip [1].html');
+        }
+      } finally {
+        ctx.manager.close();
       }
-      ctx.manager.close();
     }
 
     // 3. Unsupported control-character paths fail closed before any journal, disk, or Git writes.
     const c3 = createProject('proj-co-ctrl');
-    const c3Commit = (
-      c3.manager as unknown as {
-        commitRevision: (input: Record<string, unknown>) => unknown;
-      }
-    ).commitRevision.bind(c3.manager);
-    const c3HeadBefore = git(c3.projectDir, 'rev-parse', 'HEAD');
-    expect(() =>
-      c3Commit({
-        metadata: c3.manager.readState().metadata,
-        nextFilmHtml: c3.manager.readState().filmHtml,
-        shotFiles: { 'shots/bad\nname.html': '<p>Bad</p>\n' },
-        operationType: 'command',
-        authorKind: 'human',
-        sourceId: 'req-ctrl-bad',
-        requestId: 'req-ctrl-bad',
-        payloadHash: sha256Hex('ctrl-bad'),
-        summary: 'Add newline path',
-      }),
-    ).toThrow(/Unsupported control character/);
-    expect(git(c3.projectDir, 'rev-parse', 'HEAD')).toBe(c3HeadBefore);
-    expect(c3.manager.store.getOpenRecoveryJournals('proj-co-ctrl')).toHaveLength(0);
+    try {
+      const c3Commit = (
+        c3.manager as unknown as {
+          commitRevision: (input: Record<string, unknown>) => unknown;
+        }
+      ).commitRevision.bind(c3.manager);
+      const c3HeadBefore = git(c3.projectDir, 'rev-parse', 'HEAD');
+      expect(() =>
+        c3Commit({
+          metadata: c3.manager.readState().metadata,
+          nextFilmHtml: c3.manager.readState().filmHtml,
+          shotFiles: { 'shots/bad\nname.html': '<p>Bad</p>\n' },
+          operationType: 'command',
+          authorKind: 'human',
+          sourceId: 'req-ctrl-bad',
+          requestId: 'req-ctrl-bad',
+          payloadHash: sha256Hex('ctrl-bad'),
+          summary: 'Add newline path',
+        }),
+      ).toThrow(/Unsupported control character/);
+      expect(git(c3.projectDir, 'rev-parse', 'HEAD')).toBe(c3HeadBefore);
+      expect(c3.manager.store.getOpenRecoveryJournals('proj-co-ctrl')).toHaveLength(0);
 
-    // Commit a newline-containing shot directly in Git and verify restore + recovery fail closed.
-    const badPath = path.join(c3.projectDir, 'shots', 'bad\nname.html');
-    fs.writeFileSync(badPath, '<p>External Bad</p>\n');
-    git(c3.projectDir, 'add', 'shots/bad\nname.html');
-    git(
-      c3.projectDir,
-      '-c',
-      'user.name=User',
-      '-c',
-      'user.email=user@localhost',
-      'commit',
-      '-m',
-      'External newline shot',
-    );
-    const badHead = git(c3.projectDir, 'rev-parse', 'HEAD');
-    c3.manager.store.saveCheckpoint({
-      checkpointId: 'cp-bad-ctrl',
-      revisionId: 'rev-0001-bad',
-      parentRevisionId: 'rev-0001',
-      gitCommitSha: badHead,
-      authorKind: 'human',
-      sourceId: 'ext-bad',
-      summary: 'External bad path checkpoint',
-      createdAt: new Date().toISOString(),
-    });
-    await expect(c3.manager.restoreCheckpoint('rev-0001-bad', 'req-ctrl-restore')).rejects.toThrow(
-      /Unsupported control character/,
-    );
-    expect(git(c3.projectDir, 'rev-parse', 'HEAD')).toBe(badHead);
-    expect(c3.manager.store.getOpenRecoveryJournals('proj-co-ctrl')).toHaveLength(0);
-    c3.manager.store.upsertRecoveryJournal({
-      journalId: 'jrnl-bad-ctrl',
-      projectId: 'proj-co-ctrl',
-      operationType: 'command',
-      requestId: 'req-ctrl-jrnl',
-      fromRevision: 'rev-0001-bad',
-      targetRevision: 'rev-0002',
-      stagingPath: null,
-      backupPath: null,
-      state: 'pending_git',
-      payloadHash: null,
-      authorKind: 'human',
-      sourceId: 'req-ctrl-jrnl',
-      summary: 'Bad path recovery',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
-    await expect(c3.manager.reconcileRecovery('rollback')).rejects.toThrow(
-      /Unsupported control character/,
-    );
-    const metaPath = path.join(c3.projectDir, 'project.json');
-    const originalMeta = fs.readFileSync(metaPath, 'utf8');
-    fs.writeFileSync(
-      metaPath,
-      `${JSON.stringify({ ...JSON.parse(originalMeta), activeRevision: 'rev-0002' }, null, 2)}\n`,
-    );
-    await expect(c3.manager.reconcileRecovery('complete_commit')).rejects.toThrow(
-      /Unsupported control character/,
-    );
-    expect(git(c3.projectDir, 'rev-parse', 'HEAD')).toBe(badHead);
-    expect(c3.manager.store.getOpenRecoveryJournals('proj-co-ctrl')).toHaveLength(1);
-    c3.manager.close();
+      // Commit a newline-containing shot directly in Git and verify restore + recovery fail closed.
+      const badPath = path.join(c3.projectDir, 'shots', 'bad\nname.html');
+      fs.writeFileSync(badPath, '<p>External Bad</p>\n');
+      git(c3.projectDir, 'add', 'shots/bad\nname.html');
+      git(
+        c3.projectDir,
+        '-c',
+        'user.name=User',
+        '-c',
+        'user.email=user@localhost',
+        'commit',
+        '-m',
+        'External newline shot',
+      );
+      const badHead = git(c3.projectDir, 'rev-parse', 'HEAD');
+      c3.manager.store.saveCheckpoint({
+        checkpointId: 'cp-bad-ctrl',
+        revisionId: 'rev-0001-bad',
+        parentRevisionId: 'rev-0001',
+        gitCommitSha: badHead,
+        authorKind: 'human',
+        sourceId: 'ext-bad',
+        summary: 'External bad path checkpoint',
+        createdAt: new Date().toISOString(),
+      });
+      await expect(
+        c3.manager.restoreCheckpoint('rev-0001-bad', 'req-ctrl-restore'),
+      ).rejects.toThrow(/Unsupported control character/);
+      expect(git(c3.projectDir, 'rev-parse', 'HEAD')).toBe(badHead);
+      expect(c3.manager.store.getOpenRecoveryJournals('proj-co-ctrl')).toHaveLength(0);
+      c3.manager.store.upsertRecoveryJournal({
+        journalId: 'jrnl-bad-ctrl',
+        projectId: 'proj-co-ctrl',
+        operationType: 'command',
+        requestId: 'req-ctrl-jrnl',
+        fromRevision: 'rev-0001-bad',
+        targetRevision: 'rev-0002',
+        stagingPath: null,
+        backupPath: null,
+        state: 'pending_git',
+        payloadHash: null,
+        authorKind: 'human',
+        sourceId: 'req-ctrl-jrnl',
+        summary: 'Bad path recovery',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      await expect(c3.manager.reconcileRecovery('rollback')).rejects.toThrow(
+        /Unsupported control character/,
+      );
+      const metaPath = path.join(c3.projectDir, 'project.json');
+      const originalMeta = fs.readFileSync(metaPath, 'utf8');
+      fs.writeFileSync(
+        metaPath,
+        `${JSON.stringify({ ...JSON.parse(originalMeta), activeRevision: 'rev-0002' }, null, 2)}\n`,
+      );
+      await expect(c3.manager.reconcileRecovery('complete_commit')).rejects.toThrow(
+        /Unsupported control character/,
+      );
+      expect(git(c3.projectDir, 'rev-parse', 'HEAD')).toBe(badHead);
+      expect(c3.manager.store.getOpenRecoveryJournals('proj-co-ctrl')).toHaveLength(1);
+    } finally {
+      c3.manager.close();
+    }
   });
 });
