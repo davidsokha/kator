@@ -5785,7 +5785,7 @@
   height: 88px;
   border-radius: var(--kator-radius-sm);
   border: 1px solid var(--kator-border-subtle);
-  background: var(--kator-surface-elevated);
+  background: var(--kator-surface-base);
 }
 
 .kator-runtime__grid-line {
