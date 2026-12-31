@@ -15,6 +15,7 @@ import {
   CpuIcon,
   DarkThemeIcon,
   GraphicsCardIcon,
+  GearIcon,
   InfoIcon,
   KeyboardIcon,
   LightThemeIcon,
@@ -54,7 +55,15 @@ import {
 export type { DiagnosticsApi, HardwareApi, LocalAiApi, UploadsApi };
 
 export type SettingsSectionId =
-  'general' | 'edit-mode' | 'agents' | 'connect' | 'local-ai' | 'hardware' | 'shortcuts' | 'about';
+  | 'general'
+  | 'edit-mode'
+  | 'agents'
+  | 'connect'
+  | 'local-ai'
+  | 'hardware'
+  | 'shortcuts'
+  | 'maintenance'
+  | 'about';
 
 /** Server-backed model management actions surfaced in Settings → Local AI. */
 type SettingsGroup = 'Preferences' | 'Agents' | 'Resources';
@@ -84,7 +93,7 @@ const SETTINGS_SECTIONS: readonly {
     labelKey: 'settings.section.general',
     group: 'Preferences',
     terms:
-      'preferences playback scrubbing preview quality proxy full original video storage cache space 512 mb 2 gb uploaded uploads media files copies remove unused privacy diagnostics telemetry report logs clear ការចាក់ ការមើលជាមុន ទំហំផ្ទុក ផ្ទុកឡើង មេឌៀ ឯកជនភាព វិនិច្ឆ័យ របាយការណ៍ appearance theme system light dark language locale khmer english ទូទៅ រូបរាង ផ្ទៃពណ៌ ប្រព័ន្ធ ភ្លឺ ងងឹត ភាសា ខ្មែរ',
+      'preferences playback scrubbing preview quality proxy full original video storage cache space 512 mb 2 gb uploaded uploads media files copies remove unused appearance theme system light dark language locale khmer english ការចាក់ ការមើលជាមុន ទំហំផ្ទុក ផ្ទុកឡើង មេឌៀ ទូទៅ រូបរាង ផ្ទៃពណ៌ ប្រព័ន្ធ ភ្លឺ ងងឹត ភាសា ខ្មែរ',
   },
   {
     id: 'local-ai',
@@ -131,6 +140,14 @@ const SETTINGS_SECTIONS: readonly {
     group: 'Agents',
     terms:
       'mcp server command external outside agent claude code codex cursor disconnect connected ភ្ជាប់ ភ្នាក់ងារ ផ្ដាច់',
+  },
+  {
+    id: 'maintenance',
+    label: 'Maintenance',
+    labelKey: 'settings.section.maintenance',
+    group: 'Resources',
+    terms:
+      'maintenance diagnostics telemetry privacy report logs clear inspect disk storage local diagnostics ថែទាំ វិនិច្ឆ័យ ឯកជនភាព តេឡេម៉េទ្រី របាយការណ៍ កំណត់ហេតុ សម្អាត',
   },
   {
     id: 'about',
@@ -267,9 +284,11 @@ export function SettingsDialog({
               ? localAiApi
               : id === 'hardware'
                 ? hardwareApi
-                : id === 'connect'
-                  ? outsideAgents
-                  : agentSettings,
+                : id === 'maintenance'
+                  ? diagnosticsApi
+                  : id === 'connect'
+                    ? outsideAgents
+                    : agentSettings,
         )) &&
       words.every((word) => `${id} ${label} ${t(labelKey)} ${terms}`.toLowerCase().includes(word)),
   );
@@ -403,6 +422,8 @@ export function SettingsDialog({
                             <KeyboardIcon size={16} />
                           ) : section.id === 'connect' ? (
                             <LinkIcon size={16} />
+                          ) : section.id === 'maintenance' ? (
+                            <GearIcon size={16} />
                           ) : section.id === 'about' ? (
                             <InfoIcon size={16} />
                           ) : (
@@ -528,6 +549,18 @@ export function SettingsDialog({
                   </div>
                 ) : null}
                 {uploadsApi ? <UploadsSettings api={uploadsApi} /> : null}
+              </section>
+            ) : null}
+
+            {displayedSection === 'maintenance' ? (
+              <section
+                key="maintenance"
+                className="kator-settings__section"
+                aria-labelledby="kator-settings-maintenance"
+              >
+                <h3 id="kator-settings-maintenance" className="kator-settings__section-title">
+                  {t('settings.section.maintenance')}
+                </h3>
                 {diagnosticsApi ? <DiagnosticsSettings api={diagnosticsApi} /> : null}
               </section>
             ) : null}
@@ -584,7 +617,7 @@ export function SettingsDialog({
                         <div className="kator-settings__row">
                           <span className="kator-settings__row-heading">
                             <span className="kator-provider-row__icon" aria-hidden="true">
-                              <TerminalIcon size={18} />
+                              <TerminalIcon size={16} />
                             </span>
                             <span className="kator-settings__row-label">
                               {t('settings.providers.agentGroup')}
@@ -607,7 +640,7 @@ export function SettingsDialog({
                           <div className="kator-settings__row">
                             <span className="kator-settings__row-heading">
                               <span className="kator-provider-row__icon" aria-hidden="true">
-                                <TranslateIcon size={18} />
+                                <TranslateIcon size={16} />
                               </span>
                               <span className="kator-settings__row-label">
                                 {t('settings.providers.translation')}
@@ -633,7 +666,7 @@ export function SettingsDialog({
                           <div className="kator-settings__row">
                             <span className="kator-settings__row-heading">
                               <span className="kator-provider-row__icon" aria-hidden="true">
-                                <TranslateIcon size={18} />
+                                <TranslateIcon size={16} />
                               </span>
                               <span className="kator-settings__row-label">
                                 {t('settings.providers.translation')}
@@ -717,39 +750,41 @@ export function SettingsDialog({
                 {desktopUpdate ? <UpdateSettings update={desktopUpdate} /> : null}
                 <div className="kator-settings__group">
                   <h4 className="kator-settings__group-title">{t('settings.about.legalGroup')}</h4>
-                  <div className="kator-settings__row">
-                    <div className="kator-settings__row-copy">
-                      <span className="kator-settings__row-label">
-                        {t('settings.about.privacyLabel')}
-                      </span>
-                      <span className="kator-muted">{t('settings.about.privacyDesc')}</span>
+                  <div className="kator-settings__card">
+                    <div className="kator-settings__row">
+                      <div className="kator-settings__row-copy">
+                        <span className="kator-settings__row-label">
+                          {t('settings.about.privacyLabel')}
+                        </span>
+                        <span className="kator-muted">{t('settings.about.privacyDesc')}</span>
+                      </div>
+                      <LinkButton
+                        href="https://github.com/davidsokha/kator/blob/main/PRIVACY.md"
+                        target="_blank"
+                        rel="noreferrer"
+                        size="sm"
+                        variant="secondary"
+                      >
+                        {t('settings.about.viewPolicyBtn')}
+                      </LinkButton>
                     </div>
-                    <LinkButton
-                      href="https://github.com/davidsokha/kator/blob/main/PRIVACY.md"
-                      target="_blank"
-                      rel="noreferrer"
-                      size="sm"
-                      variant="secondary"
-                    >
-                      {t('settings.about.viewBtn')}
-                    </LinkButton>
-                  </div>
-                  <div className="kator-settings__row">
-                    <div className="kator-settings__row-copy">
-                      <span className="kator-settings__row-label">
-                        {t('settings.about.licenseLabel')}
-                      </span>
-                      <span className="kator-muted">{t('settings.about.licenseDesc')}</span>
+                    <div className="kator-settings__row">
+                      <div className="kator-settings__row-copy">
+                        <span className="kator-settings__row-label">
+                          {t('settings.about.licenseLabel')}
+                        </span>
+                        <span className="kator-muted">{t('settings.about.licenseDesc')}</span>
+                      </div>
+                      <LinkButton
+                        href="https://github.com/davidsokha/kator/blob/main/THIRD_PARTY_NOTICES.md"
+                        target="_blank"
+                        rel="noreferrer"
+                        size="sm"
+                        variant="secondary"
+                      >
+                        {t('settings.about.viewLicensesBtn')}
+                      </LinkButton>
                     </div>
-                    <LinkButton
-                      href="https://github.com/davidsokha/kator/blob/main/LICENSE"
-                      target="_blank"
-                      rel="noreferrer"
-                      size="sm"
-                      variant="secondary"
-                    >
-                      {t('settings.about.viewBtn')}
-                    </LinkButton>
                   </div>
                 </div>
               </section>

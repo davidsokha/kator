@@ -60,7 +60,7 @@ export function EditModePicker({
         })}
       </div>
       <p className="edit-mode-guard">
-        <LockIcon size={15} />
+        <LockIcon size={16} />
         {t('agent.modeGuard')}
       </p>
     </div>

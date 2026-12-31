@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createAgent } from '@ui-sdk/react/agent';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { TelemetryNotice } from './TelemetryNotice.js';
+import { TelemetryNotice, TELEMETRY_NOTICE_TIMEOUT_MS } from './TelemetryNotice.js';
 
 beforeAll(() => {
   Element.prototype.checkVisibility ??= () => true;
@@ -60,6 +60,39 @@ it('does not count as shown while the window is hidden', async () => {
   visibility.mockReturnValue('visible');
   fireEvent(document, new Event('visibilitychange'));
   await waitFor(() => expect(api.markShown).toHaveBeenCalledTimes(1));
+});
+
+it('hides itself after the timeout without saving a level, and waits while hovered', async () => {
+  vi.useFakeTimers();
+  try {
+    const api = makeApi();
+    render(<TelemetryNotice api={api} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByRole('button', { name: 'OK' })).toBeTruthy();
+    expect(api.markShown).toHaveBeenCalledTimes(1);
+
+    const notice = screen.getByRole('region', { name: 'Basic usage stats are on' });
+    fireEvent.mouseEnter(notice);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TELEMETRY_NOTICE_TIMEOUT_MS * 2);
+    });
+    expect(screen.getByRole('button', { name: 'OK' })).toBeTruthy();
+
+    fireEvent.mouseLeave(notice);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TELEMETRY_NOTICE_TIMEOUT_MS - 1);
+    });
+    expect(screen.getByRole('button', { name: 'OK' })).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(api.setLevel).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('keeps a choice from another window, and stays open when saving fails', async () => {

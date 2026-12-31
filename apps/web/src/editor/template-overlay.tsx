@@ -146,6 +146,8 @@ interface ReadyImage {
   readonly entrance?: { readonly url: string; readonly sheet: TitleEntranceSheet } | undefined;
   /** What was drawn, when that is known. */
   readonly design: string | null;
+  /** Holds the pictures in memory, so that an element that gets one of them shows it at once. */
+  readonly held: readonly HTMLImageElement[];
 }
 
 type ImageEntry =
@@ -153,6 +155,14 @@ type ImageEntry =
   | { readonly status: 'loading'; readonly earlier?: ReadyImage | undefined }
   | ReadyImage
   | { readonly status: 'error'; readonly message: string };
+
+/** Loads a picture ahead: an element that is the first to ask for it is empty for a frame or two. */
+function loadAhead(url: string): HTMLImageElement {
+  const image = new Image();
+  image.decoding = 'sync';
+  image.src = url;
+  return image;
+}
 
 function releaseImages(entry: ImageEntry | undefined): void {
   if (entry?.status === 'loading') releaseImages(entry.earlier);
@@ -372,16 +382,19 @@ export function TemplateOverlays({
         try {
           const result = await loadImage(id, revision, signal);
           if (signal.aborted) return;
+          const url = URL.createObjectURL(result.image);
+          const entranceUrl = result.entrance && URL.createObjectURL(result.entrance.image);
           set(key, {
             status: 'ready',
-            url: URL.createObjectURL(result.image),
+            url,
+            held: [url, ...(entranceUrl ? [entranceUrl] : [])].map(loadAhead),
             durationSeconds: result.durationSeconds,
             design: designs.get(id) ?? null,
             motion: result.motion,
-            entrance: result.entrance && {
-              url: URL.createObjectURL(result.entrance.image),
-              sheet: result.entrance.sheet,
-            },
+            entrance:
+              result.entrance && entranceUrl
+                ? { url: entranceUrl, sheet: result.entrance.sheet }
+                : undefined,
           });
           return;
         } catch (err) {
@@ -518,6 +531,8 @@ export function TemplateOverlays({
     return (
       <img
         key={clip.id}
+        // Otherwise the browser may draw the stage before the picture is decoded.
+        decoding="sync"
         src={entry.url}
         alt=""
         aria-hidden="true"
