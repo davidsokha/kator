@@ -783,6 +783,7 @@ export const MediaPanel = memo(function MediaPanel({
               >
                 {showsSounds && soundLibrary ? (
                   <SoundLibrary
+                    key={project?.projectId ?? ''}
                     load={soundLibrary.load}
                     query={searchQuery}
                     favoritesOnly={scope === 'favorites'}

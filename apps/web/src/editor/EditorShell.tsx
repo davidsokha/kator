@@ -2733,6 +2733,12 @@ export function EditorShell({
 
   const [openMarkerId, setOpenMarkerId] = useState<string | null>(null);
   const [freezing, setFreezing] = useState(false);
+  const freezingOpRef = useRef<object | null>(null);
+  useEffect(() => {
+    freezingOpRef.current = null;
+    setFreezing(false);
+    afterEditRef.current = null;
+  }, [project?.projectId]);
   const runEditIntent = (intent: EditIntent) => {
     afterEditRef.current = null;
     if (
@@ -2771,6 +2777,8 @@ export function EditorShell({
         return;
       }
       const { newClipId } = chosen.request;
+      const op = {};
+      freezingOpRef.current = op;
       setEditNotice(null);
       setFreezing(true);
       afterEditRef.current = {
@@ -2779,10 +2787,16 @@ export function EditorShell({
       };
       void onFreezeFrame(chosen.request)
         .catch((error: unknown) => {
+          if (freezingOpRef.current !== op) return;
           afterEditRef.current = null;
           setEditNotice(describeEditError(error instanceof Error ? error.message : String(error)));
         })
-        .finally(() => setFreezing(false));
+        .finally(() => {
+          if (freezingOpRef.current === op) {
+            freezingOpRef.current = null;
+            setFreezing(false);
+          }
+        });
       return;
     }
     if (
