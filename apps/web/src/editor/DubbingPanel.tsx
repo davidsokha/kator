@@ -496,7 +496,7 @@ export function DubbingPanel({
                     )
                   }
                 >
-                  <AudioWaveformIcon size={15} />
+                  <AudioWaveformIcon size={16} />
                   <span>
                     {session.errorCode === 'DUBBING_INTERRUPTED' ||
                     session.errorCode === 'DUBBING_MISSING_AUDIO'
@@ -528,7 +528,7 @@ export function DubbingPanel({
                     )
                   }
                 >
-                  <RefreshIcon size={14} />
+                  <RefreshIcon size={16} />
                   <span>
                     Fix {overflowingCount} overflowing {overflowingCount === 1 ? 'line' : 'lines'}
                   </span>
@@ -550,7 +550,7 @@ export function DubbingPanel({
                   }
                   onClick={onStageDub}
                 >
-                  <CheckIcon size={14} />
+                  <CheckIcon size={16} />
                   <span>{session.target ? 'Review audio on timeline' : 'Stage to Timeline'}</span>
                 </Button>
               ) : null}
@@ -641,7 +641,7 @@ export function DubbingPanel({
                           aria-pressed={origPlaying}
                           onClick={() => onAuditionCue(cue.id, 'original')}
                         >
-                          {origPlaying ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
+                          {origPlaying ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
                           <span>Original</span>
                         </Button>
                         <Button
@@ -651,7 +651,7 @@ export function DubbingPanel({
                           aria-pressed={dubPlaying}
                           onClick={() => onAuditionCue(cue.id, 'dub')}
                         >
-                          {dubPlaying ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
+                          {dubPlaying ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
                           <span>Dub</span>
                         </Button>
                       </>
@@ -665,7 +665,7 @@ export function DubbingPanel({
                     }
                     onClick={() => onRegenerateCue(cue.id)}
                   >
-                    <RefreshIcon size={13} />
+                    <RefreshIcon size={12} />
                     <span>{cue.generationId ? 'Regenerate' : 'Generate line'}</span>
                   </Button>
                   <Button
@@ -675,7 +675,7 @@ export function DubbingPanel({
                     aria-pressed={cue.locked}
                     onClick={() => onUpdateCue(cue.id, { locked: !cue.locked })}
                   >
-                    {cue.locked ? <UnlockIcon size={13} /> : <LockIcon size={13} />}
+                    {cue.locked ? <UnlockIcon size={12} /> : <LockIcon size={12} />}
                     <span>{cue.locked ? 'Unlock' : 'Lock'}</span>
                   </Button>
                 </div>

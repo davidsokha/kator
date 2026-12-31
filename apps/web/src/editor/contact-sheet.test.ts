@@ -4,6 +4,7 @@ import {
   deriveContactSheetUrl,
   deriveProxyUrl,
   resolveContactSheetTile,
+  tilePicture,
   type ContactSheetDescriptor,
 } from './contact-sheet.js';
 
@@ -65,5 +66,28 @@ describe('Gate 6 / Track B2 contact-sheet resolver & cache', () => {
     expect(cache.get('a2')).toBeUndefined();
     expect(cache.get('a1')?.assetId).toBe('a1');
     expect(cache.get('a3')?.assetId).toBe('a3');
+  });
+});
+
+describe('the picture within a tile', () => {
+  const tile = { tileWidth: 160, tileHeight: 90 };
+
+  it('leaves out the bars beside an upright or square video', () => {
+    // FFmpeg draws 1080x1920 as 50x90 from pixel 54 on, and 1080x1080 as 90x90 from 34 on.
+    expect(tilePicture(tile, { width: 1080, height: 1920 })).toEqual({
+      ...{ x: 54.5, y: 0, width: 49, height: 90 },
+    });
+    expect(tilePicture(tile, { width: 1080, height: 1080 })).toEqual({
+      ...{ x: 34.5, y: 0, width: 89, height: 90 },
+    });
+  });
+
+  it('leaves out the bars above and below a very wide video, and uses all of a 16:9 one', () => {
+    expect(tilePicture(tile, { width: 2560, height: 1080 })).toEqual({
+      ...{ x: 0, y: 10.5, width: 160, height: 67 },
+    });
+    const all = { x: 0, y: 0, width: 160, height: 90 };
+    expect(tilePicture(tile, { width: 1920, height: 1080 })).toEqual(all);
+    expect(tilePicture(tile, null)).toEqual(all);
   });
 });

@@ -297,9 +297,13 @@ test.describe('transcript tab, compact window', () => {
         .boundingBox())!;
       expect(aside.width).toBeLessThanOrEqual(241);
       // The buttons show only icons and keep their names.
-      const toolbar = (await page.locator('.kator-timeline-toolbar').boundingBox())!;
-      for (const name of ['Subtitles', 'Transcript', 'Zoom in timeline']) {
-        const button = page.locator('.kator-timeline-toolbar').getByRole('button', { name });
+      for (const [bar, name] of [
+        ['.kator-preview-panel-buttons', 'Subtitles'],
+        ['.kator-preview-panel-buttons', 'Transcript'],
+        ['.kator-timeline-toolbar', 'Zoom in timeline'],
+      ] as const) {
+        const toolbar = (await page.locator(bar).boundingBox())!;
+        const button = page.locator(bar).getByRole('button', { name });
         await expect(button).toBeVisible();
         const box = (await button.boundingBox())!;
         expect(box.x).toBeGreaterThanOrEqual(toolbar.x);

@@ -97,7 +97,7 @@ export function GroupSection({
       <div className="kator-group-actions">
         {onOpen ? (
           <Button size="sm" onClick={() => onOpen(clip.id)}>
-            <StackIcon size={14} />
+            <StackIcon size={16} />
             {t('group.open')}
           </Button>
         ) : null}
