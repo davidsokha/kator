@@ -359,6 +359,7 @@ export function App() {
   // Incremented on project switch/unmount so an abandoned drain never strands, clobbers, or refreshes a new queue.
   const activeQueueEpochRef = useRef(0);
   const processingQueueEpochRef = useRef<number | null>(null);
+  const audioMutationOwnerRef = useRef<object | null>(null);
   // How many edits are waiting, for the "Saving…" indicator.
   const [pendingEdits, setPendingEdits] = useState(0);
   const [requestedSettings, setRequestedSettings] = useState<
@@ -1499,8 +1500,9 @@ export function App() {
     acceptedHistoryState.current = null;
     confirmedRef.current = null;
     activeQueueEpochRef.current += 1;
-    if (processingQueueEpochRef.current !== null) {
+    if (processingQueueEpochRef.current !== null || audioMutationOwnerRef.current !== null) {
       processingQueueEpochRef.current = null;
+      audioMutationOwnerRef.current = null;
       mutationInFlightRef.current = false;
     }
     discardEditQueue(new Error('The open project changed before this edit could be saved.'));
@@ -1797,6 +1799,9 @@ export function App() {
       throw new Error('Wait for the last edit to finish saving, then choose the track again.');
     }
     const { projectId: activeProjectId, activeRevision } = projectSnap.metadata;
+    const epoch = activeQueueEpochRef.current;
+    const op = {};
+    audioMutationOwnerRef.current = op;
     mutationInFlightRef.current = true;
     try {
       const outcome = await client.chooseAudioTrack(
@@ -1805,10 +1810,21 @@ export function App() {
         assetId,
         streamIndex,
       );
+      if (activeQueueEpochRef.current !== epoch) return;
       if (applyAcceptedState(outcome.result)) recordRestoreStep(activeRevision, outcome.result);
+    } catch (err) {
+      if (activeQueueEpochRef.current !== epoch) return;
+      throw err;
     } finally {
-      endMutation();
+      if (audioMutationOwnerRef.current === op) {
+        audioMutationOwnerRef.current = null;
+        if (processingQueueEpochRef.current === null) {
+          if (activeQueueEpochRef.current === epoch) endMutation();
+          else mutationInFlightRef.current = false;
+        }
+      }
     }
+    if (activeQueueEpochRef.current !== epoch) return;
     await handleRefreshProject();
   }
   const chooseAudioTrackRef = useRef(handleChooseAudioTrack);
