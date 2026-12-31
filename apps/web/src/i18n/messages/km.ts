@@ -1302,8 +1302,13 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'captions.translated': 'អត្ថបទបកប្រែ',
   'captions.versionLockedOriginal': 'អក្សររត់ដែលជាប់សោនឹងត្រូវផ្លាស់ប្តូរ ពេលប្តូរទៅអត្ថបទដើម។',
   'captions.versionLockedTranslated': 'អក្សររត់ដែលជាប់សោនឹងត្រូវផ្លាស់ប្តូរ ពេលប្តូរទៅអត្ថបទបកប្រែ។',
+  'captions.versionConflictedOriginal': 'សូមដោះស្រាយសេចក្តីព្រាងអក្សររត់ដែលមានជម្លោះសិន មុននឹងប្តូរទៅអត្ថបទដើម។',
+  'captions.versionConflictedTranslated':
+    'សូមដោះស្រាយសេចក្តីព្រាងអក្សររត់ដែលមានជម្លោះសិន មុននឹងប្តូរទៅអត្ថបទបកប្រែ។',
   'captions.replaceLocked': 'សូមដោះសោអក្សររត់ដែលជាប់សោសិន មុននឹងជំនួស។',
   'captions.replaceLockedMatches': 'សូមដោះសោអក្សររត់ដែលត្រូវគ្នានិងជាប់សោសិន មុននឹងជំនួស។',
+  'captions.replaceConflictedMatches':
+    'សូមដោះស្រាយសេចក្តីព្រាងអក្សររត់ដែលមានជម្លោះសិន មុននឹងជំនួសបន្ទាត់ដែលត្រូវគ្នា។',
   'captions.sendScope': 'បកប្រែនឹងផ្ញើ {count} បន្ទាត់ទៅ {model}។',
   'captions.staleTranslation': 'ចំណងជើងរងបានផ្លាស់ប្តូរ។ សូមបកប្រែម្តងទៀត។',
   'captions.staleTranslationLocked':
