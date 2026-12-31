@@ -3,6 +3,7 @@ import { useI18n } from '../i18n/index.js';
 import { InlineError, Select, type SelectOption } from '../ui/primitives.js';
 import { InspectorSection } from './InspectorSection.js';
 import { planStageChange, type PlannedEdit } from './edit-planning.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import { stageOf, type StageSize, type WorkspaceProjectView } from './workspace-store.js';
 
 type PresetId =
@@ -22,7 +23,8 @@ const sizeText = (s: StageSize) => `${String(s.width)} × ${String(s.height)}`;
 export interface StageSettingsProps {
   readonly project: WorkspaceProjectView;
   /** Sends the change through the same edit path as timeline edits (a new project revision). */
-  readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  readonly onSubmitEdit?:
+    ((plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>) | undefined;
   readonly disabled?: boolean | undefined;
 }
 
@@ -39,16 +41,27 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
   const [width, setWidth] = useState(stageWidth);
   const [height, setHeight] = useState(stageHeight);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const submitTokenRef = useRef<object | null>(null);
   const baseRef = useRef({ width: stageWidth, height: stageHeight });
   const errorId = useId();
   const readOnly = disabled || !onSubmitEdit;
+  const fieldDisabled = readOnly || saving;
+
+  useEffect(
+    () => () => {
+      submitTokenRef.current = null;
+    },
+    [],
+  );
 
   const widthDirty = width !== baseRef.current.width;
   const heightDirty = height !== baseRef.current.height;
   const conflicted =
     (widthDirty && stageWidth !== baseRef.current.width) ||
     (heightDirty && stageHeight !== baseRef.current.height);
-  const shownError = conflicted ? t('stage.changedExternally') : error;
+  const showConflict = !saving && conflicted;
+  const shownError = showConflict ? t('stage.changedExternally') : error;
 
   // Follow each committed dimension independently without overwriting a dirty draft.
   useEffect(() => {
@@ -93,22 +106,39 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
   }
 
   function submit(next: StageSize) {
-    if (!onSubmitEdit || readOnly) return;
+    if (!onSubmitEdit || readOnly || saving || submitTokenRef.current !== null) return;
     const plan = planStageChange(project, next.width, next.height);
     if (!plan.ok) {
       if (!sameSize(next, stage)) setError(plan.reason);
       reloadLatest(false);
       return;
     }
-    baseRef.current = { width: String(next.width), height: String(next.height) };
-    setWidth(String(next.width));
-    setHeight(String(next.height));
+    const nextWidth = String(next.width);
+    const nextHeight = String(next.height);
+    const op = {};
+    submitTokenRef.current = op;
+    setSaving(true);
     setError(null);
-    void onSubmitEdit(plan);
+    onSubmitEdit(plan, { waitForCommit: true }).then(
+      () => {
+        if (submitTokenRef.current !== op) return;
+        submitTokenRef.current = null;
+        setSaving(false);
+        baseRef.current = { width: nextWidth, height: nextHeight };
+        setWidth(nextWidth);
+        setHeight(nextHeight);
+      },
+      (err: unknown) => {
+        if (submitTokenRef.current !== op) return;
+        submitTokenRef.current = null;
+        setSaving(false);
+        setError(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
+      },
+    );
   }
 
   function commitFields() {
-    if (readOnly || conflicted) return;
+    if (fieldDisabled || conflicted) return;
     const effectiveWidth = widthDirty ? width : stageWidth;
     const effectiveHeight = heightDirty ? height : stageHeight;
     const next = { width: Number(effectiveWidth.trim()), height: Number(effectiveHeight.trim()) };
@@ -120,6 +150,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
   }
 
   function onFieldKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (fieldDisabled) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       commitFields();
@@ -130,7 +161,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
   }
 
   function onPresetChange(id: PresetId) {
-    if (readOnly || conflicted || id === 'custom') return;
+    if (fieldDisabled || conflicted || id === 'custom') return;
     const size = id === 'original' ? original : PRESETS.find((p) => p.id === id)?.size;
     if (size) submit(size);
   }
@@ -142,7 +173,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
         value={presetId}
         options={options}
         onChange={onPresetChange}
-        disabled={readOnly}
+        disabled={fieldDisabled}
         size="sm"
       />
       <div className="kator-field-pair">
@@ -155,7 +186,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
             aria-invalid={shownError ? true : undefined}
             aria-describedby={shownError ? errorId : undefined}
             value={width}
-            disabled={readOnly}
+            disabled={fieldDisabled}
             onChange={(event) => setWidth(event.target.value)}
             onBlur={commitFields}
             onKeyDown={onFieldKeyDown}
@@ -171,7 +202,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
             aria-invalid={shownError ? true : undefined}
             aria-describedby={shownError ? errorId : undefined}
             value={height}
-            disabled={readOnly}
+            disabled={fieldDisabled}
             onChange={(event) => setHeight(event.target.value)}
             onBlur={commitFields}
             onKeyDown={onFieldKeyDown}
