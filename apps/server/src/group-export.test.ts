@@ -163,8 +163,7 @@ async function exported(film: Film, range?: { startSec: number; endSec: number }
 }
 
 /** The exported frames as RGB, read with the matrix the footage was made with. */
-async function render(film: Film, range?: { startSec: number; endSec: number }, matrix = 'bt601') {
-  const out = await exported(film, range);
+function decodeFrames(out: string, matrix = 'bt601') {
   const raw = execFileSync(
     'ffmpeg',
     [
@@ -177,6 +176,11 @@ async function render(film: Film, range?: { startSec: number; endSec: number }, 
   return Array.from({ length: raw.length / size }, (_, i) =>
     raw.subarray(i * size, (i + 1) * size),
   );
+}
+
+/** The exported frames as RGB, read with the matrix the footage was made with. */
+async function render(film: Film, range?: { startSec: number; endSec: number }, matrix = 'bt601') {
+  return decodeFrames(await exported(film, range), matrix);
 }
 
 /** The mean difference of two frames, in levels. */
@@ -315,17 +319,18 @@ describe.skipIf(!hasFfmpeg())('groups in an export', { timeout: 60_000 }, () => 
       { kind: 'move', clipId: 'g', trackId: 't2', at: sec(0.5) },
       box('tail', 'v1', { color: '#00FF00', width: 5, height: 5 }),
     ]);
-    const settings: (readonly EditCommand[])[] = [[], [solid('g')]];
-    for (const more of settings) {
-      const frames = await render(more.length ? edit(film, more) : film);
+    const filmOut = await exported(film);
+    const checkTrim = (frames: Buffer[]) => {
       const lit = frames.map((frame) => pixel(frame, W * 0.4, H * 0.42)[0]! > 100);
       expect([lit.indexOf(true), lit.lastIndexOf(true)]).toEqual([15, 44]);
-    }
+    };
+    checkTrim(decodeFrames(filmOut));
+    checkTrim(await render(edit(film, [solid('g')])));
     const levels = execFileSync('ffmpeg', [
       '-v',
       'error',
       '-i',
-      await exported(film),
+      filmOut,
       '-ac',
       '1',
       '-ar',

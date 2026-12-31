@@ -213,6 +213,60 @@ describe('Short-Drama to Reel UX workflow', () => {
     expect(plan.commands.at(-1)).toMatchObject({ kind: 'setClipAudio', volume: 50 });
   });
 
+  it('ignores a late submit resolution or rejection after cancel or project switch', async () => {
+    const deferred: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
+    const onSubmitEdit = vi.fn<TemplateComposerProps['onSubmitEdit']>(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          deferred.push({ resolve, reject });
+        }),
+    );
+    const onCancel = vi.fn();
+    const renderForm = (project: WorkspaceProjectView) => (
+      <TemplateComposer
+        project={project}
+        frame={0}
+        initialText="Draft one"
+        submitLabel="Insert"
+        onSubmitEdit={onSubmitEdit}
+        onCancel={onCancel}
+      />
+    );
+
+    const view = render(renderForm(REEL_PROJECT));
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    // Duplicate click while pending is ignored.
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+    expect(onSubmitEdit.mock.calls[0]![1]).toEqual({ waitForCommit: true });
+
+    // Switch project A -> B -> A while Draft #1 is still pending, then start Draft #2.
+    view.rerender(renderForm({ ...REEL_PROJECT, projectId: 'other-project' }));
+    view.rerender(renderForm(REEL_PROJECT));
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    expect(onSubmitEdit).toHaveBeenCalledTimes(2);
+
+    // Late rejection from Draft #1 must not affect Draft #2's pending state or show an error.
+    deferred[0]!.reject(new Error('OLD_FAILURE'));
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(onCancel).not.toHaveBeenCalled();
+
+    // Resolving Draft #2 closes cleanly.
+    deferred[1]!.resolve();
+    await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+
+    // Also verify Cancel invalidates a pending submit before a fresh submit.
+    onCancel.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    expect(onSubmitEdit).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    deferred[2]!.resolve();
+    await Promise.resolve();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
   it('toggles optional safe-zone guide and supports export preflight, progress cancel, and error retry', () => {
     const onExport = vi.fn();
     const onCancelExport = vi.fn();

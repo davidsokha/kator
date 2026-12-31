@@ -1105,6 +1105,9 @@ export const EN_MESSAGES = {
   'template.pack.darkText': 'Dark text',
   'template.pack.hint': 'Added as an editable group. Double-click to adjust any piece.',
   'template.pack.emptyNotice': 'Enter at least one line of title text.',
+  'template.changedExternally':
+    'This title changed elsewhere while you were editing. Your draft was kept.',
+  'template.loadLatest': 'Load latest',
 
   // Agent panel & chat
   'agent.panelAria': 'Agent panel',
@@ -1327,8 +1330,24 @@ export const EN_MESSAGES = {
   'captions.version': 'Subtitle version',
   'captions.original': 'Original',
   'captions.translated': 'Translated',
+  'captions.versionLockedOriginal':
+    'A locked subtitle would be changed when switching to original.',
+  'captions.versionLockedTranslated':
+    'A locked subtitle would be changed when switching to translated.',
+  'captions.versionConflictedOriginal':
+    'Resolve conflicting subtitle drafts before switching to original.',
+  'captions.versionConflictedTranslated':
+    'Resolve conflicting subtitle drafts before switching to translated.',
+  'captions.replaceLocked': 'Unlock the locked subtitles before replacing them.',
+  'captions.replaceLockedMatches': 'Unlock matching locked subtitles before replacing.',
+  'captions.replaceConflictedMatches':
+    'Resolve conflicting subtitle drafts before replacing matching lines.',
   'captions.sendScope': 'Translate sends {count} lines to {model}.',
   'captions.staleTranslation': 'Subtitles changed. Discard this preview and translate again.',
+  'captions.staleTranslationLocked':
+    'A subtitle in this translation was locked. Discard this preview and translate again.',
+  'captions.staleTranslationConflicted':
+    'Resolve conflicting subtitle drafts before applying this translation.',
   'captions.incompleteTranslation': 'Translation returned missing or unexpected lines.',
   'captions.translateToKhmer': 'Translate to Khmer',
   'captions.translateToEnglish': 'Translate to English',
@@ -1741,6 +1760,8 @@ export const EN_MESSAGES = {
   'captions.header.speed': 'Speed',
   'captions.noSearchMatches': 'No line has that text.',
   'captions.cue.badTime': 'Write times as minutes and seconds, such as 1:24.50.',
+  'captions.cue.changedExternally':
+    'This subtitle changed elsewhere while you were editing. Your draft was kept; press Escape to load the latest value.',
   'captions.cue.stopAria': 'Stop subtitle {index}',
   'captions.cue.playAria': 'Play subtitle {index}',
   'captions.cue.startAria': 'Subtitle {index} start',
@@ -1754,6 +1775,8 @@ export const EN_MESSAGES = {
     'Too fast to read: {speed} letters a second. Aim for {max} or fewer: shorten the text or make the line longer.',
   'captions.cue.speedTitle': '{speed} letters a second',
   'captions.cue.tooFastSr': ' too fast to read',
+  'captions.cue.lockedSr': ' locked',
+  'captions.cue.lockedTitle': 'This subtitle is locked. Unlock it to edit or delete.',
   'captions.cue.overlapNotice': 'Overlaps the next subtitle, so both are drawn at once.',
 
   // Transcript panel body
@@ -1798,6 +1821,7 @@ export const EN_MESSAGES = {
   'transcript.filterAll': 'All {count}',
   'transcript.filterTodo': '{count} unreviewed',
   'transcript.filterSkipped': '{count} skipped',
+  'transcript.filterInTimeline': 'In timeline {count}',
   'transcript.deleteAria': 'Delete {source} transcript',
   'transcript.deleteBtn': 'Delete transcript',
   'transcript.deleteTitle': 'Delete transcript?',
@@ -1815,6 +1839,9 @@ export const EN_MESSAGES = {
   'transcript.cue.resetBtn': 'Reset',
   'transcript.showMore': 'Show {shown} more of {remaining}',
   'transcript.nothingHere': 'Nothing here.',
+  'transcript.nothingOnTimeline': 'This source isn’t on the timeline yet.',
+  'transcript.nothingInPlacedClips': 'No lines overlap the clips on the timeline.',
+  'transcript.showAllLines': 'Show all lines',
   'transcript.readAgainToAdd': 'Read the transcript again to add its lines.',
   'transcript.putVideoOnTimeline': 'Put this video on the timeline to add its subtitles.',
   'transcript.whereItPlays': 'Where it plays',

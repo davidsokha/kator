@@ -76,7 +76,7 @@ For valid results, blind-review outputs using a 1–5 rubric for shot relevance,
 
 ## UI regression acceptance
 
-Follow [UX/UI guidelines](09-ux-ui-guidelines.md) for fixture cases, environment manifests, visual review, compact and standard viewport testing and keyboard/accessibility checks. Test actual components with production tokens and synthetic inputs, not static mockups. Maintain UI screenshot baselines independently of procedural media frame baselines. Fail comparison on missing cases or incompatible capture environments; document tolerance and require explicit approval for new or changed baselines. Gate 4 adds the initial fixture harness, Gate 5 adds proposal and conflict states, and Gate 6 measures responsiveness and tests applicable accessibility behavior. No screenshot or native-window test is claimed before implementation. The Gate 4 harness is in [`apps/web/e2e`](../apps/web/e2e/README.md). Run it with `pnpm --filter @kator/web test:e2e`. Its baselines stay pending until the owner approves them in `apps/web/e2e/baselines.json`. Keep expensive runs manual when justified; never mark an unrun gate passed.
+Follow [UX/UI guidelines](09-ux-ui-guidelines.md) for fixture cases, environment manifests, visual review, compact and standard viewport testing and keyboard/accessibility checks. Test actual components with production tokens and synthetic inputs, not static mockups. Maintain UI screenshot baselines independently of procedural media frame baselines. Fail comparison on missing cases or incompatible capture environments; document tolerance and require explicit approval for new or changed baselines. Gate 4 adds the initial fixture harness, Gate 5 adds proposal and conflict states, and Gate 6 measures responsiveness and tests applicable accessibility behavior. No screenshot or native-window test is claimed before implementation. The Gate 4 harness is in [`apps/web/e2e`](../apps/web/e2e/README.md). For release qualification, run both `pnpm --filter @kator/web test:e2e` and, after `pnpm build`, `pnpm --filter @kator/web test:e2e:production`. Its baselines stay pending until the owner approves them in `apps/web/e2e/baselines.json`. Keep expensive runs manual when justified; never mark an unrun gate passed.
 
 ## Operational and privacy acceptance
 
@@ -88,9 +88,11 @@ Initial PR CI: formatting, typecheck, unit tests, deterministic mock-agent integ
 
 ### CI selection and timing
 
+Linux server shards refresh the Ubuntu package index and share cached FFmpeg packages keyed by architecture and APT's resolved install plan. If the download fails or exceeds 60 seconds, runners with an APT mirror list retry through Ubuntu's main archive. The download timeout excludes package installation.
+
 The Phase 0 workflow always checks formatting, types and the build. Both Linux and Windows run contracts, core, CI selection and runtime packaging tests. A PR confined to `apps/web/src/` or `apps/server/src/` adds only that app's suite. Changes to both run both. Markdown under docs or at the root adds no app suites. Other paths, missing or empty diffs and main pushes run every suite. The web job includes baseline validation. Windows server jobs use the pinned FFmpeg. The required `workspace` check waits for the plan, validation and entire selected matrix to succeed.
 
-Each OS runs four server shards. The sequencer assigns long files first to the lightest shard. [Weights](../scripts/server-durations.json) are rounded seconds from a Linux run at `0d8c500e3a78eb45253b276b6177690dc356f1d4` with three workers. New and short files default to one. These estimates guide scheduling only. To refresh them from a successful full run, use a temporary report outside the checkout on Linux with jq installed.
+Each OS runs four server shards. The sequencer assigns long files first to the lightest shard. [Weights](../scripts/server-durations.json) are rounded seconds from a three-worker Linux run on the combined server suite (`1131160`, PR #315 measurement evidence; 120 files, 52 entries > 1 s). New and short files default to one. These estimates guide scheduling only. To refresh them from a successful full run, use a temporary report outside the checkout on Linux with jq installed.
 
 ```sh
 report=$(mktemp)
@@ -98,3 +100,5 @@ pnpm --filter @kator/server test --maxWorkers=3 --reporter=json --outputFile="$r
   jq -S '[.testResults[] | {key:(.name | split("/apps/server/") | last), value:((.endTime-.startTime)/1000 | round)} | select(.value > 1)] | from_entries' "$report" > scripts/server-durations.json
 rm -f "$report"
 ```
+
+Windows uses separate [Windows weights](../scripts/server-durations-win32.json) selected in `vitest.config.ts` when `process.platform === 'win32'`, because hosted Windows timings differ substantially from Linux (for example, `src/clips/generated-clips.test.ts` runs its five browser cases on Windows with `KATOR_TEST_CLIP_BROWSER=download` and skips them on Ubuntu when unset, taking `~31 s` vs `0.31 s`). Values are rounded medians (`> 1 s`, 54 entries) from six completed hosted Windows runs (`#332` `52853430478`, `#330` `52852572766`, `#303` `52816376283`, `#315` `52815323749`, `#325` `52850550253`, `#305` `52802592923`). To refresh them after major suite changes (such as `#318`/`#319`/`#322`), collect per-file millisecond timings across recent successful `windows-latest / server` shard logs, compute the rounded median per file, drop entries `<= 1`, and write keys sorted alphabetically to `scripts/server-durations-win32.json`.

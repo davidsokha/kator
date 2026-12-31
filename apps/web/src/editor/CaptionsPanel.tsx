@@ -29,6 +29,7 @@ import {
   AlertTriangleIcon,
   DownloadIcon,
   FolderOpenIcon,
+  LockIcon,
   PlayIcon,
   PlusIcon,
   SearchIcon,
@@ -72,6 +73,7 @@ import {
   speakerColors,
   type LineFilter,
 } from './script-lines.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const NEW_CAPTION_MS = 2000;
@@ -102,6 +104,66 @@ export function decodeSubtitleFile(bytes: Uint8Array): string | null {
   return decodeSubtitleBytes(bytes);
 }
 
+type CueDraftField = 'text' | 'speaker' | 'startMs' | 'endMs';
+interface SavedFieldDraft<T> {
+  readonly value: string;
+  readonly base: T;
+}
+interface SavedCueDraft {
+  text?: SavedFieldDraft<string>;
+  speaker?: SavedFieldDraft<string>;
+  startMs?: SavedFieldDraft<number>;
+  endMs?: SavedFieldDraft<number>;
+  error?: string | null;
+}
+type CueDraftStore = RefObject<Map<string, SavedCueDraft>>;
+
+function writeFieldDraft<T>(
+  store: CueDraftStore,
+  clipId: string,
+  field: CueDraftField,
+  entry: SavedFieldDraft<T> | undefined,
+) {
+  const existing = store.current.get(clipId);
+  if (entry === undefined) {
+    if (!existing) return;
+    delete existing[field];
+    if (
+      !existing.text &&
+      !existing.speaker &&
+      !existing.startMs &&
+      !existing.endMs &&
+      !existing.error
+    ) {
+      store.current.delete(clipId);
+    }
+    return;
+  }
+  const next: SavedCueDraft = existing ?? {};
+  (next as Record<CueDraftField, SavedFieldDraft<T> | undefined>)[field] = entry;
+  store.current.set(clipId, next);
+}
+
+function writeRowError(store: CueDraftStore, clipId: string, error: string | null) {
+  const existing = store.current.get(clipId);
+  if (error === null) {
+    if (!existing) return;
+    delete existing.error;
+    if (!existing.text && !existing.speaker && !existing.startMs && !existing.endMs) {
+      store.current.delete(clipId);
+    }
+    return;
+  }
+  const next: SavedCueDraft = existing ?? {};
+  next.error = error;
+  store.current.set(clipId, next);
+}
+
+function isCueTextConflicted(store: CueDraftStore, cue: CaptionCue): boolean {
+  const saved = store.current.get(cue.clipId)?.text;
+  return saved !== undefined && !Object.is(saved.base, cue.text);
+}
+
 interface CueRowProps {
   readonly cue: CaptionCue;
   readonly index: number;
@@ -110,9 +172,13 @@ interface CueRowProps {
   readonly overlaps: boolean;
   readonly playing: boolean;
   readonly disabled: boolean;
+  /** True when this caption itself is locked while the track is unlocked. */
+  readonly rowLocked: boolean;
   /** Speaker's colour number, when the line has one. */
   readonly color: number | undefined;
   readonly speakersId: string;
+  readonly draftStore: CueDraftStore;
+  readonly onDraftConflictChange: () => void;
   readonly onSelect: (cue: CaptionCue) => void;
   readonly onPlay: (cue: CaptionCue) => void;
   /** Returns why the change was refused, or null. */
@@ -129,6 +195,77 @@ function focusNextLine(input: HTMLElement, field: 'speaker' | 'text') {
   else input.blur();
 }
 
+const formatIdentity = (value: string) => value;
+const formatCueClock = (ms: number) => formatClock(ms / 1000, 2);
+
+/** Keeps a dirty input draft intact across external refreshes and filter remounts, and flags stale commits. */
+function useCueFieldDraft<T>(
+  draftStore: CueDraftStore,
+  clipId: string,
+  field: CueDraftField,
+  serverValue: T,
+  format: (value: T) => string,
+  matchesServer: (draft: string, value: T) => boolean,
+  onConflictChange?: () => void,
+) {
+  const shown = format(serverValue);
+  const saved = draftStore.current.get(clipId)?.[field] as SavedFieldDraft<T> | undefined;
+  const [value, setValue] = useState(() => saved?.value ?? shown);
+  // Tracks the server value a dirty draft started from; null when clean so external updates sync normally.
+  const baseRef = useRef<T | null>(saved ? saved.base : null);
+  useEffect(() => {
+    if (baseRef.current === null) setValue(shown);
+  }, [shown, serverValue]);
+
+  const syncConflict = (wasConflicted: boolean) => {
+    const nowConflicted = baseRef.current !== null && !Object.is(baseRef.current, serverValue);
+    if (wasConflicted !== nowConflicted) onConflictChange?.();
+  };
+
+  return {
+    value,
+    shown,
+    isConflicted: () => baseRef.current !== null && !Object.is(baseRef.current, serverValue),
+    change: (next: string): boolean => {
+      const wasConflicted = baseRef.current !== null && !Object.is(baseRef.current, serverValue);
+      if (matchesServer(next, serverValue)) {
+        baseRef.current = null;
+        writeFieldDraft(draftStore, clipId, field, undefined);
+        setValue(next);
+        syncConflict(wasConflicted);
+        return true;
+      }
+      if (baseRef.current === null) baseRef.current = serverValue;
+      writeFieldDraft(draftStore, clipId, field, { value: next, base: baseRef.current });
+      setValue(next);
+      syncConflict(wasConflicted);
+      return false;
+    },
+    reset: () => {
+      const wasConflicted = baseRef.current !== null && !Object.is(baseRef.current, serverValue);
+      const wasDirty = baseRef.current !== null;
+      baseRef.current = null;
+      writeFieldDraft(draftStore, clipId, field, undefined);
+      setValue(shown);
+      syncConflict(wasConflicted);
+      return wasDirty;
+    },
+    settle: (next: string) => {
+      const wasConflicted = baseRef.current !== null && !Object.is(baseRef.current, serverValue);
+      baseRef.current = null;
+      writeFieldDraft(draftStore, clipId, field, undefined);
+      setValue(next);
+      syncConflict(wasConflicted);
+    },
+    clearBase: () => {
+      const wasConflicted = baseRef.current !== null && !Object.is(baseRef.current, serverValue);
+      baseRef.current = null;
+      writeFieldDraft(draftStore, clipId, field, undefined);
+      syncConflict(wasConflicted);
+    },
+  };
+}
+
 const CueRow = memo(function CueRow({
   cue,
   index,
@@ -137,55 +274,123 @@ const CueRow = memo(function CueRow({
   overlaps,
   playing,
   disabled,
+  rowLocked,
   color,
   speakersId,
+  draftStore,
+  onDraftConflictChange,
   onSelect,
   onPlay,
   onChange,
   onRemove,
 }: CueRowProps) {
   const { t } = useI18n();
-  const [text, setText] = useState(cue.text);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorState] = useState<string | null>(
+    () => draftStore.current.get(cue.clipId)?.error ?? null,
+  );
+  const setError = (next: string | null) => {
+    writeRowError(draftStore, cue.clipId, next);
+    setErrorState(next);
+  };
+  const textDraft = useCueFieldDraft(
+    draftStore,
+    cue.clipId,
+    'text',
+    cue.text,
+    formatIdentity,
+    (next, currentText) => normalizeCaptionText(next) === currentText,
+    onDraftConflictChange,
+  );
+  const speakerDraft = useCueFieldDraft(
+    draftStore,
+    cue.clipId,
+    'speaker',
+    cue.speaker ?? '',
+    formatIdentity,
+    (next, currentSpeaker) => (normalizeSpeaker(next) ?? '') === currentSpeaker,
+  );
+  const startDraft = useCueFieldDraft(
+    draftStore,
+    cue.clipId,
+    'startMs',
+    cue.startMs,
+    formatCueClock,
+    (next, currentMs) => next === formatCueClock(currentMs),
+  );
+  const endDraft = useCueFieldDraft(
+    draftStore,
+    cue.clipId,
+    'endMs',
+    cue.endMs,
+    formatCueClock,
+    (next, currentMs) => next === formatCueClock(currentMs),
+  );
+  const timeDrafts = { startMs: startDraft, endMs: endDraft };
   const rowRef = useRef<HTMLLIElement | null>(null);
-  useEffect(() => setText(cue.text), [cue.text]);
   useEffect(() => {
     if (selected) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [selected]);
 
   const commitText = () => {
-    if (normalizeCaptionText(text) === cue.text) {
-      setText(cue.text);
-      setError(null);
+    if (disabled) return;
+    if (normalizeCaptionText(textDraft.value) === cue.text) {
+      if (textDraft.reset()) setError(null);
       return;
     }
-    setError(onChange({ ...cue, text }));
+    if (textDraft.isConflicted()) {
+      setError(t('captions.cue.changedExternally'));
+      return;
+    }
+    const problem = onChange({ ...cue, text: textDraft.value });
+    setError(problem);
+    if (!problem) textDraft.clearBase();
   };
-  const commitTime = (edge: 'startMs' | 'endMs', input: HTMLInputElement) => {
-    const shown = formatClock(cue[edge] / 1000, 2);
-    if (input.value === shown) return;
-    const seconds = parseClock(input.value);
+  const commitTime = (edge: 'startMs' | 'endMs') => {
+    if (disabled) return;
+    const field = timeDrafts[edge];
+    if (field.value === field.shown) {
+      if (field.reset()) setError(null);
+      return;
+    }
+    if (field.isConflicted()) {
+      setError(t('captions.cue.changedExternally'));
+      return;
+    }
+    const seconds = parseClock(field.value);
     if (seconds === null) {
       setError(t('captions.cue.badTime'));
-      input.value = shown;
+      field.reset();
       return;
     }
-    const problem = onChange({ ...cue, [edge]: Math.round(seconds * 1000) });
+    const ms = Math.round(seconds * 1000);
+    if (ms === cue[edge]) {
+      if (field.reset()) setError(null);
+      return;
+    }
+    const problem = onChange({ ...cue, [edge]: ms });
     setError(problem);
-    if (problem) input.value = shown;
+    if (problem) field.reset();
+    else field.settle(formatCueClock(ms));
   };
-  const commitSpeaker = (input: HTMLInputElement) => {
-    const speaker = normalizeSpeaker(input.value);
+  const commitSpeaker = () => {
+    if (disabled) return;
+    const speaker = normalizeSpeaker(speakerDraft.value);
     if (speaker === cue.speaker) {
-      input.value = cue.speaker ?? '';
+      if (speakerDraft.reset()) setError(null);
       return;
     }
-    setError(onChange({ ...cue, speaker }));
+    if (speakerDraft.isConflicted()) {
+      setError(t('captions.cue.changedExternally'));
+      return;
+    }
+    const problem = onChange({ ...cue, speaker });
+    setError(problem);
+    if (!problem) speakerDraft.clearBase();
   };
 
   const subtitleIndex = String(index + 1);
   // Follows the text while it is written, before it is saved.
-  const draft = { ...cue, text };
+  const draft = { ...cue, text: textDraft.value };
   const fast = isTooFast(draft);
   const speed = Math.round(readingSpeed(draft));
   return (
@@ -194,6 +399,7 @@ const CueRow = memo(function CueRow({
       className="kator-cue"
       data-current={current ? 'true' : undefined}
       data-selected={selected ? 'true' : undefined}
+      data-locked={rowLocked ? 'true' : undefined}
       onFocus={() => {
         if (!selected) onSelect(cue);
       }}
@@ -219,21 +425,38 @@ const CueRow = memo(function CueRow({
       >
         {playing ? <StopIcon size={12} /> : <PlayIcon size={12} />}
       </IconButton>
-      {(['startMs', 'endMs'] as const).map((edge) => (
-        <input
-          key={`${edge}-${String(cue[edge])}`}
-          className={`kator-cue__time kator-cue__time--${edge === 'startMs' ? 'start' : 'end'} kator-num`}
-          aria-label={t(edge === 'startMs' ? 'captions.cue.startAria' : 'captions.cue.endAria', {
-            index: subtitleIndex,
-          })}
-          defaultValue={formatClock(cue[edge] / 1000, 2)}
-          disabled={disabled}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') event.currentTarget.blur();
-          }}
-          onBlur={(event) => commitTime(edge, event.currentTarget)}
-        />
-      ))}
+      {(['startMs', 'endMs'] as const).map((edge) => {
+        const field = timeDrafts[edge];
+        return (
+          <input
+            key={edge}
+            className={`kator-cue__time kator-cue__time--${edge === 'startMs' ? 'start' : 'end'} kator-num`}
+            aria-label={t(edge === 'startMs' ? 'captions.cue.startAria' : 'captions.cue.endAria', {
+              index: subtitleIndex,
+            })}
+            value={field.value}
+            disabled={disabled}
+            onChange={(event) => {
+              if (field.change(event.target.value)) setError(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                if (field.isConflicted()) {
+                  event.preventDefault();
+                  setError(t('captions.cue.changedExternally'));
+                } else {
+                  event.currentTarget.blur();
+                }
+              } else if (event.key === 'Escape') {
+                event.stopPropagation();
+                field.reset();
+                setError(null);
+              }
+            }}
+            onBlur={() => commitTime(edge)}
+          />
+        );
+      })}
       <span
         className="kator-cue__speaker"
         style={
@@ -245,43 +468,58 @@ const CueRow = memo(function CueRow({
       >
         <span className="kator-cue__dot" data-set={color ? 'true' : undefined} aria-hidden="true" />
         <input
-          key={cue.speaker ?? ''}
           data-field="speaker"
           aria-label={t('captions.cue.speakerAria', { index: subtitleIndex })}
           placeholder={t('captions.cue.speakerPlaceholder')}
           list={speakersId}
           maxLength={MAX_SPEAKER_CHARS}
-          defaultValue={cue.speaker ?? ''}
+          value={speakerDraft.value}
           disabled={disabled}
+          onChange={(event) => {
+            if (speakerDraft.change(event.target.value)) setError(null);
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-              focusNextLine(event.currentTarget, 'speaker');
+              if (speakerDraft.isConflicted()) {
+                event.preventDefault();
+                setError(t('captions.cue.changedExternally'));
+              } else {
+                focusNextLine(event.currentTarget, 'speaker');
+              }
             } else if (event.key === 'Escape') {
               event.stopPropagation();
-              event.currentTarget.value = cue.speaker ?? '';
+              speakerDraft.reset();
+              setError(null);
             }
           }}
-          onBlur={(event) => commitSpeaker(event.currentTarget)}
+          onBlur={commitSpeaker}
         />
       </span>
       <textarea
         className="kator-cue__text"
         data-field="text"
         aria-label={t('captions.cue.textAria', { index: subtitleIndex })}
-        rows={Math.min(4, Math.max(1, text.split('\n').length))}
-        value={text}
+        rows={Math.min(4, Math.max(1, textDraft.value.split('\n').length))}
+        value={textDraft.value}
         disabled={disabled}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          if (textDraft.change(event.target.value)) setError(null);
+        }}
         onBlur={commitText}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
-            const problem = captionTextProblem(text);
-            if (problem) setError(problem);
-            else focusNextLine(event.currentTarget, 'text');
+            const problem = captionTextProblem(textDraft.value);
+            if (textDraft.isConflicted()) {
+              setError(t('captions.cue.changedExternally'));
+            } else if (problem) {
+              setError(problem);
+            } else {
+              focusNextLine(event.currentTarget, 'text');
+            }
           } else if (event.key === 'Escape') {
             event.stopPropagation();
-            setText(cue.text);
+            textDraft.reset();
             setError(null);
           }
         }}
@@ -290,11 +528,19 @@ const CueRow = memo(function CueRow({
         className="kator-cue__speed kator-num"
         data-fast={fast ? 'true' : undefined}
         title={
-          fast
-            ? t('captions.cue.tooFastTitle', { speed, max: MAX_LETTERS_PER_SECOND })
-            : t('captions.cue.speedTitle', { speed })
+          rowLocked
+            ? t('captions.cue.lockedTitle')
+            : fast
+              ? t('captions.cue.tooFastTitle', { speed, max: MAX_LETTERS_PER_SECOND })
+              : t('captions.cue.speedTitle', { speed })
         }
       >
+        {rowLocked ? (
+          <>
+            <LockIcon size={12} aria-hidden="true" />
+            <span className="kator-sr-only">{t('captions.cue.lockedSr')}</span>
+          </>
+        ) : null}
         {fast ? <AlertTriangleIcon size={12} /> : null}
         {speed}/s
         {fast ? <span className="kator-sr-only">{t('captions.cue.tooFastSr')}</span> : null}
@@ -302,9 +548,11 @@ const CueRow = memo(function CueRow({
       <IconButton
         className="kator-cue__delete"
         aria-label={t('captions.cue.deleteAria', { index: subtitleIndex })}
-        title={t('captions.cue.deleteTitle')}
+        title={rowLocked ? t('captions.cue.lockedTitle') : t('captions.cue.deleteTitle')}
         disabled={disabled}
-        onClick={() => onRemove(cue.clipId)}
+        onClick={() => {
+          if (!disabled) onRemove(cue.clipId);
+        }}
       >
         <TrashIcon size={14} />
       </IconButton>
@@ -374,7 +622,7 @@ export interface CaptionsPanelProps {
   readonly table?: boolean | undefined;
   readonly newLineRef?: RefObject<NewLineDraft | null> | undefined;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
-  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  readonly onSubmitEdit: (plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>;
   readonly onTranslate?: TranslateCaptionsFn | undefined;
   readonly translationModelLabel?: string | undefined;
 }
@@ -406,6 +654,12 @@ export function CaptionsPanel({
     setStyleOpen(!table);
   }, [table]);
   const locked = disabled || Boolean(track?.locked);
+  const lockedCueIds = useMemo(
+    () =>
+      new Set(project.clips.filter((clip) => clip.caption && clip.locked).map((clip) => clip.id)),
+    [project.clips],
+  );
+  const hasLockedCues = !track?.locked && cues.some((cue) => lockedCueIds.has(cue.clipId));
   const [adding, setAdding] = useState<NewLineDraft | null>(() =>
     newLineRef?.current?.projectId === project.projectId ? newLineRef.current : null,
   );
@@ -418,7 +672,12 @@ export function CaptionsPanel({
   const speakersId = useId();
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTone, setNoticeTone] = useState<'warning' | 'info'>('warning');
-  const [translating, setTranslating] = useState(false);
+  const [translatingRequest, setTranslatingRequest] = useState<{
+    readonly count: number;
+    readonly language: string;
+    readonly model: string;
+  } | null>(null);
+  const translating = translatingRequest !== null;
   const translateAbortRef = useRef<AbortController | null>(null);
   useEffect(() => () => translateAbortRef.current?.abort(), []);
   const [replaced, setReplaced] = useState<string | null>(null);
@@ -443,6 +702,9 @@ export function CaptionsPanel({
     play: (cue: CaptionCue) => latest.current.onPlayLine(cue),
     change: (cue: CaptionCue) => latest.current.send(planSetCaption(latest.current.project, cue)),
     remove: (clipId: string) => {
+      const current = latest.current.project;
+      const target = current.clips.find((clip) => clip.id === clipId);
+      if (disabled || target?.locked || captionTrackOf(current)?.locked) return;
       latest.current.send({
         ok: true,
         commands: [{ kind: 'removeClip', clipId }],
@@ -455,13 +717,79 @@ export function CaptionsPanel({
   const selectedLines = cues.filter((c) => selectedClipIds.includes(c.clipId));
   const [scope, setScope] = useState<'all' | 'selected'>('selected');
   const scopedLines = scope === 'selected' && selectedLines.length ? selectedLines : cues;
-  const missing = scopedLines.filter((c) => !c.originalText && !c.translatedText);
-  const lines = missing.length ? missing : scopedLines.filter((c) => c.translatedText);
+  const unlockedScoped = scopedLines.filter((c) => !lockedCueIds.has(c.clipId));
+  const missing = unlockedScoped.filter((c) => !c.originalText && !c.translatedText);
+  const lines = missing.length ? missing : unlockedScoped.filter((c) => c.translatedText);
   const hasTranslated = cues.some((c) => c.originalText);
   const hasOriginal = cues.some((c) => c.translatedText);
   const version = hasTranslated && hasOriginal ? null : hasTranslated ? 'translated' : 'original';
+  const originalVersionBlockedByLock =
+    locked || cues.some((c) => c.originalText && lockedCueIds.has(c.clipId));
+  const translatedVersionBlockedByLock =
+    locked || cues.some((c) => c.translatedText && lockedCueIds.has(c.clipId));
+  const rowDraftsRef = useRef<Map<string, SavedCueDraft>>(new Map());
+  const [, setDraftVersion] = useState(0);
+  const bumpDraftVersion = useMemo(() => () => setDraftVersion((v) => v + 1), []);
+  useEffect(() => {
+    rowDraftsRef.current.clear();
+    setDraftVersion((v) => v + 1);
+  }, [project.projectId]);
+  useEffect(() => {
+    const liveIds = new Set(cues.map((c) => c.clipId));
+    let removed = false;
+    for (const id of rowDraftsRef.current.keys()) {
+      if (!liveIds.has(id)) {
+        rowDraftsRef.current.delete(id);
+        removed = true;
+      }
+    }
+    if (removed) setDraftVersion((v) => v + 1);
+  }, [cues]);
+  const originalVersionBlockedByConflict = cues.some(
+    (c) => c.originalText && c.originalText !== c.text && isCueTextConflicted(rowDraftsRef, c),
+  );
+  const translatedVersionBlockedByConflict = cues.some(
+    (c) => c.translatedText && c.translatedText !== c.text && isCueTextConflicted(rowDraftsRef, c),
+  );
+  const originalVersionBlocked = originalVersionBlockedByLock || originalVersionBlockedByConflict;
+  const translatedVersionBlocked =
+    translatedVersionBlockedByLock || translatedVersionBlockedByConflict;
   function switchVersion(next: 'original' | 'translated') {
     if (locked || next === version || translating || translation) return;
+    if (next === 'original' ? originalVersionBlockedByLock : translatedVersionBlockedByLock) {
+      setNoticeTone('warning');
+      setNotice(
+        t(
+          next === 'original'
+            ? 'captions.versionLockedOriginal'
+            : 'captions.versionLockedTranslated',
+        ),
+      );
+      return;
+    }
+    if (
+      next === 'original'
+        ? cues.some(
+            (c) =>
+              c.originalText && c.originalText !== c.text && isCueTextConflicted(rowDraftsRef, c),
+          )
+        : cues.some(
+            (c) =>
+              c.translatedText &&
+              c.translatedText !== c.text &&
+              isCueTextConflicted(rowDraftsRef, c),
+          )
+    ) {
+      setNoticeTone('warning');
+      setNotice(
+        t(
+          next === 'original'
+            ? 'captions.versionConflictedOriginal'
+            : 'captions.versionConflictedTranslated',
+        ),
+      );
+      return;
+    }
     const updated = cues.map((c) => {
       if (next === 'original' && c.originalText) {
         const { originalText, ...rest } = c;
@@ -491,14 +819,49 @@ export function CaptionsPanel({
     model: string;
     byId: Map<string, string>;
   } | null>(null);
+  const applyTokenRef = useRef<object | null>(null);
+  const [applyingTranslation, setApplyingTranslation] = useState(false);
+  useEffect(
+    () => () => {
+      applyTokenRef.current = null;
+    },
+    [],
+  );
+  useEffect(() => {
+    translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
+    applyTokenRef.current = null;
+    setTranslatingRequest(null);
+    setApplyingTranslation(false);
+    setTranslation(null);
+  }, [project.projectId]);
   const stale =
     translation &&
     (translation.revision !== project.revision || translation.projectId !== project.projectId);
-  function applyTranslation() {
-    if (!translation || stale || locked) return;
+  const lockedInPreview = Boolean(
+    translation &&
+    project.clips.some((clip) => clip.caption && clip.locked && translation.byId.has(clip.id)),
+  );
+  const conflictedInPreview = Boolean(
+    translation &&
+    cues.some((c) => translation.byId.has(c.clipId) && isCueTextConflicted(rowDraftsRef, c)),
+  );
+  async function applyTranslation() {
+    if (!translation || stale || locked || lockedInPreview || applyTokenRef.current !== null) {
+      return;
+    }
+    const current = translation;
+    if (cues.some((c) => current.byId.has(c.clipId) && isCueTextConflicted(rowDraftsRef, c))) {
+      setNoticeTone('warning');
+      setNotice(t('captions.staleTranslationConflicted'));
+      return;
+    }
+    let appliedCount = 0;
     const next = cues.map((c) => {
-      const text = translation.byId.get(c.clipId);
+      if (lockedCueIds.has(c.clipId)) return c;
+      const text = current.byId.get(c.clipId);
       if (!text) return c;
+      appliedCount += 1;
       return {
         clipId: c.clipId,
         startMs: c.startMs,
@@ -508,33 +871,70 @@ export function CaptionsPanel({
         text,
       };
     });
-    const problem = send(
-      planReplaceCaptionCues(project, next, 'Translate subtitles to ' + translation.language),
+    if (appliedCount === 0) {
+      setNoticeTone('warning');
+      setNotice(t('captions.staleTranslation'));
+      return;
+    }
+    const plan = planReplaceCaptionCues(
+      project,
+      next,
+      'Translate subtitles to ' + current.language,
     );
-    setNoticeTone(problem ? 'warning' : 'info');
-    setNotice(
-      problem ??
+    if (!plan.ok) {
+      setNoticeTone('warning');
+      setNotice(plan.reason === 'No change.' ? null : plan.reason);
+      return;
+    }
+    const op = {};
+    applyTokenRef.current = op;
+    setApplyingTranslation(true);
+    setNotice(null);
+    try {
+      await onSubmitEdit(plan, { waitForCommit: true });
+      if (applyTokenRef.current !== op) return;
+      setNoticeTone('info');
+      setNotice(
         t('captions.translatedDone', {
-          count: translation.byId.size,
-          language: translation.language,
-          model: translation.model,
+          count: appliedCount,
+          language: current.language,
+          model: current.model,
         }),
-    );
-    if (!problem) setTranslation(null);
+      );
+      setTranslation(null);
+    } catch (err) {
+      if (applyTokenRef.current !== op) return;
+      setNoticeTone('warning');
+      setNotice(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
+    } finally {
+      if (applyTokenRef.current === op) {
+        applyTokenRef.current = null;
+        setApplyingTranslation(false);
+      }
+    }
   }
   const targetLangName = t(targetLang === 'km' ? 'captions.language.km' : 'captions.language.en');
 
   async function translateAll() {
     if (!onTranslate || cues.length === 0 || translating) return;
+    const requestLines = lines;
+    const requestRevision = project.revision;
+    const requestProjectId = project.projectId;
+    const requestLanguage = targetLangName;
+    const requestModel = translationModelLabel || 'AI';
     const controller = new AbortController();
     translateAbortRef.current = controller;
     setNotice(null);
-    setTranslating(true);
+    setTranslatingRequest({
+      count: requestLines.length,
+      language: requestLanguage,
+      model: requestModel,
+    });
     try {
       const result = await onTranslate(
         {
           targetLanguage: targetLang,
-          cues: lines.map((cue) => ({
+          cues: requestLines.map((cue) => ({
             id: cue.clipId,
             startMs: cue.startMs,
             endMs: cue.endMs,
@@ -543,23 +943,23 @@ export function CaptionsPanel({
         },
         controller.signal,
       );
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || translateAbortRef.current !== controller) return;
       const byId = new Map(result.cues.map((item) => [item.id, item.text]));
       if (
-        byId.size !== lines.length ||
-        result.cues.length !== lines.length ||
-        lines.some((c) => !byId.get(c.clipId)?.trim())
+        byId.size !== requestLines.length ||
+        result.cues.length !== requestLines.length ||
+        requestLines.some((c) => !byId.get(c.clipId)?.trim())
       )
         throw new Error(t('captions.incompleteTranslation'));
       setTranslation({
-        revision: project.revision,
-        projectId: project.projectId,
-        language: targetLangName,
-        model: result.model || translationModelLabel || 'AI',
+        revision: requestRevision,
+        projectId: requestProjectId,
+        language: requestLanguage,
+        model: result.model || requestModel,
         byId,
       });
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || translateAbortRef.current !== controller) return;
       setNoticeTone('warning');
       setNotice(
         t('captions.translateFailed', {
@@ -567,8 +967,10 @@ export function CaptionsPanel({
         }),
       );
     } finally {
-      if (translateAbortRef.current === controller) translateAbortRef.current = null;
-      setTranslating(false);
+      if (translateAbortRef.current === controller) {
+        translateAbortRef.current = null;
+        setTranslatingRequest(null);
+      }
     }
   }
 
@@ -653,6 +1055,13 @@ export function CaptionsPanel({
   // Once the last flagged line is fixed, the whole script comes back.
   const activeFilter = filter !== 'all' && leftovers[filter].size > 0 ? filter : 'all';
   const matches = find?.trim() ? cues.reduce((sum, cue) => sum + countMatches(cue, find), 0) : 0;
+  const replaceBlockedByLock = Boolean(
+    find?.trim() && cues.some((cue) => lockedCueIds.has(cue.clipId) && countMatches(cue, find) > 0),
+  );
+  const replaceBlockedByConflict = Boolean(
+    find?.trim() &&
+    cues.some((cue) => isCueTextConflicted(rowDraftsRef, cue) && countMatches(cue, find) > 0),
+  );
   const shown = cues
     .map((cue, index) => ({ cue, index }))
     .filter(
@@ -771,8 +1180,10 @@ export function CaptionsPanel({
           <Button
             size="sm"
             variant="ghost"
-            disabled={locked}
-            title={t('captions.importSrtTitle')}
+            disabled={locked || (cues.length > 0 && hasLockedCues)}
+            title={
+              hasLockedCues && !locked ? t('captions.replaceLocked') : t('captions.importSrtTitle')
+            }
             onClick={() => fileRef.current?.click()}
           >
             <FolderOpenIcon size={14} />
@@ -832,8 +1243,26 @@ export function CaptionsPanel({
             ariaLabel={t('captions.version')}
             value={version}
             options={[
-              { value: 'original', label: t('captions.original') },
-              { value: 'translated', label: t('captions.translated') },
+              {
+                value: 'original',
+                label: t('captions.original'),
+                disabled: originalVersionBlocked,
+                ...(originalVersionBlockedByLock && !locked
+                  ? { title: t('captions.versionLockedOriginal') }
+                  : originalVersionBlockedByConflict && !locked
+                    ? { title: t('captions.versionConflictedOriginal') }
+                    : {}),
+              },
+              {
+                value: 'translated',
+                label: t('captions.translated'),
+                disabled: translatedVersionBlocked,
+                ...(translatedVersionBlockedByLock && !locked
+                  ? { title: t('captions.versionLockedTranslated') }
+                  : translatedVersionBlockedByConflict && !locked
+                    ? { title: t('captions.versionConflictedTranslated') }
+                    : {}),
+              },
             ]}
             disabled={locked || translating || !!translation}
             onChange={switchVersion}
@@ -860,6 +1289,10 @@ export function CaptionsPanel({
         <div className="kator-captions__confirm">
           {stale ? (
             <Notice tone="warning">{t('captions.staleTranslation')}</Notice>
+          ) : lockedInPreview ? (
+            <Notice tone="warning">{t('captions.staleTranslationLocked')}</Notice>
+          ) : conflictedInPreview ? (
+            <Notice tone="warning">{t('captions.staleTranslationConflicted')}</Notice>
           ) : (
             <div className="kator-translation-review">
               {cues
@@ -876,28 +1309,43 @@ export function CaptionsPanel({
             <Button
               size="sm"
               variant="primary"
-              disabled={locked || !!stale}
+              disabled={
+                locked || !!stale || lockedInPreview || conflictedInPreview || applyingTranslation
+              }
               data-agent-confirm="Apply reviewed translations to subtitles"
-              onClick={applyTranslation}
+              onClick={() => void applyTranslation()}
             >
               {t('captions.applyTranslation')}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setTranslation(null)}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={applyingTranslation}
+              onClick={() => setTranslation(null)}
+            >
               {t('captions.keepMineBtn')}
             </Button>
           </div>
         </div>
       )}
-      {translating ? (
+      {translatingRequest ? (
         <Notice tone="info">
           <span>
             {t('captions.translating', {
-              count: lines.length,
-              language: targetLangName,
-              model: translationModelLabel || 'AI',
+              count: translatingRequest.count,
+              language: translatingRequest.language,
+              model: translatingRequest.model,
             })}
           </span>{' '}
-          <Button size="sm" variant="ghost" onClick={() => translateAbortRef.current?.abort()}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              translateAbortRef.current?.abort();
+              translateAbortRef.current = null;
+              setTranslatingRequest(null);
+            }}
+          >
             {t('captions.translatingCancel')}
           </Button>
         </Notice>
@@ -960,7 +1408,19 @@ export function CaptionsPanel({
               aria-label={t('captions.findReplace')}
               onSubmit={(event) => {
                 event.preventDefault();
+                if (replaceBlockedByLock) return;
+                if (
+                  find?.trim() &&
+                  cues.some(
+                    (cue) => isCueTextConflicted(rowDraftsRef, cue) && countMatches(cue, find) > 0,
+                  )
+                ) {
+                  setNoticeTone('warning');
+                  setNotice(t('captions.replaceConflictedMatches'));
+                  return;
+                }
                 const problem = send(planReplaceText(project, find, replacement));
+                setNoticeTone('warning');
                 setNotice(problem);
                 if (problem) return;
                 setReplaced(tPlural('captions.replaced', matches));
@@ -988,10 +1448,32 @@ export function CaptionsPanel({
                 disabled={locked}
                 onValueChange={setReplacement}
               />
-              <Button size="sm" type="submit" disabled={locked || matches === 0}>
+              <Button
+                size="sm"
+                type="submit"
+                disabled={
+                  locked || matches === 0 || replaceBlockedByLock || replaceBlockedByConflict
+                }
+                title={
+                  replaceBlockedByLock && !locked
+                    ? t('captions.replaceLockedMatches')
+                    : replaceBlockedByConflict && !locked
+                      ? t('captions.replaceConflictedMatches')
+                      : undefined
+                }
+              >
                 {t('captions.replaceMatchesBtn', { count: matches })}
               </Button>
             </form>
+          ) : null}
+          {find !== null && replaceBlockedByLock && !locked ? (
+            <p className="kator-inspector-hint" role="status">
+              {t('captions.replaceLockedMatches')}
+            </p>
+          ) : find !== null && replaceBlockedByConflict && !locked ? (
+            <p className="kator-inspector-hint" role="status">
+              {t('captions.replaceConflictedMatches')}
+            </p>
           ) : null}
           {replaced ? (
             <p className="kator-inspector-hint" role="status">
@@ -1119,29 +1601,33 @@ export function CaptionsPanel({
                 (chunkIndex + 1) * CUE_CHUNK_SIZE,
               );
               return (
-                <div
-                  key={chunk[0]!.cue.clipId}
-                  className="kator-captions__chunk"
-                  role="presentation"
-                >
-                  {chunk.map(({ cue, index }) => (
-                    <CueRow
-                      key={cue.clipId}
-                      cue={cue}
-                      index={index}
-                      current={cue.startMs <= playheadMs && playheadMs < cue.endMs}
-                      selected={selectedClipIds.includes(cue.clipId)}
-                      overlaps={(cues[index + 1]?.startMs ?? Number.POSITIVE_INFINITY) < cue.endMs}
-                      playing={playingClipId === cue.clipId}
-                      disabled={locked}
-                      color={cue.speaker ? colors.get(cue.speaker) : undefined}
-                      speakersId={speakersId}
-                      onSelect={handlers.select}
-                      onPlay={handlers.play}
-                      onChange={handlers.change}
-                      onRemove={handlers.remove}
-                    />
-                  ))}
+                <div key={chunkIndex} className="kator-captions__chunk" role="presentation">
+                  {chunk.map(({ cue, index }) => {
+                    const rowLocked = !track?.locked && lockedCueIds.has(cue.clipId);
+                    return (
+                      <CueRow
+                        key={cue.clipId}
+                        cue={cue}
+                        index={index}
+                        current={cue.startMs <= playheadMs && playheadMs < cue.endMs}
+                        selected={selectedClipIds.includes(cue.clipId)}
+                        overlaps={
+                          (cues[index + 1]?.startMs ?? Number.POSITIVE_INFINITY) < cue.endMs
+                        }
+                        playing={playingClipId === cue.clipId}
+                        disabled={locked || lockedCueIds.has(cue.clipId)}
+                        rowLocked={rowLocked}
+                        color={cue.speaker ? colors.get(cue.speaker) : undefined}
+                        speakersId={speakersId}
+                        draftStore={rowDraftsRef}
+                        onDraftConflictChange={bumpDraftVersion}
+                        onSelect={handlers.select}
+                        onPlay={handlers.play}
+                        onChange={handlers.change}
+                        onRemove={handlers.remove}
+                      />
+                    );
+                  })}
                 </div>
               );
             })}
