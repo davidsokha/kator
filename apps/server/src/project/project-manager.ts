@@ -35,6 +35,7 @@ import {
 import { resolveContainedPath } from '../security.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
+import { rollbackRecoveryJournal } from './rollback-recovery.js';
 import { selectionMatches } from '../audio-selection.js';
 import {
   keepSoundEffect,
@@ -467,57 +468,23 @@ export class ProjectManager {
       const now = new Date().toISOString();
       for (const journal of open) {
         if (strategy === 'rollback') {
-          if (journal.backupPath && fs.existsSync(journal.backupPath)) {
-            const snapFilm = path.join(journal.backupPath, 'film.html');
-            const snapMeta = path.join(journal.backupPath, 'project.json');
-            if (fs.existsSync(snapFilm)) {
-              writeAtomicSync(
-                resolveContainedPath(this.projectDir, 'film.html'),
-                fs.readFileSync(snapFilm, 'utf8'),
-              );
-            }
-            if (fs.existsSync(snapMeta)) {
-              writeAtomicSync(
-                resolveContainedPath(this.projectDir, 'project.json'),
-                fs.readFileSync(snapMeta, 'utf8'),
-              );
-            }
-            const shotsDir = resolveContainedPath(this.projectDir, 'shots');
-            const snapShots = path.join(journal.backupPath, 'shots');
-            fs.rmSync(shotsDir, { recursive: true, force: true });
-            if (fs.existsSync(snapShots)) {
-              copyTreeSync(snapShots, shotsDir);
-            } else {
-              fs.mkdirSync(shotsDir, { recursive: true });
-            }
-          }
-          // Clean up any staged temporary workspace left behind by the interrupted operation.
-          if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
-            fs.rmSync(journal.stagingPath, { recursive: true, force: true });
-          }
-          // Reset working tree to last committed Git snapshot so disk and Git match cleanly.
-          const currentHead = runGit(this.projectDir, ['rev-parse', 'HEAD']);
-          const status = runGit(this.projectDir, ['status', '--porcelain']);
-          if (status) {
-            runGit(this.projectDir, ['checkout', currentHead, '--', 'film.html', 'project.json']);
-            const trackedShots = runGit(this.projectDir, [
-              'ls-tree',
-              '-r',
-              '--name-only',
-              currentHead,
-              '--',
-              'shots',
-            ]);
-            if (trackedShots) {
-              runGit(this.projectDir, ['checkout', currentHead, '--', 'shots']);
-            }
-          }
-          this.store.upsertRecoveryJournal({
-            ...journal,
-            state: 'rolled_back',
-            errorMessage: 'Rolled back interrupted transaction cleanly',
-            updatedAt: now,
-          });
+          rollbackRecoveryJournal(
+            {
+              projectDir: this.projectDir,
+              runGit: (args) => runGit(this.projectDir, args),
+              readGitBlobs: (specs) => readGitBlobs(this.projectDir, specs),
+              writeAtomicSync,
+              getCheckpointCommit: (rev) =>
+                this.store.getCheckpointByRevision(rev)?.gitCommitSha ?? null,
+              listRolledBackJournals: (projectId, fromRevision) =>
+                this.store.listRolledBackRecoveryJournals(projectId, fromRevision),
+              upsertJournal: (entry) => this.store.upsertRecoveryJournal(entry),
+              createError: (message) =>
+                new ServerOperationError('UNRECONCILED_RECOVERY_STATE', message, 409),
+            },
+            journal,
+            now,
+          );
         } else {
           // Complete interrupted commit: stage current validated files into Git + record checkpoint.
           const latestMeta = JSON.parse(

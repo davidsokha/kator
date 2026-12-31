@@ -649,4 +649,28 @@ export class KatorSqliteStore {
       updatedAt: r.updated_at,
     }));
   }
+
+  listRolledBackRecoveryJournals(projectId: string, fromRevision: string): StoredJournalDetails[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM recovery_journal
+         WHERE project_id = ? AND from_revision = ? AND state = 'rolled_back'
+         ORDER BY updated_at ASC`,
+      )
+      .all(projectId, fromRevision) as unknown as RawJournalRow[];
+    return rows.map((r) => ({
+      journalId: r.journal_id,
+      projectId: r.project_id,
+      operationType: r.operation_type,
+      requestId: r.request_id,
+      fromRevision: r.from_revision,
+      targetRevision: r.target_revision,
+      stagingPath: r.staging_path,
+      backupPath: r.backup_path,
+      state: r.state,
+      ...(r.error_message ? { errorMessage: r.error_message } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
 }
