@@ -718,6 +718,11 @@ export class KatorSqliteStore {
         input.idempotencyRecord.requestId,
       );
       if (existingIdemp) {
+        if (input.expectedCommitSha === null) {
+          throw input.createError(
+            `Cannot complete "${input.journal.journalId}": idempotency record for "${input.idempotencyRecord.requestId}" already exists before Git commit`,
+          );
+        }
         let storedRevisionId: unknown;
         let storedCommitSha: unknown;
         try {
@@ -735,7 +740,7 @@ export class KatorSqliteStore {
         if (
           existingIdemp.payloadHash !== input.idempotencyRecord.payloadHash ||
           storedRevisionId !== input.journal.targetRevision ||
-          (input.expectedCommitSha !== null && storedCommitSha !== input.expectedCommitSha)
+          storedCommitSha !== input.expectedCommitSha
         ) {
           throw input.createError(
             `Cannot complete "${input.journal.journalId}": existing idempotency record for "${input.idempotencyRecord.requestId}" does not match this revision`,

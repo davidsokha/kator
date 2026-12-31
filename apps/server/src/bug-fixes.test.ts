@@ -1254,7 +1254,8 @@ describe('@kator/server bug regressions', () => {
     expect(git(c4.projectDir, 'diff', '--cached', '--name-only')).toBe(index4);
     c4.manager.close();
 
-    // 5. after_rename_before_git with conflicting idempotency key leaves Git HEAD and index unchanged.
+    // 5. after_rename_before_git with existing idempotency key (even matching hash & revision,
+    //    but wrong/missing checkpoint SHA) leaves Git HEAD and index unchanged.
     const c5 = createProject('proj-cc-preflight-idemp');
     await expectCrash(
       c5.manager,
@@ -1264,11 +1265,12 @@ describe('@kator/server bug regressions', () => {
       [trimCmd('60')],
       'after_rename_before_git',
     );
+    const j5 = c5.manager.store.getOpenRecoveryJournals('proj-cc-preflight-idemp')[0]!;
     c5.manager.store.saveIdempotencyRecord(
       'proj-cc-preflight-idemp',
       'req-pf-idemp',
-      'f'.repeat(64),
-      JSON.stringify({ revisionId: 'rev-0099' }),
+      j5.payloadHash!,
+      JSON.stringify({ revisionId: 'rev-0002', checkpoint: { gitCommitSha: '0'.repeat(40) } }),
       new Date().toISOString(),
     );
     const head5 = git(c5.projectDir, 'rev-parse', 'HEAD');
