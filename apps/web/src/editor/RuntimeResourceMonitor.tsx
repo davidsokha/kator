@@ -400,35 +400,90 @@ export function RuntimeResourceMonitor({
                     />
                   </div>
                 </div>
-                <div
-                  className="kator-runtime__bars"
-                  role="img"
-                  aria-label={t('settings.diagnostics.historyChartAria')}
-                >
+                <div className="kator-runtime__chart-wrap">
                   {(() => {
                     const values = history.buckets.map((bucket) =>
                       historyMetric === 'cpu' ? bucket.cpuPercent : bucket.memoryBytes,
                     );
-                    const maxVal = Math.max(
-                      historyMetric === 'cpu' ? 10 : 64 * 1024 * 1024,
-                      ...values,
-                    );
-                    return history.buckets.map((bucket, idx) => {
-                      const val = values[idx] ?? 0;
-                      const active = val > 0;
-                      const heightPct = active
-                        ? Math.max(12, Math.min(100, Math.round((val / maxVal) * 100)))
-                        : 4;
-                      return (
-                        <span
-                          key={idx}
-                          className="kator-runtime__bar"
-                          data-active={active}
-                          style={{ height: `${heightPct}%` }}
-                          title={`${bucket.cpuPercent.toFixed(1)}% CPU · ${formatBytes(bucket.memoryBytes)}`}
-                        />
-                      );
+                    const maxVal =
+                      historyMetric === 'cpu'
+                        ? Math.max(100, ...values)
+                        : Math.max(256 * 1024 * 1024, ...values) * 1.15;
+                    const width = 480;
+                    const height = 88;
+                    const count = Math.max(1, values.length - 1);
+                    const points = values.map((val, idx) => {
+                      const x = (idx / count) * width;
+                      const y = height - Math.max(0, Math.min(1, val / maxVal)) * height;
+                      return `${x.toFixed(1)},${y.toFixed(1)}`;
                     });
+                    const linePoints = points.join(' ');
+                    const areaPath = `M 0,${height} L ${points.join(' L ')} L ${width},${height} Z`;
+                    const windowLabel =
+                      historyWindow === '300'
+                        ? '5m'
+                        : historyWindow === '900'
+                          ? '15m'
+                          : historyWindow === '1800'
+                            ? '30m'
+                            : '60m';
+
+                    return (
+                      <>
+                        <div className="kator-runtime__chart-axis kator-num">
+                          <span>
+                            {historyMetric === 'cpu'
+                              ? '% Utilization'
+                              : t('settings.diagnostics.memShort')}
+                          </span>
+                          <span>
+                            {historyMetric === 'cpu'
+                              ? `${Math.round(maxVal)}%`
+                              : formatBytes(Math.round(maxVal))}
+                          </span>
+                        </div>
+                        <svg
+                          className="kator-runtime__chart"
+                          viewBox={`0 0 ${width} ${height}`}
+                          preserveAspectRatio="none"
+                          role="img"
+                          aria-label={t('settings.diagnostics.historyChartAria')}
+                        >
+                          {[0.25, 0.5, 0.75].map((ratio) => (
+                            <line
+                              key={`h-${ratio}`}
+                              x1={0}
+                              y1={height * ratio}
+                              x2={width}
+                              y2={height * ratio}
+                              className="kator-runtime__grid-line"
+                              vectorEffect="non-scaling-stroke"
+                            />
+                          ))}
+                          {[0.2, 0.4, 0.6, 0.8].map((ratio) => (
+                            <line
+                              key={`v-${ratio}`}
+                              x1={width * ratio}
+                              y1={0}
+                              x2={width * ratio}
+                              y2={height}
+                              className="kator-runtime__grid-line"
+                              vectorEffect="non-scaling-stroke"
+                            />
+                          ))}
+                          <path d={areaPath} className="kator-runtime__area" />
+                          <polyline
+                            points={linePoints}
+                            className="kator-runtime__line"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        </svg>
+                        <div className="kator-runtime__chart-axis kator-num">
+                          <span>{windowLabel}</span>
+                          <span>0</span>
+                        </div>
+                      </>
+                    );
                   })()}
                 </div>
               </div>

@@ -5765,27 +5765,44 @@
   gap: var(--kator-space-2);
 }
 
-.kator-runtime__bars {
+.kator-runtime__chart-wrap {
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
   gap: 4px;
-  height: 64px;
-  padding: var(--kator-space-2);
-  border-radius: var(--kator-radius-md);
+}
+
+.kator-runtime__chart-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--kator-size-micro);
+  color: var(--kator-text-secondary);
+}
+
+.kator-runtime__chart {
+  display: block;
+  width: 100%;
+  height: 88px;
+  border-radius: var(--kator-radius-sm);
+  border: 1px solid var(--kator-border-subtle);
   background: var(--kator-surface-elevated);
 }
 
-.kator-runtime__bar {
-  flex: 1 1 0;
-  min-height: 2px;
-  border-radius: var(--kator-radius-xs);
-  background: var(--kator-border-strong);
-  transition: height 160ms var(--kator-ease-standard);
+.kator-runtime__grid-line {
+  stroke: var(--kator-border-subtle);
+  stroke-width: 1;
 }
 
-.kator-runtime__bar[data-active='true'] {
-  background: var(--kator-text-primary);
-  opacity: 0.85;
+.kator-runtime__area {
+  fill: var(--kator-status-info);
+  fill-opacity: 0.16;
+}
+
+.kator-runtime__line {
+  fill: none;
+  stroke: var(--kator-status-info);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
 }
 
 .kator-runtime__tile-label {
