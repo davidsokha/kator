@@ -9,7 +9,8 @@ import type {
   TelemetryStatusResponse,
 } from '@kator/contracts';
 import { useI18n } from '../i18n/index.js';
-import { Button, InlineError, Modal, Notice, Segmented, SwitchField } from '../ui/primitives.js';
+import { Button, InlineError, Modal, Notice, Select, SwitchField } from '../ui/primitives.js';
+import { RuntimeResourceMonitor, type RuntimeMonitorApi } from './RuntimeResourceMonitor.js';
 
 export interface DiagnosticsApi {
   readonly read: () => Promise<DiagnosticBundle>;
@@ -34,7 +35,13 @@ function downloadBundleJson(json: string) {
   URL.revokeObjectURL(url);
 }
 
-export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
+export function DiagnosticsSettings({
+  api,
+  runtimeApi,
+}: {
+  readonly api: DiagnosticsApi;
+  readonly runtimeApi?: RuntimeMonitorApi | null;
+}) {
   const { t, tPlural, formatBytes } = useI18n();
   const [bundle, setBundle] = useState<DiagnosticBundle | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryStatusResponse | null>(null);
@@ -169,14 +176,18 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
       })
     : t('settings.diagnostics.hint');
 
-  const telemetryHints = [
-    ['off', t('settings.diagnostics.telemetryOffHint')],
-    ['basic', t('settings.diagnostics.telemetryBasicHint')],
-    ['full', t('settings.diagnostics.telemetryFullHint')],
-  ] as const;
+  const telemetryDescription = telemetry
+    ? telemetry.effectiveLevel === 'off'
+      ? t('settings.diagnostics.telemetryOffHint')
+      : telemetry.effectiveLevel === 'basic'
+        ? t('settings.diagnostics.telemetryBasicHint')
+        : t('settings.diagnostics.telemetryFullHint')
+    : '';
 
   return (
-    <div className="kator-settings__group">
+    <>
+      <RuntimeResourceMonitor api={runtimeApi} />
+      <div className="kator-settings__group">
       <h4 className="kator-settings__group-title">{t('settings.diagnostics.title')}</h4>
       <div className="kator-settings__row">
         <SwitchField
@@ -217,32 +228,43 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
       </div>
 
       {telemetry && api.setTelemetryLevel ? (
-        <>
-          <div className="kator-settings__row">
-            <div className="kator-settings__row-copy">
-              <span className="kator-settings__row-label">
-                {t('settings.diagnostics.telemetryLabel')}
+        <div className="kator-settings__row">
+          <div className="kator-settings__row-copy">
+            <span className="kator-settings__row-label">
+              {t('settings.diagnostics.telemetryLabel')}
+            </span>
+            {telemetry.lockedByEnv ? (
+              <span className="kator-muted">
+                {t('settings.diagnostics.telemetryLocked', {
+                  env: telemetry.envReason ?? 'DO_NOT_TRACK',
+                })}
               </span>
-              {telemetry.lockedByEnv ? (
-                <span className="kator-muted">
-                  {t('settings.diagnostics.telemetryLocked', {
-                    env: telemetry.envReason ?? 'DO_NOT_TRACK',
-                  })}
-                </span>
-              ) : (
-                <span className="kator-diagnostics__hints kator-muted">
-                  {telemetryHints.map(([level, hint]) => (
-                    <span key={level} aria-hidden={level !== telemetry.effectiveLevel}>
-                      {hint}
-                    </span>
-                  ))}
-                </span>
-              )}
-            </div>
-            <Segmented
+            ) : (
+              <span className="kator-muted">
+                {telemetryDescription}{' '}
+                <a
+                  className="kator-diagnostics__learn-more"
+                  href="https://github.com/davidsokha/kator/blob/main/PRIVACY.md#optional-usage-and-reliability-telemetry"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {t('settings.diagnostics.telemetryLearnMore')}
+                </a>
+              </span>
+            )}
+          </div>
+          <div className="kator-diagnostics__telemetry-controls">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void openTelemetryPreview()}
+            >
+              {t('settings.diagnostics.telemetryPreviewBtn')}
+            </Button>
+            <Select
               ariaLabel={t('settings.diagnostics.telemetryLabel')}
-              size="lg"
-              fit="content"
+              size="md"
               value={telemetry.effectiveLevel}
               disabled={busy || telemetry.lockedByEnv}
               options={[
@@ -253,27 +275,7 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
               onChange={(next) => void changeTelemetryLevel(next)}
             />
           </div>
-          <div className="kator-settings__row">
-            <div className="kator-settings__row-copy">
-              <span className="kator-settings__row-label">
-                {t('settings.diagnostics.telemetryPreviewLabel')}
-              </span>
-              <span className="kator-muted">
-                {t('settings.diagnostics.telemetryPreviewHint', {
-                  endpoint: telemetry.endpoint,
-                })}
-              </span>
-            </div>
-            <Button
-              size="md"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => void openTelemetryPreview()}
-            >
-              {t('settings.diagnostics.telemetryPreviewBtn')}
-            </Button>
-          </div>
-        </>
+        </div>
       ) : null}
 
       {error !== null ? <InlineError>{error}</InlineError> : null}
@@ -364,6 +366,7 @@ export function DiagnosticsSettings({ api }: { readonly api: DiagnosticsApi }) {
             document.body,
           )
         : null}
-    </div>
+      </div>
+    </>
   );
 }

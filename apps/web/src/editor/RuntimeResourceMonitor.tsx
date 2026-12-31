@@ -1,0 +1,354 @@
+import { useCallback, useEffect, useState } from 'react';
+import { getDesktopBridge } from '../desktop-native.js';
+import { useI18n } from '../i18n/index.js';
+import { Button, InlineError, StatusBadge } from '../ui/primitives.js';
+
+export type ProcessCategory = 'desktop' | 'backend' | 'media' | 'localAi';
+
+export interface CategoryMetrics {
+  readonly processCount: number;
+  readonly cpuPercent: number;
+  readonly memoryBytes: number;
+  readonly readBytesPerSec: number;
+  readonly writeBytesPerSec: number;
+}
+
+export interface RuntimeProcessEntry {
+  readonly pid: number;
+  readonly parentPid: number | null;
+  readonly name: string;
+  readonly category: ProcessCategory;
+  readonly cpuPercent: number;
+  readonly memoryBytes: number;
+  readonly readBytesPerSec: number;
+  readonly writeBytesPerSec: number;
+  readonly uptimeSecs: number;
+  readonly canStop: boolean;
+}
+
+export interface DiskPressureSnapshot {
+  readonly availableBytes: number | null;
+  readonly totalBytes: number | null;
+  readonly level: 'none' | 'elevated' | 'severe';
+}
+
+export interface RuntimeDiagnosticsSnapshot {
+  readonly cpuPercent: number;
+  readonly observedCpuSecs: number;
+  readonly memoryBytes: number;
+  readonly peakMemoryBytes: number;
+  readonly processCount: number;
+  readonly starts: number;
+  readonly exits: number;
+  readonly readBytesPerSec: number;
+  readonly writeBytesPerSec: number;
+  readonly observedReadBytes: number;
+  readonly observedWriteBytes: number;
+  readonly categories: {
+    readonly desktop: CategoryMetrics;
+    readonly backend: CategoryMetrics;
+    readonly media: CategoryMetrics;
+    readonly localAi: CategoryMetrics;
+  };
+  readonly processes: readonly RuntimeProcessEntry[];
+  readonly disk: DiskPressureSnapshot;
+  readonly collectionMs: number;
+  readonly sampledAtMs: number;
+  readonly healthy: boolean;
+}
+
+export interface RuntimeMonitorApi {
+  readonly snapshot: () => Promise<RuntimeDiagnosticsSnapshot>;
+  readonly stopProcess: (pid: number) => Promise<void>;
+}
+
+const POLL_INTERVAL_MS = 1000;
+
+function createDesktopRuntimeApi(): RuntimeMonitorApi | null {
+  const bridge = getDesktopBridge();
+  if (!bridge) return null;
+  return {
+    snapshot: () => bridge.invoke<RuntimeDiagnosticsSnapshot>('diagnostics_runtime_snapshot'),
+    stopProcess: (pid: number) => bridge.invoke<void>('diagnostics_stop_process', { pid }),
+  };
+}
+
+function formatDurationCompact(secs: number): string {
+  if (secs < 60) return `${Math.round(secs)}s`;
+  if (secs < 3600) return `${(secs / 60).toFixed(1)}m`;
+  return `${(secs / 3600).toFixed(1)}h`;
+}
+
+export function RuntimeResourceMonitor({
+  api,
+}: {
+  readonly api?: RuntimeMonitorApi | null | undefined;
+}) {
+  const { t, formatBytes } = useI18n();
+  const [resolvedApi] = useState<RuntimeMonitorApi | null>(() =>
+    api !== undefined ? api : createDesktopRuntimeApi(),
+  );
+  const [snapshot, setSnapshot] = useState<RuntimeDiagnosticsSnapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [stoppingPid, setStoppingPid] = useState<number | null>(null);
+  const [processesOpen, setProcessesOpen] = useState(false);
+
+  const poll = useCallback(async () => {
+    if (!resolvedApi) return;
+    setRefreshing(true);
+    try {
+      const next = await resolvedApi.snapshot();
+      setSnapshot(next);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRefreshing(false);
+    }
+  }, [resolvedApi]);
+
+  useEffect(() => {
+    if (!resolvedApi) return;
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, POLL_INTERVAL_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [resolvedApi, poll]);
+
+  async function handleStopProcess(pid: number) {
+    if (!resolvedApi || stoppingPid !== null) return;
+    setStoppingPid(pid);
+    setError(null);
+    try {
+      await resolvedApi.stopProcess(pid);
+      await poll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStoppingPid(null);
+    }
+  }
+
+  if (!resolvedApi) {
+    return (
+      <div className="kator-settings__group">
+        <h4 className="kator-settings__group-title">{t('settings.diagnostics.monitorTitle')}</h4>
+        <p className="kator-muted">{t('settings.diagnostics.monitorDesktopOnly')}</p>
+      </div>
+    );
+  }
+
+  const formatRate = (bytesPerSec: number) => `${formatBytes(Math.max(0, Math.round(bytesPerSec)))}/s`;
+  const categoryLabel = (category: ProcessCategory) => {
+    switch (category) {
+      case 'backend':
+        return t('settings.diagnostics.catBackend');
+      case 'media':
+        return t('settings.diagnostics.catMedia');
+      case 'localAi':
+        return t('settings.diagnostics.catLocalAi');
+      case 'desktop':
+        return t('settings.diagnostics.catDesktop');
+    }
+  };
+
+  const diskTone =
+    snapshot?.disk.level === 'severe'
+      ? 'danger'
+      : snapshot?.disk.level === 'elevated'
+        ? 'warning'
+        : 'success';
+
+  const diskLabel =
+    snapshot?.disk.level === 'severe'
+      ? t('settings.diagnostics.diskSevere')
+      : snapshot?.disk.level === 'elevated'
+        ? t('settings.diagnostics.diskElevated')
+        : t('settings.diagnostics.diskNormal');
+
+  return (
+    <div className="kator-settings__group">
+      <div className="kator-runtime__header">
+        <div className="kator-runtime__title-row">
+          <h4 className="kator-settings__group-title">{t('settings.diagnostics.monitorTitle')}</h4>
+          <StatusBadge
+            tone={snapshot?.healthy ? 'success' : 'neutral'}
+            label={
+              snapshot?.healthy
+                ? t('settings.diagnostics.monitorHealthy')
+                : t('settings.diagnostics.monitorLoading')
+            }
+          />
+        </div>
+        <div className="kator-runtime__header-actions">
+          {snapshot ? (
+            <span className="kator-muted kator-num">
+              {t('settings.diagnostics.monitorCadence', {
+                ms: snapshot.collectionMs.toFixed(1),
+              })}
+            </span>
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={refreshing}
+            onClick={() => void poll()}
+          >
+            {t('settings.diagnostics.monitorRefresh')}
+          </Button>
+        </div>
+      </div>
+
+      {error !== null ? <InlineError>{error}</InlineError> : null}
+
+      {snapshot ? (
+        <>
+          <div className="kator-runtime__kpis">
+            <div className="kator-runtime__tile">
+              <span className="kator-runtime__tile-label">{t('settings.diagnostics.kpiCpu')}</span>
+              <span className="kator-runtime__tile-value kator-num">
+                {snapshot.cpuPercent.toFixed(1)}%
+              </span>
+              <span className="kator-muted kator-num">
+                {t('settings.diagnostics.kpiCpuSub', {
+                  time: formatDurationCompact(snapshot.observedCpuSecs),
+                })}
+              </span>
+            </div>
+
+            <div className="kator-runtime__tile">
+              <span className="kator-runtime__tile-label">
+                {t('settings.diagnostics.kpiMemory')}
+              </span>
+              <span className="kator-runtime__tile-value kator-num">
+                {formatBytes(snapshot.memoryBytes)}
+              </span>
+              <span className="kator-muted kator-num">
+                {t('settings.diagnostics.kpiMemorySub', {
+                  peak: formatBytes(snapshot.peakMemoryBytes),
+                })}
+              </span>
+            </div>
+
+            <div className="kator-runtime__tile">
+              <span className="kator-runtime__tile-label">
+                {t('settings.diagnostics.kpiProcesses')}
+              </span>
+              <span className="kator-runtime__tile-value kator-num">{snapshot.processCount}</span>
+              <span className="kator-muted kator-num">
+                {t('settings.diagnostics.kpiProcessesSub', {
+                  starts: snapshot.starts,
+                  exits: snapshot.exits,
+                })}
+              </span>
+            </div>
+
+            <div className="kator-runtime__tile">
+              <span className="kator-runtime__tile-label">
+                {t('settings.diagnostics.kpiDiskIo')}
+              </span>
+              <span className="kator-runtime__tile-value kator-num">
+                {formatRate(snapshot.readBytesPerSec + snapshot.writeBytesPerSec)}
+              </span>
+              <span className="kator-muted kator-num">
+                {t('settings.diagnostics.kpiDiskIoSub', {
+                  read: formatRate(snapshot.readBytesPerSec),
+                  write: formatRate(snapshot.writeBytesPerSec),
+                })}
+              </span>
+            </div>
+          </div>
+
+          <div className="kator-runtime__categories">
+            {(
+              [
+                ['backend', snapshot.categories.backend],
+                ['media', snapshot.categories.media],
+                ['localAi', snapshot.categories.localAi],
+                ['desktop', snapshot.categories.desktop],
+              ] as const
+            ).map(([key, metrics]) => (
+              <div key={key} className="kator-runtime__category">
+                <div className="kator-runtime__category-head">
+                  <span className="kator-runtime__category-name">{categoryLabel(key)}</span>
+                  <span className="kator-muted kator-num">{metrics.processCount}</span>
+                </div>
+                <div className="kator-runtime__category-stats kator-num">
+                  <span>{metrics.cpuPercent.toFixed(1)}%</span>
+                  <span>{formatBytes(metrics.memoryBytes)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="kator-runtime__health-row">
+            <div className="kator-settings__row-copy">
+              <span className="kator-settings__row-label">
+                {t('settings.diagnostics.diskSpaceLabel')}
+              </span>
+              <span className="kator-muted kator-num">
+                {snapshot.disk.availableBytes !== null && snapshot.disk.totalBytes !== null
+                  ? t('settings.diagnostics.diskSpaceValue', {
+                      free: formatBytes(snapshot.disk.availableBytes),
+                      total: formatBytes(snapshot.disk.totalBytes),
+                    })
+                  : t('settings.diagnostics.unavailable')}
+              </span>
+            </div>
+            <StatusBadge tone={diskTone} label={diskLabel} />
+          </div>
+
+          <div className="kator-runtime__processes-section">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={processesOpen}
+              onClick={() => setProcessesOpen((open) => !open)}
+            >
+              {processesOpen
+                ? t('settings.diagnostics.hideProcesses', { count: snapshot.processes.length })
+                : t('settings.diagnostics.showProcesses', { count: snapshot.processes.length })}
+            </Button>
+
+            {processesOpen ? (
+              <ul
+                className="kator-runtime__process-list"
+                aria-label={t('settings.diagnostics.processesAria')}
+              >
+                {snapshot.processes.map((proc) => (
+                  <li key={proc.pid} className="kator-runtime__process-row">
+                    <div className="kator-runtime__process-main">
+                      <span className="kator-runtime__process-name">{proc.name}</span>
+                      <span className="kator-muted kator-num">
+                        {categoryLabel(proc.category)} · PID {proc.pid}
+                      </span>
+                    </div>
+                    <div className="kator-runtime__process-metrics kator-num">
+                      <span>{proc.cpuPercent.toFixed(1)}%</span>
+                      <span>{formatBytes(proc.memoryBytes)}</span>
+                      {proc.canStop ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          data-agent-confirm="true"
+                          disabled={stoppingPid === proc.pid}
+                          onClick={() => void handleStopProcess(proc.pid)}
+                        >
+                          {t('settings.diagnostics.stopProcess')}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
