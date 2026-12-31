@@ -20,6 +20,9 @@ fn main() {
             "update_install",
             "update_rollback",
             "update_set_channel",
+            "diagnostics_runtime_snapshot",
+            "diagnostics_runtime_history",
+            "diagnostics_stop_process",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }
