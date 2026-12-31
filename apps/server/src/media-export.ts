@@ -789,7 +789,7 @@ function probeHasAudioStream(
         'csv=p=0',
         filePath,
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
+      { stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const out: Buffer[] = [];
     let settled = false;
@@ -869,7 +869,7 @@ export function validateExportedMp4(
         'json',
         filePath,
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
+      { stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const out: Buffer[] = [];
     let settled = false;
