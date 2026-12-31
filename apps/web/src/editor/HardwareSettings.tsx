@@ -105,7 +105,12 @@ export function HardwareSettings({
             <Row
               icon={<CpuIcon size={16} />}
               value={info.processor.name ?? t('settings.hardware.unknown')}
-              label={t('settings.hardware.processor')}
+              label={[
+                t('settings.hardware.processor'),
+                info.processor.speedMhz ? `${(info.processor.speedMhz / 1000).toFixed(2)} GHz` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
               detail={t('settings.hardware.threads', { count: info.processor.threads })}
             />
             {info.graphics && info.graphics.length > 0 ? (
@@ -140,8 +145,20 @@ export function HardwareSettings({
             )}
             <Row
               icon={<MemoryIcon size={16} />}
-              value={formatBytes(info.memory.totalBytes)}
-              label={`${t('settings.hardware.memory')} · ${formatBytes(memoryUsedBytes)} used`}
+              value={[formatBytes(info.memory.totalBytes), info.memory.type ?? '']
+                .filter(Boolean)
+                .join(' ')}
+              label={[
+                t('settings.hardware.memory'),
+                `${formatBytes(memoryUsedBytes)} used`,
+                info.memory.speedMts ? `${info.memory.speedMts} MT/s` : '',
+                info.memory.formFactor ?? '',
+                info.memory.slotsUsed && info.memory.slotsTotal
+                  ? `${info.memory.slotsUsed} of ${info.memory.slotsTotal} slots`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
               detail={t('settings.localAi.free', { size: formatBytes(info.memory.freeBytes) })}
               meter={
                 memoryUsedPct !== undefined ? (
