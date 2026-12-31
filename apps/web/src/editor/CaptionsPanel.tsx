@@ -152,8 +152,12 @@ const CueRow = memo(function CueRow({
   const { t } = useI18n();
   const [text, setText] = useState(cue.text);
   const [error, setError] = useState<string | null>(null);
+  // Tracks the cue text a dirty draft started from; null when clean so external updates sync normally.
+  const draftBaseTextRef = useRef<string | null>(null);
   const rowRef = useRef<HTMLLIElement | null>(null);
-  useEffect(() => setText(cue.text), [cue.text]);
+  useEffect(() => {
+    if (draftBaseTextRef.current === null) setText(cue.text);
+  }, [cue.text]);
   useEffect(() => {
     if (selected) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [selected]);
@@ -161,11 +165,18 @@ const CueRow = memo(function CueRow({
   const commitText = () => {
     if (disabled) return;
     if (normalizeCaptionText(text) === cue.text) {
+      draftBaseTextRef.current = null;
       setText(cue.text);
       setError(null);
       return;
     }
-    setError(onChange({ ...cue, text }));
+    if (draftBaseTextRef.current !== null && draftBaseTextRef.current !== cue.text) {
+      setError(t('captions.cue.changedExternally'));
+      return;
+    }
+    const problem = onChange({ ...cue, text });
+    setError(problem);
+    if (!problem) draftBaseTextRef.current = null;
   };
   const commitTime = (edge: 'startMs' | 'endMs', input: HTMLInputElement) => {
     if (disabled) return;
@@ -280,16 +291,31 @@ const CueRow = memo(function CueRow({
         rows={Math.min(4, Math.max(1, text.split('\n').length))}
         value={text}
         disabled={disabled}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (normalizeCaptionText(next) === cue.text) {
+            draftBaseTextRef.current = null;
+            setError(null);
+          } else if (draftBaseTextRef.current === null) {
+            draftBaseTextRef.current = cue.text;
+          }
+          setText(next);
+        }}
         onBlur={commitText}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
             const problem = captionTextProblem(text);
-            if (problem) setError(problem);
-            else focusNextLine(event.currentTarget, 'text');
+            if (draftBaseTextRef.current !== null && draftBaseTextRef.current !== cue.text) {
+              setError(t('captions.cue.changedExternally'));
+            } else if (problem) {
+              setError(problem);
+            } else {
+              focusNextLine(event.currentTarget, 'text');
+            }
           } else if (event.key === 'Escape') {
             event.stopPropagation();
+            draftBaseTextRef.current = null;
             setText(cue.text);
             setError(null);
           }
