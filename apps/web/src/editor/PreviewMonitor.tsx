@@ -19,6 +19,7 @@ import {
 } from 'react';
 import type { ClipBlend, ClipFraming, OcrRegion, RationalTime } from '@kator/contracts';
 import {
+  framingRect,
   DEFAULT_FRAMING,
   addRationalTime,
   compareRationalTime,
@@ -99,6 +100,7 @@ import {
   isSheet,
   ontoSheet,
   pictureRect,
+  pictureSize,
   placedTitleStyle,
   rectStyle,
   shapeRect,
@@ -116,6 +118,7 @@ import {
   deriveContactSheetUrl,
   deriveProxyUrl,
   resolveContactSheetTile,
+  tilePicture,
   type ContactSheetDescriptor,
 } from './contact-sheet.js';
 import { hideUntilFrame, holdFrame } from './first-frame.js';
@@ -129,6 +132,7 @@ import {
   formatTimecode,
   type MediaItemView,
   type PreviewZoomMode,
+  type StageSize,
   type TimelineClipView,
   type WorkspaceProjectView,
   clipCoversTime,
@@ -447,13 +451,17 @@ function PreparingNotice() {
   );
 }
 
-/** One tile of a contact sheet stretched over its box, in percentages. */
-function sheetTilePosition(tile: ReturnType<typeof resolveContactSheetTile>): CSSProperties {
-  const spanX = tile.sheetWidth - tile.tileWidth;
-  const spanY = tile.sheetHeight - tile.tileHeight;
+/** The picture in one tile of a contact sheet stretched over its box, in percentages. */
+function sheetTilePosition(
+  tile: ReturnType<typeof resolveContactSheetTile>,
+  source: StageSize | null,
+): CSSProperties {
+  const part = tilePicture(tile, source);
+  const spanX = tile.sheetWidth - part.width;
+  const spanY = tile.sheetHeight - part.height;
   return {
-    backgroundSize: `${String((tile.sheetWidth / tile.tileWidth) * 100)}% ${String((tile.sheetHeight / tile.tileHeight) * 100)}%`,
-    backgroundPosition: `${String(spanX > 0 ? (tile.offsetX / spanX) * 100 : 0)}% ${String(spanY > 0 ? (tile.offsetY / spanY) * 100 : 0)}%`,
+    backgroundSize: `${String((tile.sheetWidth / part.width) * 100)}% ${String((tile.sheetHeight / part.height) * 100)}%`,
+    backgroundPosition: `${String(spanX > 0 ? ((tile.offsetX + part.x) / spanX) * 100 : 0)}% ${String(spanY > 0 ? ((tile.offsetY + part.y) / spanY) * 100 : 0)}%`,
     backgroundRepeat: 'no-repeat',
   };
 }
@@ -755,6 +763,9 @@ export function PreviewMonitor({
   const lastScrubOverlayRef = useRef<{
     readonly tile: ReturnType<typeof resolveContactSheetTile>;
     readonly sheet: ContactSheetDescriptor;
+    /** The size of the video itself; null when it is not known. */
+    readonly source: StageSize | null;
+    readonly place: CSSProperties;
   } | null>(null);
   const stableVideoUrlRef = useRef<string | undefined>(undefined);
   const commitClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1670,7 +1681,24 @@ export function PreviewMonitor({
       : null;
 
   if (activeScrubTile && resolvedContactSheet) {
-    lastScrubOverlayRef.current = { tile: activeScrubTile, sheet: resolvedContactSheet };
+    const source = pictureSize(active?.media);
+    // With the place of its own clip: the next one may have another shape.
+    lastScrubOverlayRef.current = {
+      tile: activeScrubTile,
+      sheet: resolvedContactSheet,
+      source,
+      place:
+        (source && activeFrameStyle) ??
+        rectStyle(
+          ocrPictureRect ??
+            framingRect(
+              null,
+              { width: activeScrubTile.tileWidth, height: activeScrubTile.tileHeight },
+              stage,
+            ),
+          stage,
+        ),
+    };
   }
 
   // Keep the mounted video source URL stable while scrubbing with an active contact-sheet tile
@@ -1746,11 +1774,7 @@ export function PreviewMonitor({
   }, [activeScrubTile, awaitingCommittedFrame, frameStep, activePreviewPending]);
 
   const displayedScrubOverlay =
-    activeScrubTile && resolvedContactSheet
-      ? { tile: activeScrubTile, sheet: resolvedContactSheet }
-      : awaitingCommittedFrame
-        ? lastScrubOverlayRef.current
-        : null;
+    activeScrubTile || awaitingCommittedFrame ? lastScrubOverlayRef.current : null;
 
   // Coordinate source generation and explicit media teardown strictly on the actual mountedVideoUrl
   // so cross-asset scrubbing with a ready contact sheet never tears down the still-mounted video.
@@ -2871,35 +2895,23 @@ export function PreviewMonitor({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      backgroundColor:
-                        activeRect || ocrPictureRect ? '#000' : 'rgba(0, 0, 0, 0.85)',
+                      backgroundColor: displayedScrubOverlay.source
+                        ? '#000'
+                        : 'rgba(0, 0, 0, 0.85)',
                     }}
                   >
-                    {activeRect || ocrPictureRect ? (
-                      // Scrub in the exact fitted or reframed picture rectangle so the preview
-                      // matches the video and selection handles with zero aspect/size jump.
-                      <div
-                        style={{
-                          position: 'absolute',
-                          ...(activeFrameStyle ??
-                            rectStyle((activeRect ?? ocrPictureRect)!, stage)),
-                          backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
-                          ...sheetTilePosition(displayedScrubOverlay.tile),
-                        }}
-                      />
-                    ) : (
-                      <div
-                        style={{
-                          width: '100%',
-                          height: '100%',
-                          maxWidth: '100%',
-                          maxHeight: '100%',
-                          aspectRatio: `${String(displayedScrubOverlay.tile.tileWidth)} / ${String(displayedScrubOverlay.tile.tileHeight)}`,
-                          backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
-                          ...sheetTilePosition(displayedScrubOverlay.tile),
-                        }}
-                      />
-                    )}
+                    {/* In the exact picture rectangle, so that it matches the video and its handles. */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        ...displayedScrubOverlay.place,
+                        backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
+                        ...sheetTilePosition(
+                          displayedScrubOverlay.tile,
+                          displayedScrubOverlay.source,
+                        ),
+                      }}
+                    />
                     <span
                       style={{
                         position: 'absolute',
