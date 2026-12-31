@@ -2357,6 +2357,19 @@ export function PreviewMonitor({
   const shownPanel =
     activePendingProxyUrl || (panelStays && isVideoClip) ? lastPanelRef.current : null;
 
+  // Left out of the picture until its preview is there, which has to be said.
+  const layerWaits = extraVisualClips.some(
+    (layer) =>
+      !layer.trackHidden &&
+      resolveClipPreviewUrl(
+        layer.media,
+        layer.clip.missing,
+        lowSpecProfile,
+        failedProxyUrls,
+        proxies,
+      ).pendingProxyUrl,
+  );
+
   // One that plays in the standby slot has no second video here.
   const pictureLayers = inFixedOrder(extraVisualClips, upcomingVisualClips).filter(
     ({ item }) => item.clip.id !== joinedClipId,
@@ -2838,12 +2851,13 @@ export function PreviewMonitor({
                     onOpenStorage={onOpenPreviewStorage}
                   />
                 ) : null}
-                {isVideoClip &&
-                !shownPanel &&
-                mountedVideoUrl &&
-                !pictureHidden &&
-                loadedVideoUrl !== mountedVideoUrl ? (
+                {shownPanel ? null : isVideoClip &&
+                  mountedVideoUrl &&
+                  !pictureHidden &&
+                  loadedVideoUrl !== mountedVideoUrl ? (
                   <PreparingNotice key={`preparing-${mountedVideoUrl}`} />
+                ) : layerWaits ? (
+                  <PreparingNotice key="preparing-layer" />
                 ) : null}
                 {displayedScrubOverlay ? (
                   <div
