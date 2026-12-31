@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { EditRequest, ProjectMetadata, ProposalRecord, ProviderKind } from '@kator/contracts';
 import {
+  DEFAULT_CAPTION_STYLE,
   createRationalTime,
   parseFilmComposition,
   serializeFilmComposition,
@@ -54,6 +55,16 @@ class FakeServer {
   html = serializeFilmComposition(parseFilmComposition(FILM, TB));
   revision = 1;
   refuseNext: string | null = null;
+  refuseNextCode = 'LOCKED_PROPERTY';
+  /** Optional raw reply for the next /commands request (e.g. accepted without document). */
+  rawNextCommandReply: { status: number; body: unknown } | null = null;
+  /** Optional translation response returned by POST /captions/translate. */
+  translationReply: {
+    targetLanguage: 'km' | 'en';
+    provider: string;
+    model: string;
+    cues: { id: string; text: string }[];
+  } | null = null;
   availableProviders: ProviderKind[] = [];
   providerCatalog: ProjectSnapshotResponse['providerCatalog'] = [];
   readonly received: EditRequest[] = [];
@@ -463,6 +474,16 @@ class FakeServer {
       this.checkpoints.set(this.rev, this.html);
       return json(this.snapshot());
     }
+    if (url.endsWith('/captions/translate') && init?.method === 'POST') {
+      return json(
+        this.translationReply ?? {
+          targetLanguage: 'km',
+          provider: 'codex',
+          model: 'gpt-test',
+          cues: [],
+        },
+      );
+    }
     if (url.endsWith('/commands')) {
       const request = JSON.parse(String(init?.body)) as EditRequest;
       this.received.push(request);
@@ -480,10 +501,17 @@ class FakeServer {
         response.json = () => parse().finally(markRead);
         return response;
       };
+      if (this.rawNextCommandReply) {
+        const { body, status } = this.rawNextCommandReply;
+        this.rawNextCommandReply = null;
+        return reply(body, status);
+      }
       if (this.refuseNext) {
         const message = this.refuseNext;
+        const error = this.refuseNextCode;
+        this.refuseNextCode = 'LOCKED_PROPERTY';
         this.refuseNext = null;
-        return reply({ error: 'LOCKED_PROPERTY', message }, 409);
+        return reply({ error, message }, 409);
       }
       try {
         const compiled = validateAndCompileEditBatch({
@@ -1481,5 +1509,402 @@ describe('a video started from a prompt on Home', () => {
     await waitFor(async () => expect(await chatBox()).toHaveProperty('value', PROMPT));
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(server.prompts).toEqual([]);
+  });
+});
+
+describe('Apply translation acknowledgement through real App edit queue', () => {
+  function seedCaptionProject() {
+    const compiled = validateAndCompileEditBatch({
+      html: server.html,
+      metadata: metadata(server.rev),
+      currentRevision: server.rev,
+      request: {
+        projectId: 'proj-1',
+        baseRevision: server.rev,
+        requestId: 'seed-captions',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'setCaptions',
+            trackId: 't-captions',
+            style: DEFAULT_CAPTION_STYLE,
+            cues: [{ clipId: 'c1', startMs: 0, endMs: 2000, text: 'Hello world' }],
+          },
+        ],
+      },
+    });
+    server.html = compiled.nextHtml;
+    server.availableProviders = ['codex'];
+    server.providerCatalog = [
+      {
+        provider: 'codex',
+        models: [{ id: 'gpt-test', label: 'GPT Test', isDefault: true, reasoningEfforts: [] }],
+      },
+    ];
+    server.translationReply = {
+      targetLanguage: 'km',
+      provider: 'codex',
+      model: 'gpt-test',
+      cues: [{ id: 'c1', text: 'សួស្តីពិភពលោក' }],
+    };
+  }
+
+  async function openSubtitlesAndTranslate() {
+    render(<App />);
+    const tab = await screen.findByRole('button', { name: 'Subtitles' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    const translateBtn = await screen.findByRole('button', { name: 'Translate to Khmer' });
+    fireEvent.click(translateBtn);
+    const applyBtn = (await screen.findByRole('button', {
+      name: 'Apply translation',
+    })) as HTMLButtonElement;
+    return applyBtn;
+  }
+
+  it('shows optimistic edit while pending, rolls back on 409 preserving preview, and commits on retry', async () => {
+    seedCaptionProject();
+    const applyBtn = await openSubtitlesAndTranslate();
+    const captionInput = () => screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+    expect(captionInput().value).toBe('Hello world');
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    // Click Apply translation: optimistic update appears immediately, NO premature success notice, button disabled.
+    fireEvent.click(applyBtn);
+    await waitFor(() => expect(captionInput().value).toBe('សួស្តីពិភពលោក'));
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(applyBtn.disabled).toBe(true);
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+
+    // Server returns 409: optimistic update rolls back, preview stays preserved, error displays, retry enabled.
+    await server.release();
+    await waitFor(() => expect(captionInput().value).toBe('Hello world'));
+    expect(await screen.findByText(/Base revision "rev-0001" is stale/i)).toBeTruthy();
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Apply translation' })).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Apply translation' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Retry succeeds: optimistic update appears, success banner waits for HTTP 200 commit, preview clears.
+    fireEvent.click(screen.getByRole('button', { name: 'Apply translation' }));
+    await waitFor(() => expect(captionInput().value).toBe('សួស្តីពិភពលោក'));
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+
+    await server.release();
+    expect(await screen.findByText(/Translated 1 lines to Khmer with gpt-test/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Apply translation' })).toBeNull();
+    expect(captionInput().value).toBe('សួស្តីពិភពលោក');
+    expect(server.revision).toBe(2);
+  });
+
+  it('rejects Apply translation on preflight refusal while an earlier edit is still saving', async () => {
+    seedCaptionProject();
+    render(<App />);
+    // Select clip-02 before opening Subtitles so deleting it does not switch away from the panel.
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    fireEvent.click(clip('clip-02')!);
+    const tab = await screen.findByRole('button', { name: 'Subtitles' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    fireEvent.click(await screen.findByRole('button', { name: 'Translate to Khmer' }));
+    const applyBtn = (await screen.findByRole('button', {
+      name: 'Apply translation',
+    })) as HTMLButtonElement;
+    const subtitles = () => within(screen.getByRole('region', { name: 'Subtitles' }));
+    const captionInput = () => subtitles().getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+
+    // Start an unrelated deletion (no command inverse) that will be refused so rev-0001 stays current.
+    server.refuseNext = 'Property "delete" on clip "clip-02" is manually locked';
+    press('Delete');
+    await waitFor(() => expect(server.pending).toBe(1));
+
+    // Clicking Apply translation while the earlier edit has no inverse triggers preflight refusal.
+    fireEvent.click(applyBtn);
+    expect(
+      await subtitles().findByText(
+        /Wait for the previous edit to finish saving before editing again\./i,
+      ),
+    ).toBeTruthy();
+    expect(subtitles().queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+    expect(captionInput().value).toBe('Hello world');
+    expect(server.received).toHaveLength(1);
+    expect(
+      (subtitles().getByRole('button', { name: 'Apply translation' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+
+    // Once the refused deletion finishes and rolls back, retry Apply translation against rev-0001.
+    await server.release();
+    await waitFor(() => expect(server.pending).toBe(0));
+    fireEvent.click(subtitles().getByRole('button', { name: 'Apply translation' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    await server.release();
+    expect(await subtitles().findByText(/Translated 1 lines to Khmer with gpt-test/i)).toBeTruthy();
+    expect(captionInput().value).toBe('សួស្តីពិភពលោក');
+    expect(server.revision).toBe(2);
+  });
+
+  it('rejects Apply translation when the server replies without updated project state', async () => {
+    seedCaptionProject();
+    const applyBtn = await openSubtitlesAndTranslate();
+    const captionInput = () => screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+
+    server.rawNextCommandReply = { status: 200, body: { ok: true } };
+    fireEvent.click(applyBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+
+    await server.release();
+    expect(await screen.findByText(/did not return the updated project state/i)).toBeTruthy();
+    expect(screen.queryByText(/Translated 1 lines to Khmer/i)).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: 'Apply translation' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    // Refreshes from the server instead of claiming the unconfirmed optimistic text committed.
+    await waitFor(() => expect(captionInput().value).toBe('Hello world'));
+  });
+
+  it('settles cleanly on unmount without throwing when the deferred server reply later resolves', async () => {
+    seedCaptionProject();
+    const { unmount } = render(<App />);
+    const tab = await screen.findByRole('button', { name: 'Subtitles' });
+    if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+    fireEvent.click(await screen.findByRole('button', { name: 'Translate to Khmer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply translation' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+
+    unmount();
+    await server.release();
+    expect(server.received).toHaveLength(1);
+  });
+
+  it('keeps non-translation subtitle edits fire-and-forget on 409 without unhandled rejections', async () => {
+    const compiled = validateAndCompileEditBatch({
+      html: server.html,
+      metadata: metadata(server.rev),
+      currentRevision: server.rev,
+      request: {
+        projectId: 'proj-1',
+        baseRevision: server.rev,
+        requestId: 'seed-bilingual',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'setCaptions',
+            trackId: 't-captions',
+            style: DEFAULT_CAPTION_STYLE,
+            cues: [
+              {
+                clipId: 'c1',
+                startMs: 0,
+                endMs: 2000,
+                text: 'សួស្តី',
+                originalText: 'Hello',
+              },
+            ],
+          },
+        ],
+      },
+    });
+    server.html = compiled.nextHtml;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      render(<App />);
+      const tab = await screen.findByRole('button', { name: 'Subtitles' });
+      if (tab.getAttribute('aria-pressed') !== 'true') fireEvent.click(tab);
+      const captionInput = () => screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement;
+      expect(captionInput().value).toBe('សួស្តី');
+
+      server.refuseNextCode = 'STALE_REVISION';
+      server.refuseNext = 'Base revision "rev-0001" is stale';
+      fireEvent.click(screen.getByRole('button', { name: 'Original' }));
+      await waitFor(() => expect(captionInput().value).toBe('Hello'));
+
+      await server.release();
+      await waitFor(() => expect(captionInput().value).toBe('សួស្តី'));
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('does not strand project B edits, leak stale refresh, or fail B when project A finishes after switch', async () => {
+    seedCaptionProject();
+    HTMLElement.prototype.showPopover ??= () => {};
+    HTMLElement.prototype.hidePopover ??= () => {};
+    localStorage.setItem('kator.projects.sidebar.open.v1', 'true');
+
+    const compileWithCaption = (projectId: string, rev: string, text: string) =>
+      validateAndCompileEditBatch({
+        html: serializeFilmComposition(parseFilmComposition(FILM, TB)),
+        metadata: { ...metadata(rev), projectId, name: projectId },
+        currentRevision: rev,
+        request: {
+          projectId,
+          baseRevision: rev,
+          requestId: `seed-${projectId}`,
+          actor: 'human',
+          commands: [
+            {
+              kind: 'setCaptions',
+              trackId: 't-captions',
+              style: DEFAULT_CAPTION_STYLE,
+              cues: [{ clipId: 'c1', startMs: 0, endMs: 2000, text }],
+            },
+          ],
+        },
+      }).nextHtml;
+
+    let openName = 'one';
+    let proj2Html = compileWithCaption('proj-2', 'rev-0001', 'Hello two');
+    let proj2Rev = 1;
+    const revStr = (n: number) => `rev-${String(n).padStart(4, '0')}`;
+    const snapFor = (projectId: string, html: string, rev: number) => ({
+      metadata: { ...metadata(revStr(rev)), projectId, name: projectId },
+      document: parseFilmComposition(html, TB),
+      checkpoints: [],
+      proposals: [],
+      sessions: [],
+      availableProviders: ['codex'] as ProviderKind[],
+      providerCatalog: server.providerCatalog,
+      unreconciledJournals: [],
+    });
+
+    let releaseOpen!: () => void;
+    let releaseCmdA!: () => void;
+    let releaseCmdB!: () => void;
+    const cmdRequests: string[] = [];
+    const proj1GetsAfterSwitch: string[] = [];
+    let switched = false;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/library/open')) {
+        await new Promise<void>((resolve) => {
+          releaseOpen = resolve;
+        });
+        openName = 'two';
+        switched = true;
+        return json({ projectId: 'proj-2' });
+      }
+      if (url.endsWith('/api/library')) {
+        return json({
+          projectId: openName === 'one' ? 'proj-1' : 'proj-2',
+          projectPath: `/p/${openName}`,
+          projectsDir: '/p',
+          projects: ['one', 'two'].map((name) => ({
+            path: `/p/${name}`,
+            name,
+            openedAt: '2026-12-30T10:00:00Z',
+            available: true,
+          })),
+          backgroundAgents: [],
+        });
+      }
+      if (url.endsWith('/api/projects/proj-1') && (init?.method ?? 'GET') === 'GET') {
+        if (switched) proj1GetsAfterSwitch.push(url);
+        return json(snapFor('proj-1', server.html, server.revision));
+      }
+      if (url.endsWith('/api/projects/proj-2') && (init?.method ?? 'GET') === 'GET') {
+        return json(snapFor('proj-2', proj2Html, proj2Rev));
+      }
+      if (url.endsWith('/api/projects/proj-1/commands')) {
+        cmdRequests.push('proj-1');
+        await new Promise<void>((resolve) => {
+          releaseCmdA = resolve;
+        });
+        return json({ error: 'STALE_REVISION', message: 'OLD_PROJECT_FAILURE' }, 409);
+      }
+      if (url.endsWith('/api/projects/proj-2/commands')) {
+        const req = JSON.parse(String(init?.body)) as EditRequest;
+        cmdRequests.push('proj-2');
+        await new Promise<void>((resolve) => {
+          releaseCmdB = resolve;
+        });
+        const compiled = validateAndCompileEditBatch({
+          html: proj2Html,
+          metadata: { ...metadata(revStr(proj2Rev)), projectId: 'proj-2', name: 'proj-2' },
+          currentRevision: revStr(proj2Rev),
+          request: req,
+        });
+        proj2Html = compiled.nextHtml;
+        proj2Rev += 1;
+        return json({
+          revisionId: revStr(proj2Rev),
+          metadata: { ...metadata(revStr(proj2Rev)), projectId: 'proj-2', name: 'proj-2' },
+          document: parseFilmComposition(proj2Html, TB),
+          filmHtml: proj2Html,
+          deduplicated: false,
+        });
+      }
+      return server.fetch(input, init);
+    });
+
+    try {
+      const applyA = await openSubtitlesAndTranslate();
+
+      // Begin opening project B while A's queue is empty (passes assertCanSwitchProject).
+      const twoBtn = () =>
+        document.querySelector<HTMLButtonElement>('.kator-start__project[title="/p/two"]');
+      await waitFor(() => expect(twoBtn()?.disabled).toBe(false));
+      fireEvent.click(twoBtn()!);
+      await waitFor(() => expect(releaseOpen).toBeTypeOf('function'));
+
+      // While openProject is still pending, submit A1 on project A.
+      fireEvent.click(applyA);
+      await waitFor(() => expect(cmdRequests).toEqual(['proj-1']));
+
+      // Complete openProject so showOpenedProject('proj-2') runs while A1 is still in flight.
+      await act(async () => {
+        releaseOpen();
+      });
+      await waitFor(() =>
+        expect((screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement).value).toBe(
+          'Hello two',
+        ),
+      );
+
+      // Queue B1 on project B while A1 is still hanging on the wire.
+      fireEvent.click(await screen.findByRole('button', { name: 'Translate to Khmer' }));
+      const applyB = (await screen.findByRole('button', {
+        name: 'Apply translation',
+      })) as HTMLButtonElement;
+      fireEvent.click(applyB);
+      // B1 must start immediately and not be stranded behind A1's processing flag.
+      await waitFor(() => expect(cmdRequests).toEqual(['proj-1', 'proj-2']));
+      expect(applyB.disabled).toBe(true);
+
+      // Release A1 with a late 409; it must not fail B, clear B's pending button, or refresh proj-1.
+      await act(async () => {
+        releaseCmdA();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(screen.queryByText(/OLD_PROJECT_FAILURE/i)).toBeNull();
+      expect(proj1GetsAfterSwitch).toEqual([]);
+      expect(applyB.disabled).toBe(true);
+
+      // Release B1 with 200; B1 commits cleanly on proj-2.
+      await act(async () => {
+        releaseCmdB();
+      });
+      expect(await screen.findByText(/Translated 1 lines to Khmer with gpt-test/i)).toBeTruthy();
+      expect((screen.getByLabelText('Subtitle 1 text') as HTMLTextAreaElement).value).toBe(
+        'សួស្តីពិភពលោក',
+      );
+      expect(proj2Rev).toBe(2);
+      expect(proj1GetsAfterSwitch).toEqual([]);
+    } finally {
+      localStorage.removeItem('kator.projects.sidebar.open.v1');
+    }
   });
 });

@@ -73,6 +73,7 @@ import {
   speakerColors,
   type LineFilter,
 } from './script-lines.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const NEW_CAPTION_MS = 2000;
@@ -392,7 +393,7 @@ export interface CaptionsPanelProps {
   readonly table?: boolean | undefined;
   readonly newLineRef?: RefObject<NewLineDraft | null> | undefined;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
-  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  readonly onSubmitEdit: (plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>;
   readonly onTranslate?: TranslateCaptionsFn | undefined;
   readonly translationModelLabel?: string | undefined;
 }
@@ -539,10 +540,20 @@ export function CaptionsPanel({
     model: string;
     byId: Map<string, string>;
   } | null>(null);
+  const applyTokenRef = useRef<object | null>(null);
+  const [applyingTranslation, setApplyingTranslation] = useState(false);
+  useEffect(
+    () => () => {
+      applyTokenRef.current = null;
+    },
+    [],
+  );
   useEffect(() => {
     translateAbortRef.current?.abort();
     translateAbortRef.current = null;
+    applyTokenRef.current = null;
     setTranslatingRequest(null);
+    setApplyingTranslation(false);
     setTranslation(null);
   }, [project.projectId]);
   const stale =
@@ -552,12 +563,15 @@ export function CaptionsPanel({
     translation &&
     project.clips.some((clip) => clip.caption && clip.locked && translation.byId.has(clip.id)),
   );
-  function applyTranslation() {
-    if (!translation || stale || locked || lockedInPreview) return;
+  async function applyTranslation() {
+    if (!translation || stale || locked || lockedInPreview || applyTokenRef.current !== null) {
+      return;
+    }
+    const current = translation;
     let appliedCount = 0;
     const next = cues.map((c) => {
       if (lockedCueIds.has(c.clipId)) return c;
-      const text = translation.byId.get(c.clipId);
+      const text = current.byId.get(c.clipId);
       if (!text) return c;
       appliedCount += 1;
       return {
@@ -574,19 +588,42 @@ export function CaptionsPanel({
       setNotice(t('captions.staleTranslation'));
       return;
     }
-    const problem = send(
-      planReplaceCaptionCues(project, next, 'Translate subtitles to ' + translation.language),
+    const plan = planReplaceCaptionCues(
+      project,
+      next,
+      'Translate subtitles to ' + current.language,
     );
-    setNoticeTone(problem ? 'warning' : 'info');
-    setNotice(
-      problem ??
+    if (!plan.ok) {
+      setNoticeTone('warning');
+      setNotice(plan.reason === 'No change.' ? null : plan.reason);
+      return;
+    }
+    const op = {};
+    applyTokenRef.current = op;
+    setApplyingTranslation(true);
+    setNotice(null);
+    try {
+      await onSubmitEdit(plan, { waitForCommit: true });
+      if (applyTokenRef.current !== op) return;
+      setNoticeTone('info');
+      setNotice(
         t('captions.translatedDone', {
           count: appliedCount,
-          language: translation.language,
-          model: translation.model,
+          language: current.language,
+          model: current.model,
         }),
-    );
-    if (!problem) setTranslation(null);
+      );
+      setTranslation(null);
+    } catch (err) {
+      if (applyTokenRef.current !== op) return;
+      setNoticeTone('warning');
+      setNotice(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
+    } finally {
+      if (applyTokenRef.current === op) {
+        applyTokenRef.current = null;
+        setApplyingTranslation(false);
+      }
+    }
   }
   const targetLangName = t(targetLang === 'km' ? 'captions.language.km' : 'captions.language.en');
 
@@ -974,13 +1011,18 @@ export function CaptionsPanel({
             <Button
               size="sm"
               variant="primary"
-              disabled={locked || !!stale || lockedInPreview}
+              disabled={locked || !!stale || lockedInPreview || applyingTranslation}
               data-agent-confirm="Apply reviewed translations to subtitles"
-              onClick={applyTranslation}
+              onClick={() => void applyTranslation()}
             >
               {t('captions.applyTranslation')}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setTranslation(null)}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={applyingTranslation}
+              onClick={() => setTranslation(null)}
+            >
               {t('captions.keepMineBtn')}
             </Button>
           </div>
