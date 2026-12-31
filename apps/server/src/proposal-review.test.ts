@@ -348,34 +348,39 @@ describe('Gate 5 PR F: proposal review endpoints & stale refusal', () => {
       adapters: [new MockProviderAdapter()],
       autoApprovePermissions: true,
     });
-    const baseRevision = pm.readState().metadata.activeRevision;
-    const first = await pm.stageProposal({
-      sessionId: 'sess-first',
-      summary: 'First draft',
-      request: {
-        projectId: 'proj-rev',
-        baseRevision,
-        requestId: 'req-first',
-        actor: 'agent',
-        commands: [{ kind: 'addTrack', trackId: 't-first', trackKind: 'overlay' }],
-      },
-    });
-    expect(first.status).toBe('reviewable');
+    try {
+      const baseRevision = pm.readState().metadata.activeRevision;
+      const first = await pm.stageProposal({
+        sessionId: 'sess-first',
+        summary: 'First draft',
+        request: {
+          projectId: 'proj-rev',
+          baseRevision,
+          requestId: 'req-first',
+          actor: 'agent',
+          commands: [{ kind: 'addTrack', trackId: 't-first', trackKind: 'overlay' }],
+        },
+      });
+      expect(first.status).toBe('reviewable');
 
-    const secondSession = sm.startSession({
-      provider: 'mock',
-      model: 'mock-v1',
-      prompt: 'trim the intro',
-      consentGranted: true,
-      refiningProposalId: first.proposalId,
-    });
-    await sm.waitForSessionSettled(secondSession.sessionId);
+      const secondSession = sm.startSession({
+        provider: 'mock',
+        model: 'mock-v1',
+        prompt: 'trim the intro',
+        consentGranted: true,
+        refiningProposalId: first.proposalId,
+      });
+      await sm.waitForSessionSettled(secondSession.sessionId);
 
-    const updatedFirst = pm.store.getProposal(first.proposalId);
-    expect(updatedFirst?.status).toBe('superseded');
-    const secondProposals = pm.store
-      .listProposals('proj-rev')
-      .filter((p) => p.sessionId === secondSession.sessionId);
-    expect(secondProposals.some((p) => p.status === 'reviewable')).toBe(true);
+      const updatedFirst = pm.store.getProposal(first.proposalId);
+      expect(updatedFirst?.status).toBe('superseded');
+      const secondProposals = pm.store
+        .listProposals('proj-rev')
+        .filter((p) => p.sessionId === secondSession.sessionId);
+      expect(secondProposals.some((p) => p.status === 'reviewable')).toBe(true);
+    } finally {
+      sm.diagnostics.stopIdleRetention();
+      await sm.diagnostics.flush();
+    }
   });
 });

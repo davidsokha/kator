@@ -361,7 +361,6 @@ async function main(): Promise<void> {
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    const open = handle.currentRuntime();
     providerAccounts.dispose();
     if (connectionFile) {
       try {
@@ -370,19 +369,21 @@ async function main(): Promise<void> {
         // The file is recreated on the next start.
       }
     }
-    void handle
-      .close()
-      .finally(() => open?.sessionManager.cancelActiveSessions())
-      .then(
-        () => {
-          open?.projectManager.close();
-          process.exit(0);
-        },
-        () => {
-          open?.projectManager.close();
-          process.exit(1);
-        },
-      );
+    void (async () => {
+      let exitCode = 0;
+      try {
+        await handle.close();
+      } catch {
+        exitCode = 1;
+      } finally {
+        try {
+          handle.currentRuntime()?.projectManager.close();
+        } catch {
+          exitCode = 1;
+        }
+      }
+      process.exit(exitCode);
+    })();
   };
   // A stray background failure must not take the editor down. Only its type is logged.
   process.on('unhandledRejection', (reason) => {
