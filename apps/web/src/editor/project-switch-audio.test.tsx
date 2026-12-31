@@ -16,7 +16,7 @@ const FILM_ONE = `<!doctype html><html><head><meta name="viewport" content="widt
 
 const FILM_TWO = `<!doctype html><html><head><meta name="viewport" content="width=1920, height=1080"></head><body>
 <section id="v1">
-<video id="clip-02" src="assets/originals/b.mp4#t=0,6" at="0"></video>
+<video id="clip-02" src="assets/originals/b.mkv#t=0,6" at="0"></video>
 </section>
 </body></html>`;
 
@@ -46,7 +46,7 @@ function metaOne(rev: string, audioStreamIndex?: number): ProjectMetadata {
   };
 }
 
-function metaTwo(rev: string): ProjectMetadata {
+function metaTwo(rev: string, audioStreamIndex?: number): ProjectMetadata {
   return {
     schemaVersion: 1,
     projectId: 'proj-2',
@@ -57,14 +57,16 @@ function metaTwo(rev: string): ProjectMetadata {
     assets: [
       {
         assetId: 'asset-b',
-        aliasPath: 'assets/originals/b.mp4',
-        locator: '/readonly/b.mp4',
+        aliasPath: 'assets/originals/b.mkv',
+        locator: '/readonly/b.mkv',
         sha256: 'b'.repeat(64),
         duration: f(180),
         codec: 'h264',
         width: 1920,
         height: 1080,
         readOnly: true,
+        container: 'matroska',
+        ...(audioStreamIndex !== undefined ? { audioStreamIndex } : {}),
       },
     ],
   };
@@ -92,19 +94,27 @@ afterEach(() => {
 function setupServer() {
   let openName: 'one' | 'two' = 'one';
   let releaseAudio!: () => void;
+  let rejectAudio = false;
   const audioPromise = new Promise<void>((resolve) => {
     releaseAudio = resolve;
+  });
+  let releaseProj2Audio!: () => void;
+  const proj2AudioPromise = new Promise<void>((resolve) => {
+    releaseProj2Audio = resolve;
   });
   let releaseProj2Cmd!: () => void;
   const proj2CmdPromise = new Promise<void>((resolve) => {
     releaseProj2Cmd = resolve;
   });
   let audioRequests = 0;
+  let proj2AudioRequests = 0;
   let proj2Gets = 0;
   let proj2RefreshesAfterResolve = 0;
   let resolved = false;
   let proj1Rev = 'rev-0001';
   let proj1Stream = 0;
+  let proj2Rev = 'rev-0001';
+  let proj2Stream = 0;
   let proj1RefreshesAfterResolve = 0;
   let proj2CmdRequests = 0;
 
@@ -148,13 +158,50 @@ function setupServer() {
       proj2Gets += 1;
       if (resolved) proj2RefreshesAfterResolve += 1;
       return json({
-        metadata: metaTwo('rev-0001'),
+        metadata: metaTwo(proj2Rev, proj2Stream),
         document: parseFilmComposition(FILM_TWO, TB),
         checkpoints: [],
         proposals: [],
         sessions: [],
         availableProviders: [],
         unreconciledJournals: [],
+      });
+    }
+    if (url.includes('/api/projects/proj-2/audio-tracks')) {
+      return json({
+        state: 'selected',
+        selectedIndex: proj2Stream,
+        tracks: [
+          {
+            index: 0,
+            codecName: 'aac',
+            language: 'eng',
+            channels: 2,
+            sampleRate: 48000,
+            isDefault: true,
+          },
+          {
+            index: 1,
+            codecName: 'aac',
+            language: 'khm',
+            channels: 2,
+            sampleRate: 48000,
+            isDefault: false,
+          },
+        ],
+      });
+    }
+    if (url.endsWith('/api/projects/proj-2/audio-stream')) {
+      proj2AudioRequests += 1;
+      await proj2AudioPromise;
+      proj2Rev = 'rev-0002';
+      proj2Stream = 1;
+      return json({
+        result: {
+          accepted: true,
+          metadata: metaTwo('rev-0002', 1),
+          document: parseFilmComposition(FILM_TWO, TB),
+        },
       });
     }
     if (url.endsWith('/api/projects/proj-2/commands')) {
@@ -189,9 +236,12 @@ function setupServer() {
     if (url.endsWith('/api/projects/proj-1/audio-stream')) {
       audioRequests += 1;
       await audioPromise;
+      resolved = true;
+      if (rejectAudio) {
+        return json({ error: 'FAILED', message: 'OLD_AUDIO_FAILURE' }, 500);
+      }
       proj1Rev = 'rev-0002';
       proj1Stream = 1;
-      resolved = true;
       return json({
         result: {
           accepted: true,
@@ -210,9 +260,14 @@ function setupServer() {
   });
 
   return {
-    releaseAudio,
+    releaseAudio: (shouldReject = false) => {
+      rejectAudio = shouldReject;
+      releaseAudio();
+    },
+    releaseProj2Audio,
     releaseProj2Cmd,
     getAudioRequests: () => audioRequests,
+    getProj2AudioRequests: () => proj2AudioRequests,
     getProj2Gets: () => proj2Gets,
     getProj2CmdRequests: () => proj2CmdRequests,
     getProj2RefreshesAfterResolve: () => proj2RefreshesAfterResolve,
@@ -313,6 +368,90 @@ describe('project switch while audio track change is pending', () => {
       server.releaseProj2Cmd();
       await new Promise((r) => setTimeout(r, 20));
     });
+  });
+
+  it('lets Project Two start its own audio change while Project One is unresolved and ignores late success without unlocking Project Two', async () => {
+    const server = setupServer();
+    render(<App />);
+
+    await startProj1AudioChange(server);
+    await switchToProject('/p/two', /Project Two/);
+
+    // Project Two must be able to start its own audio selection immediately without waiting for Project One.
+    const clip2 = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-clip-id="clip-02"]');
+      if (!el) throw new Error('missing clip-02');
+      return el;
+    });
+    fireEvent.click(clip2);
+    const select2 = await screen.findByRole('combobox', { name: 'Audio track' });
+    fireEvent.click(select2);
+    const option2 = await screen.findByRole('option', { name: /Track 2/i, hidden: true });
+    fireEvent.click(option2);
+    await waitFor(() => expect(server.getProj2AudioRequests()).toBe(1));
+
+    // Late Project One success must neither overwrite Project Two nor clear Project Two's busy flag.
+    await act(async () => {
+      server.releaseAudio(false);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(screen.getByRole('button', { name: /Project Two/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Project One/ })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Undo' }) as HTMLButtonElement).disabled).toBe(true);
+    const getsBeforeFocus = server.getProj2Gets();
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(server.getProj2Gets()).toBe(getsBeforeFocus);
+
+    // Resolving Project Two updates Project Two normally and enables Undo.
+    await act(async () => {
+      server.releaseProj2Audio();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(await screen.findByRole('button', { name: /Project Tworev-0002/ })).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Undo' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  it('ignores late Project One audio rejection while Project Two audio change is pending without leaking errors or unlocking Project Two', async () => {
+    const server = setupServer();
+    render(<App />);
+
+    await startProj1AudioChange(server);
+    await switchToProject('/p/two', /Project Two/);
+
+    const clip2 = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-clip-id="clip-02"]');
+      if (!el) throw new Error('missing clip-02');
+      return el;
+    });
+    fireEvent.click(clip2);
+    const select2 = await screen.findByRole('combobox', { name: 'Audio track' });
+    fireEvent.click(select2);
+    const option2 = await screen.findByRole('option', { name: /Track 2/i, hidden: true });
+    fireEvent.click(option2);
+    await waitFor(() => expect(server.getProj2AudioRequests()).toBe(1));
+
+    await act(async () => {
+      server.releaseAudio(true);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(screen.queryByText(/OLD_AUDIO_FAILURE/)).toBeNull();
+    const getsBeforeFocus = server.getProj2Gets();
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(server.getProj2Gets()).toBe(getsBeforeFocus);
+
+    await act(async () => {
+      server.releaseProj2Audio();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(await screen.findByRole('button', { name: /Project Tworev-0002/ })).toBeTruthy();
   });
 
   it('ignores stale chooseAudioTrack response after switching A -> B -> A', async () => {
