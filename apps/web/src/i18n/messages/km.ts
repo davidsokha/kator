@@ -1705,7 +1705,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'captions.noSearchMatches': 'គ្មានបន្ទាត់ណាមានអត្ថបទនោះទេ។',
   'captions.cue.badTime': 'សូមសរសេរពេលវេលាជានាទី និងវិនាទី ដូចជា 1:24.50។',
   'captions.cue.changedExternally':
-    'អក្សររត់នេះបានផ្លាស់ប្តូរនៅកន្លែងផ្សេង ខណៈពេលអ្នកកំពុងកែ។ សេចក្តីព្រាងរបស់អ្នកត្រូវបានរក្សាទុក សូមចុច Escape ដើម្បីផ្ទុកអត្ថបទថ្មីបំផុត។',
+    'អក្សររត់នេះបានផ្លាស់ប្តូរនៅកន្លែងផ្សេង ខណៈពេលអ្នកកំពុងកែ។ សេចក្តីព្រាងរបស់អ្នកត្រូវបានរក្សាទុក សូមចុច Escape ដើម្បីផ្ទុកតម្លៃថ្មីបំផុត។',
   'captions.cue.stopAria': 'បញ្ឈប់អក្សររត់ {index}',
   'captions.cue.playAria': 'ចាក់អក្សររត់ {index}',
   'captions.cue.startAria': 'ពេលចាប់ផ្ដើមអក្សររត់ {index}',

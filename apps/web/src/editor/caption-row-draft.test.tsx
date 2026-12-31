@@ -44,7 +44,12 @@ function makeMeta(rev: string, locks: ProjectMetadata['locks'] = []): ProjectMet
   };
 }
 
-function compileCaptionHtml(text: string, rev: string, extraCues = false) {
+function compileCaptionHtml(
+  text: string,
+  rev: string,
+  extraCues = false,
+  overrides?: { startMs?: number; endMs?: number; speaker?: string },
+) {
   return validateAndCompileEditBatch({
     html: serializeFilmComposition(parseFilmComposition(FILM, TB)),
     metadata: makeMeta(rev),
@@ -60,7 +65,13 @@ function compileCaptionHtml(text: string, rev: string, extraCues = false) {
           trackId: 't-captions',
           style: DEFAULT_CAPTION_STYLE,
           cues: [
-            { clipId: 'c1', startMs: 0, endMs: 2000, text },
+            {
+              clipId: 'c1',
+              startMs: overrides?.startMs ?? 0,
+              endMs: overrides?.endMs ?? 2000,
+              text,
+              ...(overrides?.speaker ? { speaker: overrides.speaker } : {}),
+            },
             ...(extraCues
               ? [{ clipId: 'c2', startMs: 2200, endMs: 4000, text: 'Second line' }]
               : []),
@@ -231,5 +242,244 @@ describe('CueRow dirty draft preservation through real App refresh', () => {
 
     await waitFor(() => expect(server.commands).toHaveLength(1));
     await waitFor(() => expect(box.value).toBe('Hello world'));
+  });
+
+  it('preserves an unblurred dirty speaker draft and focus on external refresh, blocks stale overwrite on blur and Enter, and loads latest on Escape', async () => {
+    const server = setupServer();
+    server.html = compileCaptionHtml('Hello world', 'rev-0001', true, { speaker: 'Sokha' });
+    render(<App />);
+
+    await openSubtitles();
+    const speaker = (await screen.findByLabelText('Subtitle 1 speaker')) as HTMLInputElement;
+    expect(speaker.value).toBe('Sokha');
+
+    speaker.focus();
+    fireEvent.input(speaker, { target: { value: 'Dara' } });
+    fireEvent.change(speaker, { target: { value: 'Dara' } });
+    expect(speaker.value).toBe('Dara');
+
+    server.rev = 'rev-0002';
+    server.html = compileCaptionHtml('Hello world', 'rev-0002', true, { speaker: 'AgentSpeaker' });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    // Must not remount, lose focus, or wipe the draft.
+    const afterRefresh = screen.getByLabelText('Subtitle 1 speaker') as HTMLInputElement;
+    expect(afterRefresh).toBe(speaker);
+    expect(document.activeElement).toBe(speaker);
+    expect(speaker.value).toBe('Dara');
+
+    // Enter must keep focus on the conflicted input instead of advancing to line 2.
+    fireEvent.keyDown(speaker, { key: 'Enter' });
+    expect(document.activeElement).toBe(speaker);
+    expect(server.commands).toHaveLength(0);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+
+    // Blur must not overwrite the newer external/agent speaker either.
+    fireEvent.blur(speaker);
+    expect(server.commands).toHaveLength(0);
+    expect(speaker.value).toBe('Dara');
+
+    // Escape discards the stale draft and adopts the latest server speaker.
+    fireEvent.keyDown(speaker, { key: 'Escape' });
+    await waitFor(() => expect(speaker.value).toBe('AgentSpeaker'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('preserves unblurred dirty start and end drafts and focus on external refresh, blocks stale overwrite, and loads latest on Escape', async () => {
+    const server = setupServer();
+    server.html = compileCaptionHtml('Hello world', 'rev-0001', true, {
+      startMs: 0,
+      endMs: 2000,
+    });
+    render(<App />);
+
+    await openSubtitles();
+    const start = (await screen.findByLabelText('Subtitle 1 start')) as HTMLInputElement;
+    const end = screen.getByLabelText('Subtitle 1 end') as HTMLInputElement;
+    expect(start.value).toBe('0:00.00');
+    expect(end.value).toBe('0:02.00');
+
+    start.focus();
+    fireEvent.input(start, { target: { value: '0:00.50' } });
+    fireEvent.change(start, { target: { value: '0:00.50' } });
+
+    server.rev = 'rev-0002';
+    server.html = compileCaptionHtml('Hello world', 'rev-0002', true, {
+      startMs: 300,
+      endMs: 2100,
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(screen.getByLabelText('Subtitle 1 start')).toBe(start);
+    expect(document.activeElement).toBe(start);
+    expect(start.value).toBe('0:00.50');
+    // Clean end input still syncs to latest server value.
+    expect(end.value).toBe('0:02.10');
+
+    fireEvent.keyDown(start, { key: 'Enter' });
+    expect(document.activeElement).toBe(start);
+    expect(server.commands).toHaveLength(0);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+
+    fireEvent.blur(start);
+    expect(server.commands).toHaveLength(0);
+    expect(start.value).toBe('0:00.50');
+
+    fireEvent.keyDown(start, { key: 'Escape' });
+    await waitFor(() => expect(start.value).toBe('0:00.30'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('preserves lock enforcement when an external refresh locks the cue while editing speaker or timing', async () => {
+    const server = setupServer();
+    server.html = compileCaptionHtml('Hello world', 'rev-0001', false, {
+      startMs: 0,
+      endMs: 2000,
+      speaker: 'Sokha',
+    });
+    render(<App />);
+
+    await openSubtitles();
+    const speaker = (await screen.findByLabelText('Subtitle 1 speaker')) as HTMLInputElement;
+    const start = screen.getByLabelText('Subtitle 1 start') as HTMLInputElement;
+
+    fireEvent.focus(speaker);
+    fireEvent.change(speaker, { target: { value: 'Dara' } });
+    fireEvent.focus(start);
+    fireEvent.change(start, { target: { value: '0:00.50' } });
+
+    server.rev = 'rev-0002';
+    server.locks = [{ clipId: 'c1', property: '*' }];
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await waitFor(() => expect(speaker.disabled).toBe(true));
+    expect(start.disabled).toBe(true);
+    expect(speaker.value).toBe('Dara');
+    expect(start.value).toBe('0:00.50');
+
+    fireEvent.blur(speaker);
+    fireEvent.blur(start);
+    expect(server.commands).toHaveLength(0);
+  });
+
+  it('rolls back speaker and timing cleanly when the server rejects optimistic cue edits', async () => {
+    const server = setupServer();
+    server.html = compileCaptionHtml('Hello world', 'rev-0001', false, {
+      startMs: 0,
+      endMs: 2000,
+      speaker: 'Sokha',
+    });
+    render(<App />);
+
+    await openSubtitles();
+    const speaker = (await screen.findByLabelText('Subtitle 1 speaker')) as HTMLInputElement;
+    fireEvent.focus(speaker);
+    fireEvent.change(speaker, { target: { value: 'Dara' } });
+    fireEvent.blur(speaker);
+
+    await waitFor(() => expect(server.commands).toHaveLength(1));
+    await waitFor(() => expect(speaker.value).toBe('Sokha'));
+
+    const start = screen.getByLabelText('Subtitle 1 start') as HTMLInputElement;
+    fireEvent.focus(start);
+    fireEvent.change(start, { target: { value: '0:00.50' } });
+    fireEvent.blur(start);
+
+    await waitFor(() => expect(server.commands).toHaveLength(2));
+    await waitFor(() => expect(start.value).toBe('0:00.00'));
+  });
+
+  it('keeps clean Enter navigation for speaker and bad-time validation for timing inputs', async () => {
+    const server = setupServer();
+    server.html = compileCaptionHtml('Hello world', 'rev-0001', true, {
+      startMs: 0,
+      endMs: 2000,
+      speaker: 'Sokha',
+    });
+    render(<App />);
+
+    await openSubtitles();
+    const speaker1 = (await screen.findByLabelText('Subtitle 1 speaker')) as HTMLInputElement;
+    const speaker2 = screen.getByLabelText('Subtitle 2 speaker') as HTMLInputElement;
+    speaker1.focus();
+    fireEvent.keyDown(speaker1, { key: 'Enter' });
+    expect(document.activeElement).toBe(speaker2);
+
+    const start1 = screen.getByLabelText('Subtitle 1 start') as HTMLInputElement;
+    start1.focus();
+    fireEvent.change(start1, { target: { value: 'not-a-time' } });
+    fireEvent.blur(start1);
+    expect(server.commands).toHaveLength(0);
+    expect(start1.value).toBe('0:00.00');
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Write times as minutes and seconds, such as 1:24.50.',
+    );
+  });
+
+  it('settles sub-10ms timing input after optimistic rejection so it does not stay stale or resubmit on blur', async () => {
+    const server = setupServer();
+    server.html = compileCaptionHtml('Hello world', 'rev-0001', false, {
+      startMs: 0,
+      endMs: 2000,
+    });
+    render(<App />);
+
+    await openSubtitles();
+    const start = (await screen.findByLabelText('Subtitle 1 start')) as HTMLInputElement;
+    expect(start.value).toBe('0:00.00');
+
+    start.focus();
+    fireEvent.change(start, { target: { value: '0:00.004' } });
+    fireEvent.blur(start);
+
+    await waitFor(() => expect(server.commands).toHaveLength(1));
+    await waitFor(() => expect(start.value).toBe('0:00.00'));
+
+    // Focusing and blurring again must not resubmit the rejected 4ms value.
+    start.focus();
+    fireEvent.blur(start);
+    expect(server.commands).toHaveLength(1);
+  });
+
+  it('detects a sub-10ms external timing change as a conflict while dirty', async () => {
+    const server = setupServer();
+    server.html = compileCaptionHtml('Hello world', 'rev-0001', false, {
+      startMs: 0,
+      endMs: 2000,
+    });
+    render(<App />);
+
+    await openSubtitles();
+    const start = (await screen.findByLabelText('Subtitle 1 start')) as HTMLInputElement;
+    start.focus();
+    fireEvent.change(start, { target: { value: '0:00.50' } });
+
+    server.rev = 'rev-0002';
+    server.html = compileCaptionHtml('Hello world', 'rev-0002', false, {
+      startMs: 4,
+      endMs: 2000,
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    fireEvent.blur(start);
+    expect(server.commands).toHaveLength(0);
+    expect(start.value).toBe('0:00.50');
+    expect(await screen.findByRole('alert')).toBeTruthy();
+
+    fireEvent.keyDown(start, { key: 'Escape' });
+    await waitFor(() => expect(start.value).toBe('0:00.00'));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
