@@ -1,4 +1,6 @@
 import { EditModePicker } from './EditModePicker.js';
+import { isDesktopShell } from '../desktop-native.js';
+import { DesktopWindowControls } from './DesktopWindowControls.js';
 import type { EditMode } from './auto-edit.js';
 import { ModelPicker } from './AgentChatPanel.js';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
@@ -373,6 +375,11 @@ export function SettingsDialog({
         className="kator-settings-dialog"
       >
         <div className="kator-settings">
+        {isDesktopShell() ? (
+          <div className="kator-modal-window-controls">
+            <DesktopWindowControls />
+          </div>
+        ) : null}
           <aside className="kator-settings__sidebar">
             <form
               className="kator-settings__search"
