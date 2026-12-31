@@ -1833,15 +1833,28 @@ export function PreviewMonitor({
   // after it starts empty. The last picture stays up through both, or once the wait is long enough
   // to say so, the panel does. Before paint, as the video before is already gone from the page.
   const [panelStays, setPanelStays] = useState(false);
-  const lastPanelRef = useRef<{ url: string; label: string; status?: ProxyPreparationStatus }>(
-    null,
-  );
+  const currentProjectIdRef = useRef<string | null>(currentProjectId);
+  const lastPanelRef = useRef<{
+    projectId: string | null;
+    url: string;
+    label: string;
+    status?: ProxyPreparationStatus;
+  }>(null);
+  useLayoutEffect(() => {
+    currentProjectIdRef.current = currentProjectId;
+    lastPanelRef.current = null;
+    lastVideoRef.current = null;
+    copiedSourceRef.current = null;
+    drawnPictureRef.current = { style: null, canHold: false };
+    setPanelStays(false);
+    releaseHeldFrame();
+  }, [currentProjectId]);
   useLayoutEffect(() => {
     if (!activePreviewPending) return;
     if (lastVideoRef.current) holdPicture(lastVideoRef.current);
     lastVideoRef.current = null;
     setPanelStays(true);
-  }, [activePreviewPending]);
+  }, [activePreviewPending, currentProjectId]);
   useLayoutEffect(() => {
     if (videoRef.current) lastVideoRef.current = videoRef.current;
   });
@@ -1855,6 +1868,7 @@ export function PreviewMonitor({
       return undefined;
     }
     if (element.getAttribute('src') !== url) element.src = url;
+    const effectProjectId = currentProjectId;
     let replaced = false;
     const show = hideUntilFrame(
       element,
@@ -1862,7 +1876,13 @@ export function PreviewMonitor({
       () => wantedFramesRef.current[0].frameSeconds,
       () => scrubbingRef.current,
       () => {
-        if (replaced || activeSlotRef.current !== 0) return;
+        if (
+          replaced ||
+          activeSlotRef.current !== 0 ||
+          currentProjectIdRef.current !== effectProjectId
+        ) {
+          return;
+        }
         releaseHeldFrame();
         setPanelStays(false);
         copyPicture(element);
@@ -1870,11 +1890,13 @@ export function PreviewMonitor({
     );
     return () => {
       replaced = true;
-      if (activeSlotRef.current === 0) holdPicture(element);
+      if (activeSlotRef.current === 0 && currentProjectIdRef.current === effectProjectId) {
+        holdPicture(element);
+      }
       show();
       teardownMediaElement(element);
     };
-  }, [slotUrls[0]]);
+  }, [slotUrls[0], currentProjectId]);
 
   useEffect(() => {
     const element = videoSlotRefs.current[1];
@@ -1885,6 +1907,7 @@ export function PreviewMonitor({
       return undefined;
     }
     if (element.getAttribute('src') !== url) element.src = url;
+    const effectProjectId = currentProjectId;
     let replaced = false;
     const show = hideUntilFrame(
       element,
@@ -1892,7 +1915,13 @@ export function PreviewMonitor({
       () => wantedFramesRef.current[1].frameSeconds,
       () => scrubbingRef.current,
       () => {
-        if (replaced || activeSlotRef.current !== 1) return;
+        if (
+          replaced ||
+          activeSlotRef.current !== 1 ||
+          currentProjectIdRef.current !== effectProjectId
+        ) {
+          return;
+        }
         releaseHeldFrame();
         setPanelStays(false);
         copyPicture(element);
@@ -1900,11 +1929,13 @@ export function PreviewMonitor({
     );
     return () => {
       replaced = true;
-      if (activeSlotRef.current === 1) holdPicture(element);
+      if (activeSlotRef.current === 1 && currentProjectIdRef.current === effectProjectId) {
+        holdPicture(element);
+      }
       show();
       teardownMediaElement(element);
     };
-  }, [slotUrls[1]]);
+  }, [slotUrls[1], currentProjectId]);
 
   // A photo, a gap or a file that failed has no video whose first frame would end the wait.
   useEffect(() => {
@@ -2370,16 +2401,24 @@ export function PreviewMonitor({
     projectDuration,
   ]);
 
-  if (activePendingProxyUrl && active) {
-    const status = proxies.statusOf(activePendingProxyUrl);
-    lastPanelRef.current = {
-      url: activePendingProxyUrl,
-      label: active.clip.label,
-      ...(status ? { status } : {}),
-    };
-  }
+  const activePanelStatus = activePendingProxyUrl ? proxies.statusOf(activePendingProxyUrl) : null;
+  const activePanel =
+    activePendingProxyUrl && active
+      ? {
+          projectId: currentProjectId,
+          url: activePendingProxyUrl,
+          label: active.clip.label,
+          ...(activePanelStatus ? { status: activePanelStatus } : {}),
+        }
+      : null;
+  useLayoutEffect(() => {
+    if (activePanel) lastPanelRef.current = activePanel;
+  });
   const shownPanel =
-    activePendingProxyUrl || (panelStays && isVideoClip) ? lastPanelRef.current : null;
+    activePanel ??
+    (panelStays && isVideoClip && lastPanelRef.current?.projectId === currentProjectId
+      ? lastPanelRef.current
+      : null);
 
   // Left out of the picture until its preview is there, which has to be said.
   const layerWaits = extraVisualClips.some(

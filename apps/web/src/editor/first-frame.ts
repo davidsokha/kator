@@ -44,12 +44,15 @@ export function hideUntilFrame(
   }
   let callback = 0;
   let hasSeeked = false;
+  let done = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const stopTimer = () => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
   };
   const show = () => {
+    if (done) return;
+    done = true;
     stopTimer();
     video.cancelVideoFrameCallback(callback);
     for (const event of ['loadeddata', 'seeked']) video.removeEventListener(event, inPlace);
@@ -59,15 +62,17 @@ export function hideUntilFrame(
   };
   // Not every file says exactly which frame is where, so do not wait for it forever.
   const inPlace = (event: Event) => {
+    if (done) return;
     if (event.type === 'seeked') hasSeeked = true;
     stopTimer();
     timer = setTimeout(() => {
       timer = null;
       // Another jump has begun; its own `seeked` starts the wait again.
-      if (!video.seeking) show();
+      if (!done && !video.seeking) show();
     }, FIRST_FRAME_WAIT_MS);
   };
   const onFrame = (_now: number, { mediaTime }: { readonly mediaTime: number }) => {
+    if (done) return;
     // A frame is seen from its own time until that of the next one.
     const frame = frameSeconds() ?? UNKNOWN_FRAME_SECONDS;
     const since = clampMediaOffset(video, wanted()) - mediaTime;
