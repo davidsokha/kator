@@ -24,6 +24,8 @@ process.env['KATOR_TELEMETRY_ENABLED'] = 'false';
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.e2e.ts',
+  // Runs via playwright.production.config.ts against `pnpm build` output without the Vite dev server.
+  testIgnore: '**/production-runtime.e2e.ts',
   outputDir: './e2e/.results',
   snapshotPathTemplate:
     '{testDir}/__screenshots__/{testFilePath}/{arg}-{projectName}-{platform}{ext}',
