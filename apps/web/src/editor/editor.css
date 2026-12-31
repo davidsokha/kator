@@ -204,6 +204,16 @@
   margin-inline-end: calc(-1 * var(--kator-space-3));
 }
 
+.kator-modal-window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: var(--kator-header-height, 44px);
+  display: flex;
+  align-items: stretch;
+  padding-inline-end: var(--kator-space-3);
+}
+
 .kator-window-control {
   display: grid;
   place-items: center;
