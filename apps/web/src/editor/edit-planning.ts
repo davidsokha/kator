@@ -1665,6 +1665,42 @@ export function captionCuesOf(project: WorkspaceProjectView): CaptionCue[] {
     .sort((a, b) => a.startMs - b.startMs || a.clipId.localeCompare(b.clipId));
 }
 
+function lockedCaptionIdsOf(project: WorkspaceProjectView): Set<string> {
+  return new Set(
+    project.clips.filter((clip) => clip.caption && clip.locked).map((clip) => clip.id),
+  );
+}
+
+function sameCaptionCue(a: CaptionCue, b: CaptionCue): boolean {
+  return (
+    a.clipId === b.clipId &&
+    a.startMs === b.startMs &&
+    a.endMs === b.endMs &&
+    a.text === b.text &&
+    (a.speaker ?? '') === (b.speaker ?? '') &&
+    (a.originalText ?? '') === (b.originalText ?? '') &&
+    (a.translatedText ?? '') === (b.translatedText ?? '')
+  );
+}
+
+function lockedChangeReason(
+  project: WorkspaceProjectView,
+  nextCues: readonly CaptionCue[],
+): string | null {
+  const lockedIds = lockedCaptionIdsOf(project);
+  if (lockedIds.size === 0) return null;
+  const previous = new Map(captionCuesOf(project).map((cue) => [cue.clipId, cue]));
+  const next = new Map(nextCues.map((cue) => [cue.clipId, cue]));
+  for (const id of lockedIds) {
+    const before = previous.get(id);
+    const after = next.get(id);
+    if (before && (!after || !sameCaptionCue(before, after))) {
+      return 'Unlock the locked subtitles before changing them.';
+    }
+  }
+  return null;
+}
+
 function newCaptionId(): string {
   return `cap-${crypto.randomUUID().slice(0, 12)}`;
 }
@@ -1691,6 +1727,9 @@ export function planSetCaption(
   }
   const track = captionTrackOf(project);
   if (track?.locked) return { ok: false, reason: 'Unlock the subtitle track first.' };
+  if (cue.clipId && lockedCaptionIdsOf(project).has(cue.clipId)) {
+    return { ok: false, reason: 'Unlock this subtitle before editing it.' };
+  }
   return clipSettingPlan(cue.clipId ? 'Change subtitle' : 'Add subtitle', [
     track
       ? { kind: 'setCaption', trackId: track.id, cue: full }
@@ -1711,19 +1750,24 @@ export function planReplaceCaptionCues(
 ): EditPlan {
   const track = captionTrackOf(project);
   if (track?.locked) return { ok: false, reason: 'Unlock the subtitle track first.' };
+  const normalized = cues.map(
+    ({ clipId, startMs, endMs, text, speaker, originalText, translatedText }) => ({
+      ...(originalText ? { originalText } : {}),
+      ...(translatedText ? { translatedText } : {}),
+      clipId,
+      startMs,
+      endMs,
+      text,
+      ...(speaker ? { speaker } : {}),
+    }),
+  );
+  const lockedReason = lockedChangeReason(project, normalized);
+  if (lockedReason) return { ok: false, reason: lockedReason };
   return clipSettingPlan(summary, [
     {
       kind: 'setCaptions',
       trackId: track?.id ?? 't-captions',
-      cues: cues.map(({ clipId, startMs, endMs, text, speaker, originalText, translatedText }) => ({
-        ...(originalText ? { originalText } : {}),
-        ...(translatedText ? { translatedText } : {}),
-        clipId,
-        startMs,
-        endMs,
-        text,
-        ...(speaker ? { speaker } : {}),
-      })),
+      cues: normalized,
       style: track?.captionStyle ?? DEFAULT_CAPTION_STYLE,
     },
   ]);
@@ -1736,6 +1780,9 @@ export function planReplaceCaptions(
 ): EditPlan {
   const track = captionTrackOf(project);
   if (track?.locked) return { ok: false, reason: 'Unlock the subtitle track first.' };
+  if (lockedCaptionIdsOf(project).size > 0) {
+    return { ok: false, reason: 'Unlock the locked subtitles before replacing them.' };
+  }
   return clipSettingPlan('Replace subtitles', [
     {
       kind: 'setCaptions',
@@ -1784,6 +1831,8 @@ export function planReplaceText(
   if (track.locked) return { ok: false, reason: 'Unlock the subtitle track first.' };
   const result = replaceInLines(captionCuesOf(project), find, replacement);
   if (!result.ok) return result;
+  const lockedReason = lockedChangeReason(project, result.cues);
+  if (lockedReason) return { ok: false, reason: lockedReason };
   return clipSettingPlan('Replace text in subtitles', [
     {
       kind: 'setCaptions',

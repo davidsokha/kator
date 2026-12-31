@@ -1300,6 +1300,10 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'captions.version': 'កំណែចំណងជើងរង',
   'captions.original': 'អត្ថបទដើម',
   'captions.translated': 'អត្ថបទបកប្រែ',
+  'captions.versionLockedOriginal': 'អក្សររត់ដែលជាប់សោនឹងត្រូវផ្លាស់ប្តូរ ពេលប្តូរទៅអត្ថបទដើម។',
+  'captions.versionLockedTranslated': 'អក្សររត់ដែលជាប់សោនឹងត្រូវផ្លាស់ប្តូរ ពេលប្តូរទៅអត្ថបទបកប្រែ។',
+  'captions.replaceLocked': 'សូមដោះសោអក្សររត់ដែលជាប់សោសិន មុននឹងជំនួស។',
+  'captions.replaceLockedMatches': 'សូមដោះសោអក្សររត់ដែលត្រូវគ្នានិងជាប់សោសិន មុននឹងជំនួស។',
   'captions.sendScope': 'បកប្រែនឹងផ្ញើ {count} បន្ទាត់ទៅ {model}។',
   'captions.staleTranslation': 'ចំណងជើងរងបានផ្លាស់ប្តូរ។ សូមបកប្រែម្តងទៀត។',
   'captions.incompleteTranslation': 'ការបកប្រែមានបន្ទាត់ខ្វះ ឬលើស។',
@@ -1711,6 +1715,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
     'លឿនពេកសម្រាប់អាន៖ {speed} តួក្នុងមួយវិនាទី។ គួររក្សា {max} ឬតិចជាងនេះ៖ កាត់បន្ថយអត្ថបទ ឬពង្រីករយៈពេលបង្ហាញ។',
   'captions.cue.speedTitle': '{speed} តួក្នុងមួយវិនាទី',
   'captions.cue.tooFastSr': ' លឿនពេកសម្រាប់អាន',
+  'captions.cue.lockedSr': ' ជាប់សោ',
+  'captions.cue.lockedTitle': 'អក្សររត់នេះជាប់សោ។ សូមដោះសោដើម្បីកែ ឬលុប។',
   'captions.cue.overlapNotice': 'ត្រួតលើអក្សររត់បន្ទាប់ ដូច្នេះទាំងពីរនឹងត្រូវបង្ហាញព្រមគ្នា។',
 
   // Transcript panel body
