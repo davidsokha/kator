@@ -1,4 +1,4 @@
-import type { DiagnosticEntry, ProjectMetadata } from '@kator/contracts';
+import type { DiagnosticEntry, EditCommand, ProjectMetadata } from '@kator/contracts';
 import {
   captionTrackCues,
   captionTrackStyle,
@@ -16,11 +16,20 @@ import { inferTrackKind } from './media-kind.js';
 import { clipKeyframes, hasMotion, hasShapeMotion } from './keyframes.js';
 import { clipBlend, clipFraming, clipLook, clipVolume, framingRect, turnedSize } from './reel.js';
 import { clipShape } from './shape.js';
-import { rationalTimeToSeconds } from './timing.js';
-import type { PropsOf } from './title-props.js';
+import {
+  addRationalTime,
+  compareRationalTime,
+  rationalTimeToSeconds,
+  subtractRationalTime,
+} from './timing.js';
+import { restingBox, type PropsOf } from './title-props.js';
 
-/** Shorter gaps come from rounding to milliseconds, and the rough-cut lint ignores them too. */
+/** Shorter differences between clips are not worth naming. */
 const MIN_GAP_SECONDS = 0.05;
+/** Saved times are rounded to milliseconds. */
+const ROUNDING_SECONDS = 0.002;
+/** Gaps up to this many frames are slips of arithmetic, which Kator closes itself. */
+const MAX_SLIP_FRAMES = 2;
 /** Letters below this, in % of the stage's short side, cannot be read on a phone. */
 const MIN_TEXT_SIZE = 3;
 /** Picture sizes are rounded to even pixels. */
@@ -62,17 +71,120 @@ function shownClips(document: ParsedFilmDocument): Shown[] {
     .sort((a, b) => a.start - b.start);
 }
 
-/** Stretches before the last picture where nothing is shown. */
-function pictureGaps(shown: readonly Shown[]): Gap[] {
+/** Stretches before the last picture where nothing is shown, if a frame of the film falls in them. */
+function pictureGaps(shown: readonly Shown[], fps: number, from = 0): Gap[] {
   const gaps: Gap[] = [];
-  let covered = 0;
+  let covered = from;
   for (const { clip, start, end } of shown) {
-    if (start - covered > MIN_GAP_SECONDS) {
+    const firstFrame = Math.ceil((covered - ROUNDING_SECONDS) * fps) / fps;
+    if (firstFrame < start - ROUNDING_SECONDS) {
       gaps.push({ start: covered, seconds: start - covered, nextClipId: clip.id });
     }
     covered = Math.max(covered, end);
   }
   return gaps;
+}
+
+const isFootage = ({ clip }: Shown) => clip.tag !== 'iframe';
+
+/** Footage, photos and shapes as large as the stage: what text can lie on. */
+function backgrounds(
+  document: ParsedFilmDocument,
+  shown: readonly Shown[],
+  propsOf: PropsOf | undefined,
+): Shown[] {
+  return shown.filter((item) => {
+    if (isFootage(item)) return true;
+    if (item.clip.attrs['data-kator-template'] !== 'shape') return false;
+    const props = propsOf?.(item.clip);
+    if (!props) return true;
+    const box = restingBox(item.clip, document, undefined, props);
+    return (
+      box !== null &&
+      box.x <= EDGE_TOLERANCE_PIXELS &&
+      box.y <= EDGE_TOLERANCE_PIXELS &&
+      box.x + box.width >= document.width - EDGE_TOLERANCE_PIXELS &&
+      box.y + box.height >= document.height - EDGE_TOLERANCE_PIXELS
+    );
+  });
+}
+
+/**
+ * Stretches between two pieces of footage that have nothing but text on black. Titles before the
+ * first footage and after the last are a choice, and so is a film without any.
+ */
+function gapsBehindText(
+  document: ParsedFilmDocument,
+  shown: readonly Shown[],
+  fps: number,
+  propsOf: PropsOf | undefined,
+): Gap[] {
+  const footage = shown.filter(isFootage);
+  const [first] = footage;
+  const last = footage.at(-1);
+  if (!first || !last) return [];
+  const empty = pictureGaps(shown, fps);
+  return pictureGaps(
+    backgrounds(document, shown, propsOf).filter(({ start }) => start <= last.start),
+    fps,
+    first.start,
+  ).filter(
+    (gap) =>
+      !empty.some(
+        (other) => other.start < gap.start + gap.seconds && other.start + other.seconds > gap.start,
+      ),
+  );
+}
+
+/** The gaps an edit made or changed. */
+function newGaps(before: readonly Gap[], after: readonly Gap[]): Gap[] {
+  // A gap keeps its length when it only moved, because something before it got shorter. Pair it
+  // with the one before the same clip first, so that of two alike the new one is named.
+  const known = [...before];
+  const isNew =
+    (sameClip: boolean) =>
+    (gap: Gap): boolean => {
+      const match = known.findIndex(
+        (old) =>
+          Math.abs(old.seconds - gap.seconds) <= MIN_GAP_SECONDS &&
+          (!sameClip || old.nextClipId === gap.nextClipId),
+      );
+      if (match >= 0) known.splice(match, 1);
+      return match < 0;
+    };
+  return after.filter(isNew(true)).filter(isNew(false));
+}
+
+const frameRate = ({ defaultTimebase: { rateNumerator, rateDenominator } }: ProjectMetadata) =>
+  rateNumerator / rateDenominator;
+
+/**
+ * Trims that close the gaps of a frame or two an edit left in the picture, by showing the clip
+ * before each a little longer. Only where its source has that much more.
+ */
+export function closeSlips(
+  before: ParsedFilmDocument,
+  after: ParsedFilmDocument,
+  metadata: ProjectMetadata,
+): EditCommand[] {
+  const fps = frameRate(metadata);
+  const footage = (document: ParsedFilmDocument) => shownClips(document).filter(isFootage);
+  const shown = footage(after);
+  const own = new Set(after.tracks.flatMap((track) => track.clips));
+  return newGaps(pictureGaps(footage(before), fps), pictureGaps(shown, fps)).flatMap((gap) => {
+    if (gap.seconds > MAX_SLIP_FRAMES / fps + ROUNDING_SECONDS) return [];
+    const last = shown.find(({ clip, end }) => end === gap.start && own.has(clip));
+    const next = shown.find(({ clip }) => clip.id === gap.nextClipId);
+    if (!last || !next || last.clip.timelineDuration) return [];
+    const { clip } = last;
+    const end = addRationalTime(clip.at, clipTimelineDuration(clip));
+    const sourceOut = addRationalTime(clip.sourceOut, subtractRationalTime(next.clip.at, end));
+    const asset = metadata.assets.find(({ aliasPath }) => aliasPath === clip.sourcePath);
+    if (clip.tag === 'video' && (!asset || compareRationalTime(sourceOut, asset.duration) > 0)) {
+      return [];
+    }
+    return [{ kind: 'trim', clipId: clip.id, sourceIn: clip.sourceIn, sourceOut }];
+  });
 }
 
 /**
@@ -380,25 +492,23 @@ export function lintEdit(
   const shownAfter = shownClips(after);
   const warnings: DiagnosticEntry[] = [];
 
-  // A gap keeps its length when it only moved, because something before it got shorter. Pair it
-  // with the one before the same clip first, so that of two alike the new one is named.
-  const known = pictureGaps(shownBefore);
-  const isNew =
-    (sameClip: boolean) =>
-    (gap: Gap): boolean => {
-      const match = known.findIndex(
-        (old) =>
-          Math.abs(old.seconds - gap.seconds) <= MIN_GAP_SECONDS &&
-          (!sameClip || old.nextClipId === gap.nextClipId),
-      );
-      if (match >= 0) known.splice(match, 1);
-      return match < 0;
-    };
-  for (const gap of pictureGaps(shownAfter).filter(isNew(true)).filter(isNew(false))) {
+  const fps = frameRate(metadata);
+  for (const gap of newGaps(pictureGaps(shownBefore, fps), pictureGaps(shownAfter, fps))) {
     warnings.push({
       code: 'TIMELINE_GAP',
       clipId: gap.nextClipId,
       message: `Nothing is shown for ${gap.seconds.toFixed(2)}s from ${gap.start.toFixed(2)}s`,
+      severity: 'warning',
+    });
+  }
+  for (const gap of newGaps(
+    gapsBehindText(before, shownBefore, fps, propsOf?.before),
+    gapsBehindText(after, shownAfter, fps, propsOf?.after),
+  )) {
+    warnings.push({
+      code: 'TIMELINE_GAP',
+      clipId: gap.nextClipId,
+      message: `Only text on black is shown for ${gap.seconds.toFixed(2)}s from ${gap.start.toFixed(2)}s; put footage or a full-frame shape behind it`,
       severity: 'warning',
     });
   }

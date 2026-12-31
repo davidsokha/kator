@@ -1706,7 +1706,7 @@ export const KATOR_NATIVE_TOOLS = [
   {
     name: 'propose_revision',
     description:
-      "Stage one editing proposal for human review. It never applies edits; the user approves in Kator. The result lists warnings, such as a new gap where nothing is shown. In chat, mode=add appends commands to this turn's staged edit. Default replace sends the whole edit. Outside agents must use replace.",
+      "Stage one editing proposal for human review. It never applies edits; the user approves in Kator. The result lists warnings, such as a new gap in the picture. Kator closes gaps of a frame or two itself. In chat, mode=add appends commands to this turn's staged edit. Default replace sends the whole edit. Outside agents must use replace.",
     inputSchema: PROPOSAL_JSON_SCHEMA as unknown as Record<string, unknown>,
   },
   {
