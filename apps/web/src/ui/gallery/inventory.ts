@@ -869,6 +869,14 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Settings section to toggle, inspect, save and clear local diagnostic logs.',
   },
   {
+    name: 'RuntimeResourceMonitor',
+    displayName: 'RuntimeResourceMonitor',
+    source: 'apps/web/src/editor/RuntimeResourceMonitor.tsx',
+    group: 'dialogs',
+    summary:
+      'Live Rust-backed resource monitor for Kator processes, memory, CPU, disk I/O and storage space.',
+  },
+  {
     name: 'TelemetryNotice',
     displayName: 'TelemetryNotice',
     source: 'apps/web/src/editor/TelemetryNotice.tsx',

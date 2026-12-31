@@ -848,11 +848,11 @@ const TimelineClip = memo(function TimelineClip({
             />
             <span className="kator-timeline-clip__header">
               {isDrawnShape(clip) ? (
-                <ShapesIcon size={11} className="kator-timeline-clip__kind-icon" />
+                <ShapesIcon size={12} className="kator-timeline-clip__kind-icon" />
               ) : clip.template ? (
-                <TextTIcon size={11} className="kator-timeline-clip__kind-icon" />
+                <TextTIcon size={12} className="kator-timeline-clip__kind-icon" />
               ) : clip.group ? (
-                <StackIcon size={11} className="kator-timeline-clip__kind-icon" />
+                <StackIcon size={12} className="kator-timeline-clip__kind-icon" />
               ) : null}
               <span className="kator-timeline-clip__label">{clip.label}</span>
               {showDuration ? (
@@ -872,7 +872,7 @@ const TimelineClip = memo(function TimelineClip({
                   ) : null}
                   {clip.linkId ? (
                     <span className="kator-track-flag" title={t('timeline.linkedTitle')}>
-                      <LinkIcon size={11} />
+                      <LinkIcon size={12} />
                     </span>
                   ) : null}
                   {clip.locked ? (
@@ -880,14 +880,14 @@ const TimelineClip = memo(function TimelineClip({
                       className="kator-track-flag kator-track-flag--warning"
                       title={t('timeline.locked')}
                     >
-                      <LockIcon size={11} />
+                      <LockIcon size={12} />
                       <span className="kator-sr-only">{t('timeline.locked')}</span>
                     </span>
                   ) : null}
                   {clip.missing ? (
                     <StatusBadge
                       tone="danger"
-                      icon={<AlertTriangleIcon size={11} />}
+                      icon={<AlertTriangleIcon size={12} />}
                       label={t('timeline.missing')}
                     />
                   ) : null}
@@ -1445,7 +1445,7 @@ const TimelineTracks = memo(function TimelineTracks({
       id: 'paste',
       label: t('timeline.ctx.paste'),
       shortcut: 'Ctrl+V',
-      icon: <PasteIcon size={14} />,
+      icon: <PasteIcon size={16} />,
       disabled: !canEdit || !canPaste,
       onSelect: () => onEditIntent?.({ kind: 'paste' }),
     };
@@ -1479,7 +1479,7 @@ const TimelineTracks = memo(function TimelineTracks({
           id: 'split',
           label: t('timeline.ctx.splitAtPlayhead'),
           shortcut: 'S',
-          icon: <ScissorsIcon size={14} />,
+          icon: <ScissorsIcon size={16} />,
           ...action({ kind: 'split' }),
         },
         {
@@ -1524,7 +1524,7 @@ const TimelineTracks = memo(function TimelineTracks({
                 id: 'copy',
                 label: t('timeline.ctx.copy'),
                 shortcut: 'Ctrl+C',
-                icon: <CopyIcon size={14} />,
+                icon: <CopyIcon size={16} />,
                 onSelect: () => onEditIntent({ kind: 'copy' }),
               },
               pasteItem,
@@ -1563,7 +1563,7 @@ const TimelineTracks = memo(function TimelineTracks({
               {
                 id: 'open-group',
                 label: t('group.open'),
-                icon: <StackIcon size={14} />,
+                icon: <StackIcon size={16} />,
                 onSelect: () => onOpenGroup?.(clip.id),
               },
               {
@@ -1580,7 +1580,7 @@ const TimelineTracks = memo(function TimelineTracks({
                   id: 'group',
                   label: t('group.make'),
                   shortcut: 'Ctrl+G',
-                  icon: <StackIcon size={14} />,
+                  icon: <StackIcon size={16} />,
                   // Not greyed out when it cannot be done: the reason says what to change.
                   disabled: !canEdit,
                   onSelect: () => onEditIntent({ kind: 'group' }),
@@ -1593,7 +1593,7 @@ const TimelineTracks = memo(function TimelineTracks({
                 id: 'toggle-link',
                 label: clip.linkId ? t('timeline.ctx.unlink') : t('timeline.ctx.link'),
                 shortcut: 'Shift+L',
-                icon: clip.linkId ? <UnlinkIcon size={14} /> : <LinkIcon size={14} />,
+                icon: clip.linkId ? <UnlinkIcon size={16} /> : <LinkIcon size={16} />,
                 ...action({ kind: 'toggle_link' }, clip.linkId ? [clip.id] : removeIds),
               },
             ]
@@ -1606,7 +1606,7 @@ const TimelineTracks = memo(function TimelineTracks({
                   clip.embeddedAudio === false
                     ? t('timeline.ctx.useClipSound')
                     : t('timeline.ctx.separateAudio'),
-                icon: <AudioWaveformIcon size={14} />,
+                icon: <AudioWaveformIcon size={16} />,
                 disabled: !canEdit || !soundPlan().ok,
                 onSelect: () => submitPlan(soundPlan()),
               },
@@ -1617,7 +1617,7 @@ const TimelineTracks = memo(function TimelineTracks({
               {
                 id: 'beat-markers',
                 label: t('timeline.ctx.beatMarkers'),
-                icon: <MarkerIcon size={14} />,
+                icon: <MarkerIcon size={16} />,
                 disabled: !canEdit,
                 onSelect: () => onFindBeats?.(clip.id),
               },
@@ -1667,7 +1667,7 @@ const TimelineTracks = memo(function TimelineTracks({
           id: 'ripple-remove',
           label: t('timeline.ctx.rippleRemove'),
           shortcut: 'Shift+Del',
-          icon: <CloseGapIcon size={14} />,
+          icon: <CloseGapIcon size={16} />,
           tone: 'danger',
           ...action({ kind: 'ripple_remove' }, removeIds),
         },
@@ -1693,7 +1693,7 @@ const TimelineTracks = memo(function TimelineTracks({
         {
           id: 'toggle-lock',
           label: track.locked ? t('timeline.ctx.unlockTrack') : t('timeline.ctx.lockTrack'),
-          icon: track.locked ? <UnlockIcon size={14} /> : <LockIcon size={14} />,
+          icon: track.locked ? <UnlockIcon size={16} /> : <LockIcon size={16} />,
           disabled: !canEdit,
           onSelect: () => toggleTrackFlag(track.id, 'locked', !track.locked),
         },
@@ -1702,7 +1702,7 @@ const TimelineTracks = memo(function TimelineTracks({
         entries.push({
           id: 'toggle-hide',
           label: track.hidden ? t('timeline.ctx.showTrack') : t('timeline.ctx.hideTrack'),
-          icon: track.hidden ? <EyeIcon size={14} /> : <EyeOffIcon size={14} />,
+          icon: track.hidden ? <EyeIcon size={16} /> : <EyeOffIcon size={16} />,
           disabled: !canEdit,
           onSelect: () => toggleTrackFlag(track.id, 'hidden', !track.hidden),
         });
@@ -1711,7 +1711,7 @@ const TimelineTracks = memo(function TimelineTracks({
         entries.push({
           id: 'toggle-mute',
           label: track.muted ? t('timeline.ctx.unmuteTrack') : t('timeline.ctx.muteTrack'),
-          icon: track.muted ? <VolumeIcon size={14} /> : <VolumeXIcon size={14} />,
+          icon: track.muted ? <VolumeIcon size={16} /> : <VolumeXIcon size={16} />,
           disabled: !canEdit,
           onSelect: () => toggleTrackFlag(track.id, 'muted', !track.muted),
         });
@@ -1721,14 +1721,14 @@ const TimelineTracks = memo(function TimelineTracks({
         {
           id: 'add-video',
           label: t('timeline.addTrack.video'),
-          icon: <PlusIcon size={14} />,
+          icon: <PlusIcon size={16} />,
           disabled: !canEdit,
           onSelect: () => submitPlan(planAddTrack(project, 'video')),
         },
         {
           id: 'add-audio',
           label: t('timeline.addTrack.audio'),
-          icon: <PlusIcon size={14} />,
+          icon: <PlusIcon size={16} />,
           disabled: !canEdit,
           onSelect: () => submitPlan(planAddTrack(project, 'audio')),
         },
@@ -1758,27 +1758,27 @@ const TimelineTracks = memo(function TimelineTracks({
       {
         id: 'zoom-in',
         label: t('timeline.zoomIn'),
-        icon: <ZoomInIcon size={14} />,
+        icon: <ZoomInIcon size={16} />,
         onSelect: () => onZoomStep(12),
       },
       {
         id: 'zoom-out',
         label: t('timeline.zoomOut'),
-        icon: <ZoomOutIcon size={14} />,
+        icon: <ZoomOutIcon size={16} />,
         onSelect: () => onZoomStep(-12),
       },
       { type: 'separator', id: 'sep-lane-1' },
       {
         id: 'lane-add-video',
         label: t('timeline.addTrack.video'),
-        icon: <PlusIcon size={14} />,
+        icon: <PlusIcon size={16} />,
         disabled: !canEdit,
         onSelect: () => submitPlan(planAddTrack(project, 'video')),
       },
       {
         id: 'lane-add-audio',
         label: t('timeline.addTrack.audio'),
-        icon: <PlusIcon size={14} />,
+        icon: <PlusIcon size={16} />,
         disabled: !canEdit,
         onSelect: () => submitPlan(planAddTrack(project, 'audio')),
       },
@@ -1898,7 +1898,7 @@ const TimelineTracks = memo(function TimelineTracks({
                     tone="warning"
                     onPressedChange={(next) => toggleTrackFlag(track.id, 'locked', next)}
                   >
-                    {track.locked ? <LockIcon size={13} /> : <UnlockIcon size={13} />}
+                    {track.locked ? <LockIcon size={12} /> : <UnlockIcon size={12} />}
                   </TrackToggle>
                   {track.kind !== 'audio' ? (
                     <TrackToggle
@@ -1907,7 +1907,7 @@ const TimelineTracks = memo(function TimelineTracks({
                       disabled={!canEdit}
                       onPressedChange={(next) => toggleTrackFlag(track.id, 'hidden', next)}
                     >
-                      {track.hidden ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
+                      {track.hidden ? <EyeOffIcon size={12} /> : <EyeIcon size={12} />}
                     </TrackToggle>
                   ) : (
                     <span className="kator-track-toggle-gap" />
@@ -1919,7 +1919,7 @@ const TimelineTracks = memo(function TimelineTracks({
                       disabled={!canEdit}
                       onPressedChange={(next) => toggleTrackFlag(track.id, 'muted', next)}
                     >
-                      {track.muted ? <VolumeXIcon size={13} /> : <VolumeIcon size={13} />}
+                      {track.muted ? <VolumeXIcon size={12} /> : <VolumeIcon size={12} />}
                     </TrackToggle>
                   ) : (
                     <span className="kator-track-toggle-gap" />
@@ -1937,7 +1937,7 @@ const TimelineTracks = memo(function TimelineTracks({
                         else onNotice(plan.reason);
                       }}
                     >
-                      <CloseIcon size={13} />
+                      <CloseIcon size={12} />
                     </button>
                   ) : (
                     <span className="kator-track-toggle-gap" />
@@ -2666,7 +2666,7 @@ export const TimelinePanel = memo(function TimelinePanel({
                 title={t('timeline.prevChangeAria')}
                 onClick={() => proposalPreview.onStepChange?.(-1)}
               >
-                <ChevronLeftIcon size={14} />
+                <ChevronLeftIcon size={16} />
               </IconButton>
               <span className="kator-num kator-timeline-proposal-stepper__count">
                 {t('timeline.changeOf', {
@@ -2681,7 +2681,7 @@ export const TimelinePanel = memo(function TimelinePanel({
                 title={t('timeline.nextChangeAria')}
                 onClick={() => proposalPreview.onStepChange?.(1)}
               >
-                <ChevronRightIcon size={14} />
+                <ChevronRightIcon size={16} />
               </IconButton>
             </div>
           ) : null}
@@ -2767,16 +2767,16 @@ export const TimelinePanel = memo(function TimelinePanel({
             title={`${t('group.back')} (Esc)`}
             onClick={onCloseGroup}
           >
-            <ArrowLeftIcon size={14} />
+            <ArrowLeftIcon size={16} />
             {t('group.back')}
           </Button>
-          <StackIcon size={14} />
+          <StackIcon size={16} />
           <strong>{openGroupName}</strong>
         </div>
       ) : null}
       {notice || dropNotice ? (
         <div className="kator-timeline-notice" role="status">
-          <AlertTriangleIcon size={14} />
+          <AlertTriangleIcon size={16} />
           <span className="kator-timeline-notice__text">{notice || dropNotice}</span>
           {dropNotice || onDismissNotice ? (
             <Button

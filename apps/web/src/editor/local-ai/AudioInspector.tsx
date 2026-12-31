@@ -130,7 +130,7 @@ export function AudioInspector({
                   label="Added to timeline"
                 />
                 <Button size="sm" variant="secondary" onClick={onRestoreOriginal}>
-                  <UndoIcon size={14} />
+                  <UndoIcon size={16} />
                   Restore original soundtrack
                 </Button>
               </div>
@@ -158,7 +158,7 @@ export function AudioInspector({
                             onMixChange(component, { muted: next, solo: next ? false : state.solo })
                           }
                         >
-                          {state.muted ? <VolumeXIcon size={14} /> : <VolumeIcon size={14} />}
+                          {state.muted ? <VolumeXIcon size={16} /> : <VolumeIcon size={16} />}
                           Mute
                         </ToggleButton>
                         <ToggleButton
@@ -179,7 +179,7 @@ export function AudioInspector({
                           variant={isPreviewing ? 'primary' : 'secondary'}
                           onClick={() => onPreviewComponent(component)}
                         >
-                          {isPreviewing ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
+                          {isPreviewing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
                           {isPreviewing ? 'Stop' : 'Preview'}
                         </Button>
                       </div>

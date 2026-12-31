@@ -283,7 +283,7 @@ function InstallRow({
     <li ref={rowRef} tabIndex={-1} className="kator-provider-item">
       <div className="kator-provider-row">
         <span className="kator-provider-row__icon" aria-hidden="true">
-          <ProviderIcon provider={provider} size={18} />
+          <ProviderIcon provider={provider} size={16} />
         </span>
         <div className="kator-provider-row__copy">
           <span className="kator-settings__row-label">{name}</span>
@@ -404,7 +404,7 @@ function ProviderRow({
     >
       <div className="kator-provider-row">
         <span className="kator-provider-row__icon" aria-hidden="true">
-          <ProviderIcon provider={provider} size={18} />
+          <ProviderIcon provider={provider} size={16} />
         </span>
         <div className="kator-provider-row__copy">
           <span className="kator-settings__row-label">

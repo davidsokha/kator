@@ -441,6 +441,90 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).getByText('ភាសា')).toBeTruthy();
   });
 
+  it('moves diagnostics from General into Maintenance', () => {
+    const never = () => new Promise<never>(() => {});
+    render(
+      <SettingsDialog
+        open
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        diagnosticsApi={{ read: never, setEnabled: never, clear: never }}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).queryByText('Privacy and diagnostics')).toBeNull();
+    expect(within(dialog).queryByText('Local diagnostics')).toBeNull();
+
+    const maintenance = within(dialog).getByRole('button', { hidden: true, name: 'Maintenance' });
+    fireEvent.click(maintenance);
+    expect(maintenance.getAttribute('aria-current')).toBe('page');
+    expect(within(dialog).getByRole('heading', { hidden: true, name: 'Maintenance' })).toBeTruthy();
+    expect(
+      within(dialog).getByRole('heading', { hidden: true, name: 'Privacy and diagnostics' }),
+    ).toBeTruthy();
+    expect(within(dialog).getByText('Local diagnostics')).toBeTruthy();
+  });
+
+  it('hides Maintenance when no diagnostics API is connected', () => {
+    render(
+      <SettingsDialog
+        open
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).queryByRole('button', { hidden: true, name: 'Maintenance' })).toBeNull();
+  });
+
+  it('shows the Legal section as one card with privacy and open source license links', () => {
+    render(
+      <SettingsDialog
+        open
+        initialSection="about"
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        agentSettings={{
+          serverUrl: 'http://127.0.0.1:43110',
+          provider: 'mock',
+          model: 'mock-v1',
+          providerOptions: [{ value: 'mock', label: 'Mock' }],
+          connected: true,
+          serverReachable: true,
+          busyReason: null,
+        }}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByRole('heading', { hidden: true, name: 'Legal' })).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        'How Kator handles your data, including optional usage and reliability telemetry.',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        'Notices for dependencies, assets and optional tools used by Kator.',
+      ),
+    ).toBeTruthy();
+
+    const policy = within(dialog).getByRole('link', { hidden: true, name: 'View policy' });
+    const licenses = within(dialog).getByRole('link', { hidden: true, name: 'View licenses' });
+    expect(policy.getAttribute('href')).toBe(
+      'https://github.com/davidsokha/kator/blob/main/PRIVACY.md',
+    );
+    expect(licenses.getAttribute('href')).toBe(
+      'https://github.com/davidsokha/kator/blob/main/THIRD_PARTY_NOTICES.md',
+    );
+    expect(dialog.querySelectorAll('.kator-settings__card > .kator-settings__row')).toHaveLength(2);
+  });
+
   it('auto-selects the first matching section when search filters out the active section', () => {
     render(
       <SettingsDialog
@@ -488,9 +572,12 @@ describe('SettingsDialog search', () => {
     ['nvidia', 'Local AI'],
     ['preview storage', 'General'],
     ['uploads', 'General'],
+    ['diagnostics', 'Maintenance'],
+    ['telemetry', 'Maintenance'],
     ['memory', 'Hardware'],
     ['updates', 'About'],
   ])('finds %s in %s', (query, section) => {
+    const never = () => new Promise<never>(() => {});
     render(
       <SettingsDialog
         open
@@ -505,6 +592,7 @@ describe('SettingsDialog search', () => {
           remove: never,
           listFolder: never,
         }}
+        diagnosticsApi={{ read: never, setEnabled: never, clear: never }}
         hardwareApi={{ read: never }}
         agentSettings={{
           serverUrl: '',
