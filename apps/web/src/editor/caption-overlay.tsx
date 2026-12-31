@@ -137,6 +137,7 @@ export function CaptionOverlay({
       return (
         <img
           key={clip.id}
+          decoding="sync"
           src={entry.url}
           alt={clip.caption!.text}
           className="kator-preview-caption"

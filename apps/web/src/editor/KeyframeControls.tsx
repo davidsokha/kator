@@ -79,7 +79,7 @@ export function KeyframeControls({
         disabled={off}
         onClick={toggle}
       >
-        <KeyframeIcon size={14} />
+        <KeyframeIcon size={16} />
         <span>{t('keyframes.add')}</span>
       </Button>
     );
@@ -96,7 +96,7 @@ export function KeyframeControls({
         disabled={!before}
         onClick={() => before && seek(before.atMs)}
       >
-        <ChevronLeftIcon size={14} />
+        <ChevronLeftIcon size={16} />
       </IconButton>
       <ToggleButton
         variant="ghost"
@@ -107,7 +107,7 @@ export function KeyframeControls({
         disabled={off}
         onPressedChange={toggle}
       >
-        <KeyframeIcon size={14} filled={here !== null} />
+        <KeyframeIcon size={16} filled={here !== null} />
       </ToggleButton>
       <IconButton
         aria-label={t('keyframes.nextAria', { setting })}
@@ -115,7 +115,7 @@ export function KeyframeControls({
         disabled={!after}
         onClick={() => after && seek(after.atMs)}
       >
-        <ChevronRightIcon size={14} />
+        <ChevronRightIcon size={16} />
       </IconButton>
       {here && after ? (
         <Select

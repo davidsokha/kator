@@ -109,12 +109,90 @@ describe('PR B tokens and CSS consistency', () => {
     expect(readToken(tokensCss, '--kator-icon-sm')).toBe('16px');
     expect(readToken(tokensCss, '--kator-icon-md')).toBe('20px');
     expect(readToken(tokensCss, '--kator-icon-lg')).toBe('24px');
+    expect(readToken(tokensCss, '--kator-icon-xl')).toBe('32px');
+    expect(readToken(tokensCss, '--kator-icon-2xl')).toBe('48px');
     expect(readToken(tokensCss, '--kator-z-overlay')).toBe('100');
     expect(readToken(tokensCss, '--kator-z-popover')).toBe('200');
     expect(readToken(tokensCss, '--kator-z-modal')).toBe('300');
     expect(readToken(tokensCss, '--kator-z-toast')).toBe('400');
+    const fontSizes = [
+      '--kator-size-hero',
+      '--kator-size-page',
+      '--kator-size-heading',
+      '--kator-size-large',
+      '--kator-size-title',
+      '--kator-size-base',
+      '--kator-size-small',
+      '--kator-size-micro',
+    ].map((sizeToken) => Number.parseInt(readToken(tokensCss, sizeToken), 10));
+    for (const px of fontSizes) {
+      expect(px % 2, 'type sizes must use even px values').toBe(0);
+    }
+    expect([...new Set(fontSizes)].sort((a, b) => b - a)).toEqual([28, 20, 16, 14, 12]);
     expect(tokensCss).not.toContain('--kator-statusbar-height');
     expect(tokensCss).not.toContain('--kator-graphite');
+  });
+
+  it('keeps every icon size on the shared scale', () => {
+    const allowed = new Set<number>(IconExports.ICON_SIZES);
+    const scale = [...allowed].sort((a, b) => a - b);
+    expect(scale).toEqual([12, 16, 20, 24, 32, 48]);
+    const iconTokens = ['xs', 'sm', 'md', 'lg', 'xl', '2xl'].map((name) =>
+      Number.parseInt(readToken(tokensCss, `--kator-icon-${name}`), 10),
+    );
+    expect(iconTokens).toEqual(scale);
+
+    const root = path.resolve(__dirname, '..');
+    const offenders: string[] = [];
+    for (const file of collectTsxFiles(root)) {
+      const source = fs.readFileSync(file, 'utf8');
+      for (const match of source.matchAll(/\bsize=\{(\d+)\}/g)) {
+        const value = Number.parseInt(match[1]!, 10);
+        if (!allowed.has(value)) {
+          const line = source.slice(0, match.index).split('\n').length;
+          offenders.push(`${path.relative(root, file)}:${line} size={${value}}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('stacks Settings surfaces from the workspace base up toward the user', () => {
+    const rule = (selector: string) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const body = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(editorCss)?.[1] ?? '';
+      expect(body, `Missing ${selector}`).not.toBe('');
+      return body;
+    };
+    expect(editorCss).not.toContain('--kator-settings-rail');
+    expect(editorCss).not.toContain('--kator-settings-active-page');
+    expect(rule('.kator-settings-dialog')).toMatch(
+      /background-color:\s*var\(--kator-surface-base\)/,
+    );
+    expect(rule('.kator-settings__sidebar')).toMatch(
+      /background-color:\s*var\(--kator-surface-base\)/,
+    );
+    expect(rule('.kator-settings__nav-item:hover')).toMatch(
+      /background-color:\s*var\(--kator-surface-hover\)/,
+    );
+    expect(rule(".kator-settings__nav-item[aria-current='page']")).toMatch(
+      /background-color:\s*var\(--kator-surface-selected\)/,
+    );
+    for (const selector of [
+      '.kator-settings__row',
+      '.kator-settings__card',
+      '.kator-provider-item',
+      '.kator-local-model',
+    ]) {
+      expect(rule(selector), selector).toMatch(
+        /background-color:\s*var\(--kator-surface-elevated\)/,
+      );
+    }
+    for (const selector of ['.kator-provider-panel__code', '.kator-provider-row__icon']) {
+      expect(rule(selector), selector).toMatch(
+        /background-color:\s*var\(--kator-surface-control\)/,
+      );
+    }
   });
 
   it('removes legacy shell.css and conflicting button, input, and statusbar rules', () => {

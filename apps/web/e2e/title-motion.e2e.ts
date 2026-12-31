@@ -176,8 +176,9 @@ test('moves, turns and masks a title on the preview', async ({ page, project }) 
   await expect(title).toHaveCSS('transform', /matrix\(1, 0, 0, 1, /);
   await expect(page.getByRole('button', { name: 'Update title' })).toBeAttached();
 
-  const knob = (await page.locator('.kator-transform__knob').boundingBox())!;
-  await drag([knob.x + knob.width / 2, knob.y + knob.height / 2], point(0.8, 0.6));
+  // Just outside a corner turns it.
+  const corner = (await page.locator('[data-picture-corner="sw"]').boundingBox())!;
+  await drag([corner.x - 12, corner.y + corner.height + 12], point(0.2, 0.3));
   await expect.poll(revision).toBe(start + 3);
 
   const mask = page.getByRole('button', { name: 'Mask', exact: true });

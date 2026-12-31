@@ -199,7 +199,7 @@ const InspectorBody = memo(function InspectorBody({
                   title={`${t('group.make')} (Ctrl+G)`}
                   onClick={() => onEditIntent({ kind: 'group' })}
                 >
-                  <StackIcon size={14} />
+                  <StackIcon size={16} />
                   {t('group.make')}
                 </Button>
               </div>

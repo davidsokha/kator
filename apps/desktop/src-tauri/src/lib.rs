@@ -10,6 +10,7 @@ use tauri::{
 
 mod command_path;
 mod native;
+mod resource_monitor;
 mod rollback;
 mod supervisor;
 mod update_files;
@@ -115,7 +116,10 @@ pub fn run() {
             updater::update_cancel,
             updater::update_install,
             updater::update_rollback,
-            updater::update_set_channel
+            updater::update_set_channel,
+            resource_monitor::diagnostics_runtime_snapshot,
+            resource_monitor::diagnostics_runtime_history,
+            resource_monitor::diagnostics_stop_process
         ])
         .setup(|app| {
             let state_dir = resolve_state_dir(app).map_err(io::Error::other)?;
@@ -139,6 +143,7 @@ pub fn run() {
                 native_grant_secret,
             });
             let _ = app.manage(updater::UpdaterState::new(app.handle(), &state_dir));
+            let _ = app.manage(resource_monitor::ResourceMonitorState::new(state_dir.clone()));
             let handle = app.handle().clone();
             std::thread::spawn(move || updater::clean_up(&handle));
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(window_url))
