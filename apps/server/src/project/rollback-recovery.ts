@@ -8,6 +8,7 @@ import type { StoredJournalDetails } from '../store/sqlite-store.js';
 export interface RollbackRecoveryDeps {
   readonly projectDir: string;
   readonly runGit: (args: readonly string[]) => string;
+  readonly runGitRaw: (args: readonly string[]) => string;
   readonly readGitBlobs: (specs: readonly string[]) => ReadonlyMap<string, string>;
   readonly writeAtomicSync: (targetPath: string, content: string) => void;
   readonly getCheckpointCommit: (revisionId: string) => string | null;
@@ -92,12 +93,35 @@ function listRelativeFiles(baseDir: string, relPrefix: string): string[] {
   return results;
 }
 
-function readCommitList(deps: RollbackRecoveryDeps, args: readonly string[]): string[] {
-  return deps
-    .runGit(['-c', 'core.quotePath=false', ...args])
-    .split('\n')
-    .map((line) => line.trim())
+export function literalGitSpecs(paths: readonly string[]): string[] {
+  return paths.map((relPath) => `:(literal)${relPath}`);
+}
+
+export function assertSupportedGitPaths(
+  paths: readonly string[],
+  createError: (message: string) => Error,
+): void {
+  for (const relPath of paths) {
+    if (relPath.length === 0 || /[\0\r\n]/.test(relPath)) {
+      throw createError(`Unsupported control character in Git path ${JSON.stringify(relPath)}`);
+    }
+  }
+}
+
+export function readGitNullList(
+  runGitRaw: (args: readonly string[]) => string,
+  args: readonly string[],
+  createError: (message: string) => Error,
+): string[] {
+  const paths = runGitRaw(['-c', 'core.quotePath=false', ...args])
+    .split('\0')
     .filter(Boolean);
+  assertSupportedGitPaths(paths, createError);
+  return paths;
+}
+
+function readCommitList(deps: RollbackRecoveryDeps, args: readonly string[]): string[] {
+  return readGitNullList(deps.runGitRaw, args, deps.createError);
 }
 
 function gitCommitExists(deps: RollbackRecoveryDeps, sha: string): boolean {
@@ -150,6 +174,7 @@ function readRollbackBaseline(
   const shotPaths = readCommitList(deps, [
     'ls-tree',
     '-r',
+    '-z',
     '--name-only',
     rollbackCommit,
     '--',
@@ -199,6 +224,7 @@ function assertOnlyOwnedCommitPaths(
     '--no-commit-id',
     '--name-only',
     '-r',
+    '-z',
     baseCommit,
     commitSha,
   ]);
@@ -223,6 +249,7 @@ function assertMatchesBaselineOwnedPaths(
     '--no-commit-id',
     '--name-only',
     '-r',
+    '-z',
     baselineCommit,
     commitSha,
     '--',
@@ -280,6 +307,7 @@ function verifyOwnedInterruptedCommit(
       '--name-only',
       '--diff-filter=AM',
       '-r',
+      '-z',
       baseCommit,
       commitSha,
       '--',
@@ -429,6 +457,7 @@ export function rollbackRecoveryJournal(
   const hasStagingDir = Boolean(journal.stagingPath && fs.existsSync(journal.stagingPath));
   const stagedShotFiles =
     hasStagingDir && journal.stagingPath ? listRelativeFiles(journal.stagingPath, 'shots') : [];
+  assertSupportedGitPaths(stagedShotFiles, deps.createError);
   const currentHead = deps.runGit(['rev-parse', 'HEAD']);
   const rolledBackById = new Map(
     deps
@@ -468,8 +497,9 @@ export function rollbackRecoveryJournal(
     ]),
   ];
   if (needsCommit) {
-    deps.runGit(['add', '-A', '--', ...ownedPaths]);
-    if (deps.runGit(['status', '--porcelain', '--', ...ownedPaths])) {
+    const ownedSpecs = literalGitSpecs(ownedPaths);
+    deps.runGit(['add', '-A', '--', ...ownedSpecs]);
+    if (deps.runGitRaw(['status', '--porcelain', '-z', '--', ...ownedSpecs])) {
       deps.runGit([
         '-c',
         'user.name=Kator',
@@ -480,13 +510,13 @@ export function rollbackRecoveryJournal(
         '-m',
         rollbackCommitSubject(journal),
         '--',
-        ...ownedPaths,
+        ...ownedSpecs,
       ]);
     }
   } else {
-    const checkPaths = [...new Set([...ownedPaths, ...stagedShotFiles])];
-    if (deps.runGit(['diff', '--cached', '--name-only', '--', ...checkPaths])) {
-      deps.runGit(['reset', '-q', 'HEAD', '--', ...checkPaths]);
+    const checkSpecs = literalGitSpecs([...new Set([...ownedPaths, ...stagedShotFiles])]);
+    if (deps.runGitRaw(['diff', '--cached', '-z', '--name-only', '--', ...checkSpecs])) {
+      deps.runGit(['reset', '-q', 'HEAD', '--', ...checkSpecs]);
     }
   }
 
@@ -516,6 +546,7 @@ function assertDiskMatchesCommit(
     '--name-only',
     '--diff-filter=AM',
     '-r',
+    '-z',
     baseCommit,
     commitSha,
     '--',
@@ -527,6 +558,7 @@ function assertDiskMatchesCommit(
     '--name-only',
     '--diff-filter=D',
     '-r',
+    '-z',
     baseCommit,
     commitSha,
     '--',
@@ -610,6 +642,7 @@ export function completeRecoveryJournal(
   const hasStagingDir = Boolean(journal.stagingPath && fs.existsSync(journal.stagingPath));
   const stagedShotFiles =
     hasStagingDir && journal.stagingPath ? listRelativeFiles(journal.stagingPath, 'shots') : [];
+  assertSupportedGitPaths(stagedShotFiles, deps.createError);
   if (hasStagingDir && journal.stagingPath) {
     const stagedFilm = path.join(journal.stagingPath, 'film.html');
     const stagedMeta = path.join(journal.stagingPath, 'project.json');
@@ -649,6 +682,7 @@ export function completeRecoveryJournal(
   const trackedBaselineShots = readCommitList(deps, [
     'ls-tree',
     '-r',
+    '-z',
     '--name-only',
     baselineCommit,
     '--',
@@ -780,8 +814,9 @@ export function completeRecoveryJournal(
     const ownedPaths = [
       ...new Set(['film.html', 'project.json', ...stagedShotFiles, ...deletedShots]),
     ];
-    deps.runGit(['add', '-A', '--', ...ownedPaths]);
-    if (deps.runGit(['status', '--porcelain', '--', ...ownedPaths])) {
+    const ownedSpecs = literalGitSpecs(ownedPaths);
+    deps.runGit(['add', '-A', '--', ...ownedSpecs]);
+    if (deps.runGitRaw(['status', '--porcelain', '-z', '--', ...ownedSpecs])) {
       deps.runGit([
         '-c',
         'user.name=Kator',
@@ -792,7 +827,7 @@ export function completeRecoveryJournal(
         '-m',
         recoveredCommitSubject(journal),
         '--',
-        ...ownedPaths,
+        ...ownedSpecs,
       ]);
     }
   }

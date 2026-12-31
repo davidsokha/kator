@@ -34,7 +34,13 @@ import {
 import { resolveContainedPath } from '../security.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
-import { completeRecoveryJournal, rollbackRecoveryJournal } from './rollback-recovery.js';
+import {
+  assertSupportedGitPaths,
+  completeRecoveryJournal,
+  literalGitSpecs,
+  readGitNullList,
+  rollbackRecoveryJournal,
+} from './rollback-recovery.js';
 import { selectionMatches } from '../audio-selection.js';
 import {
   keepSoundEffect,
@@ -120,10 +126,6 @@ function runGitRaw(projectDir: string, args: readonly string[]): string {
 
 function runGit(projectDir: string, args: readonly string[]): string {
   return runGitRaw(projectDir, args).trim();
-}
-
-function literalGitSpecs(paths: readonly string[]): string[] {
-  return paths.map((relPath) => `:(literal)${relPath}`);
 }
 
 /** Reads the current HEAD commit SHA directly from `.git` when possible to avoid a `git.exe` spawn. */
@@ -477,6 +479,7 @@ export class ProjectManager {
       const recoveryDeps = {
         projectDir: this.projectDir,
         runGit: (args: readonly string[]) => runGit(this.projectDir, args),
+        runGitRaw: (args: readonly string[]) => runGitRaw(this.projectDir, args),
         readGitBlobs: (specs: readonly string[]) => readGitBlobs(this.projectDir, specs),
         writeAtomicSync,
         getCheckpointCommit: (rev: string) =>
@@ -1309,20 +1312,11 @@ export class ProjectManager {
         throw new ServerOperationError('MISSING_ASSET', `Unknown checkpoint "${revisionId}"`, 404);
       }
 
-      const shotTreeList = runGit(this.projectDir, [
-        '-c',
-        'core.quotePath=false',
-        'ls-tree',
-        '-r',
-        '--name-only',
-        targetCp.gitCommitSha,
-        '--',
-        'shots',
-      ]);
-      const shotPaths = shotTreeList
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
+      const shotPaths = readGitNullList(
+        (args) => runGitRaw(this.projectDir, args),
+        ['ls-tree', '-r', '-z', '--name-only', targetCp.gitCommitSha, '--', 'shots'],
+        (message) => new ServerOperationError('UNRECONCILED_RECOVERY_STATE', message, 409),
+      );
       const filmSpec = `${targetCp.gitCommitSha}:film.html`;
       const metaSpec = `${targetCp.gitCommitSha}:project.json`;
       const shotSpecs = shotPaths.map((relPath) => `${targetCp.gitCommitSha}:${relPath}`);
@@ -1442,23 +1436,18 @@ export class ProjectManager {
       activeRevision: newRevision,
     };
     const nextMetadataJson = `${JSON.stringify(nextMetadata, null, 2)}\n`;
-    const prevTrackedShots = runGitRaw(this.projectDir, [
-      '-c',
-      'core.quotePath=false',
-      'ls-tree',
-      '-r',
-      '-z',
-      '--name-only',
-      'HEAD',
-      '--',
-      'shots',
-    ])
-      .split('\0')
-      .filter(Boolean);
+    const createPathError = (message: string) =>
+      new ServerOperationError('UNRECONCILED_RECOVERY_STATE', message, 409);
+    const prevTrackedShots = readGitNullList(
+      (args) => runGitRaw(this.projectDir, args),
+      ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'shots'],
+      createPathError,
+    );
     const prevTrackedShotSet = new Set(prevTrackedShots);
     const nextShotPaths = Object.keys(input.shotFiles).map((relPath) =>
       relPath.replaceAll('\\', '/'),
     );
+    assertSupportedGitPaths(nextShotPaths, createPathError);
     const nextShotPathSet = new Set(nextShotPaths);
     const shotsToDelete = input.replaceShotsDir
       ? prevTrackedShots.filter((relPath) => !nextShotPathSet.has(relPath))
