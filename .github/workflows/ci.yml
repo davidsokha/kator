@@ -16,7 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          # Depth 3 includes PR_BASE on stacked PRs whose merge ref builds on the parent PR's merge commit.
+          fetch-depth: 3
       - id: plan
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
