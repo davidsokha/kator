@@ -189,96 +189,98 @@ export function DiagnosticsSettings({
       <RuntimeResourceMonitor api={runtimeApi} />
       <div className="kator-settings__group">
         <h4 className="kator-settings__group-title">{t('settings.diagnostics.title')}</h4>
-        <div className="kator-settings__row">
-          <SwitchField
-            label={t('settings.diagnostics.localLabel')}
-            description={t('settings.diagnostics.localDesc')}
-            checked={bundle?.enabled ?? true}
-            disabled={bundle === null || busy}
-            onChange={(next) => void toggleEnabled(next)}
-          />
-        </div>
-        <div className="kator-settings__row">
-          <div className="kator-settings__row-copy">
-            <span className="kator-settings__row-label">
-              {t('settings.diagnostics.reportLabel')}
-            </span>
-            <span className="kator-muted">{storageSummary}</span>
-          </div>
-          <div className="kator-diagnostics__actions">
-            <Button
-              size="md"
-              variant="secondary"
+        <div className="kator-settings__card">
+          <div className="kator-settings__row">
+            <SwitchField
+              label={t('settings.diagnostics.localLabel')}
+              description={t('settings.diagnostics.localDesc')}
+              checked={bundle?.enabled ?? true}
               disabled={bundle === null || busy}
-              onClick={() => void openInspect()}
-            >
-              {t('settings.diagnostics.inspectBtn')}
-            </Button>
-            <Button
-              size="md"
-              variant="ghost"
-              disabled={
-                bundle === null ||
-                busy ||
-                (bundle.events.length === 0 && bundle.diskStorageBytes === 0)
-              }
-              onClick={() => setConfirmClearOpen(true)}
-            >
-              {t('settings.diagnostics.clearBtn')}
-            </Button>
+              onChange={(next) => void toggleEnabled(next)}
+            />
           </div>
-        </div>
-
-        {telemetry && api.setTelemetryLevel ? (
           <div className="kator-settings__row">
             <div className="kator-settings__row-copy">
               <span className="kator-settings__row-label">
-                {t('settings.diagnostics.telemetryLabel')}
+                {t('settings.diagnostics.reportLabel')}
               </span>
-              {telemetry.lockedByEnv ? (
-                <span className="kator-muted">
-                  {t('settings.diagnostics.telemetryLocked', {
-                    env: telemetry.envReason ?? 'DO_NOT_TRACK',
-                  })}
-                </span>
-              ) : (
-                <span className="kator-muted">
-                  {telemetryDescription}{' '}
-                  <a
-                    className="kator-diagnostics__learn-more"
-                    href="https://github.com/davidsokha/kator/blob/main/PRIVACY.md#optional-usage-and-reliability-telemetry"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {t('settings.diagnostics.telemetryLearnMore')}
-                  </a>
-                </span>
-              )}
+              <span className="kator-muted">{storageSummary}</span>
             </div>
-            <div className="kator-diagnostics__telemetry-controls">
+            <div className="kator-diagnostics__actions">
               <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => void openTelemetryPreview()}
-              >
-                {t('settings.diagnostics.telemetryPreviewBtn')}
-              </Button>
-              <Select
-                ariaLabel={t('settings.diagnostics.telemetryLabel')}
                 size="md"
-                value={telemetry.effectiveLevel}
-                disabled={busy || telemetry.lockedByEnv}
-                options={[
-                  { value: 'off' as const, label: t('settings.diagnostics.telemetryOff') },
-                  { value: 'basic' as const, label: t('settings.diagnostics.telemetryBasic') },
-                  { value: 'full' as const, label: t('settings.diagnostics.telemetryFull') },
-                ]}
-                onChange={(next) => void changeTelemetryLevel(next)}
-              />
+                variant="secondary"
+                disabled={bundle === null || busy}
+                onClick={() => void openInspect()}
+              >
+                {t('settings.diagnostics.inspectBtn')}
+              </Button>
+              <Button
+                size="md"
+                variant="ghost"
+                disabled={
+                  bundle === null ||
+                  busy ||
+                  (bundle.events.length === 0 && bundle.diskStorageBytes === 0)
+                }
+                onClick={() => setConfirmClearOpen(true)}
+              >
+                {t('settings.diagnostics.clearBtn')}
+              </Button>
             </div>
           </div>
-        ) : null}
+
+          {telemetry && api.setTelemetryLevel ? (
+            <div className="kator-settings__row">
+              <div className="kator-settings__row-copy">
+                <span className="kator-settings__row-label">
+                  {t('settings.diagnostics.telemetryLabel')}
+                </span>
+                {telemetry.lockedByEnv ? (
+                  <span className="kator-muted">
+                    {t('settings.diagnostics.telemetryLocked', {
+                      env: telemetry.envReason ?? 'DO_NOT_TRACK',
+                    })}
+                  </span>
+                ) : (
+                  <span className="kator-muted">
+                    {telemetryDescription}{' '}
+                    <a
+                      className="kator-diagnostics__learn-more"
+                      href="https://github.com/davidsokha/kator/blob/main/PRIVACY.md#optional-usage-and-reliability-telemetry"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {t('settings.diagnostics.telemetryLearnMore')}
+                    </a>
+                  </span>
+                )}
+              </div>
+              <div className="kator-diagnostics__telemetry-controls">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void openTelemetryPreview()}
+                >
+                  {t('settings.diagnostics.telemetryPreviewBtn')}
+                </Button>
+                <Select
+                  ariaLabel={t('settings.diagnostics.telemetryLabel')}
+                  size="md"
+                  value={telemetry.effectiveLevel}
+                  disabled={busy || telemetry.lockedByEnv}
+                  options={[
+                    { value: 'off' as const, label: t('settings.diagnostics.telemetryOff') },
+                    { value: 'basic' as const, label: t('settings.diagnostics.telemetryBasic') },
+                    { value: 'full' as const, label: t('settings.diagnostics.telemetryFull') },
+                  ]}
+                  onChange={(next) => void changeTelemetryLevel(next)}
+                />
+              </div>
+            </div>
+          ) : null}
+        </div>
 
         {error !== null ? <InlineError>{error}</InlineError> : null}
 

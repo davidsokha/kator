@@ -56,62 +56,69 @@ export function UploadsSettings({ api }: { readonly api: UploadsApi }) {
   return (
     <div className="kator-settings__group">
       <h4 className="kator-settings__group-title">{t('settings.uploads.title')}</h4>
-      <div className="kator-settings__row">
-        <div className="kator-settings__row-copy">
-          <span className="kator-settings__row-label">
-            {data
-              ? data.uploads.length === 0
-                ? t('settings.uploads.none')
-                : tPlural('settings.uploads.total', data.uploads.length, {
-                    size: formatBytes(data.totalBytes),
-                  })
-              : t('settings.uploads.title')}
-          </span>
-          <span className="kator-muted">{t('settings.uploads.hint')}</span>
+      <div className="kator-settings__card">
+        <div className="kator-settings__row">
+          <div className="kator-settings__row-copy">
+            <span className="kator-settings__row-label">
+              {data
+                ? data.uploads.length === 0
+                  ? t('settings.uploads.none')
+                  : tPlural('settings.uploads.total', data.uploads.length, {
+                      size: formatBytes(data.totalBytes),
+                    })
+                : t('settings.uploads.title')}
+            </span>
+            <span className="kator-muted">{t('settings.uploads.hint')}</span>
+          </div>
+          {unused.length > 1 ? (
+            <Button
+              size="md"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setTargets(unused)}
+            >
+              {t('settings.uploads.removeUnused', { size: size(unused) })}
+            </Button>
+          ) : null}
         </div>
-        {unused.length > 1 ? (
-          <Button size="md" variant="secondary" disabled={busy} onClick={() => setTargets(unused)}>
-            {t('settings.uploads.removeUnused', { size: size(unused) })}
-          </Button>
+        {error ? <InlineError>{error}</InlineError> : null}
+        {data && data.uploads.length > 0 ? (
+          <div className="kator-local-models">
+            {data.uploads.map((item) => (
+              <div key={item.id} className="kator-local-model">
+                <div className="kator-local-model__copy">
+                  <span className="kator-settings__row-label">{item.name}</span>
+                  <span className="kator-local-model__meta">
+                    {item.usedBy.length > 0
+                      ? t('settings.uploads.usedBy', { names: item.usedBy.join(', ') })
+                      : item.missingProjects.length > 0
+                        ? t('settings.uploads.projectMissing', {
+                            names: item.missingProjects.join(', '),
+                          })
+                        : t('settings.uploads.unused')}
+                  </span>
+                </div>
+                <div className="kator-local-model__actions">
+                  <span className="kator-local-model__size kator-num">
+                    {formatBytes(item.sizeBytes)}
+                  </span>
+                  {item.usedBy.length === 0 ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      aria-label={t('settings.uploads.removeNamed', { name: item.name })}
+                      onClick={() => setTargets([item])}
+                    >
+                      {t('settings.localAi.removeBtn')}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
         ) : null}
       </div>
-      {error ? <InlineError>{error}</InlineError> : null}
-      {data && data.uploads.length > 0 ? (
-        <div className="kator-local-models">
-          {data.uploads.map((item) => (
-            <div key={item.id} className="kator-local-model">
-              <div className="kator-local-model__copy">
-                <span className="kator-settings__row-label">{item.name}</span>
-                <span className="kator-local-model__meta">
-                  {item.usedBy.length > 0
-                    ? t('settings.uploads.usedBy', { names: item.usedBy.join(', ') })
-                    : item.missingProjects.length > 0
-                      ? t('settings.uploads.projectMissing', {
-                          names: item.missingProjects.join(', '),
-                        })
-                      : t('settings.uploads.unused')}
-                </span>
-              </div>
-              <div className="kator-local-model__actions">
-                <span className="kator-local-model__size kator-num">
-                  {formatBytes(item.sizeBytes)}
-                </span>
-                {item.usedBy.length === 0 ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={busy}
-                    aria-label={t('settings.uploads.removeNamed', { name: item.name })}
-                    onClick={() => setTargets([item])}
-                  >
-                    {t('settings.localAi.removeBtn')}
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : null}
       {/* Outside the settings dialog, whose own layout rules would apply to this one. */}
       {targets.length > 0
         ? createPortal(

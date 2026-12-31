@@ -170,7 +170,7 @@ describe('PR B tokens and CSS consistency', () => {
       /background-color:\s*var\(--kator-surface-base\)/,
     );
     expect(rule('.kator-settings__sidebar')).toMatch(
-      /background-color:\s*var\(--kator-surface-base\)/,
+      /background-color:\s*var\(--kator-surface-subtle\)/,
     );
     expect(rule('.kator-settings__nav-item:hover')).toMatch(
       /background-color:\s*var\(--kator-surface-hover\)/,
@@ -181,11 +181,34 @@ describe('PR B tokens and CSS consistency', () => {
     for (const selector of [
       '.kator-settings__row',
       '.kator-settings__card',
-      '.kator-provider-item',
       '.kator-local-model',
+      '.kator-provider-item',
+    ]) {
+      expect(rule(selector), selector).toMatch(/background-color:\s*transparent/);
+    }
+    for (const selector of [
+      '.kator-settings__row',
+      '.kator-settings__card',
+      '.kator-local-model',
+      '.kator-provider-list',
+      '.kator-provider-item',
+      '.kator-shortcuts dl',
+      ".chat-edit-mode [role='group']",
+      '.kator-runtime__process-list',
+    ]) {
+      expect(rule(selector), selector).toMatch(/border:\s*1px solid var\(--kator-border-subtle\)/);
+    }
+    for (const selector of [
+      '.kator-settings__card > .kator-settings__row + .kator-settings__row',
+      '.kator-settings__card > .kator-local-models:not(:first-child)',
+      '.kator-settings__card > .kator-local-models > .kator-local-model + .kator-local-model',
+      '.kator-provider-list > .kator-provider-item + .kator-provider-item',
+      '.kator-shortcuts__row + .kator-shortcuts__row',
+      '.chat-edit-mode .kator-btn + .kator-btn',
+      '.kator-runtime__process-row + .kator-runtime__process-row',
     ]) {
       expect(rule(selector), selector).toMatch(
-        /background-color:\s*var\(--kator-surface-elevated\)/,
+        /border-top:\s*1px solid var\(--kator-border-subtle\)/,
       );
     }
     for (const selector of ['.kator-provider-panel__code', '.kator-provider-row__icon']) {

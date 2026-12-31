@@ -12,7 +12,7 @@ export function ShortcutsSettings() {
       <div className="kator-shortcuts">
         {SHORTCUT_GROUPS.map((group) => (
           <section key={group} aria-label={t(`shortcuts.group.${group}`)}>
-            <h4 className="kator-section-label">{t(`shortcuts.group.${group}`)}</h4>
+            <h4 className="kator-settings__group-title">{t(`shortcuts.group.${group}`)}</h4>
             <dl>
               {EDITOR_SHORTCUTS.filter((item) => item.group === group).map((item) => (
                 <div key={item.id} className="kator-shortcuts__row">
