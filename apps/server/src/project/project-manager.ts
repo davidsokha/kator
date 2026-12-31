@@ -1344,6 +1344,20 @@ export class ProjectManager {
       const { metadata } = this.readState();
       this.assertReconciled(metadata.projectId);
 
+      const payloadHash = sha256Hex(canonicalJson({ restoreRevision: revisionId, requestId }));
+      const existingIdemp = this.store.getIdempotencyRecord(metadata.projectId, requestId);
+      if (existingIdemp) {
+        if (existingIdemp.payloadHash !== payloadHash) {
+          throw new ServerOperationError(
+            'IDEMPOTENCY_MISMATCH',
+            `Request id "${requestId}" already used with different payload`,
+            409,
+          );
+        }
+        const cached = JSON.parse(existingIdemp.responseJson) as AppliedMutationResult;
+        return { ...cached, deduplicated: true };
+      }
+
       if (expectedRevision !== undefined && expectedRevision !== metadata.activeRevision) {
         throw new ServerOperationError(
           'STALE_REVISION',
@@ -1406,7 +1420,7 @@ export class ProjectManager {
         authorKind: 'restore',
         sourceId: revisionId,
         requestId,
-        payloadHash: sha256Hex(canonicalJson({ restoreRevision: revisionId, requestId })),
+        payloadHash,
         summary: `Restored checkpoint ${revisionId}`,
       });
     });
