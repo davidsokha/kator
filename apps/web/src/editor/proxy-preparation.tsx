@@ -17,6 +17,10 @@ export interface ProxyPreparationApi {
 const PROXY_URL =
   /\/api\/projects\/[A-Za-z0-9._-]+\/media\/([A-Za-z0-9._-]+)\/proxy(?:\?([^#]*))?$/;
 const POLL_MS = 1000;
+const FIRST_POLL_MS = 100;
+
+/** A short clip is built in a moment, so the first questions come soon and later ones each second. */
+const pollDelay = (asked: number) => Math.min(POLL_MS, FIRST_POLL_MS * 2 ** asked);
 
 export interface ProxyTarget {
   /** One build per asset and audio choice, so a new audio track is a new build. */
@@ -130,13 +134,13 @@ export function useProxyPreparation(
           let status = await (first === 'prepare'
             ? apiRef.current?.prepare(target.assetId)
             : apiRef.current?.status(target.assetId));
-          while (status && !handle.stop) {
+          for (let asked = 0; status && !handle.stop; asked += 1) {
             // A status for another audio choice (it changed meanwhile) is never taken for this
             // one; the editor moves to the new choice's URL instead.
             if (status.audio !== undefined && status.audio !== target.audio) break;
             record(target.key, status);
             if (TERMINAL.has(status.state)) break;
-            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+            await new Promise((resolve) => setTimeout(resolve, pollDelay(asked)));
             if (handle.stop) break;
             status = await apiRef.current?.status(target.assetId);
           }
@@ -210,8 +214,8 @@ export function useProxyPreparation(
     void (async () => {
       try {
         let status = await api.prepare(next.assetId);
-        while (!stopped && !TERMINAL.has(status.state)) {
-          await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        for (let asked = 0; !stopped && !TERMINAL.has(status.state); asked += 1) {
+          await new Promise((resolve) => setTimeout(resolve, pollDelay(asked)));
           if (stopped) return;
           status = await api.status(next.assetId);
         }

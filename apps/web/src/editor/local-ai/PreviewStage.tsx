@@ -314,7 +314,7 @@ export function PreviewStage({
             title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
             onClick={onTogglePlay}
           >
-            {isPlaying ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+            {isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
           </IconButton>
           <IconButton
             variant="ghost"
@@ -336,7 +336,7 @@ export function PreviewStage({
           </IconButton>
         </div>
         <div className="kator-la-preview__mode">
-          <CaptionsIcon size={14} />
+          <CaptionsIcon size={16} />
           <Segmented
             ariaLabel="Preview audio and subtitles"
             size="sm"

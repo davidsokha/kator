@@ -77,7 +77,7 @@ Kator already has strong foundational ingredients: neutral dark/light color toke
   3. **Extended spacing:** `--kator-space-5` (`20px`), `--kator-space-6` (`24px`), `--kator-space-8` (`32px`) to eliminate `calc(1.5 * var(--kator-space-4))` (`24px`) and `calc(2 * var(--kator-space-4))` (`32px`) in `primitives.css` & `editor.css`.
   4. **Global overlay `z-index` scale:** `--kator-z-{overlay,popover,modal,toast}` for shared global overlays only — keep domain-specific timeline/preview internal stacking (`playhead`, `clip`, `trim`, `drop-target`, preview layers) local to `editor.css` (currently 23 hardcoded `z-index` declarations from `1` to `40`).
   5. **Motion tokens:** `--kator-duration-fast` (`120ms`), `--kator-duration-normal` (`160ms`), `--kator-ease-standard` — currently hardcoded `120ms`, `140ms`, `180ms`, `220ms`.
-  6. **Local token leakage:** `--kator-settings-rail` / `--kator-settings-active-page` (`editor.css:2691-2697`) and `--kator-modal-inset` / `--kator-modal-control-border` (`primitives.css:621-626`) are defined locally on component classes rather than in `tokens.css`.
+  6. **Local token leakage:** `--kator-settings-rail` / `--kator-settings-active-page` (`editor.css:2691-2697`) and `--kator-modal-inset` / `--kator-modal-control-border` (`primitives.css:621-626`) are defined locally on component classes rather than in `tokens.css`. *(Resolved 2026-12-31: `--kator-settings-rail` and `--kator-settings-active-page` were removed; Settings now references semantic surface tokens directly and `design-system.test.tsx` guards the elevation order.)*
 - **Intentional runtime variables (keep local to editor, not design tokens):** `--kator-slider-pct`, `--kator-cue-speaker`, `--kator-stage-ratio`, `--kator-stage-aspect`, `--kator-stage-px`, `--kator-caption-bottom`, `--kator-caption-color`, `--kator-caption-size`.
 
 ---
@@ -109,7 +109,7 @@ Kator already has strong foundational ingredients: neutral dark/light color toke
 
 ### 3.2 Icons ([`apps/web/src/ui/icons.tsx`](../apps/web/src/ui/icons.tsx))
 
-46 Phosphor icon wrappers (`bold` weight for UI, `fill` for transport) + `KatorMark`. **Inconsistency:** TSX callers pass 8 distinct sizes (`10, 12, 13, 14, 15, 16, 18, 28`), whereas [`docs/09-ux-ui-guidelines.md`](09-ux-ui-guidelines.md#L54) specifies `12, 16, 20, 24, 32/48`. Specifically, `13px`, `14px`, `15px`, `18px`, `28px` are non-standard sizes.
+46 Phosphor icon wrappers (`bold` weight for UI, `fill` for transport) + `KatorMark`. **Inconsistency:** TSX callers pass 8 distinct sizes (`10, 12, 13, 14, 15, 16, 18, 28`), whereas [`docs/09-ux-ui-guidelines.md`](09-ux-ui-guidelines.md#L54) specifies `12, 16, 20, 24, 32/48`. Specifically, `13px`, `14px`, `15px`, `18px`, `28px` are non-standard sizes. *(Resolved 2026-12-31: `IconProps['size']` now accepts only `12, 16, 20, 24, 32, 48`, all callers use the scale, and `design-system.test.tsx` guards it.)*
 
 ### 3.3 Missing canonical patterns (needed vs. out-of-scope)
 
