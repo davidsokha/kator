@@ -301,7 +301,7 @@ export function StartComposer({
         </div>
       </div>
       {agentKnown && !provider ? (
-        <Notice tone="neutral">
+        <Notice tone="neutral" className="kator-start__provider-notice">
           <div className="kator-start__composer-notice">
             <span>
               {t(
