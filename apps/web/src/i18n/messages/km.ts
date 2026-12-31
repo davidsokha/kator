@@ -1087,6 +1087,9 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'template.pack.darkText': 'អក្សរងងឹត',
   'template.pack.hint': 'បញ្ចូលជាក្រុមដែលអាចកែបាន។ ចុចពីរដងដើម្បីកែផ្នែកនីមួយៗ។',
   'template.pack.emptyNotice': 'សូមបញ្ចូលអត្ថបទចំណងជើងយ៉ាងហោចណាស់មួយបន្ទាត់។',
+  'template.changedExternally':
+    'ចំណងជើងនេះបានផ្លាស់ប្តូរនៅកន្លែងផ្សេង ខណៈពេលអ្នកកំពុងកែ។ សេចក្តីព្រាងរបស់អ្នកត្រូវបានរក្សាទុក។',
+  'template.loadLatest': 'ផ្ទុកតម្លៃថ្មីបំផុត',
 
   // Agent panel & chat
   'agent.panelAria': 'ផ្ទាំងភ្នាក់ងារ',

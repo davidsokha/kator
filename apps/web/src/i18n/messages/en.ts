@@ -1105,6 +1105,9 @@ export const EN_MESSAGES = {
   'template.pack.darkText': 'Dark text',
   'template.pack.hint': 'Added as an editable group. Double-click to adjust any piece.',
   'template.pack.emptyNotice': 'Enter at least one line of title text.',
+  'template.changedExternally':
+    'This title changed elsewhere while you were editing. Your draft was kept.',
+  'template.loadLatest': 'Load latest',
 
   // Agent panel & chat
   'agent.panelAria': 'Agent panel',
