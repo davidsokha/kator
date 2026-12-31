@@ -377,7 +377,7 @@ export function SettingsDialog({
         <div className="kator-settings">
         {isDesktopShell() ? (
           <div className="kator-modal-window-controls">
-            <DesktopWindowControls />
+            <DesktopWindowControls theme={resolvedTheme} />
           </div>
         ) : null}
           <aside className="kator-settings__sidebar">
