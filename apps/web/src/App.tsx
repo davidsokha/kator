@@ -1687,9 +1687,11 @@ export function App() {
       ({ projectId, activeRevision }) => client!.addSoundEffect(projectId, activeRevision, soundId),
       'That sound could not be added.',
     );
-    const plan = planPlaceSound(view, mediaId, frame, options);
+    const { waitForCommit, ...placeOptions } = options ?? {};
+    const plan = planPlaceSound(view, mediaId, frame, options ? placeOptions : undefined);
     if (!plan.ok) throw new Error(plan.reason);
-    enqueueEdit(plan.commands, 'edit');
+    if (waitForCommit) await enqueueEditAndWait(plan.commands);
+    else enqueueEdit(plan.commands, 'edit');
   }
 
   /**
@@ -2298,18 +2300,22 @@ export function App() {
     }
   }
 
+  function enqueueEditAndWait(commands: readonly EditCommand[]): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      enqueueEdit(commands, 'edit', undefined, (outcome) => {
+        if (outcome.ok) resolve();
+        else reject(outcome.error);
+      });
+    });
+  }
+
   /** Queues one manual edit; it shows at once and the server confirms it in the background. */
   function handleSubmitEdit(plan: PlannedEdit, options?: SubmitEditOptions): Promise<void> {
     if (!options?.waitForCommit) {
       enqueueEdit(plan.commands, 'edit');
       return Promise.resolve();
     }
-    return new Promise<void>((resolve, reject) => {
-      enqueueEdit(plan.commands, 'edit', undefined, (outcome) => {
-        if (outcome.ok) resolve();
-        else reject(outcome.error);
-      });
-    });
+    return enqueueEditAndWait(plan.commands);
   }
 
   function handleUndo() {

@@ -640,6 +640,243 @@ describe('edits show before the server answers', () => {
   });
 });
 
+describe('TemplateComposer acknowledgement through real App edit queue', () => {
+  async function openTitlePopover() {
+    Element.prototype.getAnimations ??= () => [];
+    render(<App />);
+    const trigger = await screen.findByRole('button', { name: 'Add title' });
+    fireEvent.click(trigger);
+    await screen.findByRole('button', { name: 'Insert at playhead' });
+  }
+
+  it('keeps single title form open with text on 409, deduplicates pending submit, disables inputs while keeping Cancel usable, and closes on retry commit', async () => {
+    await openTitlePopover();
+    const textInput = screen.getByLabelText('Title or subtitle text') as HTMLInputElement;
+    fireEvent.input(textInput, { target: { value: 'Episode One' } });
+    const submitBtn = screen.getByRole('button', {
+      name: 'Insert at playhead',
+    }) as HTMLButtonElement;
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    // Submit once and click again while deferred /commands is pending: inputs locked, Cancel enabled, no duplicate.
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(submitBtn.disabled).toBe(true);
+    expect(textInput.disabled).toBe(true);
+    expect(cancelBtn.disabled).toBe(false);
+    fireEvent.click(submitBtn);
+    expect(server.received).toHaveLength(1);
+    expect(screen.getByLabelText('Title or subtitle text')).toBeTruthy();
+
+    // 409 rolls back, re-enables editing, and preserves the user's input and error alert.
+    await server.release();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    const retryInput = screen.getByLabelText('Title or subtitle text') as HTMLInputElement;
+    expect(retryInput.value).toBe('Episode One');
+    expect(retryInput.disabled).toBe(false);
+    expect(
+      (screen.getByRole('button', { name: 'Insert at playhead' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Retry commits on HTTP 200 and closes the popover.
+    fireEvent.click(screen.getByRole('button', { name: 'Insert at playhead' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    await server.release();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Insert at playhead' })).toBeNull(),
+    );
+    expect(server.revision).toBe(2);
+  });
+
+  it('keeps title pack form open with inputs on 409 and closes only after retry commits', async () => {
+    await openTitlePopover();
+    fireEvent.click(screen.getByRole('combobox', { name: 'Title or subtitle style' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Sela opener', hidden: true }));
+    const primaryInput = (await screen.findByRole('textbox', {
+      name: 'Primary title text',
+    })) as HTMLInputElement;
+    fireEvent.input(primaryInput, { target: { value: 'សិល្បៈចម្លាក់' } });
+    const submitBtn = screen.getByRole('button', {
+      name: 'Insert at playhead',
+    }) as HTMLButtonElement;
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(submitBtn.disabled).toBe(true);
+    expect(primaryInput.disabled).toBe(true);
+    expect(cancelBtn.disabled).toBe(false);
+
+    await server.release();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    const retryPrimary = screen.getByRole('textbox', {
+      name: 'Primary title text',
+    }) as HTMLInputElement;
+    expect(retryPrimary.value).toBe('សិល្បៈចម្លាក់');
+    expect(retryPrimary.disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Insert at playhead' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    await server.release();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Insert at playhead' })).toBeNull(),
+    );
+    expect(server.revision).toBe(2);
+  });
+
+  it('waits for the combined title+whoosh /commands commit before closing', async () => {
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/sound-effect')) {
+        const soundMeta = {
+          ...metadata(server.rev),
+          assets: [
+            ...metadata(server.rev).assets,
+            {
+              assetId: 'asset-whoosh',
+              aliasPath: 'assets/originals/whoosh-low.wav',
+              locator: '/readonly/whoosh-low.wav',
+              sha256: 'b'.repeat(64),
+              duration: f(15),
+              codec: 'pcm_s16le',
+              readOnly: true,
+            },
+          ],
+        };
+        return json({
+          result: { metadata: soundMeta, document: parseFilmComposition(server.html, TB) },
+          importedIds: ['asset-whoosh'],
+          existingIds: [],
+          relinkedIds: [],
+          unreadable: [],
+          refusedLogos: [],
+          logosWithText: [],
+        });
+      }
+      return server.fetch(input, init);
+    });
+
+    await openTitlePopover();
+    fireEvent.input(screen.getByLabelText('Title or subtitle text'), {
+      target: { value: 'Whoosh Title' },
+    });
+    fireEvent.click(screen.getByRole('combobox', { name: 'How the title enters' }));
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Slide in from the right', hidden: true }),
+    );
+    fireEvent.click(await screen.findByRole('switch', { name: 'Add a soft whoosh' }));
+
+    server.refuseNextCode = 'STALE_REVISION';
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+
+    const submitBtn = screen.getByRole('button', {
+      name: 'Insert at playhead',
+    }) as HTMLButtonElement;
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(submitBtn.disabled).toBe(true);
+    expect(screen.getByLabelText('Title or subtitle text')).toBeTruthy();
+
+    await server.release();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Whoosh Title',
+    );
+  });
+
+  it('closes and resets the title composer draft across project switch while preserving same-project drafts', async () => {
+    let openName: 'one' | 'two' = 'one';
+    const proj2Html = serializeFilmComposition(parseFilmComposition(FILM, TB));
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    let proj2Commands = 0;
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/library/open')) {
+        const body = JSON.parse(String(init?.body)) as { path: string };
+        openName = body.path.endsWith('/two') ? 'two' : 'one';
+        return json({ projectId: openName === 'one' ? 'proj-1' : 'proj-2' });
+      }
+      if (url.endsWith('/api/library')) {
+        return json({
+          projectId: openName === 'one' ? 'proj-1' : 'proj-2',
+          projectPath: `/p/${openName}`,
+          projectsDir: '/p',
+          projects: ['one', 'two'].map((name) => ({
+            path: `/p/${name}`,
+            name,
+            openedAt: '2026-12-30T10:00:00Z',
+            available: true,
+          })),
+          backgroundAgents: [],
+        });
+      }
+      if (url.endsWith('/api/projects/proj-2') && (init?.method ?? 'GET') === 'GET') {
+        return json({
+          metadata: { ...metadata('rev-0001'), projectId: 'proj-2', name: 'Project Two' },
+          document: parseFilmComposition(proj2Html, TB),
+          checkpoints: [],
+          proposals: [],
+          sessions: [],
+          availableProviders: [],
+          unreconciledJournals: [],
+        });
+      }
+      if (url.endsWith('/api/projects/proj-2/commands')) {
+        proj2Commands += 1;
+        return json({ error: 'STALE_REVISION', message: 'unexpected' }, 409);
+      }
+      return server.fetch(input, init);
+    });
+
+    await openTitlePopover();
+    const textInput = screen.getByLabelText('Title or subtitle text') as HTMLInputElement;
+    fireEvent.input(textInput, { target: { value: 'Project One Secret' } });
+
+    // Same-project refresh must preserve the open composer draft.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Project One Secret',
+    );
+
+    // Switch to Project Two: composer must close so Project One's draft cannot leak or submit.
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }));
+    const projTwoBtn = await waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('.kator-start__project[title="/p/two"]');
+      if (!el) throw new Error('missing project two button');
+      return el;
+    });
+    fireEvent.click(projTwoBtn);
+    await screen.findByRole('button', { name: /Project Two/ });
+
+    expect(screen.queryByLabelText('Title or subtitle text')).toBeNull();
+    expect(proj2Commands).toBe(0);
+
+    // Re-opening Add title on Project Two must start clean with no carried-over text.
+    fireEvent.click(await screen.findByRole('button', { name: 'Add title' }));
+    const freshInput = (await screen.findByLabelText('Title or subtitle text')) as HTMLInputElement;
+    expect(freshInput.value).toBe('');
+  });
+});
+
 describe('changes made by a kator command', () => {
   it('shows them when the window is used again, without disturbing an edit being saved', async () => {
     await openProjectAndSelect('clip-01');

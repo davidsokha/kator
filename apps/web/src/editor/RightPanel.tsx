@@ -42,6 +42,7 @@ import type { WorkspaceDraft } from './clip-draft.js';
 import { StageSettings } from './StageSettings.js';
 import { TransitionSection } from './TransitionSection.js';
 import { TemplateComposer } from './TemplateComposer.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import { DrawnShapeSection } from './DrawnShapeSection.js';
 import { isDrawnShape } from './drawn-shape-planning.js';
 import { isSheet } from './picture-layout.js';
@@ -74,7 +75,8 @@ export interface RightPanelProps {
   /** Previews a change while a control is held, without saving it. */
   readonly onDraft?: ((draft: WorkspaceDraft | null) => void) | undefined;
   /** Saves a project-level edit, such as the stage size, through the timeline's edit path. */
-  readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  readonly onSubmitEdit?:
+    ((plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>) | undefined;
   /** Requests an edit of the selection as a whole, such as grouping it. */
   readonly onEditIntent?: ((intent: EditIntent) => void) | undefined;
   readonly onOpenGroup?: ((groupId: string) => void) | undefined;
@@ -340,7 +342,7 @@ const InspectorBody = memo(function InspectorBody({
         ) : clip.template && onSubmitEdit ? (
           <InspectorSection title={t('right.titleSection')}>
             <TemplateComposer
-              key={`${clip.id}:${JSON.stringify(clip.template.props ?? null)}`}
+              key={`${project.projectId}:${clip.id}:${JSON.stringify(clip.template.props ?? null)}`}
               project={project}
               clipId={clip.id}
               trackId={clip.trackId}
