@@ -476,7 +476,12 @@ const InspectorBody = memo(function InspectorBody({
 
   return (
     <div className="kator-inspector-stack">
-      <StageSettings project={project} onSubmitEdit={onSubmitEdit} disabled={editingDisabled} />
+      <StageSettings
+        key={project.projectId}
+        project={project}
+        onSubmitEdit={onSubmitEdit}
+        disabled={editingDisabled}
+      />
       <EmptyState title={t('right.nothingSelected')} description={t('right.nothingSelectedDesc')} />
     </div>
   );

@@ -1410,3 +1410,12 @@ Opening another project stopped the running turn, because the server held one pr
 - Under Full access, the window that sent the turn answers the same questions as in an open project. Applying the edit, and an export that waits for it, happen when the project is opened again. Tools that need the editor window are refused meanwhile.
 - Rename, remove and delete are refused while the agent works. Closing Kator stops every turn.
 - An outside agent still belongs to the open project and is disconnected on a switch.
+
+## Amendment 2026-12-31 — Holes in the picture, and one video per scene
+
+Owner report: timelines made by an agent show many gaps, and playback sometimes stutters. The gaps on the narration, title and sound tracks are pauses and are left alone; only the picture must be continuous.
+
+- `TIMELINE_GAP` now also names footage that is missing behind text. Text before the first footage, after the last, over a full-frame shape, or in a film without footage is not named. Gaps are judged by whether a frame of the film falls in them, so a single empty frame counts; it was ignored before and exported as black.
+- A gap of one or two frames that an agent's edit leaves is closed in the staged edit with a `trim` of the clip before it, if the source goes on that long. It is part of the proposal like any other command. Edits by a person are never changed.
+- Scenes that alternate between V1 and V2 were played by two videos each during an overlap: a layer, and the hidden standby for the cut. Three videos then decoded at once. The standby slot now shows the incoming clip from its start, so one video plays it all through and the cut changes nothing. `apps/web/e2e/alternating-scenes.e2e.ts` checks this, also across a pause. Frame times were not a usable measure on the shared test computer; the effect on the owner's computer is not measured.
+- Unchanged: playback that starts, or a seek that lands, inside an overlap still uses two videos for the incoming clip until the cut.

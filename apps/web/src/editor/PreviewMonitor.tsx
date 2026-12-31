@@ -247,6 +247,9 @@ interface StandbyClip {
   /** How solid the picture is at its first frame. */
   readonly opacity: number;
   readonly blend: ClipBlend | 'normal';
+  /** The clip once it is on screen, over or under the active one, before that one ends. */
+  readonly shown: ActivePreviewClip | null;
+  readonly onError: () => void;
 }
 
 function isMediaElementReadyForStart(el: HTMLMediaElement): boolean {
@@ -1040,7 +1043,21 @@ export function PreviewMonitor({
   }
   const standbySlot: 0 | 1 = activeSlot === 0 ? 1 : 0;
   let standbyInfo: StandbyClip | null = null;
-  if (isPlaying && isVideoClip && active && nextPrimaryVideoClip) {
+  // A next clip that overlaps the active one plays in the standby slot from its own start, so that
+  // one video shows it all through and nothing changes hands at the cut. Not when it was already on
+  // screen in a layer: then it stays there. A pause keeps it, and a seek starts over.
+  const joinedRef = useRef<{ clipId: string; seekVersion: number } | null>(null);
+  const shownNext = extraVisualClips.find((item) => item.clip.id === nextPrimaryVideoClip?.id);
+  const alreadyJoined =
+    joinedRef.current?.clipId === nextPrimaryVideoClip?.id &&
+    joinedRef.current?.seekVersion === seekVersion;
+  const nextOverlaps =
+    active !== null &&
+    nextPrimaryVideoClip !== null &&
+    rationalTimeToSeconds(nextPrimaryVideoClip.startTime) <
+      active.startSeconds + active.durationSeconds - 1e-6;
+  const joins = nextOverlaps && (shownNext ? alreadyJoined : isPlaying);
+  if ((isPlaying || (joins && shownNext)) && isVideoClip && active && nextPrimaryVideoClip) {
     const nextClip = nextPrimaryVideoClip;
     {
       const nextMedia = project?.media.find((item) => item.id === nextClip.mediaId);
@@ -1072,7 +1089,7 @@ export function PreviewMonitor({
             sounds.get(nextClip.id)?.muted ??
             Boolean(project?.tracks.find((track) => track.id === nextClip.trackId)?.muted),
           prerollStartSeconds: contiguous
-            ? Math.max(0, offsetSeconds - STANDBY_PREROLL_SECONDS * speed)
+            ? Math.max(0, (joins ? sourceInSec : offsetSeconds) - STANDBY_PREROLL_SECONDS * speed)
             : offsetSeconds,
           contiguous,
           frameStyle: framedPictureStyle(firstFrame, nextMedia, stage),
@@ -1082,10 +1099,14 @@ export function PreviewMonitor({
               ? 0
               : (firstFrame.look?.opacity ?? 100) / 100,
           blend: nextClip.blend ?? 'normal',
+          shown: (joins && shownNext) || null,
+          onError: () => handleLayerError(resolved),
         };
       }
     }
   }
+  const joinedClipId = joins ? standbyInfo?.clipId : undefined;
+  joinedRef.current = joinedClipId ? { clipId: joinedClipId, seekVersion } : null;
   const standbyRef = useRef<(StandbyClip & { readonly slot: 0 | 1 }) | null>(null);
   standbyRef.current = standbyInfo ? { ...standbyInfo, slot: standbySlot } : null;
   // The clip whose video was handed over at its cut by the playback loop. It is already playing at
@@ -1257,6 +1278,22 @@ export function PreviewMonitor({
   }
 
   /** A video's sound falls back from its preview file to the original, as its picture does. */
+  /** A layer or the prepared clip could not load its preview file: use the original instead. */
+  function handleLayerError(resolved: ReturnType<typeof resolveClipPreviewUrl>) {
+    const { previewUrl: failedUrl, usingProxy: isProxy, candidateProxyUrl: proxyUrl } = resolved;
+    if (!failedUrl || proxies.revalidate(failedUrl)) return;
+    if (!isProxy || proxyUrl !== failedUrl) return;
+    setFailedProxyUrls((prev) => {
+      if (prev.has(failedUrl)) return prev;
+      const next = new Set(prev);
+      if (next.size >= 64) {
+        const oldest = next.values().next().value;
+        if (oldest !== undefined) next.delete(oldest);
+      }
+      next.add(failedUrl);
+      return next;
+    });
+  }
   function handleSoundError(url: string) {
     const target = parseProxyUrl(url);
     if (!target || proxies.revalidate(url)) return;
@@ -1415,13 +1452,15 @@ export function PreviewMonitor({
       return;
     }
     if (element.paused) {
-      element.muted = true;
+      element.muted = !standby.shown || mutedRef.current || standby.shown.trackMuted;
       void element.play()?.catch(() => {});
       return;
     }
     const drift =
       ((element.currentTime - standby.offsetSeconds) / speed + remaining) / playbackRate;
-    const nudge = Math.min(1.5, Math.max(0.75, 1 - drift * 3));
+    // On screen, small errors are left alone: a rate that keeps changing is seen and heard.
+    const settled = standby.shown && Math.abs(drift) < HANDOFF_TOLERANCE_SECONDS / 2;
+    const nudge = settled ? 1 : Math.min(1.5, Math.max(0.75, 1 - drift * 3));
     setPlaybackRate(element, speed * playbackRate * nudge);
   }
 
@@ -1435,10 +1474,10 @@ export function PreviewMonitor({
     standby: StandbyClip & { readonly slot: 0 | 1 },
   ) {
     setPlaybackRate(incoming, standby.speed * playbackRate);
-    if (
-      Math.abs(incoming.currentTime - standby.offsetSeconds) >
-      HANDOFF_TOLERANCE_SECONDS * standby.speed
-    ) {
+    const ahead = (incoming.currentTime - standby.offsetSeconds) / standby.speed;
+    // On screen already, a little ahead is no reason to stop it for a seek: the clock follows it.
+    const slack = standby.shown && ahead > 0 ? 0.25 : HANDOFF_TOLERANCE_SECONDS;
+    if (Math.abs(ahead) > slack) {
       try {
         incoming.currentTime = clampMediaOffset(incoming, standby.offsetSeconds);
       } catch {
@@ -1446,8 +1485,12 @@ export function PreviewMonitor({
       }
     }
     incoming.muted = mutedRef.current || standby.muted;
-    setMediaGain(incoming, primaryGainRef.current);
-    incoming.style.zIndex = outgoing.style.zIndex;
+    if (!standby.shown) {
+      setMediaGain(incoming, primaryGainRef.current);
+      incoming.style.zIndex = outgoing.style.zIndex;
+      if (incoming.parentElement && outgoing.parentElement)
+        incoming.parentElement.style.zIndex = outgoing.parentElement.style.zIndex;
+    }
     incoming.style.opacity = '';
     incoming.classList.remove('kator-preview-video--standby');
     outgoing.style.opacity = '0';
@@ -1462,6 +1505,16 @@ export function PreviewMonitor({
     videoRef.current = incoming;
     handoffClipIdRef.current = standby.clipId;
   }
+
+  // The standby follows the picture; the playback loop only runs it while that plays.
+  const standbyShown = standbyInfo?.shown ?? null;
+  const standbyGain = standbyShown ? clipGain(standbyShown) : null;
+  useEffect(() => {
+    if (standbyGain !== null) setMediaGain(videoSlotRefs.current[standbySlot], standbyGain);
+  }, [standbyGain, standbySlot]);
+  useEffect(() => {
+    if (!isPlaying) videoSlotRefs.current[standbySlot]?.pause();
+  }, [isPlaying, standbySlot]);
 
   const activeVideoFrameIntervalSeconds =
     active?.media?.kind === 'video' &&
@@ -2260,7 +2313,10 @@ export function PreviewMonitor({
     projectDuration,
   ]);
 
-  const pictureLayers = inFixedOrder(extraVisualClips, upcomingVisualClips);
+  // One that plays in the standby slot has no second video here.
+  const pictureLayers = inFixedOrder(extraVisualClips, upcomingVisualClips).filter(
+    ({ item }) => item.clip.id !== joinedClipId,
+  );
   const drawPicture = (entry: ReturnType<typeof inFixedOrder>[number], index: number) => {
     const { item: layer, upcoming } = entry;
     const resolved = resolveClipPreviewUrl(
@@ -2297,21 +2353,7 @@ export function PreviewMonitor({
           volume={clipGain(layer)}
           pictureStyle={framedPictureStyle(layer.clip, layer.media, stage)}
           readLiveTimelineSeconds={readLiveTimelineSeconds}
-          onMediaError={(failedUrl) => {
-            if (proxies.revalidate(failedUrl)) return;
-            if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
-              setFailedProxyUrls((prev) => {
-                if (prev.has(failedUrl)) return prev;
-                const next = new Set(prev);
-                if (next.size >= 64) {
-                  const oldest = next.values().next().value;
-                  if (oldest !== undefined) next.delete(oldest);
-                }
-                next.add(failedUrl);
-                return next;
-              });
-            }
-          }}
+          onMediaError={() => handleLayerError(resolved)}
         />
         {layer.trackHidden || upcoming ? null : (
           <PictureMasks
@@ -2559,121 +2601,168 @@ export function PreviewMonitor({
                   </div>
                 ) : activePreviewUrl ? (
                   // Slots render in a fixed order: reordering would move a playing <video> in the DOM.
-                  <div className="kator-preview-group" style={primaryGroupStyle}>
+                  // Each has its own group, as both are on screen while one clip runs into the next.
+                  <>
                     {([0, 1] as const).map((slot) => {
                       if (slot !== activeSlot && !standbyInfo) return null;
                       if (slot !== activeSlot) {
+                        const shown = standbyInfo?.shown;
+                        const zIndex = shown ? (zOrder?.get(shown.clip.id) ?? 0) : undefined;
                         return (
-                          <video
+                          <div
                             key={`video-slot-${String(slot)}`}
-                            ref={slot === 0 ? setVideoSlot0 : setVideoSlot1}
-                            crossOrigin="anonymous"
-                            muted
-                            playsInline
-                            preload="auto"
-                            aria-hidden="true"
-                            data-preview-standby={standbyInfo?.clipId}
-                            className="kator-preview-video kator-preview-video--standby"
-                            style={{ ...standbyInfo?.frameStyle, opacity: 0, zIndex: 0 }}
-                          />
+                            className="kator-preview-group"
+                            aria-hidden={shown ? undefined : true}
+                            style={
+                              shown
+                                ? {
+                                    zIndex,
+                                    opacity: pictureOpacity(shown),
+                                    mixBlendMode: shown.clip.blend ?? 'normal',
+                                  }
+                                : { opacity: 0 }
+                            }
+                          >
+                            <video
+                              key="video"
+                              ref={slot === 0 ? setVideoSlot0 : setVideoSlot1}
+                              crossOrigin="anonymous"
+                              muted={!shown || muted || shown.trackMuted}
+                              playsInline
+                              preload="auto"
+                              aria-hidden="true"
+                              data-preview-standby={standbyInfo?.clipId}
+                              data-hidden={shown?.trackHidden ? 'true' : undefined}
+                              className={
+                                shown
+                                  ? 'kator-preview-video'
+                                  : 'kator-preview-video kator-preview-video--standby'
+                              }
+                              style={
+                                shown
+                                  ? {
+                                      ...framedPictureStyle(shown.clip, shown.media, stage),
+                                      zIndex,
+                                    }
+                                  : { ...standbyInfo?.frameStyle, opacity: 0, zIndex: 0 }
+                              }
+                              onError={standbyInfo?.onError}
+                            />
+                            {shown && !shown.trackHidden ? (
+                              <PictureMasks
+                                clip={shown.clip}
+                                media={shown.media}
+                                stage={stage}
+                                zIndex={zIndex ?? 0}
+                              />
+                            ) : null}
+                          </div>
                         );
                       }
                       return (
-                        <video
+                        <div
                           key={`video-slot-${String(slot)}`}
-                          ref={slot === 0 ? setVideoSlot0 : setVideoSlot1}
-                          crossOrigin="anonymous"
-                          // No thumbnail poster: browsers keep a poster up while a paused video sits on its
-                          // first frame, so the monitor would show a small sample of a later frame instead
-                          // of the frame at the playhead.
-                          muted={videoMuted}
-                          data-hidden={pictureHidden ? 'true' : undefined}
-                          playsInline
-                          preload={lowSpecProfile ? 'metadata' : 'auto'}
-                          className="kator-preview-video"
-                          style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
-                          onPlay={(event) => {
-                            const video = event.currentTarget;
-                            if (
-                              !video.seeking &&
-                              !seekScheduler.inFlight &&
-                              seekScheduler.pendingTarget === null
-                            ) {
-                              setPrimaryBuffering(false);
-                            }
-                            resumeSharedAudioContext();
-                          }}
-                          onWaiting={() => setPrimaryBuffering(true)}
-                          onSeeking={() => setPrimaryBuffering(true)}
-                          onLoadedData={() => setLoadedVideoUrl(mountedVideoUrl)}
-                          onCanPlay={(event) => {
-                            setLoadedVideoUrl(mountedVideoUrl);
-                            const video = event.currentTarget;
-                            if (
-                              !video.seeking &&
-                              !seekScheduler.inFlight &&
-                              seekScheduler.pendingTarget === null
-                            ) {
-                              setPrimaryBuffering(false);
-                            }
-                          }}
-                          onLoadedMetadata={(event) => {
-                            const video = event.currentTarget;
-                            if (video !== videoRef.current) return;
-                            seekScheduler.onLoadedMetadata(
-                              video,
-                              offsetRef.current,
-                              seekScheduler.generation,
-                            );
-                            if (masterPlaying && video.paused) {
-                              playMediaElement(video);
-                            }
-                          }}
-                          onSeeked={(event) => {
-                            const video = event.currentTarget;
-                            if (video !== videoRef.current) return;
-                            // Before the next seek begins: from then on there is no frame to copy.
-                            if (!isPlaying) copyPicture(video);
-                            const gen = seekScheduler.generation;
-                            const expectedSeekVersion = latestSeekVersionRef.current;
-                            seekScheduler.onSeeked(video, gen);
-                            if (
-                              !video.seeking &&
-                              !seekScheduler.inFlight &&
-                              seekScheduler.pendingTarget === null
-                            ) {
-                              setPrimaryBuffering(false);
-                            }
-                            if (awaitingCommittedFrame && !activeScrubTile) {
-                              window.requestAnimationFrame(() => {
-                                if (
-                                  seekScheduler.generation !== gen ||
-                                  latestSeekVersionRef.current !== expectedSeekVersion ||
-                                  video.dataset.firstFrame !== undefined
-                                ) {
-                                  return;
-                                }
-                                setAwaitingCommittedFrame(false);
-                              });
-                            }
-                          }}
-                          onEnded={() => {
-                            if (isPlaying) {
-                              advanceToNextClipOrStop();
-                            }
-                          }}
-                          onError={handleMediaError}
-                        />
+                          className="kator-preview-group"
+                          style={primaryGroupStyle}
+                        >
+                          <video
+                            key="video"
+                            ref={slot === 0 ? setVideoSlot0 : setVideoSlot1}
+                            crossOrigin="anonymous"
+                            // No thumbnail poster: browsers keep a poster up while a paused video sits on its
+                            // first frame, so the monitor would show a small sample of a later frame instead
+                            // of the frame at the playhead.
+                            muted={videoMuted}
+                            data-hidden={pictureHidden ? 'true' : undefined}
+                            playsInline
+                            preload={lowSpecProfile ? 'metadata' : 'auto'}
+                            className="kator-preview-video"
+                            style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
+                            onPlay={(event) => {
+                              const video = event.currentTarget;
+                              if (
+                                !video.seeking &&
+                                !seekScheduler.inFlight &&
+                                seekScheduler.pendingTarget === null
+                              ) {
+                                setPrimaryBuffering(false);
+                              }
+                              resumeSharedAudioContext();
+                            }}
+                            onWaiting={() => setPrimaryBuffering(true)}
+                            onSeeking={() => setPrimaryBuffering(true)}
+                            onLoadedData={() => setLoadedVideoUrl(mountedVideoUrl)}
+                            onCanPlay={(event) => {
+                              setLoadedVideoUrl(mountedVideoUrl);
+                              const video = event.currentTarget;
+                              if (
+                                !video.seeking &&
+                                !seekScheduler.inFlight &&
+                                seekScheduler.pendingTarget === null
+                              ) {
+                                setPrimaryBuffering(false);
+                              }
+                            }}
+                            onLoadedMetadata={(event) => {
+                              const video = event.currentTarget;
+                              if (video !== videoRef.current) return;
+                              seekScheduler.onLoadedMetadata(
+                                video,
+                                offsetRef.current,
+                                seekScheduler.generation,
+                              );
+                              if (masterPlaying && video.paused) {
+                                playMediaElement(video);
+                              }
+                            }}
+                            onSeeked={(event) => {
+                              const video = event.currentTarget;
+                              if (video !== videoRef.current) return;
+                              // Before the next seek begins: from then on there is no frame to copy.
+                              if (!isPlaying) copyPicture(video);
+                              const gen = seekScheduler.generation;
+                              const expectedSeekVersion = latestSeekVersionRef.current;
+                              seekScheduler.onSeeked(video, gen);
+                              if (
+                                !video.seeking &&
+                                !seekScheduler.inFlight &&
+                                seekScheduler.pendingTarget === null
+                              ) {
+                                setPrimaryBuffering(false);
+                              }
+                              if (awaitingCommittedFrame && !activeScrubTile) {
+                                window.requestAnimationFrame(() => {
+                                  if (
+                                    seekScheduler.generation !== gen ||
+                                    latestSeekVersionRef.current !== expectedSeekVersion ||
+                                    video.dataset.firstFrame !== undefined
+                                  ) {
+                                    return;
+                                  }
+                                  setAwaitingCommittedFrame(false);
+                                });
+                              }
+                            }}
+                            onEnded={() => {
+                              if (isPlaying) {
+                                advanceToNextClipOrStop();
+                              }
+                            }}
+                            onError={handleMediaError}
+                          />
+                          {primaryMasks}
+                        </div>
                       );
                     })}
-                    <canvas
-                      ref={heldFrameRef}
-                      className="kator-preview-held-frame"
-                      data-hidden={pictureHidden ? 'true' : undefined}
-                      aria-hidden="true"
-                    />
-                    {primaryMasks}
-                  </div>
+                    <div className="kator-preview-held" style={primaryGroupStyle}>
+                      <canvas
+                        ref={heldFrameRef}
+                        className="kator-preview-held-frame"
+                        data-hidden={pictureHidden ? 'true' : undefined}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </>
                 ) : active?.clip.missing ? (
                   <>
                     <StatusBadge

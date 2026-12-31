@@ -719,6 +719,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'stage.widthAria': 'ទទឹងផ្ទាំងគិតជាភីកសែល',
   'stage.heightAria': 'កម្ពស់ផ្ទាំងគិតជាភីកសែល',
   'stage.unitPx': 'px',
+  'stage.changedExternally':
+    'ទំហំផ្ទាំងវីដេអូបានផ្លាស់ប្តូរនៅកន្លែងផ្សេង ខណៈពេលអ្នកកំពុងកែ។ សេចក្តីព្រាងរបស់អ្នកត្រូវបានរក្សាទុក សូមចុច Escape ដើម្បីផ្ទុកទំហំថ្មីបំផុត។',
 
   // Clip inspector & audio tracks
   'inspector.position': 'ទីតាំង និងទំហំ',
