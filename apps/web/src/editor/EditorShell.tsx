@@ -80,6 +80,7 @@ import { DesktopWindowControls } from './DesktopWindowControls.js';
 import { isDesktopShell, onNativeDrop } from '../desktop-native.js';
 import { getDesktopBridge } from '../desktop-native.js';
 import { useDesktopUpdate, type DesktopUpdate, type UpdateStatus } from '../desktop-update.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import type { PreviewStorageApi } from './PreviewStorageSettings.js';
 import { ModelDownloadButton } from './ModelDownloadButton.js';
 import { UpdateButton } from './UpdateButton.js';
@@ -243,8 +244,9 @@ export interface EditorShellProps {
   readonly canRedo?: boolean | undefined;
   readonly onUndo?: (() => void) | undefined;
   readonly onRedo?: (() => void) | undefined;
-  /** Sends a manual edit through the server's command path; resolves after the refresh. */
-  readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  /** Sends a manual edit through the server's command path; waits for commit only when requested. */
+  readonly onSubmitEdit?:
+    ((plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>) | undefined;
   /** Makes a picture of a video frame and holds it on the timeline. Rejects with the reason. */
   readonly onFreezeFrame?: ((request: FreezeFrameRequest) => Promise<void>) | undefined;
   readonly soundLibrary?: SoundLibraryApi | undefined;
@@ -2031,18 +2033,21 @@ export function EditorShell({
   const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled && !previewProject;
   /** Sends an edit planned on the whole film, also while a group is open. */
   const submitFilmEdit = useCallback(
-    (plan: PlannedEdit) => {
+    (plan: PlannedEdit, options?: SubmitEditOptions) => {
       setEditNotice(null);
-      return onSubmitEdit ? onSubmitEdit(plan) : Promise.resolve();
+      if (onSubmitEdit) return onSubmitEdit(plan, options);
+      return options?.waitForCommit
+        ? Promise.reject(new Error('No project is open to save this edit.'))
+        : Promise.resolve();
     },
     [onSubmitEdit],
   );
   const submitEdit = useCallback(
-    (plan: PlannedEdit) => {
+    (plan: PlannedEdit, options?: SubmitEditOptions) => {
       const aimed = project ? inOpenGroup(project, plan) : plan;
-      if (aimed.ok) return submitFilmEdit(aimed);
+      if (aimed.ok) return submitFilmEdit(aimed, options);
       setEditNotice(aimed.reason);
-      return Promise.resolve();
+      return options?.waitForCommit ? Promise.reject(new Error(aimed.reason)) : Promise.resolve();
     },
     [project, submitFilmEdit],
   );
@@ -2176,6 +2181,7 @@ export function EditorShell({
         volume: 50,
         alongside,
         groupId: openGroupIdRef.current,
+        waitForCommit: true,
       });
     },
     [soundLibrary],
@@ -2231,7 +2237,8 @@ export function EditorShell({
   const atPlayheadRef = useRef(atPlayhead);
   atPlayheadRef.current = atPlayhead;
   const submitInspectorEdit = useCallback(
-    (plan: PlannedEdit) => submitEdit(atPlayheadRef.current(plan)),
+    (plan: PlannedEdit, options?: SubmitEditOptions) =>
+      submitEdit(atPlayheadRef.current(plan), options),
     [submitEdit],
   );
   const [clipEditing] = useState<ClipEditHandlers>(() => ({
@@ -2728,6 +2735,12 @@ export function EditorShell({
 
   const [openMarkerId, setOpenMarkerId] = useState<string | null>(null);
   const [freezing, setFreezing] = useState(false);
+  const freezingOpRef = useRef<object | null>(null);
+  useEffect(() => {
+    freezingOpRef.current = null;
+    setFreezing(false);
+    afterEditRef.current = null;
+  }, [project?.projectId]);
   const runEditIntent = (intent: EditIntent) => {
     afterEditRef.current = null;
     if (
@@ -2766,6 +2779,8 @@ export function EditorShell({
         return;
       }
       const { newClipId } = chosen.request;
+      const op = {};
+      freezingOpRef.current = op;
       setEditNotice(null);
       setFreezing(true);
       afterEditRef.current = {
@@ -2774,10 +2789,16 @@ export function EditorShell({
       };
       void onFreezeFrame(chosen.request)
         .catch((error: unknown) => {
+          if (freezingOpRef.current !== op) return;
           afterEditRef.current = null;
           setEditNotice(describeEditError(error instanceof Error ? error.message : String(error)));
         })
-        .finally(() => setFreezing(false));
+        .finally(() => {
+          if (freezingOpRef.current === op) {
+            freezingOpRef.current = null;
+            setFreezing(false);
+          }
+        });
       return;
     }
     if (

@@ -1091,6 +1091,9 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'template.pack.darkText': 'អក្សរងងឹត',
   'template.pack.hint': 'បញ្ចូលជាក្រុមដែលអាចកែបាន។ ចុចពីរដងដើម្បីកែផ្នែកនីមួយៗ។',
   'template.pack.emptyNotice': 'សូមបញ្ចូលអត្ថបទចំណងជើងយ៉ាងហោចណាស់មួយបន្ទាត់។',
+  'template.changedExternally':
+    'ចំណងជើងនេះបានផ្លាស់ប្តូរនៅកន្លែងផ្សេង ខណៈពេលអ្នកកំពុងកែ។ សេចក្តីព្រាងរបស់អ្នកត្រូវបានរក្សាទុក។',
+  'template.loadLatest': 'ផ្ទុកតម្លៃថ្មីបំផុត',
 
   // Agent panel & chat
   'agent.panelAria': 'ផ្ទាំងភ្នាក់ងារ',
@@ -1304,8 +1307,21 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'captions.version': 'កំណែចំណងជើងរង',
   'captions.original': 'អត្ថបទដើម',
   'captions.translated': 'អត្ថបទបកប្រែ',
+  'captions.versionLockedOriginal': 'អក្សររត់ដែលជាប់សោនឹងត្រូវផ្លាស់ប្តូរ ពេលប្តូរទៅអត្ថបទដើម។',
+  'captions.versionLockedTranslated': 'អក្សររត់ដែលជាប់សោនឹងត្រូវផ្លាស់ប្តូរ ពេលប្តូរទៅអត្ថបទបកប្រែ។',
+  'captions.versionConflictedOriginal': 'សូមដោះស្រាយសេចក្តីព្រាងអក្សររត់ដែលមានជម្លោះសិន មុននឹងប្តូរទៅអត្ថបទដើម។',
+  'captions.versionConflictedTranslated':
+    'សូមដោះស្រាយសេចក្តីព្រាងអក្សររត់ដែលមានជម្លោះសិន មុននឹងប្តូរទៅអត្ថបទបកប្រែ។',
+  'captions.replaceLocked': 'សូមដោះសោអក្សររត់ដែលជាប់សោសិន មុននឹងជំនួស។',
+  'captions.replaceLockedMatches': 'សូមដោះសោអក្សររត់ដែលត្រូវគ្នានិងជាប់សោសិន មុននឹងជំនួស។',
+  'captions.replaceConflictedMatches':
+    'សូមដោះស្រាយសេចក្តីព្រាងអក្សររត់ដែលមានជម្លោះសិន មុននឹងជំនួសបន្ទាត់ដែលត្រូវគ្នា។',
   'captions.sendScope': 'បកប្រែនឹងផ្ញើ {count} បន្ទាត់ទៅ {model}។',
   'captions.staleTranslation': 'ចំណងជើងរងបានផ្លាស់ប្តូរ។ សូមបកប្រែម្តងទៀត។',
+  'captions.staleTranslationLocked':
+    'អក្សររត់មួយក្នុងការបកប្រែនេះត្រូវបានចាក់សោ។ សូមបោះបង់ការមើលជាមុននេះ ហើយបកប្រែម្តងទៀត។',
+  'captions.staleTranslationConflicted':
+    'សូមដោះស្រាយសេចក្តីព្រាងអក្សររត់ដែលមានជម្លោះសិន មុននឹងអនុវត្តការបកប្រែនេះ។',
   'captions.incompleteTranslation': 'ការបកប្រែមានបន្ទាត់ខ្វះ ឬលើស។',
   'captions.translateToKhmer': 'បកប្រែជាខ្មែរ',
   'captions.translateToEnglish': 'បកប្រែជាអង់គ្លេស',
@@ -1702,6 +1718,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'captions.header.speed': 'ល្បឿន',
   'captions.noSearchMatches': 'គ្មានបន្ទាត់ណាមានអត្ថបទនោះទេ។',
   'captions.cue.badTime': 'សូមសរសេរពេលវេលាជានាទី និងវិនាទី ដូចជា 1:24.50។',
+  'captions.cue.changedExternally':
+    'អក្សររត់នេះបានផ្លាស់ប្តូរនៅកន្លែងផ្សេង ខណៈពេលអ្នកកំពុងកែ។ សេចក្តីព្រាងរបស់អ្នកត្រូវបានរក្សាទុក សូមចុច Escape ដើម្បីផ្ទុកតម្លៃថ្មីបំផុត។',
   'captions.cue.stopAria': 'បញ្ឈប់អក្សររត់ {index}',
   'captions.cue.playAria': 'ចាក់អក្សររត់ {index}',
   'captions.cue.startAria': 'ពេលចាប់ផ្ដើមអក្សររត់ {index}',
@@ -1715,6 +1733,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
     'លឿនពេកសម្រាប់អាន៖ {speed} តួក្នុងមួយវិនាទី។ គួររក្សា {max} ឬតិចជាងនេះ៖ កាត់បន្ថយអត្ថបទ ឬពង្រីករយៈពេលបង្ហាញ។',
   'captions.cue.speedTitle': '{speed} តួក្នុងមួយវិនាទី',
   'captions.cue.tooFastSr': ' លឿនពេកសម្រាប់អាន',
+  'captions.cue.lockedSr': ' ជាប់សោ',
+  'captions.cue.lockedTitle': 'អក្សររត់នេះជាប់សោ។ សូមដោះសោដើម្បីកែ ឬលុប។',
   'captions.cue.overlapNotice': 'ត្រួតលើអក្សររត់បន្ទាប់ ដូច្នេះទាំងពីរនឹងត្រូវបង្ហាញព្រមគ្នា។',
 
   // Transcript panel body
@@ -1759,6 +1779,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.filterAll': 'ទាំងអស់ {count}',
   'transcript.filterTodo': 'មិនទាន់ពិនិត្យ {count}',
   'transcript.filterSkipped': 'បានរំលង {count}',
+  'transcript.filterInTimeline': 'លើបន្ទាត់ពេល {count}',
   'transcript.deleteAria': 'លុបប្រតិចារឹក {source}',
   'transcript.deleteBtn': 'លុបប្រតិចារឹក',
   'transcript.deleteTitle': 'លុបប្រតិចារឹកឬ?',
@@ -1776,6 +1797,9 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.cue.resetBtn': 'កំណត់ឡើងវិញ',
   'transcript.showMore': 'បង្ហាញ {shown} ទៀតក្នុងចំណោម {remaining}',
   'transcript.nothingHere': 'គ្មានទិន្នន័យនៅទីនេះ។',
+  'transcript.nothingOnTimeline': 'ប្រភពនេះមិនទាន់នៅលើបន្ទាត់ពេលទេ។',
+  'transcript.nothingInPlacedClips': 'គ្មានបន្ទាត់ណាត្រួតលើឈុតនៅលើបន្ទាត់ពេលទេ។',
+  'transcript.showAllLines': 'បង្ហាញបន្ទាត់ទាំងអស់',
   'transcript.readAgainToAdd': 'សូមអានប្រតិចារឹកម្តងទៀតដើម្បីបន្ថែមបន្ទាត់។',
   'transcript.putVideoOnTimeline': 'ដាក់វីដេអូនេះលើបន្ទាត់ពេលដើម្បីបន្ថែមអក្សររត់។',
   'transcript.whereItPlays': 'កន្លែងដែលវាចាក់',

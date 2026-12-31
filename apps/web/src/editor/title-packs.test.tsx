@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TITLE_PACK_DEFAULTS } from '@kator/core';
 import type { PlannedEdit } from './edit-planning.js';
@@ -194,7 +194,7 @@ describe('title pack planning & composer UI', () => {
     expect(screen.queryByRole('option', { name: 'Still Water location' })).toBeNull();
   });
 
-  it('supports wave-two packs with contextual labels, safe missing-field collapse, and atomic groups', () => {
+  it('supports wave-two packs with contextual labels, safe missing-field collapse, and atomic groups', async () => {
     const plans: PlannedEdit[] = [];
     const onSubmitEdit = vi.fn((plan: PlannedEdit) => {
       plans.push(plan);
@@ -222,6 +222,8 @@ describe('title pack planning & composer UI', () => {
     const attrib = screen.getByRole('textbox', { name: 'Optional verse attribution' });
     fireEvent.input(attrib, { target: { value: '' } });
     fireEvent.click(submit);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submit.disabled).toBe(false));
     const verseApplies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
     expect(
       verseApplies.some((c) => c.kind === 'applyTemplate' && c.props['shape'] === 'line'),
@@ -242,6 +244,8 @@ describe('title pack planning & composer UI', () => {
     expect(roleInput.value).toBe('ជាងចម្លាក់ថ្ម · SIEM REAP');
     fireEvent.input(roleInput, { target: { value: '' } });
     fireEvent.click(submit);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(submit.disabled).toBe(false));
     const creditApplies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
     expect(
       creditApplies.some((c) => c.kind === 'applyTemplate' && c.props['shape'] === 'rectangle'),
@@ -262,6 +266,7 @@ describe('title pack planning & composer UI', () => {
     expect(placeInput.value).toBe('កំពង់ឆ្នាំង');
     expect(metaInput.value).toBe('Kampong Chhnang · ២០២៦');
     fireEvent.click(submit);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(3));
     const locApplies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
     expect(
       locApplies.every((c) => c.kind === 'applyTemplate' && c.templateId === 'free_text'),
@@ -269,7 +274,7 @@ describe('title pack planning & composer UI', () => {
     expect(plans.at(-1)!.commands.at(-1)?.kind).toBe('makeGroup');
   });
 
-  it('exposes Wave 3 lower-third fields, full place string, and missing-role collapse', () => {
+  it('exposes Wave 3 lower-third fields, full place string, and missing-role collapse', async () => {
     const plans: PlannedEdit[] = [];
     const onSubmitEdit = vi.fn((plan: PlannedEdit) => {
       plans.push(plan);
@@ -284,12 +289,14 @@ describe('title pack planning & composer UI', () => {
       />,
     );
     const styleCombo = screen.getByRole('combobox', { name: 'Title or subtitle style' });
-    const submit = screen.getByRole('button', { name: 'Insert at playhead' });
+    const submit = screen.getByRole('button', { name: 'Insert at playhead' }) as HTMLButtonElement;
 
     // LT-01: bare documentary interview (zero shapes, bold role)
     fireEvent.click(styleCombo);
     fireEvent.click(screen.getByRole('option', { name: 'Still Water interview' }));
     fireEvent.click(submit);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submit.disabled).toBe(false));
     const lt01Applies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
     expect(
       lt01Applies.every((c) => c.kind === 'applyTemplate' && c.templateId === 'free_text'),
@@ -308,6 +315,8 @@ describe('title pack planning & composer UI', () => {
     }) as HTMLInputElement;
     fireEvent.input(roleInput, { target: { value: '' } });
     fireEvent.click(submit);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(submit.disabled).toBe(false));
     const lt02Applies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
     expect(
       lt02Applies.some((c) => c.kind === 'applyTemplate' && c.props['shape'] === 'rectangle'),
@@ -322,6 +331,7 @@ describe('title pack planning & composer UI', () => {
     }) as HTMLInputElement;
     fireEvent.input(spRole, { target: { value: '' } });
     fireEvent.click(submit);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(3));
     const lt03Applies = plans.at(-1)!.commands.filter((c) => c.kind === 'applyTemplate');
     expect(lt03Applies.some((c) => c.kind === 'applyTemplate' && c.props['text'] === '·')).toBe(
       false,

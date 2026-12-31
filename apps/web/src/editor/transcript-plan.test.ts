@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { CaptionCue } from '@kator/contracts';
 import { createRationalTime, type EffectiveCue } from '@kator/core';
 import { planAddTranscriptCaptions } from './edit-planning.js';
-import { planTranscriptApplication, transcriptPlacements } from './transcript-plan.js';
+import {
+  cueIntersectsPlacements,
+  planTranscriptApplication,
+  transcriptPlacements,
+} from './transcript-plan.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const ms = (value: number) => createRationalTime(String(value), 1000, 1);
@@ -139,6 +143,116 @@ describe('transcriptPlacements', () => {
     // Source zero for the clip's own length: 90 frames.
     expect(placement!.sourceOut).toEqual(expect.objectContaining({ ticks: '90' }));
   });
+
+  it('uses explicit source bounds for speed-adjusted clips and preserves fixture fallback', () => {
+    const p = project({
+      clips: [
+        {
+          id: 'fast-explicit',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Fast',
+          startTime: frames(0),
+          durationTime: frames(150), // 5s on timeline at 2x playing source 10s..20s
+          sourceIn: frames(300),
+          sourceOut: frames(600),
+          speed: 2,
+          locked: false,
+          missing: false,
+        },
+        {
+          id: 'slow-explicit',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Slow',
+          startTime: frames(150),
+          durationTime: frames(300), // 10s on timeline at 0.5x playing source 30s..35s
+          sourceIn: frames(900),
+          sourceOut: frames(1050),
+          speed: 0.5,
+          locked: false,
+          missing: false,
+        },
+        {
+          id: 'fixture-no-source-out',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Fixture',
+          startTime: frames(450),
+          durationTime: frames(300), // canonical film.html always sets #t=start,end; fallback stays durationTime
+          speed: 2,
+          locked: false,
+          missing: false,
+        },
+      ],
+    });
+    const [fast, slow, fixture] = transcriptPlacements(p, 'm1');
+    // Fast clip covers source 10s..20s (not 10s..15s).
+    expect(cueIntersectsPlacements(ms(19_000), ms(20_000), [fast!])).toBe(true);
+    expect(cueIntersectsPlacements(ms(20_000), ms(21_000), [fast!])).toBe(false);
+    // Slow clip covers source 30s..35s (not 30s..40s).
+    expect(cueIntersectsPlacements(ms(34_900), ms(35_000), [slow!])).toBe(true);
+    expect(cueIntersectsPlacements(ms(35_000), ms(35_500), [slow!])).toBe(false);
+    // Persistent caption application and fixture fallback remain unchanged.
+    expect(fixture!.sourceOut).toEqual(expect.objectContaining({ ticks: '300' }));
+    const fastApp = apply(
+      p,
+      [
+        effective('in-fast', 14_000, 16_000, 'inside 2x'),
+        effective('after-fast', 20_000, 21_000, 'outside 2x'),
+      ],
+      ['fast-explicit'],
+    );
+    expect(fastApp.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['inside 2x', 2000, 3000],
+    ]);
+    const fixtureApp = apply(
+      p,
+      [
+        effective('in-fixture', 8_000, 9_000, 'in fixture'),
+        effective('after-fixture', 11_000, 12_000, 'past durationTime'),
+      ],
+      ['fixture-no-source-out'],
+    );
+    expect(fixtureApp.result.cues?.map((cue) => cue.text)).toEqual(['in fixture']);
+  });
+});
+
+describe('cueIntersectsPlacements', () => {
+  it('uses half-open [start, end) boundaries and ignores touching or invalid cues', () => {
+    const placements = transcriptPlacements(project(), 'm1'); // source 10s..20s
+    expect(cueIntersectsPlacements(ms(9_000), ms(10_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(20_000), ms(21_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(9_999), ms(10_001), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(19_999), ms(20_001), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(10_000), ms(10_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(12_000), ms(11_000), placements)).toBe(false);
+    expect(cueIntersectsPlacements(ms(12_000), ms(13_000), [])).toBe(false);
+  });
+
+  it('matches cues overlapping any placement of a repeated source', () => {
+    const p = project({
+      clips: [
+        ...project().clips, // 10s..20s
+        {
+          id: 'c2',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Ep 1 later',
+          startTime: frames(300),
+          durationTime: frames(300),
+          sourceIn: frames(50_400), // 28:00
+          sourceOut: frames(51_300), // 28:30
+          locked: false,
+          missing: false,
+        },
+      ],
+    });
+    const placements = transcriptPlacements(p, 'm1');
+    expect(cueIntersectsPlacements(ms(15_000), ms(16_000), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(1_683_000), ms(1_685_000), placements)).toBe(true);
+    expect(cueIntersectsPlacements(ms(600_000), ms(602_000), placements)).toBe(false);
+  });
 });
 
 describe('planTranscriptApplication', () => {
@@ -152,6 +266,102 @@ describe('planTranscriptApplication', () => {
       ['inside', 2000, 3000],
     ]);
     expect(plan.skipped).toEqual([{ cueId: 'b', clipId: null, reason: 'outside-clips' }]);
+  });
+
+  it('does not count a one-frame touch against an existing caption as an overlap fit', () => {
+    const existingProject = project({
+      clips: [
+        ...project().clips,
+        {
+          id: 'ex1',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Existing',
+          startTime: ms(1000),
+          durationTime: ms(1000),
+          locked: false,
+          missing: false,
+          caption: { startMs: 1000, endMs: 2000, text: 'Existing' },
+        },
+      ],
+    });
+    const planned = apply(existingProject, [effective('a', 11_967, 13_000, 'Touching')]);
+    expect(planned.autoFitted).toBe(0);
+    expect(planned.autoSkipped).toBe(0);
+    expect(planned.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['Existing', 1000, 2000],
+      ['Touching', 2000, 3000],
+    ]);
+  });
+
+  it('does not count a trim on a cue that is subsequently skipped to fit timing', () => {
+    const existingProject = project({
+      clips: [
+        ...project().clips,
+        {
+          id: 'ex1',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Existing',
+          startTime: ms(1000),
+          durationTime: ms(500),
+          locked: false,
+          missing: false,
+          caption: { startMs: 1000, endMs: 1500, text: 'Existing' },
+        },
+      ],
+    });
+    // b (1400..1800) is trimmed against ex1 first, then skipped against c (1520..1850).
+    const planned = apply(existingProject, [
+      effective('b', 11_400, 11_800, 'B'),
+      effective('c', 11_520, 11_850, 'C'),
+    ]);
+    expect(planned.autoFitted).toBe(0);
+    expect(planned.autoSkipped).toBe(1);
+    expect(planned.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['Existing', 1000, 1500],
+      ['C', 1500, 1866],
+    ]);
+  });
+
+  it('counts two genuine trims on one surviving cue as two overlap adjustments', () => {
+    const existingProject = project({
+      clips: [
+        ...project().clips,
+        {
+          id: 'ex1',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Existing',
+          startTime: ms(1000),
+          durationTime: ms(400),
+          locked: false,
+          missing: false,
+          caption: { startMs: 1000, endMs: 1400, text: 'Existing' },
+        },
+      ],
+    });
+    // b (1200..2200) is trimmed at start by ex1 (1000..1400) AND at end by c (1900..2500).
+    const planned = apply(existingProject, [
+      effective('b', 11_200, 12_200, 'B'),
+      effective('c', 11_900, 12_500, 'C'),
+    ]);
+    expect(planned.autoFitted).toBe(2);
+    expect(planned.autoSkipped).toBe(0);
+    expect(
+      planned.result.resolutions.map((item) => [
+        item.resolution.kind === 'trim' ? item.resolution.target : null,
+        item.overlapMs,
+      ]),
+    ).toEqual([
+      ['b@c1', 200],
+      ['b@c1', 300],
+    ]);
+    expect(planned.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['Existing', 1000, 1400],
+      ['B', 1400, 1900],
+      ['C', 1900, 2500],
+    ]);
   });
 
   it('leaves out lines skipped in review and counts them', () => {
@@ -280,6 +490,106 @@ describe('planTranscriptApplication', () => {
       [key]: { kind: 'skip', target: auto.result.resolutions[0]!.key.split('|')[1]! },
     });
     expect(explicit.result.cues?.map((cue) => cue.text)).toEqual(['first']);
+  });
+
+  it('preserves originalText and translatedText on existing cues across auto-fit and non-overlapping additions', () => {
+    const existingProject = project({
+      clips: [
+        ...project().clips,
+        {
+          id: 'cap-orig',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Caption 1',
+          startTime: ms(1000),
+          durationTime: ms(1000),
+          locked: true,
+          missing: false,
+          caption: {
+            startMs: 1000,
+            endMs: 2000,
+            text: 'សួស្តី',
+            originalText: 'Hello',
+          },
+        },
+        {
+          id: 'cap-trans',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Caption 2',
+          startTime: ms(3000),
+          durationTime: ms(1000),
+          locked: false,
+          missing: false,
+          caption: {
+            startMs: 3000,
+            endMs: 4000,
+            text: 'Line 2',
+            translatedText: 'សួស្តី ២',
+          },
+        },
+        {
+          id: 'cap-plain',
+          mediaId: '',
+          trackId: 't1',
+          label: 'Caption 3',
+          startTime: ms(5000),
+          durationTime: ms(1000),
+          locked: false,
+          missing: false,
+          caption: {
+            startMs: 5000,
+            endMs: 6000,
+            text: 'Plain',
+          },
+        },
+      ],
+    });
+    const planned = apply(existingProject, [
+      effective('overlap', 11_500, 12_500, 'After orig'),
+      effective('skip-inside', 13_200, 13_800, 'Inside trans'),
+      effective('fresh', 17_000, 18_000, 'Fresh line'),
+    ]);
+    expect(planned.result.unresolved).toEqual([]);
+    const cues = planned.result.cues ?? [];
+    expect(cues.find((cue) => cue.clipId === 'cap-orig')).toEqual({
+      clipId: 'cap-orig',
+      startMs: 1000,
+      endMs: 2000,
+      text: 'សួស្តី',
+      originalText: 'Hello',
+    });
+    expect('translatedText' in cues.find((cue) => cue.clipId === 'cap-orig')!).toBe(false);
+    expect(cues.find((cue) => cue.clipId === 'cap-trans')).toEqual({
+      clipId: 'cap-trans',
+      startMs: 3000,
+      endMs: 4000,
+      text: 'Line 2',
+      translatedText: 'សួស្តី ២',
+    });
+    expect('originalText' in cues.find((cue) => cue.clipId === 'cap-trans')!).toBe(false);
+    expect(cues.find((cue) => cue.clipId === 'cap-plain')).toEqual({
+      clipId: 'cap-plain',
+      startMs: 5000,
+      endMs: 6000,
+      text: 'Plain',
+    });
+    const added = cues.filter((cue) => planned.result.added.includes(cue.clipId));
+    expect(added.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['After orig', 2000, 2500],
+      ['Fresh line', 7000, 8000],
+    ]);
+    for (const item of added) {
+      expect('originalText' in item).toBe(false);
+      expect('translatedText' in item).toBe(false);
+    }
+
+    const editPlan = planAddTranscriptCaptions(existingProject, cues, planned.result.added.length);
+    expect(editPlan.ok && editPlan.commands[0]).toMatchObject({
+      kind: 'setCaptions',
+      trackId: 't1',
+      cues,
+    });
   });
 });
 
