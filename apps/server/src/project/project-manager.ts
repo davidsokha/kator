@@ -1243,13 +1243,6 @@ export class ProjectManager {
         faultInjection,
       });
 
-      this.store.saveProposal({
-        ...proposal,
-        status: 'applied',
-        updatedAt: new Date().toISOString(),
-      });
-      this.proposalTransitionListener?.('applied');
-
       return result;
     });
   }
@@ -1549,6 +1542,7 @@ export class ProjectManager {
       );
     }
 
+    const committedAt = new Date().toISOString();
     const checkpoint: CheckpointRecord = {
       checkpointId: randomUUID(),
       revisionId: newRevision,
@@ -1557,16 +1551,8 @@ export class ProjectManager {
       authorKind: input.authorKind,
       sourceId: input.sourceId,
       summary: input.summary,
-      createdAt: new Date().toISOString(),
+      createdAt: committedAt,
     };
-    this.store.saveCheckpoint(checkpoint);
-    this.store.upsertRecoveryJournal({
-      ...journal,
-      state: 'committed',
-      updatedAt: new Date().toISOString(),
-    });
-    fs.rmSync(stagingPath, { recursive: true, force: true });
-
     const result: AppliedMutationResult = {
       revisionId: newRevision,
       checkpoint,
@@ -1575,13 +1561,29 @@ export class ProjectManager {
       document: doc,
       deduplicated: false,
     };
-    this.store.saveIdempotencyRecord(
-      input.metadata.projectId,
-      input.requestId,
-      input.payloadHash,
-      JSON.stringify(result),
-      new Date().toISOString(),
-    );
+    const { appliedProposalTransition } = this.store.completeRecoveryJournalAtomically({
+      journal,
+      now: committedAt,
+      checkpoint,
+      requireExactCheckpointMeta: true,
+      idempotencyRecord: {
+        projectId: input.metadata.projectId,
+        requestId: input.requestId,
+        payloadHash: input.payloadHash,
+        responseJson: JSON.stringify(result),
+      },
+      appliedProposalId: input.operationType === 'proposal_apply' ? input.sourceId : null,
+      createError: (message) =>
+        new ServerOperationError('UNRECONCILED_RECOVERY_STATE', message, 409),
+    });
+    if (appliedProposalTransition) {
+      this.proposalTransitionListener?.('applied');
+    }
+    try {
+      fs.rmSync(stagingPath, { recursive: true, force: true });
+    } catch {
+      // Durable state is already committed in Git and SQLite; do not misreport cleanup failures.
+    }
     return result;
   }
 }
