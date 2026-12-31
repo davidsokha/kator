@@ -4336,6 +4336,13 @@
   line-height: 1.4;
 }
 
+.kator-template-composer__conflict {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--kator-space-2);
+}
+
 .kator-template-composer__actions {
   display: flex;
   align-items: center;

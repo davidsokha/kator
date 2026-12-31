@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { EditRequest, ProjectMetadata } from '@kator/contracts';
 import {
   createRationalTime,
@@ -44,7 +44,7 @@ function makeMeta(rev: string): ProjectMetadata {
   };
 }
 
-function seedTitleHtml(text: string, rev = 'rev-0001') {
+function seedTitleHtml(text: string, rev = 'rev-0001', duration = f(90)) {
   return validateAndCompileEditBatch({
     html: serializeFilmComposition(parseFilmComposition(BASE_FILM, TB)),
     metadata: makeMeta(rev),
@@ -62,7 +62,7 @@ function seedTitleHtml(text: string, rev = 'rev-0001') {
           clipId: 'tpl-01',
           trackId: 't-titles',
           at: f(0),
-          duration: f(90),
+          duration,
           props: { text },
         },
       ],
@@ -93,7 +93,8 @@ function setupServer() {
   let revNum = 1;
   const rev = () => `rev-${String(revNum).padStart(4, '0')}`;
   let titleText = 'Original Title';
-  let html = seedTitleHtml(titleText, rev());
+  let titleDuration = f(90);
+  let html = seedTitleHtml(titleText, rev(), titleDuration);
   const checkpoints = new Map<string, { html: string; titleText: string }>([
     [rev(), { html, titleText }],
   ]);
@@ -201,10 +202,11 @@ function setupServer() {
     set refuseNext(msg: string | null) {
       refuseNext = msg;
     },
-    setServerTitle(text: string) {
+    setServerTitle(text: string, duration = titleDuration) {
       titleText = text;
+      titleDuration = duration;
       revNum += 1;
-      html = seedTitleHtml(text, rev());
+      html = seedTitleHtml(text, rev(), duration);
     },
     async release() {
       await waitFor(() => expect(heldResolve).not.toBeNull());
@@ -290,5 +292,107 @@ describe('Inspector TemplateComposer edit across optimistic rollback', () => {
         'External Title',
       ),
     );
+  });
+
+  it('preserves dirty unsent text when an external refresh changes only duration, refuses silent overwrite, and allows explicit reload', async () => {
+    const server = setupServer();
+    render(<App />);
+
+    const input = await selectTitleClip();
+    expect(input.value).toBe('Original Title');
+
+    fireEvent.input(input, { target: { value: 'Unsent Draft' } });
+    expect(input.value).toBe('Unsent Draft');
+
+    server.setServerTitle('Original Title', f(120));
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    // Wait for the refreshed project metadata (rev-0002) to be applied.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Load latest' })).toBeTruthy());
+
+    // Dirty unsent draft must NOT be overwritten by a duration-only external change.
+    const form = input.closest('form')!;
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Unsent Draft',
+    );
+    expect(within(form).getByRole('status').textContent).toContain(
+      'This title changed elsewhere while you were editing. Your draft was kept.',
+    );
+
+    // Submitting must refuse silent overwrite until the user explicitly reloads.
+    fireEvent.click(screen.getByRole('button', { name: 'Update title' }));
+    expect(server.received).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toContain(
+      'This title changed elsewhere while you were editing. Your draft was kept.',
+    );
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Unsent Draft',
+    );
+
+    // Explicit reload loads the latest text and duration and clears the conflict.
+    fireEvent.click(screen.getByRole('button', { name: 'Load latest' }));
+    await waitFor(() =>
+      expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+        'Original Title',
+      ),
+    );
+    expect((screen.getByLabelText('Title duration') as HTMLInputElement).value).toMatch(
+      /^4(\.0+)?$/,
+    );
+    expect(screen.queryByRole('button', { name: 'Load latest' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('preserves dirty draft after a stale 409 and subsequent refresh returning changed server text, refuses silent overwrite, and allows explicit reload', async () => {
+    const server = setupServer();
+    render(<App />);
+
+    const input = await selectTitleClip();
+    fireEvent.input(input, { target: { value: 'Edited Title' } });
+
+    server.refuseNext = 'Base revision "rev-0001" is stale';
+    fireEvent.click(screen.getByRole('button', { name: 'Update title' }));
+    await waitFor(() => expect(server.pending).toBe(1));
+    await server.release();
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Edited Title',
+    );
+
+    // Server advances with a different title before the user retries.
+    server.setServerTitle('Agent Title');
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Load latest' })).toBeTruthy());
+
+    // Draft and 409 error must survive the refresh.
+    expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+      'Edited Title',
+    );
+    expect(screen.getByRole('alert').textContent).toContain('stale');
+
+    // Clicking Update title must refuse silent overwrite (no second command sent).
+    fireEvent.click(screen.getByRole('button', { name: 'Update title' }));
+    expect(server.received).toHaveLength(1);
+    expect(screen.getByRole('alert').textContent).toContain(
+      'This title changed elsewhere while you were editing. Your draft was kept.',
+    );
+
+    // Explicit reload loads the server text and clears error and conflict notice.
+    fireEvent.click(screen.getByRole('button', { name: 'Load latest' }));
+    await waitFor(() =>
+      expect((screen.getByLabelText('Title or subtitle text') as HTMLInputElement).value).toBe(
+        'Agent Title',
+      ),
+    );
+    expect(screen.queryByRole('button', { name: 'Load latest' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
