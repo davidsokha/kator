@@ -5698,26 +5698,6 @@
   gap: var(--kator-space-2);
 }
 
-.kator-runtime__kpis {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--kator-space-2);
-}
-
-.kator-runtime__tile {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kator-space-1);
-  padding: var(--kator-space-3);
-  border-radius: var(--kator-radius-lg);
-  background: transparent;
-  border: 1px solid var(--kator-border-subtle);
-}
-
-.kator-runtime__tile--wide {
-  grid-column: 1 / -1;
-}
-
 .kator-runtime__card {
   display: flex;
   flex-direction: column;
