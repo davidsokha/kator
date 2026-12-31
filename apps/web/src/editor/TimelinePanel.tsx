@@ -18,11 +18,8 @@ import { usePlaybackTicks, type PlaybackClock } from './playback-clock.js';
 import {
   AlertTriangleIcon,
   AudioWaveformIcon,
-  CaptionsIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  FileTextIcon,
-  MicrophoneIcon,
   CloseGapIcon,
   FitWidthIcon,
   CopyIcon,
@@ -67,7 +64,6 @@ import {
   getProjectDuration,
   LAYOUT_LIMITS,
   type MediaItemView,
-  type RightPanelTab,
   type SelectionMode,
   formatTimecode,
   type TimelineClipView,
@@ -133,23 +129,7 @@ export interface TimelineProposalPreview {
   readonly onStepChange?: ((delta: -1 | 1) => void) | undefined;
 }
 
-/** Panels opened from the timeline toolbar. They show beside the preview. */
-export type ToolPanelId = Extract<RightPanelTab, 'captions' | 'transcript' | 'voice'>;
-
-/** Closing a panel from inside it returns focus to the button that opens it. */
-export const toolPanelButtonId = (panel: ToolPanelId) => `kator-panel-button-${panel}`;
-
-const TOOL_PANELS = {
-  captions: { labelKey: 'right.tab.captions', Icon: CaptionsIcon },
-  transcript: { labelKey: 'right.tab.transcript', Icon: FileTextIcon },
-  voice: { labelKey: 'right.tab.voice', Icon: MicrophoneIcon },
-} as const;
-
 export interface TimelinePanelProps {
-  /** The side panels that can be opened here, in order. */
-  readonly toolPanels?: readonly ToolPanelId[] | undefined;
-  readonly openToolPanel?: ToolPanelId | null | undefined;
-  readonly onToggleToolPanel?: ((panel: ToolPanelId) => void) | undefined;
   readonly project: WorkspaceProjectView | null;
   readonly height?: number | undefined;
   readonly zoomPxPerSecond: number;
@@ -2187,9 +2167,6 @@ export const TimelinePanel = memo(function TimelinePanel({
   onOpenGroup,
   onCloseGroup,
   onFindBeats,
-  toolPanels,
-  openToolPanel = null,
-  onToggleToolPanel,
   openMarkerId = null,
   onOpenMarkerChange,
   canPaste = false,
@@ -2709,31 +2686,6 @@ export const TimelinePanel = memo(function TimelinePanel({
             </div>
           ) : null}
         </div>
-        {project && toolPanels?.length ? (
-          <div
-            className="kator-timeline-toolbar__group"
-            role="toolbar"
-            aria-label={t('timeline.panelsAria')}
-          >
-            {toolPanels.map((panel) => {
-              const { labelKey, Icon } = TOOL_PANELS[panel];
-              return (
-                <ToggleButton
-                  key={panel}
-                  id={toolPanelButtonId(panel)}
-                  variant="ghost"
-                  className="kator-btn--icon"
-                  pressed={openToolPanel === panel}
-                  onPressedChange={() => onToggleToolPanel?.(panel)}
-                  aria-label={t(labelKey)}
-                  title={t(labelKey)}
-                >
-                  <Icon size={16} />
-                </ToggleButton>
-              );
-            })}
-          </div>
-        ) : null}
         <div
           className="kator-timeline-toolbar__group"
           role="toolbar"

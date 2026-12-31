@@ -141,6 +141,19 @@ const menuItem = (name: RegExp) =>
   within(screen.getByRole('menu', { hidden: true })).getByRole('menuitem', { hidden: true, name });
 
 describe('previewing media from the asset library', () => {
+  it('keeps the panel buttons above whichever preview is shown', () => {
+    open();
+    const bar = () => screen.getByRole('toolbar', { name: 'Side panels' });
+    fireEvent.doubleClick(mediaCard(/episode\.mp4/));
+    expect(source()!.contains(bar())).toBe(true);
+    const subtitles = within(bar()).getByRole('button', { name: 'Subtitles' });
+    if (subtitles.getAttribute('aria-pressed') !== 'true') fireEvent.click(subtitles);
+    expect(screen.getByRole('region', { name: 'Subtitles' })).toBeTruthy();
+    expect(source()).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close source preview' }));
+    expect(screen.getByRole('region', { name: 'Preview monitor' }).contains(bar())).toBe(true);
+  });
+
   it('opens on double-click without an edit, plays with Space and closes with Escape', async () => {
     const { onSubmitEdit } = open();
     fireEvent.doubleClick(mediaCard(/episode\.mp4/));

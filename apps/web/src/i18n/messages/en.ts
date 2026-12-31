@@ -601,7 +601,7 @@ export const EN_MESSAGES = {
   'timeline.nextChangeAria': 'Next change',
   'timeline.changeOf': '{current} of {total}',
   'timeline.removedInProposal': 'Removed in proposed edit',
-  'timeline.panelsAria': 'Side panels',
+  'preview.panelsAria': 'Side panels',
   'timeline.zoomToolbarAria': 'Timeline zoom',
   'timeline.zoomOutAria': 'Zoom out timeline',
   'timeline.zoomOutTitle': 'Zoom out timeline (-)',

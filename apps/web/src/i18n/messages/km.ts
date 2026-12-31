@@ -586,7 +586,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'timeline.nextChangeAria': 'ការផ្លាស់ប្ដូរបន្ទាប់',
   'timeline.changeOf': '{current} នៃ {total}',
   'timeline.removedInProposal': 'ត្រូវបានលុបក្នុងការកែដែលបានស្នើ',
-  'timeline.panelsAria': 'ផ្ទាំងចំហៀង',
+  'preview.panelsAria': 'ផ្ទាំងចំហៀង',
   'timeline.zoomToolbarAria': 'ពង្រីកបង្រួមបន្ទាត់ពេល',
   'timeline.zoomOutAria': 'បង្រួមបន្ទាត់ពេល',
   'timeline.zoomOutTitle': 'បង្រួមបន្ទាត់ពេល (-)',

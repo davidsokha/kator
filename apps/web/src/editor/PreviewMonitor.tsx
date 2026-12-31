@@ -196,6 +196,8 @@ export interface PreviewMonitorProps {
   readonly onOpenGroup?: ((groupId: string) => void) | undefined;
   readonly inspectorOpen?: boolean | undefined;
   readonly onToggleInspector?: (() => void) | undefined;
+  /** Opens Subtitles, Transcript or Voice beside the preview. */
+  readonly panelButtons?: ReactNode;
   readonly timelineOpen?: boolean | undefined;
   readonly onToggleTimeline?: (() => void) | undefined;
   /** Normalized OCR subtitle area shown when the Transcript tab is open. */
@@ -674,6 +676,7 @@ export function PreviewMonitor({
   onSelectClip,
   inspectorOpen,
   onToggleInspector,
+  panelButtons,
   timelineOpen,
   onToggleTimeline,
   ocrRegion,
@@ -2416,8 +2419,9 @@ export function PreviewMonitor({
         if (hit?.group) onOpenGroup(hit.id);
       }}
     >
-      {onToggleInspector || onToggleTimeline ? (
+      {onToggleInspector || onToggleTimeline || (project && panelButtons) ? (
         <div className="kator-preview-region__corner">
+          {project ? panelButtons : null}
           {onToggleInspector ? (
             <ToggleButton
               variant="ghost"

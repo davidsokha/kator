@@ -2116,6 +2116,12 @@
   margin: var(--kator-space-2) var(--kator-space-2) 0;
 }
 
+.kator-preview-panel-buttons {
+  display: flex;
+  flex: none;
+  gap: var(--kator-space-1);
+}
+
 /* The panel trigger is only its icon: open shows the panel shape, closed crosses it out. */
 .kator-preview-region .kator-preview-region__corner .kator-preview-inspector-toggle,
 .kator-preview-region

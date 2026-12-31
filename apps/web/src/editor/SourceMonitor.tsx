@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { secondsToRationalTime } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import {
@@ -43,6 +50,8 @@ export interface SourceMonitorProps {
   readonly proxyPreparation?: ProxyPreparationApi | undefined;
   readonly controlsRef: RefObject<SourceControls | null>;
   readonly onClose: () => void;
+  /** Opens Subtitles, Transcript or Voice beside the preview. */
+  readonly panelButtons?: ReactNode;
   /** The marked part, or null for the whole source. A viewer choice: it never edits the project. */
   readonly range: SourceRange | null;
   readonly onRangeChange: (range: SourceRange | null) => void;
@@ -62,6 +71,7 @@ export function SourceMonitor({
   proxyPreparation,
   controlsRef,
   onClose,
+  panelButtons,
   range,
   onRangeChange,
   onInsert,
@@ -267,6 +277,7 @@ export function SourceMonitor({
             ) : null}
           </span>
         ) : null}
+        {panelButtons}
         <IconButton
           size="sm"
           variant="ghost"
