@@ -2924,6 +2924,10 @@ export function measurePeakDb(
   signal: AbortSignal,
 ): Promise<number | undefined> {
   return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(undefined);
+      return;
+    }
     const child = spawn(
       ffmpegBin,
       [
@@ -2931,28 +2935,69 @@ export function measurePeakDb(
         ...['-af', 'astats=measure_perchannel=none:measure_overall=Peak_level'],
         ...['-f', 'null', '-'],
       ],
-      { stdio: ['ignore', 'ignore', 'pipe'], signal, windowsHide: true },
+      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true },
     );
     let log = '';
+    let settled = false;
+    let aborted = false;
+    const finish = (value: number | undefined) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      resolve(value);
+    };
+    const onAbort = () => {
+      if (aborted) return;
+      aborted = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(undefined);
+      }
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
     child.stderr.on('data', (chunk: Buffer) => {
       log = (log + chunk.toString('utf8')).slice(-8192);
     });
-    child.on('error', () => resolve(undefined));
-    child.on('close', (code) => resolve(code === 0 ? parseOverallPeakDb(log) : undefined));
+    child.on('error', () => finish(undefined));
+    child.on('close', (code) =>
+      finish(!aborted && code === 0 ? parseOverallPeakDb(log) : undefined),
+    );
   });
 }
 
 /** Letters of any script are kept (a Khmer title stays readable); separators never are. */
 const UNSAFE_FILENAME_RE = /[^\p{L}\p{M}\p{N}._ -]/gu;
 
-/** Refuses to replace a folder, or an original of this project under any spelling of its path. */
+function realPathOrResolved(target: string): string {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    const dir = path.dirname(target);
+    try {
+      return path.join(fs.realpathSync(dir), path.basename(target));
+    } catch {
+      return path.resolve(target);
+    }
+  }
+}
+
+/** Refuses to replace a folder, symlink, or an original of this project under any spelling of its path. */
 function assertReplaceable(target: string, metadata: ProjectMetadata): void {
-  const existing = fs.statSync(target, { throwIfNoEntry: false });
+  const entry = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (entry?.isSymbolicLink()) throw new Error('EXPORT_FILE_EXISTS');
+  const existing = entry ?? fs.statSync(target, { throwIfNoEntry: false });
   if (existing && !existing.isFile()) throw new Error('EXPORT_FILE_EXISTS');
+  const resolvedTarget = realPathOrResolved(target);
   for (const { locator } of metadata.assets) {
     const original = fs.statSync(locator, { throwIfNoEntry: false });
+    const resolvedOriginal = realPathOrResolved(locator);
     if (
-      path.resolve(locator) === target ||
+      path.resolve(locator) === path.resolve(target) ||
+      resolvedOriginal === resolvedTarget ||
       (existing && original && original.dev === existing.dev && original.ino === existing.ino)
     ) {
       throw new Error('EXPORT_WOULD_REPLACE_ORIGINAL');
@@ -3094,6 +3139,9 @@ export class MediaExportManager {
     const safeName = input.exactFilename
       ? path.basename(requestedName)
       : requestedName.replace(UNSAFE_FILENAME_RE, '_');
+    if (!safeName || safeName === '.' || safeName === '..') {
+      throw new Error('EXPORT_FILENAME_INVALID');
+    }
     const overwrite = input.overwrite === true && input.splitSec === undefined;
     if (overwrite) {
       assertReplaceable(path.join(exportDir, safeName), input.metadata);
@@ -3301,91 +3349,122 @@ export class MediaExportManager {
                 updateProgress(Number(ratio.toFixed(3)));
               };
 
-              const chunkTasks: Promise<void>[] = [];
-              for (let k = 0; k < chunkCount; k += 1) {
-                const f0 = splitFrames[k]!;
-                const f1 = splitFrames[k + 1]!;
-                const offsetSec = (f0 * plan.fpsDenominator) / plan.fpsNumerator;
-                const chunkDurSec = ((f1 - f0) * plan.fpsDenominator) / plan.fpsNumerator;
-                const chunkRangeStart = baseRangeStart + offsetSec;
-                const chunkPath = path.join(chunkDir, `chunk-${String(k)}.mp4`);
-                chunkPaths.push(chunkPath);
-                chunkDurations.push(chunkDurSec);
-
-                let chunkCaptionAss: string | undefined;
-                let chunkCaptionSpec: ExportRenderPlan['captionSpec'];
-                if (plan.captionSpec) {
-                  const offsetMs = Math.round(offsetSec * 1000);
-                  const endMs = Math.round((offsetSec + chunkDurSec) * 1000);
-                  const visibleCues = plan.captionSpec.cues
-                    .filter((cue) => cue.endMs > offsetMs && cue.startMs < endMs)
-                    .map((cue) => ({
-                      ...cue,
-                      startMs: Math.max(0, cue.startMs - offsetMs),
-                      endMs: Math.min(endMs, cue.endMs) - offsetMs,
-                    }));
-                  if (visibleCues.length) {
-                    chunkCaptionSpec = { cues: visibleCues, style: plan.captionSpec.style };
-                    chunkCaptionAss = buildCaptionAss({
-                      cues: visibleCues,
-                      style: plan.captionSpec.style,
-                      width: plan.width,
-                      height: plan.height,
-                      fps,
-                    });
+              const chunkController = new AbortController();
+              const onParentAbortForChunks = () => chunkController.abort();
+              controller.signal.addEventListener('abort', onParentAbortForChunks, { once: true });
+              if (controller.signal.aborted) chunkController.abort();
+              let firstChunkError: unknown;
+              let hasChunkError = false;
+              const runChunkTask = async (task: () => Promise<void>) => {
+                try {
+                  await task();
+                } catch (err) {
+                  if (!hasChunkError) {
+                    hasChunkError = true;
+                    firstChunkError = err;
+                    chunkController.abort();
                   }
+                  throw err;
+                }
+              };
+              const audioPath = path.join(chunkDir, 'audio.m4a');
+              const chunkTasks: Promise<void>[] = [];
+              try {
+                for (let k = 0; k < chunkCount; k += 1) {
+                  const f0 = splitFrames[k]!;
+                  const f1 = splitFrames[k + 1]!;
+                  const offsetSec = (f0 * plan.fpsDenominator) / plan.fpsNumerator;
+                  const chunkDurSec = ((f1 - f0) * plan.fpsDenominator) / plan.fpsNumerator;
+                  const chunkRangeStart = baseRangeStart + offsetSec;
+                  const chunkPath = path.join(chunkDir, `chunk-${String(k)}.mp4`);
+                  chunkPaths.push(chunkPath);
+                  chunkDurations.push(chunkDurSec);
+
+                  let chunkCaptionAss: string | undefined;
+                  let chunkCaptionSpec: ExportRenderPlan['captionSpec'];
+                  if (plan.captionSpec) {
+                    const offsetMs = Math.round(offsetSec * 1000);
+                    const endMs = Math.round((offsetSec + chunkDurSec) * 1000);
+                    const visibleCues = plan.captionSpec.cues
+                      .filter((cue) => cue.endMs > offsetMs && cue.startMs < endMs)
+                      .map((cue) => ({
+                        ...cue,
+                        startMs: Math.max(0, cue.startMs - offsetMs),
+                        endMs: Math.min(endMs, cue.endMs) - offsetMs,
+                      }));
+                    if (visibleCues.length) {
+                      chunkCaptionSpec = { cues: visibleCues, style: plan.captionSpec.style };
+                      chunkCaptionAss = buildCaptionAss({
+                        cues: visibleCues,
+                        style: plan.captionSpec.style,
+                        width: plan.width,
+                        height: plan.height,
+                        fps,
+                      });
+                    }
+                  }
+
+                  const chunkPlan: ExportRenderPlan = {
+                    width: plan.width,
+                    height: plan.height,
+                    fpsNumerator: plan.fpsNumerator,
+                    fpsDenominator: plan.fpsDenominator,
+                    totalDurationSec: chunkDurSec,
+                    ...(chunkRangeStart > 0 ? { rangeStartSec: chunkRangeStart } : {}),
+                    ...(chunkCaptionAss && chunkCaptionSpec
+                      ? { captionAss: chunkCaptionAss, captionSpec: chunkCaptionSpec }
+                      : {}),
+                    clips: plan.clips,
+                    ...(plan.pictureMatrix ? { pictureMatrix: plan.pictureMatrix } : {}),
+                  };
+
+                  const idx = k;
+                  chunkTasks.push(
+                    runChunkTask(() =>
+                      renderComposition(
+                        chunkPlan,
+                        chunkPath,
+                        {
+                          videoEncoder: encoder,
+                          mode: 'video',
+                          threads: perChunkThreads,
+                          videoTrackTimescale: timescale,
+                        },
+                        {
+                          ffmpegBin: this.#ffmpegBin,
+                          signal: chunkController.signal,
+                          onProgress: (p) => {
+                            chunkProgress[idx] = p;
+                            reportAggregateProgress();
+                          },
+                        },
+                      ),
+                    ),
+                  );
                 }
 
-                const chunkPlan: ExportRenderPlan = {
-                  width: plan.width,
-                  height: plan.height,
-                  fpsNumerator: plan.fpsNumerator,
-                  fpsDenominator: plan.fpsDenominator,
-                  totalDurationSec: chunkDurSec,
-                  ...(chunkRangeStart > 0 ? { rangeStartSec: chunkRangeStart } : {}),
-                  ...(chunkCaptionAss && chunkCaptionSpec
-                    ? { captionAss: chunkCaptionAss, captionSpec: chunkCaptionSpec }
-                    : {}),
-                  clips: plan.clips,
-                  ...(plan.pictureMatrix ? { pictureMatrix: plan.pictureMatrix } : {}),
-                };
-
-                const idx = k;
+                // Encode one continuous AAC audio track in parallel so chunk boundaries have zero
+                // AAC priming drift or audio glitches.
                 chunkTasks.push(
-                  renderComposition(
-                    chunkPlan,
-                    chunkPath,
-                    {
-                      videoEncoder: encoder,
-                      mode: 'video',
-                      threads: perChunkThreads,
-                      videoTrackTimescale: timescale,
-                    },
-                    {
-                      ffmpegBin: this.#ffmpegBin,
-                      signal: controller.signal,
-                      onProgress: (p) => {
-                        chunkProgress[idx] = p;
-                        reportAggregateProgress();
+                  runChunkTask(() =>
+                    renderComposition(
+                      plan,
+                      audioPath,
+                      { mode: 'audio', threads: 2 },
+                      {
+                        ffmpegBin: this.#ffmpegBin,
+                        signal: chunkController.signal,
+                        onProgress: () => {},
                       },
-                    },
+                    ),
                   ),
                 );
+
+                await Promise.allSettled(chunkTasks);
+                if (hasChunkError) throw firstChunkError;
+              } finally {
+                controller.signal.removeEventListener('abort', onParentAbortForChunks);
               }
-
-              // Encode one continuous AAC audio track in parallel so chunk boundaries have zero
-              // AAC priming drift or audio glitches.
-              const audioPath = path.join(chunkDir, 'audio.m4a');
-              chunkTasks.push(
-                renderComposition(
-                  plan,
-                  audioPath,
-                  { mode: 'audio', threads: 2 },
-                  { ffmpegBin: this.#ffmpegBin, signal: controller.signal, onProgress: () => {} },
-                ),
-              );
-
-              await Promise.all(chunkTasks);
 
               const listPath = path.join(chunkDir, 'concat.txt');
               fs.writeFileSync(
@@ -3534,25 +3613,57 @@ export class MediaExportManager {
         let peakDb: number | undefined;
         // Post-export original-media SHA-256 verification (and MP4 validation when not already
         // validated by the stream-copy fast path) in parallel.
-        await Promise.all([
-          (async () => {
-            for (const [srcPath, expectedSha] of uniqueOriginals) {
-              const ok = await verifyFileSha256(srcPath, expectedSha, controller.signal);
-              if (!ok) {
-                throw new Error(`ORIGINAL_MEDIA_MODIFIED_DURING_EXPORT:${path.basename(srcPath)}`);
+        const postController = new AbortController();
+        const onParentAbortPost = () => postController.abort();
+        controller.signal.addEventListener('abort', onParentAbortPost, { once: true });
+        if (controller.signal.aborted) postController.abort();
+        let firstPostError: unknown;
+        let hasPostError = false;
+        const runPostTask = async (task: () => Promise<unknown>) => {
+          try {
+            await task();
+          } catch (err) {
+            if (!hasPostError) {
+              hasPostError = true;
+              firstPostError = err;
+              postController.abort();
+            }
+            throw err;
+          }
+        };
+        try {
+          await Promise.allSettled([
+            runPostTask(async () => {
+              for (const [srcPath, expectedSha] of uniqueOriginals) {
+                const ok = await verifyFileSha256(srcPath, expectedSha, postController.signal);
+                if (!ok) {
+                  throw new Error(
+                    `ORIGINAL_MEDIA_MODIFIED_DURING_EXPORT:${path.basename(srcPath)}`,
+                  );
+                }
               }
-            }
-          })(),
-          ...(unchecked
-            ? [validateExportedMp4(unchecked.path, unchecked.plan, { signal: controller.signal })]
-            : []),
-          (async () => {
-            for (const file of tmpPaths) {
-              const peak = await measurePeakDb(file, this.#ffmpegBin, controller.signal);
-              if (peak !== undefined) peakDb = Math.max(peakDb ?? peak, peak);
-            }
-          })(),
-        ]);
+            }),
+            ...(unchecked
+              ? [
+                  runPostTask(() =>
+                    validateExportedMp4(unchecked.path, unchecked.plan, {
+                      signal: postController.signal,
+                    }),
+                  ),
+                ]
+              : []),
+            runPostTask(async () => {
+              for (const file of tmpPaths) {
+                if (postController.signal.aborted) break;
+                const peak = await measurePeakDb(file, this.#ffmpegBin, postController.signal);
+                if (peak !== undefined) peakDb = Math.max(peakDb ?? peak, peak);
+              }
+            }),
+          ]);
+          if (hasPostError) throw firstPostError;
+        } finally {
+          controller.signal.removeEventListener('abort', onParentAbortPost);
+        }
         if (controller.signal.aborted) {
           throw new Error('EXPORT_CANCELLED');
         }
@@ -3562,6 +3673,8 @@ export class MediaExportManager {
         try {
           for (const [index, finalPath] of finalPaths.entries()) {
             if (overwrite) {
+              // Re-check immediately before replacing to narrow the render-window TOCTOU race (not an atomic check-and-rename).
+              assertReplaceable(finalPath, capturedMetadata);
               // Also atomic: the old file stays whole until the new one takes its place.
               fs.renameSync(tmpPaths[index]!, finalPath);
               continue;
