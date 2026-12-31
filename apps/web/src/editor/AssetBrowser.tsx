@@ -612,7 +612,7 @@ export function AssetBrowser({
               aria-label={t(isPlaying ? 'sounds.stop' : 'sounds.play', { name })}
               onClick={() => void togglePlay(voice.id, (signal) => onLoadVoice(voice.id, signal))}
             >
-              {isPlaying ? <StopIcon size={14} /> : <PlayIcon size={14} />}
+              {isPlaying ? <StopIcon size={16} /> : <PlayIcon size={16} />}
               <span>
                 {t(
                   !isPlaying
@@ -640,7 +640,7 @@ export function AssetBrowser({
               title={t('voices.delete.action')}
               onClick={() => setDeleting(voice)}
             >
-              <TrashIcon size={14} />
+              <TrashIcon size={16} />
             </IconButton>
           ) : null}
         </div>
@@ -659,7 +659,7 @@ export function AssetBrowser({
                 void togglePlay(entry.nativeId, () => soundLibrary.load(entry.nativeId))
               }
             >
-              {isPlaying ? <StopIcon size={14} /> : <PlayIcon size={14} />}
+              {isPlaying ? <StopIcon size={16} /> : <PlayIcon size={16} />}
               <span>
                 {t(isPlaying ? 'assetBrowser.action.stop' : 'assetBrowser.action.listen')}
               </span>
@@ -672,7 +672,7 @@ export function AssetBrowser({
             data-agent-confirm={`Adds ${name} to the timeline at the playhead`}
             onClick={() => void handleApply(entry)}
           >
-            <PlusIcon size={14} />
+            <PlusIcon size={16} />
             <span>{t('assetBrowser.action.addAtPlayhead')}</span>
           </Button>
         </div>
@@ -689,7 +689,7 @@ export function AssetBrowser({
             data-agent-confirm={`Applies caption preset ${name} to the subtitle track`}
             onClick={() => void handleApply(entry)}
           >
-            {state.active ? <CheckIcon size={14} /> : null}
+            {state.active ? <CheckIcon size={16} /> : null}
             <span>
               {state.active
                 ? t('assetBrowser.action.applied')
@@ -715,7 +715,7 @@ export function AssetBrowser({
             data-agent-confirm={`Changes the transition at the selected cut to ${name}`}
             onClick={() => void handleApply(entry)}
           >
-            {state.active ? <CheckIcon size={14} /> : null}
+            {state.active ? <CheckIcon size={16} /> : null}
             <span>
               {state.active
                 ? t('assetBrowser.action.applied')
@@ -745,7 +745,7 @@ export function AssetBrowser({
         data-agent-confirm={`Adds ${name} to the timeline at the playhead`}
         onClick={() => void handleApply(entry)}
       >
-        <PlusIcon size={14} />
+        <PlusIcon size={16} />
         <span>
           {entry.category === 'titles'
             ? t('assetBrowser.action.addTitle')
@@ -849,7 +849,7 @@ export function AssetBrowser({
             action={
               onAddVoice ? (
                 <Button size="sm" variant="primary" onClick={onAddVoice}>
-                  <PlusIcon size={14} />
+                  <PlusIcon size={16} />
                   <span>{t('voices.add.title')}</span>
                 </Button>
               ) : undefined
@@ -1040,7 +1040,7 @@ export function AssetBrowser({
                   target?.focus();
                 }}
               >
-                <CloseIcon size={14} />
+                <CloseIcon size={16} />
               </IconButton>
             </div>
 

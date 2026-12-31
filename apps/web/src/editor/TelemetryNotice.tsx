@@ -14,12 +14,16 @@ export interface TelemetryNoticeApi {
   readonly setLevel: (level: TelemetryLevel) => Promise<unknown>;
 }
 
+export const TELEMETRY_NOTICE_TIMEOUT_MS = 8_000;
+
 /** Tells the user once that usage stats are on by default, with the choice to turn them off. */
 export function TelemetryNotice({ api }: { readonly api: TelemetryNoticeApi }) {
   const { t } = useI18n();
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible');
 
   useEffect(() => {
     let active = true;
@@ -35,16 +39,24 @@ export function TelemetryNotice({ api }: { readonly api: TelemetryNoticeApi }) {
 
   // A window in the background has not shown anything yet.
   useEffect(() => {
-    if (!pending) return;
-    const report = () => {
-      if (document.visibilityState !== 'visible') return;
-      document.removeEventListener('visibilitychange', report);
-      api.markShown().catch(() => undefined);
-    };
-    document.addEventListener('visibilitychange', report);
-    report();
-    return () => document.removeEventListener('visibilitychange', report);
-  }, [api, pending]);
+    const sync = () => setPageVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', sync);
+    sync();
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!pending || !pageVisible) return;
+    api.markShown().catch(() => undefined);
+  }, [api, pending, pageVisible]);
+
+  // Hide on its own, keeping the notice unanswered so it returns next time. Paused while the
+  // user is reading or interacting with it, and kept open after a failed save so it can retry.
+  useEffect(() => {
+    if (!pending || !pageVisible || busy || failed || paused) return;
+    const timer = setTimeout(() => setPending(false), TELEMETRY_NOTICE_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [pending, pageVisible, busy, failed, paused]);
 
   if (!pending) return null;
 
@@ -63,7 +75,14 @@ export function TelemetryNotice({ api }: { readonly api: TelemetryNoticeApi }) {
   }
 
   return (
-    <section className="kator-telemetry-notice" aria-label={t('telemetryNotice.title')}>
+    <section
+      className="kator-telemetry-notice"
+      aria-label={t('telemetryNotice.title')}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+    >
       <strong>{t('telemetryNotice.title')}</strong>
       <p>{t('telemetryNotice.body')}</p>
       {failed ? <InlineError>{t('telemetryNotice.failed')}</InlineError> : null}

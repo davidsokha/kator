@@ -569,7 +569,7 @@ function ActivityBlocks({ activity }: { readonly activity: readonly TurnActivity
         return (
           <ActivityRow
             key={group.key}
-            icon={group.failed ? <AlertTriangleIcon size={14} /> : <ToolIcon name={group.name} />}
+            icon={group.failed ? <AlertTriangleIcon size={16} /> : <ToolIcon name={group.name} />}
           >
             <span>
               {group.failed
@@ -715,7 +715,7 @@ function LiveWork({
       <ActivityBlocks activity={shown} />
       {waiting || (writing && !running) ? null : (
         <div aria-hidden="true">
-          <ActivityRow icon={running ? <ToolIcon name={running.name} /> : <BrainIcon size={14} />}>
+          <ActivityRow icon={running ? <ToolIcon name={running.name} /> : <BrainIcon size={16} />}>
             <span className="kator-chat-work__now" data-text={current}>
               {current}
             </span>
@@ -765,7 +765,7 @@ function SharedHistory({ shared }: { readonly shared: SharedChatHistory }) {
     <p className="kator-chat-shared">
       {before}
       <span className="kator-chat-shared__provider">
-        <ProviderIcon provider={provider} size={14} />
+        <ProviderIcon provider={provider} size={16} />
         {providerName(provider)}
       </span>
       {after}
@@ -1001,7 +1001,7 @@ export function AgentChatPanel({
                                 onClick={() => applySuggestion(text)}
                               >
                                 <span className="kator-chat-suggestion__icon" aria-hidden="true">
-                                  <Icon size={14} />
+                                  <Icon size={16} />
                                 </span>
                                 <span className="kator-chat-suggestion__label">{text}</span>
                                 <ArrowRightIcon
@@ -1102,9 +1102,9 @@ export function AgentChatPanel({
                           onClick={() => void copyReply(msg)}
                         >
                           {copyState?.id === msg.id && copyState.ok ? (
-                            <CheckIcon size={13} />
+                            <CheckIcon size={12} />
                           ) : (
-                            <CopyIcon size={13} />
+                            <CopyIcon size={12} />
                           )}
                         </IconButton>
                         {copyState?.id === msg.id ? (
@@ -1578,7 +1578,7 @@ export function ModelPicker({
         }}
         triggerLabel={
           <>
-            <ProviderIcon provider={provider} size={14} className="kator-chat-model__icon" />
+            <ProviderIcon provider={provider} size={16} className="kator-chat-model__icon" />
             <span className="kator-chat-model__value">
               {/* The icon already says Claude; the narrow button needs the room for the rest. */}
               {hasCatalog || model
@@ -1625,7 +1625,7 @@ export function ModelPicker({
                   onProviderChange(option.value);
                 }}
               >
-                <ProviderIcon provider={option.value} size={18} />
+                <ProviderIcon provider={option.value} size={16} />
               </IconButton>
             ))}
           </div>

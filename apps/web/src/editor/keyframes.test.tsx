@@ -76,9 +76,26 @@ describe('keyframes on a clip', () => {
     const clip = film.clip('p2');
     const media = film.view.media.find((item) => item.id === clip.mediaId);
     const stage = stageOf(film.view);
-    const style = framedPictureStyle(clipAtSource(clip, 1100), media, stage)!;
-    expect(parseFloat(String(style.width))).toBeGreaterThan(100);
-    expect(parseFloat(String(style.width))).toBeLessThan(100.01);
+    const styleAt = (ms: number) => framedPictureStyle(clipAtSource(clip, ms), media, stage)!;
+    const scaleAt = (ms: number) =>
+      Number(/ scale\((.*?)\)/.exec(String(styleAt(ms).transform))?.[1]);
+    expect(scaleAt(1100)).toBeGreaterThan(1);
+    expect(scaleAt(1100)).toBeLessThan(1.0001);
+    expect(scaleAt(1900)).toBeGreaterThan(scaleAt(1500));
+    // The layout stays as it is: its edges go by whole pixels, which made a slow zoom wobble.
+    const boxAt = (ms: number) => {
+      const { left, top, width, height } = styleAt(ms);
+      return { left, top, width, height };
+    };
+    expect(boxAt(1900)).toEqual(boxAt(1100));
+    // An upright video goes by whole pixels even when it is moved; a turn nobody sees prevents it.
+    const turnOf = (kind: 'video' | 'image') =>
+      / rotate\((.*?)deg\)/.exec(
+        String(framedPictureStyle(clipAtSource(clip, 1500), { ...media!, kind }, stage)!.transform),
+      )?.[1];
+    expect(Number(turnOf('video'))).toBeGreaterThan(0);
+    expect(Number(turnOf('video'))).toBeLessThan(0.01);
+    expect(turnOf('image')).toBeUndefined();
     const dragged = applyDraft(film.view, {
       kind: 'clip',
       clipId: 'p2',

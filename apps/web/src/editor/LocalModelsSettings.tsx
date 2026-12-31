@@ -46,62 +46,62 @@ const MODEL_COPY: Readonly<Record<LocalModelId, ModelCopy>> = {
   'whisper-large-v3-turbo': {
     purpose: 'settings.localAi.whisper',
     about: 'settings.localAi.whisperAbout',
-    icon: <MicrophoneIcon size={18} />,
+    icon: <MicrophoneIcon size={16} />,
   },
   'krama-km': {
     purpose: 'settings.localAi.krama',
     about: 'settings.localAi.kramaAbout',
-    icon: <MicrophoneIcon size={18} />,
+    icon: <MicrophoneIcon size={16} />,
   },
   'cohere-transcribe-2-nano': {
     purpose: 'settings.localAi.cohereNano',
     about: 'settings.localAi.cohereNanoAbout',
-    icon: <LightningIcon size={18} />,
+    icon: <LightningIcon size={16} />,
   },
   'pp-ocrv6-small': {
     purpose: 'settings.localAi.ocr',
     about: 'settings.localAi.ocrAbout',
-    icon: <CaptionsIcon size={18} />,
+    icon: <CaptionsIcon size={16} />,
   },
   'pyannote-campplus': {
     purpose: 'settings.localAi.speakers',
     about: 'settings.localAi.speakersAbout',
-    icon: <UsersIcon size={18} />,
+    icon: <UsersIcon size={16} />,
   },
   voxcpm2: {
     purpose: 'settings.localAi.voxCpm',
     about: 'settings.localAi.voxCpmAbout',
-    icon: <UserSoundIcon size={18} />,
+    icon: <UserSoundIcon size={16} />,
   },
   'voxpocket-v6.3': {
     purpose: 'settings.localAi.voxPocket',
     about: 'settings.localAi.voxPocketAbout',
-    icon: <UserSoundIcon size={18} />,
+    icon: <UserSoundIcon size={16} />,
   },
   'voxpocket-cuda': {
     purpose: 'settings.localAi.cuda',
     about: 'settings.localAi.cudaVoiceHint',
-    icon: <CpuIcon size={18} />,
+    icon: <CpuIcon size={16} />,
   },
   'kokoro-82m': {
     purpose: 'settings.localAi.kokoro',
     about: 'settings.localAi.kokoroAbout',
-    icon: <UserSoundIcon size={18} />,
+    icon: <UserSoundIcon size={16} />,
   },
   'kokoro-voices-en': {
     purpose: 'settings.localAi.kokoroVoices',
     about: 'settings.localAi.kokoroVoicesAbout',
-    icon: <UserSoundIcon size={18} />,
+    icon: <UserSoundIcon size={16} />,
   },
   'clip-browser': {
     purpose: 'settings.localAi.clips',
     about: 'settings.localAi.clipsAbout',
-    icon: <FilmIcon size={18} />,
+    icon: <FilmIcon size={16} />,
   },
   htdemucs: {
     purpose: 'settings.localAi.separation',
     about: 'settings.localAi.separationAbout',
-    icon: <MusicIcon size={18} />,
+    icon: <MusicIcon size={16} />,
   },
 };
 
@@ -255,7 +255,7 @@ export function LocalModelsSettings({
           <div className="kator-provider-item">
             <div className="kator-provider-row">
               <span className="kator-provider-row__icon" aria-hidden="true">
-                <FolderIcon size={18} />
+                <FolderIcon size={16} />
               </span>
               <div className="kator-provider-row__copy">
                 <span className="kator-settings__row-label">
@@ -294,7 +294,7 @@ function KramaRow({ ready }: { readonly ready: boolean }) {
           </span>
         </div>
         <span className="kator-local-row__state">
-          {ready ? <CheckIcon size={14} /> : null}
+          {ready ? <CheckIcon size={16} /> : null}
           {t(ready ? 'settings.localAi.kramaReady' : 'settings.localAi.status.unavailable')}
         </span>
       </div>
@@ -466,7 +466,7 @@ function ModelRow({
     >
       <div className="kator-provider-row">
         <span className="kator-provider-row__icon" aria-hidden="true">
-          {copy?.icon ?? <CpuIcon size={18} />}
+          {copy?.icon ?? <CpuIcon size={16} />}
         </span>
         <div className="kator-provider-row__copy">
           <span className="kator-settings__row-label">{model}</span>
@@ -477,7 +477,7 @@ function ModelRow({
                 : 'kator-provider-row__summary'
             }
           >
-            {alert !== null ? <AlertTriangleIcon size={14} /> : null}
+            {alert !== null ? <AlertTriangleIcon size={16} /> : null}
             {summary}
           </span>
         </div>
@@ -528,7 +528,7 @@ function ModelRow({
           <>
             {installed || unavailable === 'included' ? (
               <span className="kator-local-row__state">
-                <CheckIcon size={14} />
+                <CheckIcon size={16} />
                 {t(
                   installed
                     ? 'settings.localAi.status.installed'

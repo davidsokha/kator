@@ -82,7 +82,7 @@ export function HardwareSettings({
           <h4 className="kator-settings__group-title">{t('settings.hardware.computer')}</h4>
           <ul className="kator-provider-list" aria-label={t('settings.hardware.computer')}>
             <Row
-              icon={<CpuIcon size={18} />}
+              icon={<CpuIcon size={16} />}
               value={info.processor.name ?? t('settings.hardware.unknown')}
               label={t('settings.hardware.processor')}
               detail={t('settings.hardware.threads', { count: info.processor.threads })}
@@ -91,7 +91,7 @@ export function HardwareSettings({
               info.graphics.map((item, index) => (
                 <Row
                   key={index}
-                  icon={<GraphicsCardIcon size={18} />}
+                  icon={<GraphicsCardIcon size={16} />}
                   value={item.name}
                   label={[
                     t(
@@ -110,7 +110,7 @@ export function HardwareSettings({
               ))
             ) : (
               <Row
-                icon={<GraphicsCardIcon size={18} />}
+                icon={<GraphicsCardIcon size={16} />}
                 value={t(
                   info.graphics ? 'settings.hardware.noGraphics' : 'settings.hardware.unknown',
                 )}
@@ -118,13 +118,13 @@ export function HardwareSettings({
               />
             )}
             <Row
-              icon={<MemoryIcon size={18} />}
+              icon={<MemoryIcon size={16} />}
               value={formatBytes(info.memory.totalBytes)}
               label={t('settings.hardware.memory')}
               detail={t('settings.localAi.free', { size: formatBytes(info.memory.freeBytes) })}
             />
             <Row
-              icon={<HardDriveIcon size={18} />}
+              icon={<HardDriveIcon size={16} />}
               value={
                 info.storage ? formatBytes(info.storage.totalBytes) : t('settings.hardware.unknown')
               }
@@ -136,7 +136,7 @@ export function HardwareSettings({
               }
             />
             <Row
-              icon={<InfoIcon size={18} />}
+              icon={<InfoIcon size={16} />}
               value={info.system}
               label={t('settings.hardware.system')}
             />
@@ -148,13 +148,13 @@ export function HardwareSettings({
           <h4 className="kator-settings__group-title">{t('settings.hardware.uses')}</h4>
           <ul className="kator-provider-list" aria-label={t('settings.hardware.uses')}>
             <Row
-              icon={<MicrophoneIcon size={18} />}
+              icon={<MicrophoneIcon size={16} />}
               value={runsOn(uses.transcription)}
               label={t('settings.hardware.transcription')}
               detail={uses.transcription ? null : t('settings.hardware.engineMissing')}
             />
             <Row
-              icon={<AudioWaveformIcon size={18} />}
+              icon={<AudioWaveformIcon size={16} />}
               value={runsOn(uses.voice)}
               label={t('settings.hardware.voices')}
               detail={uses.voice ? null : t('settings.hardware.engineMissing')}

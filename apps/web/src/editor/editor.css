@@ -1175,7 +1175,7 @@
 }
 
 .kator-asset-thumb__caption-setup {
-  font-size: 0.72em;
+  font-size: var(--kator-size-micro);
   font-weight: 500;
   color: var(--kator-caption-white-ink);
 }
@@ -1253,7 +1253,7 @@
 .kator-asset-tx__label {
   fill: var(--kator-text-muted);
   font-family: var(--kator-font-sans);
-  font-size: 13px;
+  font-size: var(--kator-size-title);
   font-weight: 600;
   text-anchor: middle;
 }
@@ -2114,6 +2114,12 @@
   align-self: flex-end;
   gap: var(--kator-space-1);
   margin: var(--kator-space-2) var(--kator-space-2) 0;
+}
+
+.kator-preview-panel-buttons {
+  display: flex;
+  flex: none;
+  gap: var(--kator-space-1);
 }
 
 /* The panel trigger is only its icon: open shows the panel shape, closed crosses it out. */
@@ -3012,7 +3018,7 @@
   padding: var(--kator-space-3) var(--kator-space-3) var(--kator-space-4);
   overflow: auto;
   overscroll-behavior: contain;
-  font-size: 16px;
+  font-size: var(--kator-size-title);
   line-height: 1.6;
 }
 
@@ -5134,18 +5140,14 @@
 
 /* Settings dialog: two-pane layout inside Modal */
 .kator-settings-dialog {
-  --kator-settings-rail: var(--kator-surface-subtle);
-  --kator-settings-active-page: var(--kator-surface-active);
   --kator-settings-edge: var(--kator-space-6);
   /* Fills the height under the title bar. The side gaps grow with the window. */
   --kator-settings-side: clamp(var(--kator-settings-edge), calc((100vw - 900px) / 4), 320px);
   width: calc(100vw - 2 * var(--kator-settings-side));
   height: calc(100dvh - var(--kator-header-height, 0px) - 2 * var(--kator-settings-edge));
   max-height: none;
-}
-
-:root[data-theme='light'] .kator-settings-dialog {
-  --kator-settings-active-page: var(--kator-surface-elevated);
+  /* The dialog sits on the workspace base; the sidebar and rows step up from it. */
+  background-color: var(--kator-surface-base);
 }
 
 .kator-settings-dialog .kator-modal__header {
@@ -5177,7 +5179,7 @@
   padding: calc(1.5 * var(--kator-space-4)) var(--kator-space-4) var(--kator-space-4);
   overflow-y: auto;
   border-inline-end: 1px solid var(--kator-border-subtle);
-  background-color: var(--kator-settings-rail);
+  background-color: var(--kator-surface-base);
 }
 
 .kator-settings__search {
@@ -5250,7 +5252,7 @@
 }
 
 .kator-settings__nav-item[aria-current='page'] {
-  background-color: var(--kator-settings-active-page);
+  background-color: var(--kator-surface-selected);
   color: var(--kator-text-primary);
   font-weight: 600;
 }
@@ -5348,7 +5350,26 @@
   min-height: 64px;
   padding: var(--kator-space-3);
   border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-base);
+  background-color: var(--kator-surface-elevated);
+}
+
+/* One card for related rows, separated by a subtle line. */
+.kator-settings__card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--kator-border-subtle);
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-elevated);
+}
+
+.kator-settings__card > .kator-settings__row {
+  border-radius: 0;
+  background-color: transparent;
+}
+
+.kator-settings__card > .kator-settings__row + .kator-settings__row {
+  border-top: 1px solid var(--kator-border-subtle);
 }
 
 .kator-provider-list {
@@ -5362,7 +5383,7 @@
 
 .kator-provider-item {
   border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-base);
+  background-color: var(--kator-surface-elevated);
 }
 
 .kator-provider-row {
@@ -5452,7 +5473,7 @@
   min-height: var(--kator-control-sm);
   padding-inline: var(--kator-space-2);
   border-radius: var(--kator-radius-sm);
-  background-color: var(--kator-surface-subtle);
+  background-color: var(--kator-surface-control);
   font-size: var(--kator-size-base);
   overflow-wrap: anywhere;
   user-select: all;
@@ -5464,7 +5485,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-subtle);
+  background-color: var(--kator-surface-control);
   color: var(--kator-text-primary);
   flex: none;
 }
@@ -5529,17 +5550,28 @@
   flex: 1 1 240px;
 }
 
-/* As tall as the longest hint, so choosing a level does not move the rows below. */
-.kator-diagnostics__hints {
-  display: grid;
+.kator-diagnostics__telemetry-controls {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kator-space-2);
 }
 
-.kator-diagnostics__hints > span {
-  grid-area: 1 / 1;
+.kator-diagnostics__learn-more {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
-.kator-diagnostics__hints > [aria-hidden='true'] {
-  visibility: hidden;
+.kator-diagnostics__learn-more:hover {
+  color: var(--kator-text-primary);
+}
+
+.kator-diagnostics__learn-more:focus-visible {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: var(--kator-field-focus-offset);
+  border-radius: var(--kator-radius-sm);
 }
 
 .kator-update-button {
@@ -5624,6 +5656,184 @@
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.kator-runtime__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+}
+
+.kator-runtime__title-row,
+.kator-runtime__header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+}
+
+.kator-runtime__kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--kator-space-2);
+}
+
+.kator-runtime__tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+  padding: var(--kator-space-3);
+  border-radius: var(--kator-radius-lg);
+  background: var(--kator-surface-elevated);
+  border: 1px solid var(--kator-border-subtle);
+}
+
+.kator-runtime__tile--wide {
+  grid-column: 1 / -1;
+}
+
+.kator-runtime__history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-3);
+  border-radius: var(--kator-radius-lg);
+  background: var(--kator-surface-elevated);
+  border: 1px solid var(--kator-border-subtle);
+}
+
+.kator-runtime__history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+}
+
+.kator-runtime__bars {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  align-items: end;
+  gap: 3px;
+  height: 56px;
+}
+
+.kator-runtime__bar {
+  display: block;
+  border-radius: var(--kator-radius-xs);
+  background: var(--kator-text-secondary);
+  opacity: 0.7;
+}
+
+.kator-runtime__tile-label {
+  font-size: var(--kator-size-small);
+  font-weight: 500;
+  color: var(--kator-text-secondary);
+}
+
+.kator-runtime__tile-value {
+  font-size: var(--kator-size-heading);
+  font-weight: 600;
+  color: var(--kator-text-primary);
+}
+
+.kator-runtime__categories {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--kator-space-2);
+}
+
+.kator-runtime__category {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+  padding: var(--kator-space-2) var(--kator-space-3);
+  border-radius: var(--kator-radius-lg);
+  background: var(--kator-surface-elevated);
+  border: 1px solid var(--kator-border-subtle);
+}
+
+.kator-runtime__category-head,
+.kator-runtime__category-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+}
+
+.kator-runtime__category-name {
+  font-size: var(--kator-size-base);
+  font-weight: 500;
+  color: var(--kator-text-primary);
+}
+
+.kator-runtime__category-stats {
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-secondary);
+}
+
+.kator-runtime__health-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-3);
+  padding: var(--kator-space-2) var(--kator-space-3);
+  border-radius: var(--kator-radius-lg);
+  background: var(--kator-surface-elevated);
+  border: 1px solid var(--kator-border-subtle);
+}
+
+.kator-runtime__processes-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--kator-space-2);
+}
+
+.kator-runtime__process-list {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+}
+
+.kator-runtime__process-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-3);
+  padding: var(--kator-space-2) var(--kator-space-3);
+  border-radius: var(--kator-radius-lg);
+  background: var(--kator-surface-elevated);
+  border: 1px solid var(--kator-border-subtle);
+}
+
+.kator-runtime__process-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kator-runtime__process-name {
+  font-size: var(--kator-size-base);
+  font-weight: 500;
+  color: var(--kator-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-runtime__process-metrics {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-3);
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-secondary);
+  flex: none;
 }
 
 @media (max-width: 560px) {
@@ -5922,7 +6132,7 @@
   gap: var(--kator-space-3);
   padding: var(--kator-space-3);
   border-radius: var(--kator-radius-sm);
-  background-color: var(--kator-surface-base);
+  background-color: var(--kator-surface-elevated);
 }
 
 .kator-local-model__copy {
@@ -6182,9 +6392,9 @@
   bottom: var(--kator-space-4);
   z-index: var(--kator-z-overlay);
   display: grid;
-  gap: var(--kator-space-2);
-  width: min(380px, calc(100vw - 2 * var(--kator-space-4)));
-  padding: var(--kator-space-4);
+  gap: var(--kator-space-1);
+  width: min(320px, calc(100vw - 2 * var(--kator-space-4)));
+  padding: var(--kator-space-3);
   border: 1px solid var(--kator-border-popup);
   border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-menu);
@@ -6192,6 +6402,12 @@
   box-shadow: var(--kator-shadow-popover);
   font-size: var(--kator-size-base);
   line-height: var(--kator-line-height-ui);
+}
+
+.kator-telemetry-notice strong {
+  font-size: var(--kator-size-title);
+  font-weight: var(--kator-weight-semibold);
+  line-height: var(--kator-line-height-tight);
 }
 
 .kator-telemetry-notice p {
@@ -6202,7 +6418,8 @@
 .kator-telemetry-notice__actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--kator-space-2);
+  gap: var(--kator-space-1);
+  margin-top: var(--kator-space-1);
 }
 
 .kator-crash {
