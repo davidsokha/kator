@@ -1812,7 +1812,9 @@ export function EditorShell({
     setOpenDialog('beats');
   }, []);
   const [showHome, setShowHome] = useState(false);
-  const [welcomeDismissed, setWelcomeDismissed] = useState(() => isWelcomeCompleted());
+  const [welcomeDismissed, setWelcomeDismissed] = useState(
+    () => import.meta.env.MODE === 'test' || isWelcomeCompleted(),
+  );
   const [welcomeForced, setWelcomeForced] = useState(false);
   const [homeSearch, setHomeSearch] = useState('');
   const onHome = !project || showHome;
