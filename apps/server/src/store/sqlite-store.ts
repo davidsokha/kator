@@ -104,6 +104,10 @@ interface RawJournalRow {
   backup_path: string | null;
   state: RecoveryJournalState;
   error_message: string | null;
+  payload_hash: string | null;
+  author_kind: CheckpointRecord['authorKind'] | null;
+  source_id: string | null;
+  summary: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -111,6 +115,10 @@ interface RawJournalRow {
 export interface StoredJournalDetails extends RecoveryJournalRecord {
   readonly stagingPath: string | null;
   readonly backupPath: string | null;
+  readonly payloadHash?: string | null;
+  readonly authorKind?: CheckpointRecord['authorKind'] | null;
+  readonly sourceId?: string | null;
+  readonly summary?: string | null;
 }
 
 /** SQLite WAL operational store for sessions, events, permissions, proposals, checkpoints, idempotency, and recovery. */
@@ -221,7 +229,11 @@ export class KatorSqliteStore {
         state TEXT NOT NULL,
         error_message TEXT,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        payload_hash TEXT,
+        author_kind TEXT,
+        source_id TEXT,
+        summary TEXT
       );
     `);
 
@@ -243,6 +255,15 @@ export class KatorSqliteStore {
     }>;
     if (!proposalCols.some((c) => c.name === 'agent_name')) {
       this.db.exec('ALTER TABLE proposals ADD COLUMN agent_name TEXT;');
+    }
+    const journalCols = this.db.prepare('PRAGMA table_info(recovery_journal)').all() as Array<{
+      name?: string;
+    }>;
+    const journalColNames = new Set(journalCols.map((c) => c.name ?? ''));
+    for (const column of ['payload_hash', 'author_kind', 'source_id', 'summary'] as const) {
+      if (!journalColNames.has(column)) {
+        this.db.exec(`ALTER TABLE recovery_journal ADD COLUMN ${column} TEXT;`);
+      }
     }
   }
 
@@ -597,14 +618,36 @@ export class KatorSqliteStore {
       .run(projectId, requestId, payloadHash, responseJson, createdAt);
   }
 
+  private mapJournalRow(r: RawJournalRow): StoredJournalDetails {
+    return {
+      journalId: r.journal_id,
+      projectId: r.project_id,
+      operationType: r.operation_type,
+      requestId: r.request_id,
+      fromRevision: r.from_revision,
+      targetRevision: r.target_revision,
+      stagingPath: r.staging_path,
+      backupPath: r.backup_path,
+      state: r.state,
+      ...(r.error_message ? { errorMessage: r.error_message } : {}),
+      payloadHash: r.payload_hash ?? null,
+      authorKind: r.author_kind ?? null,
+      sourceId: r.source_id ?? null,
+      summary: r.summary ?? null,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
   upsertRecoveryJournal(entry: StoredJournalDetails): void {
     this.db
       .prepare(
         `INSERT INTO recovery_journal (
           journal_id, project_id, operation_type, request_id,
           from_revision, target_revision, staging_path, backup_path,
-          state, error_message, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          state, error_message, payload_hash, author_kind, source_id, summary,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(journal_id) DO UPDATE SET
           state = excluded.state,
           error_message = excluded.error_message,
@@ -621,9 +664,128 @@ export class KatorSqliteStore {
         entry.backupPath,
         entry.state,
         entry.errorMessage ?? null,
+        entry.payloadHash ?? null,
+        entry.authorKind ?? null,
+        entry.sourceId ?? null,
+        entry.summary ?? null,
         entry.createdAt,
         entry.updatedAt,
       );
+  }
+
+  completeRecoveryJournalAtomically(input: {
+    readonly journal: StoredJournalDetails;
+    readonly now: string;
+    readonly checkpoint: CheckpointRecord;
+    readonly requireExactCheckpointMeta: boolean;
+    readonly idempotencyRecord?: {
+      readonly projectId: string;
+      readonly requestId: string;
+      readonly payloadHash: string;
+      readonly responseJson: string;
+    } | null;
+    readonly appliedProposalId?: string | null;
+    readonly errorMessage?: string | null;
+    readonly createError: (message: string) => Error;
+  }): { readonly appliedProposalTransition: boolean } {
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const existingCheckpoint = this.getCheckpointByRevision(input.checkpoint.revisionId);
+      if (existingCheckpoint) {
+        const metaMismatch =
+          input.requireExactCheckpointMeta &&
+          (existingCheckpoint.authorKind !== input.checkpoint.authorKind ||
+            existingCheckpoint.sourceId !== input.checkpoint.sourceId ||
+            existingCheckpoint.summary !== input.checkpoint.summary);
+        if (
+          existingCheckpoint.parentRevisionId !== input.checkpoint.parentRevisionId ||
+          existingCheckpoint.gitCommitSha !== input.checkpoint.gitCommitSha ||
+          metaMismatch
+        ) {
+          throw input.createError(
+            `Cannot complete "${input.journal.journalId}": existing checkpoint "${input.checkpoint.revisionId}" does not match journal metadata`,
+          );
+        }
+      } else {
+        this.saveCheckpoint(input.checkpoint);
+      }
+
+      if (input.idempotencyRecord) {
+        const existingIdemp = this.getIdempotencyRecord(
+          input.idempotencyRecord.projectId,
+          input.idempotencyRecord.requestId,
+        );
+        if (existingIdemp) {
+          let storedRevisionId: unknown;
+          let storedCommitSha: unknown;
+          try {
+            const parsed = JSON.parse(existingIdemp.responseJson) as {
+              revisionId?: unknown;
+              checkpoint?: { gitCommitSha?: unknown };
+            };
+            storedRevisionId = parsed.revisionId;
+            storedCommitSha = parsed.checkpoint?.gitCommitSha;
+          } catch {
+            throw input.createError(
+              `Cannot complete "${input.journal.journalId}": existing idempotency record for "${input.idempotencyRecord.requestId}" is invalid JSON`,
+            );
+          }
+          if (
+            existingIdemp.payloadHash !== input.idempotencyRecord.payloadHash ||
+            storedRevisionId !== input.checkpoint.revisionId ||
+            storedCommitSha !== input.checkpoint.gitCommitSha
+          ) {
+            throw input.createError(
+              `Cannot complete "${input.journal.journalId}": existing idempotency record for "${input.idempotencyRecord.requestId}" does not match this revision`,
+            );
+          }
+        } else {
+          this.saveIdempotencyRecord(
+            input.idempotencyRecord.projectId,
+            input.idempotencyRecord.requestId,
+            input.idempotencyRecord.payloadHash,
+            input.idempotencyRecord.responseJson,
+            input.now,
+          );
+        }
+      }
+
+      let appliedProposalTransition = false;
+      if (input.appliedProposalId) {
+        const proposal = this.getProposal(input.appliedProposalId);
+        if (
+          !proposal ||
+          proposal.projectId !== input.journal.projectId ||
+          proposal.baseRevision !== input.journal.fromRevision
+        ) {
+          throw input.createError(
+            `Cannot complete "${input.journal.journalId}": proposal "${input.appliedProposalId}" is missing or does not match journal`,
+          );
+        }
+        if (proposal.status === 'reviewable') {
+          this.saveProposal({ ...proposal, status: 'applied', updatedAt: input.now });
+          appliedProposalTransition = true;
+        } else if (proposal.status !== 'applied') {
+          throw input.createError(
+            `Cannot complete "${input.journal.journalId}": proposal "${input.appliedProposalId}" has incompatible status "${proposal.status}"`,
+          );
+        }
+      }
+
+      this.upsertRecoveryJournal({
+        ...input.journal,
+        state: 'committed',
+        ...(input.errorMessage !== undefined && input.errorMessage !== null
+          ? { errorMessage: input.errorMessage }
+          : {}),
+        updatedAt: input.now,
+      });
+      this.db.exec('COMMIT;');
+      return { appliedProposalTransition };
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
   }
 
   getOpenRecoveryJournals(projectId: string): StoredJournalDetails[] {
@@ -634,20 +796,7 @@ export class KatorSqliteStore {
          ORDER BY created_at ASC`,
       )
       .all(projectId) as unknown as RawJournalRow[];
-    return rows.map((r) => ({
-      journalId: r.journal_id,
-      projectId: r.project_id,
-      operationType: r.operation_type,
-      requestId: r.request_id,
-      fromRevision: r.from_revision,
-      targetRevision: r.target_revision,
-      stagingPath: r.staging_path,
-      backupPath: r.backup_path,
-      state: r.state,
-      ...(r.error_message ? { errorMessage: r.error_message } : {}),
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-    }));
+    return rows.map((r) => this.mapJournalRow(r));
   }
 
   listRolledBackRecoveryJournals(projectId: string, fromRevision: string): StoredJournalDetails[] {
@@ -658,19 +807,6 @@ export class KatorSqliteStore {
          ORDER BY updated_at ASC`,
       )
       .all(projectId, fromRevision) as unknown as RawJournalRow[];
-    return rows.map((r) => ({
-      journalId: r.journal_id,
-      projectId: r.project_id,
-      operationType: r.operation_type,
-      requestId: r.request_id,
-      fromRevision: r.from_revision,
-      targetRevision: r.target_revision,
-      stagingPath: r.staging_path,
-      backupPath: r.backup_path,
-      state: r.state,
-      ...(r.error_message ? { errorMessage: r.error_message } : {}),
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-    }));
+    return rows.map((r) => this.mapJournalRow(r));
   }
 }
