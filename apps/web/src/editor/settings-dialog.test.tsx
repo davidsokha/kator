@@ -522,7 +522,12 @@ describe('SettingsDialog in EditorShell', () => {
     expect(licenses.getAttribute('href')).toBe(
       'https://github.com/davidsokha/kator/blob/main/THIRD_PARTY_NOTICES.md',
     );
-    expect(dialog.querySelectorAll('.kator-settings__card > .kator-settings__row')).toHaveLength(2);
+    const legalGroup = within(dialog)
+      .getByRole('heading', { hidden: true, name: 'Legal' })
+      .closest('.kator-settings__group');
+    expect(
+      legalGroup?.querySelectorAll('.kator-settings__card > .kator-settings__row'),
+    ).toHaveLength(2);
   });
 
   it('auto-selects the first matching section when search filters out the active section', () => {

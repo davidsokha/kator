@@ -138,13 +138,15 @@ export function ConnectAgentSettings({ state }: { readonly state: OutsideAgentsS
         <p className="kator-settings__hint">{t('settings.connect.intro')}</p>
       </div>
       {state.data ? (
-        <div className="kator-settings__row">
-          <code className="kator-provider-panel__code">{state.data.command}</code>
-          <CopyButton
-            text={state.data.command}
-            label={t('settings.connect.copy')}
-            variant="secondary"
-          />
+        <div className="kator-settings__card">
+          <div className="kator-settings__row">
+            <code className="kator-provider-panel__code">{state.data.command}</code>
+            <CopyButton
+              text={state.data.command}
+              label={t('settings.connect.copy')}
+              variant="secondary"
+            />
+          </div>
         </div>
       ) : (
         <p className="kator-settings__hint">{t('settings.server.notAnswering')}</p>
@@ -160,26 +162,28 @@ export function ConnectAgentSettings({ state }: { readonly state: OutsideAgentsS
           <p className="kator-settings__hint">{t('settings.connect.none')}</p>
         ) : (
           <>
-            {agents.map((agent) => (
-              <div key={agent.agentId} className="kator-settings__row">
-                <div className="kator-settings__row-copy">
-                  <span className="kator-settings__row-label">{agent.name}</span>
-                  <span className="kator-muted">
-                    {t('settings.connect.since', {
-                      time: new Date(agent.connectedAt).toLocaleTimeString(
-                        locale === 'en' ? undefined : locale,
-                        { hour: 'numeric', minute: '2-digit' },
-                      ),
-                    })}
-                  </span>
+            <div className="kator-settings__card">
+              {agents.map((agent) => (
+                <div key={agent.agentId} className="kator-settings__row">
+                  <div className="kator-settings__row-copy">
+                    <span className="kator-settings__row-label">{agent.name}</span>
+                    <span className="kator-muted">
+                      {t('settings.connect.since', {
+                        time: new Date(agent.connectedAt).toLocaleTimeString(
+                          locale === 'en' ? undefined : locale,
+                          { hour: 'numeric', minute: '2-digit' },
+                        ),
+                      })}
+                    </span>
+                  </div>
+                  <DisconnectButton
+                    agent={agent}
+                    onDisconnect={state.disconnect}
+                    onError={setError}
+                  />
                 </div>
-                <DisconnectButton
-                  agent={agent}
-                  onDisconnect={state.disconnect}
-                  onError={setError}
-                />
-              </div>
-            ))}
+              ))}
+            </div>
             <p className="kator-settings__hint">{t('settings.connect.disconnectHint')}</p>
           </>
         )}
