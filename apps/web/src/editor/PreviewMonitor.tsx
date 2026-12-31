@@ -2594,6 +2594,7 @@ export function PreviewMonitor({
                 ) : activePreviewUrl && active?.media?.kind === 'image' ? (
                   <div className="kator-preview-group" style={primaryGroupStyle}>
                     <img
+                      decoding="sync"
                       src={activePreviewUrl}
                       alt={active.clip.label}
                       className="kator-preview-video kator-preview-video--image"
