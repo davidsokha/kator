@@ -40,10 +40,15 @@ import {
 } from '../ui/primitives.js';
 import { formatClock } from './clock.js';
 import { planAddTranscriptCaptions } from './edit-planning.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { VoiceGenerationApi } from './VoicePanel.js';
-import { planTranscriptApplication, transcriptPlacements } from './transcript-plan.js';
+import {
+  cueIntersectsPlacements,
+  planTranscriptApplication,
+  transcriptPlacements,
+} from './transcript-plan.js';
 import type { PlannedEdit } from './edit-planning.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
@@ -1213,7 +1218,7 @@ export interface TranscriptPanelProps extends EngineActions {
   readonly api: TranscriptApi;
   /** True while the project cannot be edited, for example during an agent run. */
   readonly disabled: boolean;
-  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  readonly onSubmitEdit: (plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>;
   /** Switches the right panel to the normal subtitle editor after adding. */
   readonly preferredAssetId?: string | undefined;
   readonly onDubTranscript?: ((clipId: string, transcriptId: string) => void) | undefined;
@@ -1282,15 +1287,67 @@ export function TranscriptPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [inTimelineOnly, setInTimelineOnly] = useState(false);
   const [shown, setShown] = useState(PAGE);
+  const filterGroupRef = useRef<HTMLDivElement>(null);
   // Placements the user opted out of; every place the video plays is included by default.
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const [editingPlaces, setEditingPlaces] = useState(false);
   const [applyNotice, setApplyNotice] = useState<string | null>(null);
   const [showAddedActions, setShowAddedActions] = useState(false);
   const [applying, setApplying] = useState(false);
-  const saving = useRef(false);
+  const applyTokenRef = useRef<object | null>(null);
+  useEffect(
+    () => () => {
+      applyTokenRef.current = null;
+    },
+    [],
+  );
+  const mountedRef = useRef(true);
+  const projectEpochRef = useRef(0);
+  const activeProjectRef = useRef(project.projectId);
+  activeProjectRef.current = project.projectId;
+  const activeTranscriptRef = useRef(selectedId);
+  activeTranscriptRef.current = selectedId;
+  const latestSavedReviewRef = useRef(new Map<string, TranscriptReview>());
+  const reviewQueueRef = useRef(
+    new Map<
+      string,
+      {
+        projectId: string;
+        originEpoch: number;
+        api: TranscriptApi;
+        transcriptId: string;
+        running: boolean;
+        version: number;
+        pending: Array<{ edits: readonly CueReviewEdit[]; originRequest: number }>;
+      }
+    >(),
+  );
   const loadRequest = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      projectEpochRef.current += 1;
+      loadRequest.current += 1;
+      for (const state of reviewQueueRef.current.values()) {
+        state.pending = [];
+      }
+      reviewQueueRef.current.clear();
+      latestSavedReviewRef.current.clear();
+    };
+  }, []);
+  useEffect(() => {
+    applyTokenRef.current = null;
+    setApplying(false);
+    projectEpochRef.current += 1;
+    for (const state of reviewQueueRef.current.values()) {
+      state.pending = [];
+    }
+    reviewQueueRef.current.clear();
+    latestSavedReviewRef.current.clear();
+  }, [project.projectId]);
 
   const refreshList = useCallback(async () => {
     try {
@@ -1327,6 +1384,8 @@ export function TranscriptPanel({
 
   const load = useCallback(
     async (transcriptId: string) => {
+      const originProjectId = activeProjectRef.current;
+      const originEpoch = projectEpochRef.current;
       const mine = ++loadRequest.current;
       setLoadError(null);
       try {
@@ -1334,10 +1393,40 @@ export function TranscriptPanel({
           api.get(transcriptId),
           api.getReview(transcriptId),
         ]);
-        if (loadRequest.current !== mine) return;
-        setLoaded({ transcript: one.transcript, status: one.status, review: reviewed.review });
+        if (
+          !mountedRef.current ||
+          projectEpochRef.current !== originEpoch ||
+          activeProjectRef.current !== originProjectId ||
+          loadRequest.current !== mine
+        ) {
+          return;
+        }
+        const saved = latestSavedReviewRef.current.get(
+          reviewQueueKey(originProjectId, one.transcript.transcriptId),
+        );
+        const freshest =
+          saved &&
+          saved.baseContentHash === one.transcript.contentHash &&
+          saved.version > reviewed.review.version
+            ? saved
+            : reviewed.review;
+        setLoaded((current) =>
+          current &&
+          current.transcript.transcriptId === one.transcript.transcriptId &&
+          current.transcript.contentHash === one.transcript.contentHash &&
+          current.review.version > freshest.version
+            ? current
+            : { transcript: one.transcript, status: one.status, review: freshest },
+        );
       } catch (err) {
-        if (loadRequest.current !== mine) return;
+        if (
+          !mountedRef.current ||
+          projectEpochRef.current !== originEpoch ||
+          activeProjectRef.current !== originProjectId ||
+          loadRequest.current !== mine
+        ) {
+          return;
+        }
         setLoaded(null);
         setLoadError(describeTranscriptError(err, locale));
       }
@@ -1345,8 +1434,11 @@ export function TranscriptPanel({
     [api, locale],
   );
   useEffect(() => {
+    applyTokenRef.current = null;
+    setApplying(false);
     setShown(PAGE);
     setFilter('all');
+    setInTimelineOnly(false);
     setExcluded(new Set());
     setEditingPlaces(false);
     setApplyNotice(null);
@@ -1365,19 +1457,106 @@ export function TranscriptPanel({
     [transcript, loaded?.review],
   );
 
-  async function save(edits: readonly CueReviewEdit[]) {
-    if (!transcript || !loaded || saving.current) return;
-    saving.current = true;
+  function coalesceReviewEdits(edits: readonly CueReviewEdit[]): CueReviewEdit[] {
+    const byCue = new Map<string, CueReviewEdit>();
+    for (const edit of edits) {
+      const prev = byCue.get(edit.cueId);
+      byCue.set(edit.cueId, prev ? { ...prev, ...edit } : edit);
+    }
+    return [...byCue.values()];
+  }
+
+  function reviewQueueKey(projectId: string, transcriptId: string): string {
+    return `${projectId}\0${transcriptId}`;
+  }
+
+  function save(edits: readonly CueReviewEdit[]) {
+    if (!transcript || !loaded) return;
+    const originProjectId = project.projectId;
+    const originEpoch = projectEpochRef.current;
+    const targetId = transcript.transcriptId;
+    const originRequest = loadRequest.current;
+    const key = reviewQueueKey(originProjectId, targetId);
+    let state = reviewQueueRef.current.get(key);
+    if (!state || state.originEpoch !== originEpoch) {
+      state = {
+        projectId: originProjectId,
+        originEpoch,
+        api,
+        transcriptId: targetId,
+        running: false,
+        version: loaded.review.version,
+        pending: [],
+      };
+      reviewQueueRef.current.set(key, state);
+    }
+    state.pending.push({ edits, originRequest });
+    if (state.running) return;
+    state.running = true;
     setNotice(null);
+    void drainReviewQueue(key, state);
+  }
+
+  async function drainReviewQueue(
+    key: string,
+    state: {
+      projectId: string;
+      originEpoch: number;
+      api: TranscriptApi;
+      transcriptId: string;
+      running: boolean;
+      version: number;
+      pending: Array<{ edits: readonly CueReviewEdit[]; originRequest: number }>;
+    },
+  ) {
+    const isCurrentProject = () =>
+      mountedRef.current &&
+      projectEpochRef.current === state.originEpoch &&
+      activeProjectRef.current === state.projectId;
+    const isCurrentView = () =>
+      isCurrentProject() && activeTranscriptRef.current === state.transcriptId;
     try {
-      const out = await api.saveReview(transcript.transcriptId, loaded.review.version, edits);
-      setLoaded({ ...loaded, review: out.review });
-    } catch (err) {
-      setNotice(describeTranscriptError(err, locale));
-      // A conflict or a changed source: show what is stored now.
-      void load(transcript.transcriptId);
+      while (state.pending.length > 0) {
+        if (!isCurrentProject()) {
+          state.pending = [];
+          break;
+        }
+        const taken = state.pending.splice(0);
+        const batch = coalesceReviewEdits(taken.flatMap((item) => item.edits));
+        const originMatchesView = () =>
+          isCurrentView() && taken.some((item) => item.originRequest === loadRequest.current);
+        try {
+          const out = await state.api.saveReview(state.transcriptId, state.version, batch);
+          state.version = out.review.version;
+          if (!isCurrentProject()) break;
+          const prevSaved = latestSavedReviewRef.current.get(key);
+          if (!prevSaved || out.review.version >= prevSaved.version) {
+            latestSavedReviewRef.current.set(key, out.review);
+          }
+          if (isCurrentView()) {
+            setLoaded((current) =>
+              current &&
+              current.transcript.transcriptId === state.transcriptId &&
+              out.review.version >= current.review.version
+                ? { ...current, review: out.review }
+                : current,
+            );
+          }
+        } catch (err) {
+          state.pending = [];
+          if (originMatchesView()) {
+            setNotice(describeTranscriptError(err, locale));
+            // A conflict or a changed source: show what is stored now.
+            void load(state.transcriptId);
+          }
+          break;
+        }
+      }
     } finally {
-      saving.current = false;
+      state.running = false;
+      if (state.pending.length === 0 && reviewQueueRef.current.get(key) === state) {
+        reviewQueueRef.current.delete(key);
+      }
     }
   }
 
@@ -1404,30 +1583,48 @@ export function TranscriptPanel({
     [loaded, transcript],
   );
 
-  const counts = useMemo(() => {
+  const placements = useMemo(
+    () => (transcript ? transcriptPlacements(project, transcript.asset.assetId) : []),
+    [project, transcript],
+  );
+  const placedCueIds = useMemo(() => {
+    if (placements.length === 0) return new Set<string>();
+    return new Set(
+      effective
+        .filter((item) => cueIntersectsPlacements(item.cue.start, item.cue.end, placements))
+        .map((item) => item.cue.cueId),
+    );
+  }, [effective, placements]);
+  const scoped = useMemo(
+    () =>
+      inTimelineOnly ? effective.filter((item) => placedCueIds.has(item.cue.cueId)) : effective,
+    [effective, inTimelineOnly, placedCueIds],
+  );
+  const reviewCounts = useMemo(() => {
     const total = effective.length;
     const reviewed = effective.filter((item) => item.status === 'reviewed').length;
     const skipped = effective.filter((item) => item.status === 'rejected').length;
-    return { total, reviewed, skipped, todo: total - reviewed - skipped };
+    return { total, reviewed, skipped };
   }, [effective]);
+  const counts = useMemo(() => {
+    const total = scoped.length;
+    const reviewed = scoped.filter((item) => item.status === 'reviewed').length;
+    const skipped = scoped.filter((item) => item.status === 'rejected').length;
+    return { total, reviewed, skipped, todo: total - reviewed - skipped };
+  }, [scoped]);
   const rows = useMemo(
     () =>
-      effective.filter((item) =>
+      scoped.filter((item) =>
         filter === 'all'
           ? true
           : filter === 'todo'
             ? item.status === 'unreviewed'
             : item.status === 'rejected',
       ),
-    [effective, filter],
+    [scoped, filter],
   );
 
   // ---- adding to the subtitles ------------------------------------------------------------
-
-  const placements = useMemo(
-    () => (transcript ? transcriptPlacements(project, transcript.asset.assetId) : []),
-    [project, transcript],
-  );
   const chosenClips = useMemo(
     () =>
       new Set(
@@ -1484,17 +1681,20 @@ export function TranscriptPanel({
     : null;
 
   async function add() {
-    if (!application?.result.cues) return;
+    if (!application?.result.cues || applyTokenRef.current !== null) return;
     const plan = planAddTranscriptCaptions(project, application.result.cues, addCount);
     if (!plan.ok) {
       setApplyNotice(plan.reason);
       return;
     }
+    const op = {};
+    applyTokenRef.current = op;
     setApplying(true);
     setApplyNotice(null);
     setShowAddedActions(false);
     try {
-      await onSubmitEdit(plan);
+      await onSubmitEdit(plan, { waitForCommit: true });
+      if (applyTokenRef.current !== op) return;
       const parts = [tPlural('transcript.addedSummary', addCount)];
       if (application.autoFitted > 0) {
         parts.push(tPlural('transcript.addedFitted', application.autoFitted));
@@ -1504,9 +1704,13 @@ export function TranscriptPanel({
       setApplyNotice(parts.join(' · '));
       setShowAddedActions(true);
     } catch (err) {
+      if (applyTokenRef.current !== op) return;
       setApplyNotice(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
     } finally {
-      setApplying(false);
+      if (applyTokenRef.current === op) {
+        applyTokenRef.current = null;
+        setApplying(false);
+      }
     }
   }
 
@@ -1602,18 +1806,23 @@ export function TranscriptPanel({
               </Notice>
             ) : null}
             <p className="kator-inspector-hint" role="status">
-              {counts.skipped
+              {reviewCounts.skipped
                 ? t('transcript.reviewProgressSkipped', {
-                    reviewed: counts.reviewed,
-                    total: counts.total,
-                    skipped: counts.skipped,
+                    reviewed: reviewCounts.reviewed,
+                    total: reviewCounts.total,
+                    skipped: reviewCounts.skipped,
                   })
                 : t('transcript.reviewProgress', {
-                    reviewed: counts.reviewed,
-                    total: counts.total,
+                    reviewed: reviewCounts.reviewed,
+                    total: reviewCounts.total,
                   })}
             </p>
-            <div className="kator-script-bar" role="group" aria-label={t('captions.showLinesAria')}>
+            <div
+              ref={filterGroupRef}
+              className="kator-script-bar"
+              role="group"
+              aria-label={t('captions.showLinesAria')}
+            >
               {(
                 [
                   ['all', t('transcript.filterAll', { count: counts.total })],
@@ -1633,6 +1842,17 @@ export function TranscriptPanel({
                   <span>{label}</span>
                 </ToggleButton>
               ))}
+              <ToggleButton
+                variant="ghost"
+                data-filter="in-timeline"
+                pressed={inTimelineOnly}
+                onPressedChange={(next) => {
+                  setInTimelineOnly(next);
+                  setShown(PAGE);
+                }}
+              >
+                <span>{t('transcript.filterInTimeline', { count: placedCueIds.size })}</span>
+              </ToggleButton>
             </div>
             {notice ? <InlineError>{notice}</InlineError> : null}
             <ul className="kator-transcript__cues" aria-label={t('transcript.linesListAria')}>
@@ -1663,7 +1883,31 @@ export function TranscriptPanel({
               </Button>
             ) : null}
             {rows.length === 0 ? (
-              <p className="kator-inspector-hint">{t('transcript.nothingHere')}</p>
+              <div className="kator-transcript__row" role="status">
+                <p className="kator-inspector-hint">
+                  {inTimelineOnly && placements.length === 0
+                    ? t('transcript.nothingOnTimeline')
+                    : inTimelineOnly && placedCueIds.size === 0
+                      ? t('transcript.nothingInPlacedClips')
+                      : t('transcript.nothingHere')}
+                </p>
+                {inTimelineOnly ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setInTimelineOnly(false);
+                      setFilter('all');
+                      setShown(PAGE);
+                      filterGroupRef.current
+                        ?.querySelector<HTMLButtonElement>('[data-filter="in-timeline"]')
+                        ?.focus();
+                    }}
+                  >
+                    {t('transcript.showAllLines')}
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
           </InspectorSection>
 
@@ -1684,7 +1928,17 @@ export function TranscriptPanel({
                     disabled={disabled || applying}
                     onClick={() => {
                       const id = [...chosenClips][0];
-                      if (id && !saving.current) onDubTranscript(id, transcript.transcriptId);
+                      const queueState = reviewQueueRef.current.get(
+                        reviewQueueKey(project.projectId, transcript.transcriptId),
+                      );
+                      if (
+                        id &&
+                        (!queueState ||
+                          queueState.originEpoch !== projectEpochRef.current ||
+                          !queueState.running)
+                      ) {
+                        onDubTranscript(id, transcript.transcriptId);
+                      }
                     }}
                   >
                     {t('transcript.dub')}
@@ -1748,7 +2002,11 @@ export function TranscriptPanel({
                     {t('transcript.choosePlacement')}
                   </p>
                 ) : null}
-                {application && !showAddedActions && addCount === 0 && alreadyCount > 0 ? (
+                {application &&
+                !showAddedActions &&
+                !applying &&
+                addCount === 0 &&
+                alreadyCount > 0 ? (
                   <p className="kator-inspector-hint" role="status">
                     {t('transcript.allAlreadyAdded', { count: alreadyCount })}
                   </p>
@@ -1756,34 +2014,36 @@ export function TranscriptPanel({
                 {application &&
                 !showAddedActions &&
                 chosenClips.size > 0 &&
-                !(addCount === 0 && alreadyCount > 0) ? (
+                (applying || !(addCount === 0 && alreadyCount > 0)) ? (
                   <>
-                    <p className="kator-inspector-hint" role="status">
-                      {tPlural('transcript.summaryAdd', addCount)}
-                      {application.skipped.some((item) => item.reason === 'outside-clips')
-                        ? ` · ${t('transcript.summaryOutside', {
-                            count: application.skipped.filter(
-                              (item) => item.reason === 'outside-clips',
-                            ).length,
-                          })}`
-                        : ''}
-                      {application.skipped.some((item) => item.reason === 'already-applied')
-                        ? ` · ${t('transcript.summaryAlready', {
-                            count: application.skipped.filter(
-                              (item) => item.reason === 'already-applied',
-                            ).length,
-                          })}`
-                        : ''}
-                      {application.autoFitted
-                        ? ` · ${tPlural('transcript.summaryFitted', application.autoFitted)}`
-                        : ''}
-                      {application.autoSkipped
-                        ? ` · ${tPlural('transcript.summaryAutoSkipped', application.autoSkipped)}`
-                        : ''}
-                      {application.rejected
-                        ? ` · ${t('transcript.summarySkipped', { count: application.rejected })}`
-                        : ''}
-                    </p>
+                    {!applying ? (
+                      <p className="kator-inspector-hint" role="status">
+                        {tPlural('transcript.summaryAdd', addCount)}
+                        {application.skipped.some((item) => item.reason === 'outside-clips')
+                          ? ` · ${t('transcript.summaryOutside', {
+                              count: application.skipped.filter(
+                                (item) => item.reason === 'outside-clips',
+                              ).length,
+                            })}`
+                          : ''}
+                        {application.skipped.some((item) => item.reason === 'already-applied')
+                          ? ` · ${t('transcript.summaryAlready', {
+                              count: application.skipped.filter(
+                                (item) => item.reason === 'already-applied',
+                              ).length,
+                            })}`
+                          : ''}
+                        {application.autoFitted
+                          ? ` · ${tPlural('transcript.summaryFitted', application.autoFitted)}`
+                          : ''}
+                        {application.autoSkipped
+                          ? ` · ${tPlural('transcript.summaryAutoSkipped', application.autoSkipped)}`
+                          : ''}
+                        {application.rejected
+                          ? ` · ${t('transcript.summarySkipped', { count: application.rejected })}`
+                          : ''}
+                      </p>
+                    ) : null}
                     {!applyNotice && application.leftOut.length > 0 ? (
                       <Notice tone="warning">
                         {tPlural('transcript.leftOut', application.leftOut.length)}

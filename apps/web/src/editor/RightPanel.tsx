@@ -342,7 +342,7 @@ const InspectorBody = memo(function InspectorBody({
         ) : clip.template && onSubmitEdit ? (
           <InspectorSection title={t('right.titleSection')}>
             <TemplateComposer
-              key={`${project.projectId}:${clip.id}:${JSON.stringify(clip.template.props ?? null)}`}
+              key={`${project.projectId}:${clip.id}`}
               project={project}
               clipId={clip.id}
               trackId={clip.trackId}

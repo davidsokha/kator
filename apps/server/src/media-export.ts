@@ -83,7 +83,11 @@ import {
   type TemplateSlide,
   type TemplateShot,
 } from '@kator/core';
-import { resolvePlaybackAudio, type PlaybackAudio } from './audio-selection.js';
+import {
+  needsExplicitAudio,
+  resolvePlaybackAudioFromInventory,
+  type PlaybackAudio,
+} from './audio-selection.js';
 import { videoColorMatrix, type ColorMatrix } from './color-matrix.js';
 import { resolveRuntimeTool } from './runtime-tools.js';
 import { probeStreamInventory } from './stream-inventory.js';
@@ -177,6 +181,12 @@ export interface PlannedExportClip {
   readonly audioStreamIndex?: number;
   /** How long after the picture the original's sound starts; absent when it does not. */
   readonly audioDelayMs?: number;
+  /**
+   * Positive offset FFmpeg adds when a negative container start (e.g. Matroska AAC priming on
+   * FFmpeg < 8.1) is shifted to zero without `-copyts`. Added to `trim`/`atrim` bounds so audio
+   * and video stay aligned to exact source timestamps across seeks and cuts.
+   */
+  readonly startShiftSec?: number;
   /** Templates: the template's own duration and fade, so split parts fade as one. */
   readonly templateDurationSec?: number;
   readonly fadeSec?: number;
@@ -713,6 +723,8 @@ export async function tryBuildStreamCopyArgs(
     return args;
   }
   // Video stream copy + filtered/re-encoded AAC audio.
+  // Copied video retains any FFmpeg negative-start shift (no setpts=PTS-STARTPTS), so audio
+  // must trim from 0 in that same shifted clock rather than adding clip.startShiftSec.
   const audioSrc = audioInputLabel(0, clip);
   const gain = gainFilter(clip, rangeStart, plan.totalDurationSec);
   args.push(
@@ -777,7 +789,7 @@ function probeHasAudioStream(
         'csv=p=0',
         filePath,
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
+      { stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const out: Buffer[] = [];
     let settled = false;
@@ -857,7 +869,7 @@ export function validateExportedMp4(
         'json',
         filePath,
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
+      { stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const out: Buffer[] = [];
     let settled = false;
@@ -996,12 +1008,31 @@ export async function buildCompositionRenderPlan(
   const assetByAlias = new Map(metadata.assets.map((a) => [a.aliasPath, a]));
   const assetByLocator = new Map(metadata.assets.map((a) => [a.locator, a]));
   const audioStreamCache = new Map<string, boolean>();
-  const audioChoiceCache = new Map<string, PlaybackAudio>();
+  const audioChoiceCache = new Map<
+    string,
+    { audioStreamIndex?: number; audioDelayMs?: number; startShiftSec?: number } | null
+  >();
+  const inventoryCache = new Map<string, StreamInventory>();
   const inventories = options.inventories ?? {
     get: (asset: { sha256: string; locator: string }) =>
       probeStreamInventory(asset.locator, asset.sha256, {
         ...(options.signal ? { signal: options.signal } : {}),
       }),
+  };
+  const getInventory = async (asset: MediaAssetRecord): Promise<StreamInventory> => {
+    const cached = inventoryCache.get(asset.assetId);
+    if (cached) return cached;
+    const inventory = await inventories.get(asset);
+    inventoryCache.set(asset.assetId, inventory);
+    return inventory;
+  };
+  const computeStartShiftSec = (inventory: StreamInventory): number => {
+    const containerStartSec = inventory.container.start
+      ? rationalTimeToSeconds(inventory.container.start)
+      : 0;
+    const videoStart = inventory.streams.find((stream) => stream.codecType === 'video')?.start;
+    const videoStartSec = videoStart ? rationalTimeToSeconds(videoStart) : 0;
+    return containerStartSec < 0 ? Math.max(0, videoStartSec - containerStartSec) : 0;
   };
   const clips: PlannedExportClip[] = [];
   let maxEndSec = 0;
@@ -1016,27 +1047,41 @@ export async function buildCompositionRenderPlan(
   /** The stream a video asset plays, or null when it has no sound. */
   const resolveVideoSound = async (
     asset: MediaAssetRecord,
-  ): Promise<{ audioStreamIndex?: number; audioDelayMs?: number } | null> => {
+  ): Promise<{
+    audioStreamIndex?: number;
+    audioDelayMs?: number;
+    startShiftSec?: number;
+  } | null> => {
     // A Matroska original, or one with a recorded choice, uses exactly its selected stream;
     // a "choice required" asset stops the export instead of mixing in a guessed track.
-    let audio = audioChoiceCache.get(asset.assetId);
-    if (!audio) {
-      audio = await resolvePlaybackAudio(asset, inventories);
-      audioChoiceCache.set(asset.assetId, audio);
-    }
+    const cached = audioChoiceCache.get(asset.assetId);
+    if (cached !== undefined) return cached;
+    const inventory = needsExplicitAudio(asset) ? await getInventory(asset) : null;
+    const audio: PlaybackAudio = inventory
+      ? resolvePlaybackAudioFromInventory(asset, inventory)
+      : { kind: 'legacy' };
     if (audio.kind === 'stream') {
-      return {
+      const startShiftSec = inventory ? computeStartShiftSec(inventory) : 0;
+      const resolved = {
         audioStreamIndex: audio.streamIndex,
         ...(audio.delayMs !== undefined ? { audioDelayMs: audio.delayMs } : {}),
+        ...(startShiftSec > 0 ? { startShiftSec } : {}),
       };
+      audioChoiceCache.set(asset.assetId, resolved);
+      return resolved;
     }
-    if (audio.kind !== 'legacy') return null;
+    if (audio.kind !== 'legacy') {
+      audioChoiceCache.set(asset.assetId, null);
+      return null;
+    }
     let found = audioStreamCache.get(asset.locator);
     if (found === undefined) {
       found = await probeHasAudioStream(asset.locator, options);
       audioStreamCache.set(asset.locator, found);
     }
-    return found ? {} : null;
+    const resolved = found ? {} : null;
+    audioChoiceCache.set(asset.assetId, resolved);
+    return resolved;
   };
   const fps = doc.timebase.rateNumerator / doc.timebase.rateDenominator;
   // Whole frames, so the cut lands exactly where the preview shows it.
@@ -1293,7 +1338,11 @@ export async function buildCompositionRenderPlan(
 
       const linkedSound = folded.get(clip.id);
       const isVideoAsset = inferMediaKind(asset.codec, asset.aliasPath) === 'video';
-      let sound: { audioStreamIndex?: number; audioDelayMs?: number } | null = null;
+      let sound: {
+        audioStreamIndex?: number;
+        audioDelayMs?: number;
+        startShiftSec?: number;
+      } | null = null;
       if (options.pictureOnly) {
         // No sound to look up.
       } else if (clip.tag === 'audio') {
@@ -1301,6 +1350,10 @@ export async function buildCompositionRenderPlan(
         sound = isVideoAsset ? await resolveVideoSound(asset) : {};
       } else if (clip.tag === 'video' && (linkedSound || clipPlaysEmbeddedAudio(clip))) {
         sound = await resolveVideoSound(asset);
+      }
+      let videoStartShiftSec = sound?.startShiftSec ?? 0;
+      if (clip.tag === 'video' && !sound?.startShiftSec && needsExplicitAudio(asset)) {
+        videoStartShiftSec = computeStartShiftSec(await getInventory(asset));
       }
 
       const endSec = atSec + durationSec;
@@ -1380,6 +1433,7 @@ export async function buildCompositionRenderPlan(
           ? { sourceWidth: source.width, sourceHeight: source.height }
           : {}),
         ...sound,
+        ...(videoStartShiftSec > 0 ? { startShiftSec: videoStartShiftSec } : {}),
       });
     }
   };
@@ -1553,7 +1607,9 @@ function alphaFilter(item: PlannedExportClip, headTrimSec: number): string {
   return [
     ',format=yuva420p',
     ...(opacity < 100 ? [`lutyuv=a='val*${(opacity / 100).toFixed(2)}'`] : []),
-    ...(fade.in > 0 || fade.out > 0 ? [`setpts=PTS-STARTPTS+${headTrimSec.toFixed(6)}/TB`] : []),
+    ...(fade.in > 0 || fade.out > 0
+      ? [`setpts=PTS-STARTPTS+round(${headTrimSec.toFixed(6)}/TB)`]
+      : []),
     ...(fade.in > 0 ? [`fade=t=in:st=0:d=${fade.in.toFixed(6)}:alpha=1`] : []),
     ...(fade.out > 0
       ? [
@@ -1875,6 +1931,12 @@ interface ActiveExportClip {
   readonly seekSec: number;
   readonly localIn: number;
   readonly localOut: number;
+  /** Video trim/phase override for head-trimmed speed-retimed video clips. */
+  readonly videoPhase?: {
+    readonly localIn: number;
+    readonly localOut: number;
+    readonly anchor: number;
+  };
 }
 
 /**
@@ -1962,6 +2024,7 @@ function buildComposition(
 
     const inputIdx = activeClips.length;
     let seekSec = 0;
+    let videoPhase: ActiveExportClip['videoPhase'];
 
     if (item.kind === 'group') {
       const { width, height } = canvasOf(item);
@@ -2000,10 +2063,34 @@ function buildComposition(
       // Originals are untrusted containers: only the local file protocol may be opened.
       // FFmpeg's input-side `-ss` performs frame-accurate seeking by default; seeking directly to
       // `effectiveSourceIn` avoids stepping backwards across a keyframe into an entire prior GOP.
-      if (effectiveSourceIn > 1e-6) {
+      // For head-trimmed speed-retimed video, keep a small bounded preroll clamped to the clip's
+      // source range so the frame covering `effectiveSourceIn` is decoded and placed at its
+      // exact sub-frame phase while audio continues trimming at `effectiveSourceIn`.
+      const preserveSpeedPhase = needsVideo && item.kind === 'video' && speed !== 1 && headTrim > 0;
+      const videoPrerollSec = preserveSpeedPhase
+        ? Math.min(headTrim * speed, Math.max(2 / fps, 0.1))
+        : 0;
+      const videoTailSec = preserveSpeedPhase
+        ? Math.min(tailTrim * speed, Math.max(2 / fps, 0.1))
+        : 0;
+      if (preserveSpeedPhase) {
+        const seekTarget = effectiveSourceIn - videoPrerollSec;
+        if (seekTarget > 1e-6) {
+          seekSec = Number(seekTarget.toFixed(6));
+        }
+      } else if (effectiveSourceIn > 1e-6) {
         seekSec = effectiveSourceIn;
       }
-      const readDur = effectiveSourceOut - seekSec + 0.1;
+      const startShift =
+        item.kind === 'video' || item.kind === 'audio' ? (item.startShiftSec ?? 0) : 0;
+      if (preserveSpeedPhase) {
+        videoPhase = {
+          localIn: startShift,
+          localOut: effectiveSourceOut - seekSec + videoTailSec + startShift,
+          anchor: effectiveSourceIn - seekSec + startShift,
+        };
+      }
+      const readDur = effectiveSourceOut - seekSec + videoTailSec + startShift + 0.1;
       args.push('-protocol_whitelist', 'file');
       if (!includeVideo) args.push('-discard:v', 'all');
       if (!includeAudio) args.push('-discard:a', 'all');
@@ -2032,8 +2119,15 @@ function buildComposition(
       effectiveSourceIn,
       effectiveSourceOut,
       seekSec,
-      localIn: effectiveSourceIn - seekSec,
-      localOut: effectiveSourceOut - seekSec,
+      localIn:
+        effectiveSourceIn -
+        seekSec +
+        (item.kind === 'video' || item.kind === 'audio' ? (item.startShiftSec ?? 0) : 0),
+      localOut:
+        effectiveSourceOut -
+        seekSec +
+        (item.kind === 'video' || item.kind === 'audio' ? (item.startShiftSec ?? 0) : 0),
+      ...(videoPhase ? { videoPhase } : {}),
     });
   }
 
@@ -2043,9 +2137,14 @@ function buildComposition(
   const bound = (sec: number) => Math.max(0, sec - 1e-6).toFixed(6);
 
   // A sped-up or slowed-down clip is retimed before it is put on the project frame grid.
-  const restartPts = (item: PlannedExportClip) =>
-    (item.speed ? `setpts=(PTS-STARTPTS)/${String(item.speed)}` : 'setpts=PTS-STARTPTS') +
-    lookFilter(item);
+  const restartPts = (clip: ActiveExportClip) =>
+    (clip.videoPhase
+      ? `setpts=(PTS-(${clip.videoPhase.anchor.toFixed(6)})/TB)/${String(clip.item.speed)}`
+      : clip.item.speed
+        ? `setpts=(PTS-STARTPTS)/${String(clip.item.speed)}`
+        : 'setpts=PTS-STARTPTS') + lookFilter(clip.item);
+  const fpsFilter = (clip: ActiveExportClip) =>
+    clip.videoPhase ? `fps=${fpsExpr}:start_time=0` : `fps=${fpsExpr}`;
   // Its last picture is held to the clip's exact length, which is rounded to whole frames.
   const tailPad = (clip: ActiveExportClip) =>
     clip.item.speed
@@ -2247,15 +2346,15 @@ function buildComposition(
         }
         const { clip } = entry;
         const segFrames = entry.endFrame - entry.startFrame;
-        const startStr = bound(clip.localIn);
-        const endStr = bound(clip.localOut);
+        const startStr = bound(clip.videoPhase?.localIn ?? clip.localIn);
+        const endStr = bound(clip.videoPhase?.localOut ?? clip.localOut);
 
         // Trim FIRST so spatial masks (gblur/drawbox) only process kept frames.
         let srcLabel = `${String(clip.inputIdx)}:v`;
         if (clip.item.masks?.length) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip)}[${trimmed}]`,
           );
           srcLabel = appendMasks(trimmed, clip);
         }
@@ -2265,11 +2364,11 @@ function buildComposition(
         const filterIdx = filters.length;
         if (clip.item.masks?.length) {
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
+            `[${srcLabel}]${fpsFilter(clip)}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
           );
         } else {
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip)},${fpsFilter(clip)}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
           );
         }
         segments.push({ label, filterIdx });
@@ -2379,7 +2478,7 @@ function buildComposition(
         ...(fade.in > 0 ? [`fade=t=in:st=0:d=${fade.in.toFixed(6)}:alpha=1,`] : []),
         ...(fade.out > 0 ? [`fade=t=out:st=${out}:d=${fade.out.toFixed(6)}:alpha=1,`] : []),
       ].join('');
-      const clock = fades ? `setpts=PTS-STARTPTS+${headTrim.toFixed(6)}/TB,${fades}` : '';
+      const clock = fades ? `setpts=PTS-STARTPTS+round(${headTrim.toFixed(6)}/TB),${fades}` : '';
       return `[${label}]format=rgba,${clock}setpts=PTS-STARTPTS`;
     };
 
@@ -2481,6 +2580,8 @@ function buildComposition(
       // What changes frame by frame is put on frames that start at zero, before they are placed.
       const framewise = Boolean(item.keyframes) || Boolean(item.shape);
       if (item.kind === 'video') {
+        const vStartStr = bound(clip.videoPhase?.localIn ?? clip.localIn);
+        const vEndStr = bound(clip.videoPhase?.localOut ?? clip.localOut);
         const colours = item.matrix ? `,scale=in_color_matrix=${item.matrix},format=rgba` : '';
         // Trim FIRST so masks (gblur/drawbox) only run on kept frames, in source coordinates.
         let srcLabel = `${String(clip.inputIdx)}:v`;
@@ -2488,11 +2589,11 @@ function buildComposition(
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           const placed = `vplace${String(clip.inputIdx)}`;
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
+            `[${srcLabel}]trim=start=${vStartStr}:end=${vEndStr},${restartPts(clip)}[${trimmed}]`,
           );
           srcLabel = appendMasks(trimmed, clip);
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha}${item.fades ? ',setpts=PTS-STARTPTS' : ''}${fitPart},format=yuva420p[${placed}]`,
+            `[${srcLabel}]${fpsFilter(clip)}${holdOverlay(clip)}${alpha}${item.fades ? ',setpts=PTS-STARTPTS' : ''}${fitPart},format=yuva420p[${placed}]`,
           );
           srcLabel = appendOpacity(placed, clip);
           filters.push(
@@ -2501,15 +2602,15 @@ function buildComposition(
         } else if (item.masks?.length) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
+            `[${srcLabel}]trim=start=${vStartStr}:end=${vEndStr},${restartPts(clip)}[${trimmed}]`,
           );
           srcLabel = appendMasks(trimmed, clip);
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1${colours}[${prepared}]`,
+            `[${srcLabel}]${fpsFilter(clip)}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1${colours}[${prepared}]`,
           );
         } else {
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1${colours}[${prepared}]`,
+            `[${srcLabel}]trim=start=${vStartStr}:end=${vEndStr},${restartPts(clip)},${fpsFilter(clip)}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1${colours}[${prepared}]`,
           );
         }
       } else {
@@ -2864,6 +2965,10 @@ export function measurePeakDb(
   signal: AbortSignal,
 ): Promise<number | undefined> {
   return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(undefined);
+      return;
+    }
     const child = spawn(
       ffmpegBin,
       [
@@ -2871,28 +2976,69 @@ export function measurePeakDb(
         ...['-af', 'astats=measure_perchannel=none:measure_overall=Peak_level'],
         ...['-f', 'null', '-'],
       ],
-      { stdio: ['ignore', 'ignore', 'pipe'], signal, windowsHide: true },
+      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true },
     );
     let log = '';
+    let settled = false;
+    let aborted = false;
+    const finish = (value: number | undefined) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      resolve(value);
+    };
+    const onAbort = () => {
+      if (aborted) return;
+      aborted = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(undefined);
+      }
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
     child.stderr.on('data', (chunk: Buffer) => {
       log = (log + chunk.toString('utf8')).slice(-8192);
     });
-    child.on('error', () => resolve(undefined));
-    child.on('close', (code) => resolve(code === 0 ? parseOverallPeakDb(log) : undefined));
+    child.on('error', () => finish(undefined));
+    child.on('close', (code) =>
+      finish(!aborted && code === 0 ? parseOverallPeakDb(log) : undefined),
+    );
   });
 }
 
 /** Letters of any script are kept (a Khmer title stays readable); separators never are. */
 const UNSAFE_FILENAME_RE = /[^\p{L}\p{M}\p{N}._ -]/gu;
 
-/** Refuses to replace a folder, or an original of this project under any spelling of its path. */
+function realPathOrResolved(target: string): string {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    const dir = path.dirname(target);
+    try {
+      return path.join(fs.realpathSync(dir), path.basename(target));
+    } catch {
+      return path.resolve(target);
+    }
+  }
+}
+
+/** Refuses to replace a folder, symlink, or an original of this project under any spelling of its path. */
 function assertReplaceable(target: string, metadata: ProjectMetadata): void {
-  const existing = fs.statSync(target, { throwIfNoEntry: false });
+  const entry = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (entry?.isSymbolicLink()) throw new Error('EXPORT_FILE_EXISTS');
+  const existing = entry ?? fs.statSync(target, { throwIfNoEntry: false });
   if (existing && !existing.isFile()) throw new Error('EXPORT_FILE_EXISTS');
+  const resolvedTarget = realPathOrResolved(target);
   for (const { locator } of metadata.assets) {
     const original = fs.statSync(locator, { throwIfNoEntry: false });
+    const resolvedOriginal = realPathOrResolved(locator);
     if (
-      path.resolve(locator) === target ||
+      path.resolve(locator) === path.resolve(target) ||
+      resolvedOriginal === resolvedTarget ||
       (existing && original && original.dev === existing.dev && original.ino === existing.ino)
     ) {
       throw new Error('EXPORT_WOULD_REPLACE_ORIGINAL');
@@ -3034,6 +3180,9 @@ export class MediaExportManager {
     const safeName = input.exactFilename
       ? path.basename(requestedName)
       : requestedName.replace(UNSAFE_FILENAME_RE, '_');
+    if (!safeName || safeName === '.' || safeName === '..') {
+      throw new Error('EXPORT_FILENAME_INVALID');
+    }
     const overwrite = input.overwrite === true && input.splitSec === undefined;
     if (overwrite) {
       assertReplaceable(path.join(exportDir, safeName), input.metadata);
@@ -3241,91 +3390,122 @@ export class MediaExportManager {
                 updateProgress(Number(ratio.toFixed(3)));
               };
 
-              const chunkTasks: Promise<void>[] = [];
-              for (let k = 0; k < chunkCount; k += 1) {
-                const f0 = splitFrames[k]!;
-                const f1 = splitFrames[k + 1]!;
-                const offsetSec = (f0 * plan.fpsDenominator) / plan.fpsNumerator;
-                const chunkDurSec = ((f1 - f0) * plan.fpsDenominator) / plan.fpsNumerator;
-                const chunkRangeStart = baseRangeStart + offsetSec;
-                const chunkPath = path.join(chunkDir, `chunk-${String(k)}.mp4`);
-                chunkPaths.push(chunkPath);
-                chunkDurations.push(chunkDurSec);
-
-                let chunkCaptionAss: string | undefined;
-                let chunkCaptionSpec: ExportRenderPlan['captionSpec'];
-                if (plan.captionSpec) {
-                  const offsetMs = Math.round(offsetSec * 1000);
-                  const endMs = Math.round((offsetSec + chunkDurSec) * 1000);
-                  const visibleCues = plan.captionSpec.cues
-                    .filter((cue) => cue.endMs > offsetMs && cue.startMs < endMs)
-                    .map((cue) => ({
-                      ...cue,
-                      startMs: Math.max(0, cue.startMs - offsetMs),
-                      endMs: Math.min(endMs, cue.endMs) - offsetMs,
-                    }));
-                  if (visibleCues.length) {
-                    chunkCaptionSpec = { cues: visibleCues, style: plan.captionSpec.style };
-                    chunkCaptionAss = buildCaptionAss({
-                      cues: visibleCues,
-                      style: plan.captionSpec.style,
-                      width: plan.width,
-                      height: plan.height,
-                      fps,
-                    });
+              const chunkController = new AbortController();
+              const onParentAbortForChunks = () => chunkController.abort();
+              controller.signal.addEventListener('abort', onParentAbortForChunks, { once: true });
+              if (controller.signal.aborted) chunkController.abort();
+              let firstChunkError: unknown;
+              let hasChunkError = false;
+              const runChunkTask = async (task: () => Promise<void>) => {
+                try {
+                  await task();
+                } catch (err) {
+                  if (!hasChunkError) {
+                    hasChunkError = true;
+                    firstChunkError = err;
+                    chunkController.abort();
                   }
+                  throw err;
+                }
+              };
+              const audioPath = path.join(chunkDir, 'audio.m4a');
+              const chunkTasks: Promise<void>[] = [];
+              try {
+                for (let k = 0; k < chunkCount; k += 1) {
+                  const f0 = splitFrames[k]!;
+                  const f1 = splitFrames[k + 1]!;
+                  const offsetSec = (f0 * plan.fpsDenominator) / plan.fpsNumerator;
+                  const chunkDurSec = ((f1 - f0) * plan.fpsDenominator) / plan.fpsNumerator;
+                  const chunkRangeStart = baseRangeStart + offsetSec;
+                  const chunkPath = path.join(chunkDir, `chunk-${String(k)}.mp4`);
+                  chunkPaths.push(chunkPath);
+                  chunkDurations.push(chunkDurSec);
+
+                  let chunkCaptionAss: string | undefined;
+                  let chunkCaptionSpec: ExportRenderPlan['captionSpec'];
+                  if (plan.captionSpec) {
+                    const offsetMs = Math.round(offsetSec * 1000);
+                    const endMs = Math.round((offsetSec + chunkDurSec) * 1000);
+                    const visibleCues = plan.captionSpec.cues
+                      .filter((cue) => cue.endMs > offsetMs && cue.startMs < endMs)
+                      .map((cue) => ({
+                        ...cue,
+                        startMs: Math.max(0, cue.startMs - offsetMs),
+                        endMs: Math.min(endMs, cue.endMs) - offsetMs,
+                      }));
+                    if (visibleCues.length) {
+                      chunkCaptionSpec = { cues: visibleCues, style: plan.captionSpec.style };
+                      chunkCaptionAss = buildCaptionAss({
+                        cues: visibleCues,
+                        style: plan.captionSpec.style,
+                        width: plan.width,
+                        height: plan.height,
+                        fps,
+                      });
+                    }
+                  }
+
+                  const chunkPlan: ExportRenderPlan = {
+                    width: plan.width,
+                    height: plan.height,
+                    fpsNumerator: plan.fpsNumerator,
+                    fpsDenominator: plan.fpsDenominator,
+                    totalDurationSec: chunkDurSec,
+                    ...(chunkRangeStart > 0 ? { rangeStartSec: chunkRangeStart } : {}),
+                    ...(chunkCaptionAss && chunkCaptionSpec
+                      ? { captionAss: chunkCaptionAss, captionSpec: chunkCaptionSpec }
+                      : {}),
+                    clips: plan.clips,
+                    ...(plan.pictureMatrix ? { pictureMatrix: plan.pictureMatrix } : {}),
+                  };
+
+                  const idx = k;
+                  chunkTasks.push(
+                    runChunkTask(() =>
+                      renderComposition(
+                        chunkPlan,
+                        chunkPath,
+                        {
+                          videoEncoder: encoder,
+                          mode: 'video',
+                          threads: perChunkThreads,
+                          videoTrackTimescale: timescale,
+                        },
+                        {
+                          ffmpegBin: this.#ffmpegBin,
+                          signal: chunkController.signal,
+                          onProgress: (p) => {
+                            chunkProgress[idx] = p;
+                            reportAggregateProgress();
+                          },
+                        },
+                      ),
+                    ),
+                  );
                 }
 
-                const chunkPlan: ExportRenderPlan = {
-                  width: plan.width,
-                  height: plan.height,
-                  fpsNumerator: plan.fpsNumerator,
-                  fpsDenominator: plan.fpsDenominator,
-                  totalDurationSec: chunkDurSec,
-                  ...(chunkRangeStart > 0 ? { rangeStartSec: chunkRangeStart } : {}),
-                  ...(chunkCaptionAss && chunkCaptionSpec
-                    ? { captionAss: chunkCaptionAss, captionSpec: chunkCaptionSpec }
-                    : {}),
-                  clips: plan.clips,
-                  ...(plan.pictureMatrix ? { pictureMatrix: plan.pictureMatrix } : {}),
-                };
-
-                const idx = k;
+                // Encode one continuous AAC audio track in parallel so chunk boundaries have zero
+                // AAC priming drift or audio glitches.
                 chunkTasks.push(
-                  renderComposition(
-                    chunkPlan,
-                    chunkPath,
-                    {
-                      videoEncoder: encoder,
-                      mode: 'video',
-                      threads: perChunkThreads,
-                      videoTrackTimescale: timescale,
-                    },
-                    {
-                      ffmpegBin: this.#ffmpegBin,
-                      signal: controller.signal,
-                      onProgress: (p) => {
-                        chunkProgress[idx] = p;
-                        reportAggregateProgress();
+                  runChunkTask(() =>
+                    renderComposition(
+                      plan,
+                      audioPath,
+                      { mode: 'audio', threads: 2 },
+                      {
+                        ffmpegBin: this.#ffmpegBin,
+                        signal: chunkController.signal,
+                        onProgress: () => {},
                       },
-                    },
+                    ),
                   ),
                 );
+
+                await Promise.allSettled(chunkTasks);
+                if (hasChunkError) throw firstChunkError;
+              } finally {
+                controller.signal.removeEventListener('abort', onParentAbortForChunks);
               }
-
-              // Encode one continuous AAC audio track in parallel so chunk boundaries have zero
-              // AAC priming drift or audio glitches.
-              const audioPath = path.join(chunkDir, 'audio.m4a');
-              chunkTasks.push(
-                renderComposition(
-                  plan,
-                  audioPath,
-                  { mode: 'audio', threads: 2 },
-                  { ffmpegBin: this.#ffmpegBin, signal: controller.signal, onProgress: () => {} },
-                ),
-              );
-
-              await Promise.all(chunkTasks);
 
               const listPath = path.join(chunkDir, 'concat.txt');
               fs.writeFileSync(
@@ -3474,25 +3654,57 @@ export class MediaExportManager {
         let peakDb: number | undefined;
         // Post-export original-media SHA-256 verification (and MP4 validation when not already
         // validated by the stream-copy fast path) in parallel.
-        await Promise.all([
-          (async () => {
-            for (const [srcPath, expectedSha] of uniqueOriginals) {
-              const ok = await verifyFileSha256(srcPath, expectedSha, controller.signal);
-              if (!ok) {
-                throw new Error(`ORIGINAL_MEDIA_MODIFIED_DURING_EXPORT:${path.basename(srcPath)}`);
+        const postController = new AbortController();
+        const onParentAbortPost = () => postController.abort();
+        controller.signal.addEventListener('abort', onParentAbortPost, { once: true });
+        if (controller.signal.aborted) postController.abort();
+        let firstPostError: unknown;
+        let hasPostError = false;
+        const runPostTask = async (task: () => Promise<unknown>) => {
+          try {
+            await task();
+          } catch (err) {
+            if (!hasPostError) {
+              hasPostError = true;
+              firstPostError = err;
+              postController.abort();
+            }
+            throw err;
+          }
+        };
+        try {
+          await Promise.allSettled([
+            runPostTask(async () => {
+              for (const [srcPath, expectedSha] of uniqueOriginals) {
+                const ok = await verifyFileSha256(srcPath, expectedSha, postController.signal);
+                if (!ok) {
+                  throw new Error(
+                    `ORIGINAL_MEDIA_MODIFIED_DURING_EXPORT:${path.basename(srcPath)}`,
+                  );
+                }
               }
-            }
-          })(),
-          ...(unchecked
-            ? [validateExportedMp4(unchecked.path, unchecked.plan, { signal: controller.signal })]
-            : []),
-          (async () => {
-            for (const file of tmpPaths) {
-              const peak = await measurePeakDb(file, this.#ffmpegBin, controller.signal);
-              if (peak !== undefined) peakDb = Math.max(peakDb ?? peak, peak);
-            }
-          })(),
-        ]);
+            }),
+            ...(unchecked
+              ? [
+                  runPostTask(() =>
+                    validateExportedMp4(unchecked.path, unchecked.plan, {
+                      signal: postController.signal,
+                    }),
+                  ),
+                ]
+              : []),
+            runPostTask(async () => {
+              for (const file of tmpPaths) {
+                if (postController.signal.aborted) break;
+                const peak = await measurePeakDb(file, this.#ffmpegBin, postController.signal);
+                if (peak !== undefined) peakDb = Math.max(peakDb ?? peak, peak);
+              }
+            }),
+          ]);
+          if (hasPostError) throw firstPostError;
+        } finally {
+          controller.signal.removeEventListener('abort', onParentAbortPost);
+        }
         if (controller.signal.aborted) {
           throw new Error('EXPORT_CANCELLED');
         }
@@ -3502,6 +3714,8 @@ export class MediaExportManager {
         try {
           for (const [index, finalPath] of finalPaths.entries()) {
             if (overwrite) {
+              // Re-check immediately before replacing to narrow the render-window TOCTOU race (not an atomic check-and-rename).
+              assertReplaceable(finalPath, capturedMetadata);
               // Also atomic: the old file stays whole until the new one takes its place.
               fs.renameSync(tmpPaths[index]!, finalPath);
               continue;

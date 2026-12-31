@@ -619,17 +619,31 @@ describe('AgentChatPanel', () => {
   });
 
   it('copies a reply and confirms it', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
+    const previousClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    let resolveCopy!: () => void;
+    const writeText = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCopy = resolve;
+        }),
+    );
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText },
     });
-    renderPanel({ messages: MESSAGES });
-    fireEvent.click(screen.getByRole('button', { name: 'Copy reply' }));
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith('I trimmed the intro to 5 seconds.'),
-    );
-    expect(screen.getByRole('status').textContent).toBe('Copied');
+    try {
+      renderPanel({ messages: MESSAGES });
+      fireEvent.click(screen.getByRole('button', { name: 'Copy reply' }));
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith('I trimmed the intro to 5 seconds.'),
+      );
+      expect(screen.queryByRole('status')).toBeNull();
+      resolveCopy();
+      expect((await screen.findByRole('status')).textContent).toBe('Copied');
+    } finally {
+      if (previousClipboard) Object.defineProperty(navigator, 'clipboard', previousClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
   });
 });
 

@@ -168,6 +168,50 @@ jobs:
           Start-Process "$dest/uninstall.exe" '/S' -Wait
           for ($i = 0; $i -lt 60 -and (UserPath) -cne $before; $i++) { Start-Sleep -Milliseconds 500 }
           if ((UserPath) -cne $before) { throw "Uninstalling left PATH as: $(UserPath)" }
+      - name: Verify Windows AppContainer provider tests with packaged helper
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = (Resolve-Path 'build/runtime-installer').Path
+          $manifest = Get-Content (Join-Path $runtime 'runtime-manifest.json') -Raw | ConvertFrom-Json
+          $rel = $manifest.windowsProviderSandbox.binaryRelativePath
+          if (-not $rel) { throw 'Missing windowsProviderSandbox.binaryRelativePath in runtime-manifest.json' }
+          $helper = (Get-Item (Join-Path $runtime $rel) -ErrorAction Stop)
+          if ($helper.PSIsContainer) { throw "Expected file for provider sandbox helper: $($helper.FullName)" }
+          $env:KATOR_WINDOWS_SANDBOX_BINARY = $helper.FullName
+          $report = Join-Path $env:RUNNER_TEMP 'appcontainer-vitest.json'
+          $env:APPCONTAINER_REPORT = $report
+          try {
+            pnpm --filter @kator/server exec vitest run --config ../../vitest.config.ts --root . src/gate3-providers.test.ts -t "Windows AppContainer for a local signed-in profile" --reporter=default --reporter=json "--outputFile=$report"
+            if ($LASTEXITCODE -ne 0) { throw "AppContainer vitest run failed with exit code $LASTEXITCODE" }
+            $verifier = @'
+          const fs = require("node:fs");
+          const r = JSON.parse(fs.readFileSync(process.env.APPCONTAINER_REPORT, "utf8"));
+          const suite = "Windows AppContainer for a local signed-in profile";
+          const expected = [
+            "exposes only the sign-in copy and returns a refreshed token on cleanup",
+            "revokes its grants after the helper is terminated mid-turn",
+          ];
+          const found = r.testResults.flatMap((f) =>
+            f.assertionResults.filter((a) => a.fullName.includes(suite)),
+          );
+          if (!r.success || r.numFailedTests !== 0 || r.numPassedTests !== expected.length) {
+            throw new Error(`Unexpected vitest summary: success=${r.success}, passed=${r.numPassedTests}, failed=${r.numFailedTests}`);
+          }
+          if (found.length !== expected.length) {
+            throw new Error(`Expected ${expected.length} AppContainer assertions, found ${found.length}`);
+          }
+          for (const title of expected) {
+            const match = found.find((a) => a.title === title && a.status === "passed");
+            if (!match) throw new Error(`AppContainer test did not pass: ${title}`);
+          }
+          console.log(`Verified ${found.length}/${expected.length} Windows AppContainer tests passed.`);
+          '@
+            $verifier | node --input-type=commonjs -
+            if ($LASTEXITCODE -ne 0) { throw "AppContainer execution verification failed with exit code $LASTEXITCODE" }
+          } finally {
+            Remove-Item $report -Force -ErrorAction SilentlyContinue
+          }
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:

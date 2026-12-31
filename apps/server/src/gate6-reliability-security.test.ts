@@ -12,7 +12,11 @@ import { createRationalTime } from '@kator/core';
 import { SessionManager } from './agent/session-manager.js';
 import { createDefaultServerConfig, startLocalServer } from './index.js';
 import { MEDIA_GRANT_TTL_SECONDS, MediaGrantSigner } from './media-access.js';
-import { MediaExportManager } from './media-export.js';
+import {
+  MediaExportManager,
+  buildCompositionRenderPlan,
+  validateExportedMp4,
+} from './media-export.js';
 import { MediaProxyManager, serveDerivedFile } from './media-proxy.js';
 import { ProjectManager } from './project/project-manager.js';
 
@@ -224,11 +228,22 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
 
     let activeLeases = 0;
     const openedFds: number[] = [];
+    const closedFds: { readonly fd: number; readonly ok: boolean }[] = [];
     const realOpenSync = fs.openSync.bind(fs);
+    const realCloseSync = fs.closeSync.bind(fs);
     const openSpy = vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
       const fd = realOpenSync(...args);
       openedFds.push(fd);
       return fd;
+    });
+    const closeSpy = vi.spyOn(fs, 'closeSync').mockImplementation((fd) => {
+      try {
+        realCloseSync(fd);
+        closedFds.push({ fd, ok: true });
+      } catch (err) {
+        closedFds.push({ fd, ok: false });
+        throw err;
+      }
     });
     const fakeReq = {
       method: 'GET',
@@ -265,9 +280,12 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
       ).toThrow('SIMULATED_WRITE_HEAD_FAILURE');
       expect(activeLeases).toBe(0);
       expect(openedFds.length).toBe(1);
-      expect(() => fs.fstatSync(openedFds[0]!)).toThrow();
+      const case1Fd = openedFds[0]!;
+      expect(closedFds).toEqual([{ fd: case1Fd, ok: true }]);
 
       // Case 2: createReadStream throws after writeHead succeeds -> must still close fd and release lease.
+      // Reset per-case close log because Case 2 may legitimately reuse Case 1's numeric fd.
+      closedFds.length = 0;
       const fakeRes2 = Object.assign(new EventEmitter(), {
         headersSent: false,
         destroyed: false,
@@ -299,8 +317,10 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
       ).toThrow('SIMULATED_STREAM_CREATE_FAILURE');
       expect(activeLeases).toBe(0);
       expect(openedFds.length).toBe(2);
-      expect(() => fs.fstatSync(openedFds[1]!)).toThrow();
+      const case2Fd = openedFds[1]!;
+      expect(closedFds).toEqual([{ fd: case2Fd, ok: true }]);
     } finally {
+      closeSpy.mockRestore();
       openSpy.mockRestore();
       vi.restoreAllMocks();
     }
@@ -477,5 +497,112 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
       await proxyMgr.cancelAllAndWait();
     },
     30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'ignores high-volume ffprobe stderr in validateExportedMp4 and buildCompositionRenderPlan without deadlock or leakage',
+    async () => {
+      const dir = makeTempDir('kator-g6d-ffprobe-stderr-');
+      const mediaFile = path.join(dir, 'clip.mp4');
+      fs.writeFileSync(mediaFile, Buffer.alloc(1024, 0x22));
+      const sentinel = 'PRIVATE_STDERR_SENTINEL_12345';
+      const fakeFfprobe = path.join(dir, 'fake-ffprobe');
+      fs.writeFileSync(
+        fakeFfprobe,
+        `#!/usr/bin/env node
+const fail = process.env.KATOR_TEST_FFPROBE_FAIL === '1';
+const payload = Buffer.from(${JSON.stringify(sentinel)} + '\\n' + 'e'.repeat(256 * 1024));
+process.stderr.write(payload, () => {
+  if (fail) process.exit(1);
+  if (process.argv.includes('csv=p=0')) {
+    process.stdout.write('audio\\n');
+  } else {
+    process.stdout.write(JSON.stringify({
+      streams: [
+        {
+          codec_type: 'video',
+          codec_name: 'h264',
+          width: 320,
+          height: 180,
+          r_frame_rate: '30/1',
+          duration: '1.0',
+          nb_frames: '30',
+        },
+        {
+          codec_type: 'audio',
+          codec_name: 'aac',
+          duration: '1.0',
+        },
+      ],
+    }));
+  }
+  process.exit(0);
+});
+`,
+        { mode: 0o755 },
+      );
+
+      // High-volume stderr with exit 0 must succeed promptly without blocking on the pipe buffer.
+      const validated = await validateExportedMp4(
+        mediaFile,
+        { width: 320, height: 180, fpsNumerator: 30, fpsDenominator: 1, totalDurationSec: 1 },
+        { ffprobeBin: fakeFfprobe, timeoutMs: 2_000 },
+      );
+      expect(validated.frameCount).toBe(30);
+
+      const filmHtml =
+        '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=320, height=180"></head><body>' +
+        '<section id="v1"><video id="c1" src="assets/originals/clip.mp4#t=0,1" at="0"></video></section>' +
+        '</body></html>';
+      const metadata = {
+        schemaVersion: PHASE_0_PROJECT_SCHEMA_VERSION,
+        projectId: 'proj-ffprobe-stderr',
+        name: 'FfprobeStderr',
+        activeRevision: 'rev-0001',
+        defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+        locks: [],
+        assets: [
+          {
+            assetId: 'a1',
+            aliasPath: 'assets/originals/clip.mp4',
+            locator: mediaFile,
+            sha256: sha256File(mediaFile),
+            duration: createRationalTime('30', 30, 1),
+            codec: 'h264',
+            width: 320,
+            height: 180,
+            readOnly: true as const,
+          },
+        ],
+      };
+      const plan = await buildCompositionRenderPlan(filmHtml, metadata, {
+        ffprobeBin: fakeFfprobe,
+        signal: AbortSignal.timeout(2_000),
+      });
+      expect(plan.clips[0]?.hasAudio).toBe(true);
+
+      // Non-zero exit must fail closed without exposing stderr content.
+      const prevFail = process.env['KATOR_TEST_FFPROBE_FAIL'];
+      process.env['KATOR_TEST_FFPROBE_FAIL'] = '1';
+      try {
+        await expect(
+          validateExportedMp4(
+            mediaFile,
+            { width: 320, height: 180, fpsNumerator: 30, fpsDenominator: 1, totalDurationSec: 1 },
+            { ffprobeBin: fakeFfprobe, timeoutMs: 2_000 },
+          ),
+        ).rejects.toThrow(/^EXPORT_OUTPUT_VALIDATION_FAILED$/);
+        await expect(
+          buildCompositionRenderPlan(filmHtml, metadata, {
+            ffprobeBin: fakeFfprobe,
+            signal: AbortSignal.timeout(2_000),
+          }),
+        ).rejects.not.toThrow(sentinel);
+      } finally {
+        if (prevFail === undefined) delete process.env['KATOR_TEST_FFPROBE_FAIL'];
+        else process.env['KATOR_TEST_FFPROBE_FAIL'] = prevFail;
+      }
+    },
+    10_000,
   );
 });
