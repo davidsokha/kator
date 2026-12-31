@@ -186,7 +186,6 @@ export function DiagnosticsSettings({
 
   return (
     <>
-      <RuntimeResourceMonitor api={runtimeApi} />
       <div className="kator-settings__group">
         <h4 className="kator-settings__group-title">{t('settings.diagnostics.title')}</h4>
         <div className="kator-settings__card">
@@ -371,6 +370,7 @@ export function DiagnosticsSettings({
             )
           : null}
       </div>
+      <RuntimeResourceMonitor api={runtimeApi} />
     </>
   );
 }
