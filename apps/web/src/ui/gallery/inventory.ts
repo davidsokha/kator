@@ -867,7 +867,8 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     displayName: 'RuntimeResourceMonitor',
     source: 'apps/web/src/editor/RuntimeResourceMonitor.tsx',
     group: 'dialogs',
-    summary: 'Live Rust-backed resource monitor for Kator processes, memory, CPU, disk I/O and storage space.',
+    summary:
+      'Live Rust-backed resource monitor for Kator processes, memory, CPU, disk I/O and storage space.',
   },
   {
     name: 'TelemetryNotice',
