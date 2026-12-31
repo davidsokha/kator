@@ -62,20 +62,46 @@ function project(maker?: GeneratedClipMaker, assets: ProjectMetadata['assets'] =
   return { root, pm, router, run };
 }
 
-/** Average colour of a frame of a video. */
-function colourAt(file: string, frame: number, crop = 'iw:ih:0:0'): number[] {
-  const filter = `select=eq(n\\,${String(frame)}),crop=${crop},scale=1:1:flags=area`;
-  return [
-    ...execFileSync(
-      resolveRuntimeTool('ffmpeg'),
-      ['-v', 'error', '-i', file, '-vf', filter, '-frames:v', '1', '-f', 'rawvideo'].concat([
-        '-pix_fmt',
-        'rgb24',
-        'pipe:1',
-      ]),
-      { maxBuffer: 1024 },
-    ),
-  ];
+/** Decodes a video once into packed rgb24 frames so multi-region checks avoid repeated FFmpeg spawns. */
+function decodeRgbFrames(file: string): Buffer {
+  return execFileSync(
+    resolveRuntimeTool('ffmpeg'),
+    ['-v', 'error', '-i', file, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
+    { maxBuffer: 16 * 1024 * 1024 },
+  );
+}
+
+/** Average colour of a cropped region of one decoded rgb24 frame. */
+function averageBoxColour(
+  frames: Buffer,
+  width: number,
+  height: number,
+  frame: number,
+  cropW: number,
+  cropH: number,
+  x0: number,
+  y0: number,
+): [number, number, number] {
+  const frameBytes = width * height * 3;
+  const base = frame * frameBytes;
+  if (base + frameBytes > frames.length) {
+    throw new Error(`Decoded video missing frame ${String(frame)}`);
+  }
+  const stride = width * 3;
+  let sr = 0;
+  let sg = 0;
+  let sb = 0;
+  for (let y = y0; y < y0 + cropH; y += 1) {
+    let idx = base + y * stride + x0 * 3;
+    for (let x = 0; x < cropW; x += 1) {
+      sr += frames[idx]!;
+      sg += frames[idx + 1]!;
+      sb += frames[idx + 2]!;
+      idx += 3;
+    }
+  }
+  const pixels = cropW * cropH;
+  return [Math.round(sr / pixels), Math.round(sg / pixels), Math.round(sb / pixels)];
 }
 
 describe('the browser package', () => {
@@ -235,17 +261,18 @@ describe.skipIf(!BROWSER && !DOWNLOAD)('make_clip in the sandboxed browser', () 
     expect(made).not.toHaveProperty('notes');
     const mediaId = String(made['mediaId']);
     const file = path.join(pm.madeMediaDir, 'generated-clips', `${mediaId.slice(5)}.mp4`);
+    const frames = decodeRgbFrames(file);
     for (const frame of [0, 6, 15, 24]) {
       for (const left of [0, 64, 128, 192]) {
-        const [r] = colourAt(file, frame, `40:160:${String(left + 12)}:10`);
+        const [r] = averageBoxColour(frames, 320, 180, frame, 40, 160, left + 12, 10);
         // CSS colours change in the same steps; timers run every 10 ms.
-        expect(Math.abs(r! - (255 * frame) / 30), `${String(frame)}/${String(left)}`).toBeLessThan(
+        expect(Math.abs(r - (255 * frame) / 30), `${String(frame)}/${String(left)}`).toBeLessThan(
           6,
         );
       }
     }
-    const [r, g, b] = colourAt(file, 10, '40:160:268:10');
-    expect(b! > 230 && r! < 20 && g! < 20).toBe(true);
+    const [r, g, b] = averageBoxColour(frames, 320, 180, 10, 40, 160, 268, 10);
+    expect(b > 230 && r < 20 && g < 20).toBe(true);
 
     // The page comes back as written, without the picture's data.
     expect(await run('get_clip_page', { mediaId })).toEqual({ mediaId, html });

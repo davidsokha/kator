@@ -18,7 +18,7 @@ export default defineConfig({
     /Escape during a drag cancels it/,
     /split, nudge, undo and redo from the keyboard/,
     /compact Khmer edit mode/,
-    /pending agent launch/,
+    /a message sent while the agent starts waits for its turn/,
     /edit mode settings and chat/,
     /auto edit applies only new turns/,
     /accepts a staged edit directly/,
