@@ -456,13 +456,13 @@ export function RuntimeResourceMonitor({
                           role="img"
                           aria-label={t('settings.diagnostics.historyChartAria')}
                         >
-                          {[0.167, 0.333, 0.5, 0.667, 0.833].map((ratio) => (
+                          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((step) => (
                             <line
-                              key={`h-${ratio}`}
+                              key={`h-${step}`}
                               x1={0}
-                              y1={height * ratio}
+                              y1={(height * step) / 10}
                               x2={width}
-                              y2={height * ratio}
+                              y2={(height * step) / 10}
                               className="kator-runtime__grid-line"
                               vectorEffect="non-scaling-stroke"
                             />
