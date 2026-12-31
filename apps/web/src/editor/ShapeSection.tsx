@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ClipShape } from '@kator/contracts';
 import {
   SHAPE_POSITION_RANGE,
@@ -85,6 +85,7 @@ export function ShapeSection({
   media,
   disabled,
   onSend,
+  onCommitText,
   onDraft,
   keyframeTools,
 }: {
@@ -95,6 +96,8 @@ export function ShapeSection({
   readonly media?: MediaItemView | undefined;
   readonly disabled: boolean;
   readonly onSend: (plan: PlannedEdit) => void;
+  /** Awaits server confirmation for text-mask edits so rejected drafts survive rollback. */
+  readonly onCommitText?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
   readonly keyframeTools?: KeyframeTools | undefined;
 }) {
@@ -177,7 +180,16 @@ export function ShapeSection({
         <>
           {shape.kind === 'text' ? (
             <>
-              <ShapeTextField shape={shape} disabled={disabled} onCommit={commit} />
+              <ShapeTextField
+                shape={shape}
+                disabled={disabled}
+                onCommit={(next) => {
+                  const plan = planShape(clip, next);
+                  if (onCommitText) return onCommitText(plan);
+                  onSend(plan);
+                  return Promise.resolve();
+                }}
+              />
               <FontFields
                 font={shape.font ?? 'sans'}
                 weight={shape.weight ?? 'heavy'}
@@ -246,38 +258,82 @@ function ShapeTextField({
 }: {
   readonly shape: ClipShape;
   readonly disabled: boolean;
-  readonly onCommit: (shape: ClipShape) => void;
+  readonly onCommit: (shape: ClipShape) => Promise<unknown>;
 }) {
   const { t } = useI18n();
   const draft = useInspectorTextDraft(shape.text ?? '');
   const [error, setError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const submitTokenRef = useRef<object | null>(null);
   const errorId = useId();
+  const showConflict = !saving && draft.conflicted;
+  const fieldDisabled = disabled || saving;
+
+  useEffect(
+    () => () => {
+      submitTokenRef.current = null;
+    },
+    [],
+  );
+
   const commit = () => {
-    if (draft.conflicted) return;
+    if (disabled || saving || submitTokenRef.current !== null || draft.conflicted) return;
     if (draft.value === shape.text) return;
+    let next: ClipShape;
     try {
-      const next = validateShape({ ...shape, text: draft.value })!;
-      setError(false);
-      draft.markSubmitted(next.text ?? '');
-      if (next.text !== shape.text) onCommit(next);
+      next = validateShape({ ...shape, text: draft.value })!;
     } catch {
       setError(true);
+      setSubmitError(null);
+      return;
     }
+    setError(false);
+    setSubmitError(null);
+    const nextText = next.text ?? '';
+    if (nextText === shape.text) {
+      draft.markSubmitted(nextText);
+      return;
+    }
+    const op = {};
+    submitTokenRef.current = op;
+    setSaving(true);
+    onCommit(next).then(
+      () => {
+        if (submitTokenRef.current !== op) return;
+        submitTokenRef.current = null;
+        setSaving(false);
+        draft.markSubmitted(nextText);
+      },
+      (err: unknown) => {
+        if (submitTokenRef.current !== op) return;
+        submitTokenRef.current = null;
+        setSaving(false);
+        setSubmitError(
+          err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err),
+        );
+      },
+    );
   };
-  const showError = draft.conflicted || error;
+  const shownError = showConflict
+    ? t('mask.textChangedExternally')
+    : error
+      ? t('mask.textProblem')
+      : submitError;
   return (
     <>
       <textarea
         className="kator-textarea"
         aria-label={t('mask.textAria')}
-        aria-invalid={showError || undefined}
-        aria-describedby={showError ? errorId : undefined}
+        aria-invalid={shownError ? true : undefined}
+        aria-describedby={shownError ? errorId : undefined}
         rows={Math.min(5, Math.max(1, draft.value.split('\n').length))}
         value={draft.value}
-        disabled={disabled}
+        disabled={fieldDisabled}
         onChange={(event) => draft.setValue(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
+          if (fieldDisabled) return;
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
             commit();
@@ -285,14 +341,11 @@ function ShapeTextField({
             event.stopPropagation();
             draft.reload();
             setError(false);
+            setSubmitError(null);
           }
         }}
       />
-      {draft.conflicted ? (
-        <InlineError id={errorId}>{t('mask.textChangedExternally')}</InlineError>
-      ) : error ? (
-        <InlineError id={errorId}>{t('mask.textProblem')}</InlineError>
-      ) : null}
+      {shownError ? <InlineError id={errorId}>{shownError}</InlineError> : null}
     </>
   );
 }

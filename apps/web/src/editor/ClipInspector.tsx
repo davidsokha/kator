@@ -30,6 +30,7 @@ import { TransitionSection } from './TransitionSection.js';
 import { InspectorSection } from './InspectorSection.js';
 import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
 import type { WorkspaceDraft } from './clip-draft.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
 
 /**
@@ -52,7 +53,7 @@ export interface ClipInspectorProps {
   readonly clip: TimelineClipView;
   readonly disabled: boolean;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
-  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  readonly onSubmitEdit: (plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>;
   /** Lists and chooses a video's audio track; shown for Matroska files and chosen tracks. */
   readonly audioTracks?: AudioTrackApi | undefined;
   readonly keyframeTools?: KeyframeTools | undefined;
@@ -145,6 +146,7 @@ export function ClipInspector({
           media={media}
           disabled={locked}
           onSend={send}
+          onCommitText={(plan) => onSubmitEdit(plan, { waitForCommit: true })}
           onDraft={onDraft}
           keyframeTools={keyframeTools}
         />
