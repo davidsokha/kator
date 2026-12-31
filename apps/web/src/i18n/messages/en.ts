@@ -1343,6 +1343,8 @@ export const EN_MESSAGES = {
   'captions.staleTranslation': 'Subtitles changed. Discard this preview and translate again.',
   'captions.staleTranslationLocked':
     'A subtitle in this translation was locked. Discard this preview and translate again.',
+  'captions.staleTranslationConflicted':
+    'Resolve conflicting subtitle drafts before applying this translation.',
   'captions.incompleteTranslation': 'Translation returned missing or unexpected lines.',
   'captions.translateToKhmer': 'Translate to Khmer',
   'captions.translateToEnglish': 'Translate to English',

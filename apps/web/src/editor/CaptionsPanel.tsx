@@ -746,10 +746,10 @@ export function CaptionsPanel({
     if (removed) setDraftVersion((v) => v + 1);
   }, [cues]);
   const originalVersionBlockedByConflict = cues.some(
-    (c) => c.originalText && isCueTextConflicted(rowDraftsRef, c),
+    (c) => c.originalText && c.originalText !== c.text && isCueTextConflicted(rowDraftsRef, c),
   );
   const translatedVersionBlockedByConflict = cues.some(
-    (c) => c.translatedText && isCueTextConflicted(rowDraftsRef, c),
+    (c) => c.translatedText && c.translatedText !== c.text && isCueTextConflicted(rowDraftsRef, c),
   );
   const originalVersionBlocked = originalVersionBlockedByLock || originalVersionBlockedByConflict;
   const translatedVersionBlocked =
@@ -769,8 +769,16 @@ export function CaptionsPanel({
     }
     if (
       next === 'original'
-        ? cues.some((c) => c.originalText && isCueTextConflicted(rowDraftsRef, c))
-        : cues.some((c) => c.translatedText && isCueTextConflicted(rowDraftsRef, c))
+        ? cues.some(
+            (c) =>
+              c.originalText && c.originalText !== c.text && isCueTextConflicted(rowDraftsRef, c),
+          )
+        : cues.some(
+            (c) =>
+              c.translatedText &&
+              c.translatedText !== c.text &&
+              isCueTextConflicted(rowDraftsRef, c),
+          )
     ) {
       setNoticeTone('warning');
       setNotice(
@@ -834,11 +842,20 @@ export function CaptionsPanel({
     translation &&
     project.clips.some((clip) => clip.caption && clip.locked && translation.byId.has(clip.id)),
   );
+  const conflictedInPreview = Boolean(
+    translation &&
+    cues.some((c) => translation.byId.has(c.clipId) && isCueTextConflicted(rowDraftsRef, c)),
+  );
   async function applyTranslation() {
     if (!translation || stale || locked || lockedInPreview || applyTokenRef.current !== null) {
       return;
     }
     const current = translation;
+    if (cues.some((c) => current.byId.has(c.clipId) && isCueTextConflicted(rowDraftsRef, c))) {
+      setNoticeTone('warning');
+      setNotice(t('captions.staleTranslationConflicted'));
+      return;
+    }
     let appliedCount = 0;
     const next = cues.map((c) => {
       if (lockedCueIds.has(c.clipId)) return c;
@@ -1274,6 +1291,8 @@ export function CaptionsPanel({
             <Notice tone="warning">{t('captions.staleTranslation')}</Notice>
           ) : lockedInPreview ? (
             <Notice tone="warning">{t('captions.staleTranslationLocked')}</Notice>
+          ) : conflictedInPreview ? (
+            <Notice tone="warning">{t('captions.staleTranslationConflicted')}</Notice>
           ) : (
             <div className="kator-translation-review">
               {cues
@@ -1290,7 +1309,9 @@ export function CaptionsPanel({
             <Button
               size="sm"
               variant="primary"
-              disabled={locked || !!stale || lockedInPreview || applyingTranslation}
+              disabled={
+                locked || !!stale || lockedInPreview || conflictedInPreview || applyingTranslation
+              }
               data-agent-confirm="Apply reviewed translations to subtitles"
               onClick={() => void applyTranslation()}
             >

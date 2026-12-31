@@ -1313,6 +1313,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'captions.staleTranslation': 'ចំណងជើងរងបានផ្លាស់ប្តូរ។ សូមបកប្រែម្តងទៀត។',
   'captions.staleTranslationLocked':
     'អក្សររត់មួយក្នុងការបកប្រែនេះត្រូវបានចាក់សោ។ សូមបោះបង់ការមើលជាមុននេះ ហើយបកប្រែម្តងទៀត។',
+  'captions.staleTranslationConflicted':
+    'សូមដោះស្រាយសេចក្តីព្រាងអក្សររត់ដែលមានជម្លោះសិន មុននឹងអនុវត្តការបកប្រែនេះ។',
   'captions.incompleteTranslation': 'ការបកប្រែមានបន្ទាត់ខ្វះ ឬលើស។',
   'captions.translateToKhmer': 'បកប្រែជាខ្មែរ',
   'captions.translateToEnglish': 'បកប្រែជាអង់គ្លេស',

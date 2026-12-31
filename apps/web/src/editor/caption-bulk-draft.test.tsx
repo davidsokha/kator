@@ -87,6 +87,7 @@ function setupServer(initialCues: readonly CaptionCue[]) {
     locks: [] as ProjectMetadata['locks'],
     commands: [] as unknown[],
     acceptCommands: false,
+    withProvider: false,
   };
 
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -104,8 +105,31 @@ function setupServer(initialCues: readonly CaptionCue[]) {
         checkpoints: [],
         proposals: [],
         sessions: [],
-        availableProviders: [],
+        availableProviders: state.withProvider ? ['codex'] : [],
+        providerCatalog: state.withProvider
+          ? [
+              {
+                provider: 'codex',
+                models: [
+                  { id: 'gpt-test', label: 'GPT Test', isDefault: true, reasoningEfforts: [] },
+                ],
+              },
+            ]
+          : [],
         unreconciledJournals: [],
+      });
+    }
+    if (url.endsWith('/api/projects/proj-1/captions/translate')) {
+      const body = JSON.parse(String(init?.body)) as {
+        targetLanguage: 'km' | 'en';
+        cues: readonly { id: string; text: string }[];
+      };
+      return json({
+        sourceLanguage: 'en',
+        targetLanguage: body.targetLanguage,
+        provider: 'codex',
+        model: 'gpt-test',
+        cues: body.cues.map((c) => ({ id: c.id, text: `Translated: ${c.text}` })),
       });
     }
     if (url.endsWith('/api/projects/proj-1/commands')) {
@@ -372,5 +396,67 @@ describe('Caption bulk actions with dirty/conflicted CueRow drafts', () => {
     expect(within(subtitles).getByRole('status').textContent).toBe(
       'សូមដោះស្រាយសេចក្តីព្រាងអក្សររត់ដែលមានជម្លោះសិន មុននឹងជំនួសបន្ទាត់ដែលត្រូវគ្នា។',
     );
+  });
+
+  it('blocks applying a translation initiated after an external refresh when a targeted cue has a conflicted draft, and recovers on Escape', async () => {
+    const server = setupServer([{ clipId: 'c1', startMs: 0, endMs: 1500, text: 'Hello world' }]);
+    server.acceptCommands = true;
+    server.withProvider = true;
+    render(<App />);
+
+    const box1 = await openSubtitles();
+    box1.focus();
+    setInput(box1, 'My unsaved draft');
+
+    await externalRefresh(server, [{ clipId: 'c1', startMs: 0, endMs: 1500, text: 'Hello agent' }]);
+
+    fireEvent.blur(box1);
+    const translateBtn = await screen.findByRole('button', { name: 'Translate to Khmer' });
+    fireEvent.click(translateBtn);
+
+    const applyBtn = (await screen.findByRole('button', {
+      name: 'Apply translation',
+    })) as HTMLButtonElement;
+    expect(applyBtn.disabled).toBe(true);
+    expect(
+      screen.getByText('Resolve conflicting subtitle drafts before applying this translation.'),
+    ).toBeTruthy();
+    fireEvent.click(applyBtn);
+    expect(server.commands).toHaveLength(0);
+    expect(box1.value).toBe('My unsaved draft');
+
+    // Resolving the conflict via Escape re-enables Apply translation without re-translating.
+    fireEvent.keyDown(box1, { key: 'Escape' });
+    await waitFor(() => expect(box1.value).toBe('Hello agent'));
+    await waitFor(() => expect(applyBtn.disabled).toBe(false));
+    fireEvent.click(applyBtn);
+    await waitFor(() => expect(server.commands).toHaveLength(1));
+    await waitFor(() => expect(box1.value).toBe('Translated: Hello agent'));
+  });
+
+  it('does not block switching version when the conflicted cue target text already equals current text', async () => {
+    const server = setupServer([
+      { clipId: 'c1', startMs: 0, endMs: 1500, text: 'Hello old', originalText: 'Hello' },
+    ]);
+    server.acceptCommands = true;
+    render(<App />);
+
+    const box1 = await openSubtitles();
+    box1.focus();
+    setInput(box1, 'My unsaved draft');
+
+    await externalRefresh(server, [
+      { clipId: 'c1', startMs: 0, endMs: 1500, text: 'Hello', originalText: 'Hello' },
+    ]);
+
+    fireEvent.blur(box1);
+    const subtitles = screen.getByRole('region', { name: 'Subtitles' });
+    const versionGroup = within(subtitles).getByRole('group', { name: 'Subtitle version' });
+    const originalBtn = within(versionGroup).getByRole('button', {
+      name: 'Original',
+    }) as HTMLButtonElement;
+    expect(originalBtn.disabled).toBe(false);
+    fireEvent.click(originalBtn);
+    await waitFor(() => expect(server.commands).toHaveLength(1));
   });
 });
