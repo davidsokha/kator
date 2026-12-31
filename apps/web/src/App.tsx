@@ -235,6 +235,17 @@ interface QueuedExport {
 /** About a second of status checks. */
 const POLL_FAILURES_SHOWN = 5;
 
+class StaleProjectOperationError extends Error {
+  constructor() {
+    super('The open project changed.');
+  }
+}
+
+function ignoreStaleProjectOperation(err: unknown): void {
+  if (err instanceof StaleProjectOperationError) return;
+  throw err;
+}
+
 export function App() {
   const { t, locale } = useI18n();
   useEffect(() => {
@@ -360,6 +371,7 @@ export function App() {
   const activeQueueEpochRef = useRef(0);
   const processingQueueEpochRef = useRef<number | null>(null);
   const audioMutationOwnerRef = useRef<object | null>(null);
+  const katorMediaOwnerRef = useRef<object | null>(null);
   // How many edits are waiting, for the "Saving…" indicator.
   const [pendingEdits, setPendingEdits] = useState(0);
   const [requestedSettings, setRequestedSettings] = useState<
@@ -1500,9 +1512,14 @@ export function App() {
     acceptedHistoryState.current = null;
     confirmedRef.current = null;
     activeQueueEpochRef.current += 1;
-    if (processingQueueEpochRef.current !== null || audioMutationOwnerRef.current !== null) {
+    if (
+      processingQueueEpochRef.current !== null ||
+      audioMutationOwnerRef.current !== null ||
+      katorMediaOwnerRef.current !== null
+    ) {
       processingQueueEpochRef.current = null;
       audioMutationOwnerRef.current = null;
+      katorMediaOwnerRef.current = null;
       mutationInFlightRef.current = false;
     }
     discardEditQueue(new Error('The open project changed before this edit could be saved.'));
@@ -1636,12 +1653,23 @@ export function App() {
     failure: string,
   ): Promise<{ readonly view: WorkspaceProjectView; readonly mediaId: string }> {
     if (!client || !projectSnap) throw new Error('Open a project first.');
-    const { metadata } = await settledProject(projectSnap.metadata.projectId);
+    const epoch = activeQueueEpochRef.current;
+    let metadata: ProjectMetadata;
+    try {
+      ({ metadata } = await settledProject(projectSnap.metadata.projectId));
+    } catch (err) {
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
+      throw err;
+    }
+    if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
     let view: WorkspaceProjectView | null = null;
     let mediaId: string | undefined;
+    const op = {};
+    katorMediaOwnerRef.current = op;
     mutationInFlightRef.current = true;
     try {
       const added = await add(metadata);
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
       mediaId = [...added.importedIds, ...added.relinkedIds, ...added.existingIds][0];
       if (added.result) {
         // The timeline is unchanged, so steps that undo by restoring still apply to it.
@@ -1659,9 +1687,19 @@ export function App() {
           document: state.document,
         });
       }
+    } catch (err) {
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
+      throw err;
     } finally {
-      endMutation();
+      if (katorMediaOwnerRef.current === op) {
+        katorMediaOwnerRef.current = null;
+        if (processingQueueEpochRef.current === null) {
+          if (activeQueueEpochRef.current === epoch) endMutation();
+          else mutationInFlightRef.current = false;
+        }
+      }
     }
+    if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
     if (!view || !mediaId) throw new Error(failure);
     return { view, mediaId };
   }
@@ -2546,7 +2584,8 @@ export function App() {
   const freezeFrameRef = useRef(handleFreezeFrame);
   freezeFrameRef.current = handleFreezeFrame;
   const stableFreezeFrame = useCallback(
-    (request: FreezeFrameRequest) => freezeFrameRef.current(request),
+    (request: FreezeFrameRequest) =>
+      freezeFrameRef.current(request).catch(ignoreStaleProjectOperation),
     [],
   );
   const projectSnapId = projectSnap?.metadata.projectId;
@@ -2557,7 +2596,7 @@ export function App() {
       client && projectSnapId
         ? {
             load: (soundId) => client.fetchSoundEffect(projectSnapId, soundId),
-            add: (...sound) => addSoundRef.current(...sound),
+            add: (...sound) => addSoundRef.current(...sound).catch(ignoreStaleProjectOperation),
           }
         : undefined,
     [client, projectSnapId],
