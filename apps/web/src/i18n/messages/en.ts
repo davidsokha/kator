@@ -1331,12 +1331,20 @@ export const EN_MESSAGES = {
     'A locked subtitle would be changed when switching to original.',
   'captions.versionLockedTranslated':
     'A locked subtitle would be changed when switching to translated.',
+  'captions.versionConflictedOriginal':
+    'Resolve conflicting subtitle drafts before switching to original.',
+  'captions.versionConflictedTranslated':
+    'Resolve conflicting subtitle drafts before switching to translated.',
   'captions.replaceLocked': 'Unlock the locked subtitles before replacing them.',
   'captions.replaceLockedMatches': 'Unlock matching locked subtitles before replacing.',
+  'captions.replaceConflictedMatches':
+    'Resolve conflicting subtitle drafts before replacing matching lines.',
   'captions.sendScope': 'Translate sends {count} lines to {model}.',
   'captions.staleTranslation': 'Subtitles changed. Discard this preview and translate again.',
   'captions.staleTranslationLocked':
     'A subtitle in this translation was locked. Discard this preview and translate again.',
+  'captions.staleTranslationConflicted':
+    'Resolve conflicting subtitle drafts before applying this translation.',
   'captions.incompleteTranslation': 'Translation returned missing or unexpected lines.',
   'captions.translateToKhmer': 'Translate to Khmer',
   'captions.translateToEnglish': 'Translate to English',
