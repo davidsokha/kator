@@ -1833,15 +1833,30 @@ export function PreviewMonitor({
   // after it starts empty. The last picture stays up through both, or once the wait is long enough
   // to say so, the panel does. Before paint, as the video before is already gone from the page.
   const [panelStays, setPanelStays] = useState(false);
-  const lastPanelRef = useRef<{ url: string; label: string; status?: ProxyPreparationStatus }>(
-    null,
-  );
+  const lastPanelRef = useRef<{
+    projectId: string | null;
+    url: string;
+    label: string;
+    status?: ProxyPreparationStatus;
+  }>(null);
+  const lastPanelProjectIdRef = useRef<string | null>(currentProjectId);
+  if (lastPanelProjectIdRef.current !== currentProjectId) {
+    lastPanelProjectIdRef.current = currentProjectId;
+    lastPanelRef.current = null;
+    lastVideoRef.current = null;
+    copiedSourceRef.current = null;
+    drawnPictureRef.current = { style: null, canHold: false };
+  }
+  useLayoutEffect(() => {
+    setPanelStays(false);
+    releaseHeldFrame();
+  }, [currentProjectId]);
   useLayoutEffect(() => {
     if (!activePreviewPending) return;
     if (lastVideoRef.current) holdPicture(lastVideoRef.current);
     lastVideoRef.current = null;
     setPanelStays(true);
-  }, [activePreviewPending]);
+  }, [activePreviewPending, currentProjectId]);
   useLayoutEffect(() => {
     if (videoRef.current) lastVideoRef.current = videoRef.current;
   });
@@ -2373,13 +2388,17 @@ export function PreviewMonitor({
   if (activePendingProxyUrl && active) {
     const status = proxies.statusOf(activePendingProxyUrl);
     lastPanelRef.current = {
+      projectId: currentProjectId,
       url: activePendingProxyUrl,
       label: active.clip.label,
       ...(status ? { status } : {}),
     };
   }
   const shownPanel =
-    activePendingProxyUrl || (panelStays && isVideoClip) ? lastPanelRef.current : null;
+    activePendingProxyUrl ||
+    (panelStays && isVideoClip && lastPanelRef.current?.projectId === currentProjectId)
+      ? lastPanelRef.current
+      : null;
 
   // Left out of the picture until its preview is there, which has to be said.
   const layerWaits = extraVisualClips.some(

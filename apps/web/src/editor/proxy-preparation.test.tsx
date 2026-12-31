@@ -513,3 +513,194 @@ describe('preview while a proxy is prepared', () => {
     );
   });
 });
+
+describe('project isolation for pending proxy panel and held frame', () => {
+  const PROXY_A = 'http://127.0.0.1:4173/api/projects/proj-a/media/ma/proxy?grant=g&audio=1';
+  const PROXY_B = 'http://127.0.0.1:4173/api/projects/proj-b/media/mb/proxy?grant=g&audio=1';
+  const READY_B = 'http://127.0.0.1:4173/api/projects/proj-b/media/mb/file?grant=g';
+
+  const projectA: WorkspaceProjectView = {
+    ...PROJECT,
+    projectId: 'proj-a',
+    projectName: 'Project A',
+    media: [{ ...PROJECT.media[0]!, id: 'ma', name: 'project-a.mkv', previewUrl: PROXY_A }],
+    clips: [{ ...PROJECT.clips[0]!, id: 'ca', mediaId: 'ma', label: 'Project A Episode' }],
+  };
+
+  const projectBReady: WorkspaceProjectView = {
+    ...PROJECT,
+    projectId: 'proj-b',
+    projectName: 'Project B',
+    media: [
+      {
+        ...PROJECT.media[0]!,
+        id: 'mb',
+        name: 'project-b.mp4',
+        container: undefined,
+        audioStreamIndex: undefined,
+        previewUrl: READY_B,
+      },
+    ],
+    clips: [{ ...PROJECT.clips[0]!, id: 'cb', mediaId: 'mb', label: 'Project B Ready Clip' }],
+  };
+
+  const projectBPending: WorkspaceProjectView = {
+    ...projectBReady,
+    media: [{ ...PROJECT.media[0]!, id: 'mb', name: 'project-b.mkv', previewUrl: PROXY_B }],
+    clips: [{ ...PROJECT.clips[0]!, id: 'cb', mediaId: 'mb', label: 'Project B Episode' }],
+  };
+
+  it('clears project A pending proxy panel immediately when switching to project B ready video (and on A -> B -> A)', async () => {
+    vi.useFakeTimers();
+    const frameCallbacks: VideoFrameRequestCallback[] = [];
+    Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', {
+      configurable: true,
+      value: (cb: VideoFrameRequestCallback) => {
+        frameCallbacks.push(cb);
+        return frameCallbacks.length;
+      },
+    });
+    Object.defineProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback', {
+      configurable: true,
+      value: () => undefined,
+    });
+    try {
+      const api: ProxyPreparationApi = {
+        prepare: vi.fn((assetId: string) =>
+          Promise.resolve(
+            assetId === 'ma'
+              ? status('preparing', { progress: 0.42, audio: '1' })
+              : status('ready', { audio: '1' }),
+          ),
+        ),
+        status: vi.fn((assetId: string) =>
+          Promise.resolve(
+            assetId === 'ma'
+              ? status('preparing', { progress: 0.42, audio: '1' })
+              : status('ready', { audio: '1' }),
+          ),
+        ),
+        cancel: vi.fn(),
+      };
+
+      const view = render(<PreviewMonitor {...propsWith(api, { project: projectA })} />);
+      await tick(0);
+      expect(view.container.querySelector('.kator-preview-proxy')?.textContent).toContain(
+        'Project A Episode',
+      );
+
+      // Switch to Project B (ready MP4, before first video frame paints): A's panel must NOT stay up.
+      view.rerender(<PreviewMonitor {...propsWith(api, { project: projectBReady })} />);
+      expect(view.container.querySelector('.kator-preview-proxy')).toBeNull();
+      expect(view.container.querySelector('video.kator-preview-video')?.getAttribute('src')).toBe(
+        READY_B,
+      );
+
+      // Return to Project A when A's proxy is now ready: no stale panel flash before first frame.
+      const readyA = 'http://127.0.0.1:4173/api/projects/proj-a/media/ma/file?grant=g';
+      const projectAReady: WorkspaceProjectView = {
+        ...projectA,
+        media: [
+          {
+            ...PROJECT.media[0]!,
+            id: 'ma',
+            name: 'project-a.mp4',
+            container: undefined,
+            audioStreamIndex: undefined,
+            previewUrl: readyA,
+          },
+        ],
+      };
+      view.rerender(<PreviewMonitor {...propsWith(api, { project: projectAReady })} />);
+      expect(view.container.querySelector('.kator-preview-proxy')).toBeNull();
+      expect(view.container.querySelector('video.kator-preview-video')?.getAttribute('src')).toBe(
+        readyA,
+      );
+      view.unmount();
+    } finally {
+      Reflect.deleteProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback');
+      Reflect.deleteProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback');
+    }
+  });
+
+  it('shows project B pending panel (never project A panel) when switching directly between pending projects', async () => {
+    vi.useFakeTimers();
+    const api: ProxyPreparationApi = {
+      prepare: vi.fn((assetId: string) =>
+        assetId === 'ma'
+          ? Promise.resolve(status('preparing', { progress: 0.25, audio: '1' }))
+          : new Promise<ProxyPreparationStatus>(() => undefined),
+      ),
+      status: vi.fn(() => new Promise<ProxyPreparationStatus>(() => undefined)),
+      cancel: vi.fn(),
+    };
+
+    const view = render(<PreviewMonitor {...propsWith(api, { project: projectA })} />);
+    await tick(0);
+    expect(view.container.querySelector('.kator-preview-proxy')?.textContent).toContain(
+      'Project A Episode',
+    );
+
+    // Switch to Project B (also pending proxy, unanswered): must show Project B's panel, never Project A's.
+    view.rerender(<PreviewMonitor {...propsWith(api, { project: projectBPending })} />);
+    const panel = view.container.querySelector('.kator-preview-proxy');
+    expect(panel?.textContent ?? '').not.toContain('Project A Episode');
+    expect(panel?.getAttribute('data-proxy-state')).toBe('pending');
+    expect(view.container.querySelector('canvas[data-held]')).toBeNull();
+
+    // Once grace period passes, Project B's own label appears (still never Project A's).
+    await tick(1000);
+    const panelAfterGrace = view.container.querySelector('.kator-preview-proxy');
+    expect(panelAfterGrace?.textContent).toContain('Project B Episode');
+    expect(panelAfterGrace?.textContent).not.toContain('Project A Episode');
+  });
+
+  it('keeps the pending panel up within the same project until the first video frame arrives', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', {
+      configurable: true,
+      value: () => 1,
+    });
+    Object.defineProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback', {
+      configurable: true,
+      value: () => undefined,
+    });
+    try {
+      let resolveStatus!: (value: ProxyPreparationStatus) => void;
+      const api: ProxyPreparationApi = {
+        prepare: vi.fn(() => Promise.resolve(status('preparing', { progress: 0.5, audio: '1' }))),
+        status: vi.fn(
+          () =>
+            new Promise<ProxyPreparationStatus>((resolve) => {
+              resolveStatus = resolve;
+            }),
+        ),
+        cancel: vi.fn(),
+      };
+
+      const view = render(<PreviewMonitor {...propsWith(api, { project: projectA })} />);
+      await tick(0);
+      expect(view.container.querySelector('.kator-preview-proxy')?.textContent).toContain(
+        'Project A Episode',
+      );
+      await tick(100);
+      expect(resolveStatus).toBeTypeOf('function');
+
+      // Same project transitions pending -> ready before first video frame paints: panel stays up.
+      await act(async () => {
+        resolveStatus(status('ready', { audio: '1' }));
+        await Promise.resolve();
+      });
+      expect(view.container.querySelector('video.kator-preview-video')?.getAttribute('src')).toBe(
+        PROXY_A,
+      );
+      expect(view.container.querySelector('.kator-preview-proxy')?.textContent).toContain(
+        'Project A Episode',
+      );
+      view.unmount();
+    } finally {
+      Reflect.deleteProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback');
+      Reflect.deleteProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback');
+    }
+  });
+});
