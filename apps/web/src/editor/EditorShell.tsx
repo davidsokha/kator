@@ -134,12 +134,8 @@ import {
   type SettingsSectionId,
 } from './SettingsDialog.js';
 import type { OutsideAgentsState } from './OutsideAgents.js';
-import {
-  TimelinePanel,
-  toolPanelButtonId,
-  type TimelineProposalPreview,
-  type ToolPanelId,
-} from './TimelinePanel.js';
+import { TimelinePanel, type TimelineProposalPreview } from './TimelinePanel.js';
+import { PanelButtons, toolPanelButtonId, type ToolPanelId } from './PanelButtons.js';
 import {
   isPlayPauseKey,
   resolveClipboardShortcut,
@@ -2431,6 +2427,14 @@ export function EditorShell({
     ],
     [transcriptAvailable, voiceAvailable],
   );
+  // Shown in whichever preview is visible: the timeline's, or a source opened in its place.
+  const panelButtons = (
+    <PanelButtons
+      panels={toolPanels}
+      openPanel={openPanel === 'inspector' || openPanel === 'review' ? null : openPanel}
+      onToggle={handleTogglePanel}
+    />
+  );
   const draftedPreview = useMemo(
     () => (previewProject ? applyDraft(previewProject, draft) : draftedFilm),
     [previewProject, draftedFilm, draft],
@@ -3405,6 +3409,7 @@ export function EditorShell({
                             lowSpecProfile={previewProxyMode === 'proxy'}
                             proxyPreparation={proxyPreparation}
                             controlsRef={sourceControlsRef}
+                            panelButtons={panelButtons}
                             onClose={handleCloseSource}
                             range={sourceRanges[sourceMedia.id] ?? null}
                             onRangeChange={(range) =>
@@ -3422,6 +3427,7 @@ export function EditorShell({
                             agentBusy={agentBusy}
                             lowSpecProfile={previewProxyMode === 'proxy'}
                             project={draftedPreview}
+                            panelButtons={sourceMedia ? undefined : panelButtons}
                             inspectorOpen={!state.inspectorCollapsed}
                             onToggleInspector={handleToggleInspector}
                             timelineOpen={!timelineCollapsed}
@@ -3745,11 +3751,6 @@ export function EditorShell({
                     >
                       <div className="kator-timeline-row">
                         <TimelinePanel
-                          toolPanels={toolPanels}
-                          openToolPanel={
-                            openPanel === 'inspector' || openPanel === 'review' ? null : openPanel
-                          }
-                          onToggleToolPanel={handleTogglePanel}
                           project={activePreviewProject}
                           zoomPxPerSecond={state.timelineZoom}
                           playhead={previewPlayhead}

@@ -427,6 +427,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Preview stage, transport, zoom, safe zones, cues and transient overlays.',
   },
   {
+    name: 'PanelButtons',
+    displayName: 'PanelButtons',
+    source: 'apps/web/src/editor/PanelButtons.tsx',
+    group: 'preview',
+    summary: 'Subtitles, Transcript and Voice buttons above the preview.',
+  },
+  {
     name: 'SourceMonitor',
     displayName: 'SourceMonitor',
     source: 'apps/web/src/editor/SourceMonitor.tsx',
