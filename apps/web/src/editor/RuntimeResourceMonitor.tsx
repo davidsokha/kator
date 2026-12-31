@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getDesktopBridge } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
-import { Button, InlineError, StatusBadge } from '../ui/primitives.js';
+import { Button, InlineError, Segmented, StatusBadge } from '../ui/primitives.js';
 
 export type ProcessCategory = 'desktop' | 'backend' | 'media' | 'localAi';
 
@@ -32,6 +32,26 @@ export interface DiskPressureSnapshot {
   readonly level: 'none' | 'elevated' | 'severe';
 }
 
+export interface GpuMetricsSnapshot {
+  readonly name: string;
+  readonly utilizationPercent: number;
+  readonly memoryUsedBytes: number;
+  readonly memoryTotalBytes: number;
+}
+
+export interface RuntimeHistoryBucket {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly cpuPercent: number;
+  readonly memoryBytes: number;
+  readonly ioBytesPerSec: number;
+}
+
+export interface RuntimeHistoryResponse {
+  readonly windowSecs: number;
+  readonly buckets: readonly RuntimeHistoryBucket[];
+}
+
 export interface RuntimeDiagnosticsSnapshot {
   readonly cpuPercent: number;
   readonly observedCpuSecs: number;
@@ -52,6 +72,7 @@ export interface RuntimeDiagnosticsSnapshot {
   };
   readonly processes: readonly RuntimeProcessEntry[];
   readonly disk: DiskPressureSnapshot;
+  readonly gpu?: GpuMetricsSnapshot | null | undefined;
   readonly collectionMs: number;
   readonly sampledAtMs: number;
   readonly healthy: boolean;
@@ -59,16 +80,20 @@ export interface RuntimeDiagnosticsSnapshot {
 
 export interface RuntimeMonitorApi {
   readonly snapshot: () => Promise<RuntimeDiagnosticsSnapshot>;
+  readonly history?: (windowSecs: number) => Promise<RuntimeHistoryResponse>;
   readonly stopProcess: (pid: number) => Promise<void>;
 }
 
 const POLL_INTERVAL_MS = 1000;
+type HistoryWindowSecs = '300' | '900' | '1800' | '3600';
 
 function createDesktopRuntimeApi(): RuntimeMonitorApi | null {
   const bridge = getDesktopBridge();
   if (!bridge) return null;
   return {
     snapshot: () => bridge.invoke<RuntimeDiagnosticsSnapshot>('diagnostics_runtime_snapshot'),
+    history: (windowSecs: number) =>
+      bridge.invoke<RuntimeHistoryResponse>('diagnostics_runtime_history', { windowSecs }),
     stopProcess: (pid: number) => bridge.invoke<void>('diagnostics_stop_process', { pid }),
   };
 }
@@ -89,6 +114,8 @@ export function RuntimeResourceMonitor({
     api !== undefined ? api : createDesktopRuntimeApi(),
   );
   const [snapshot, setSnapshot] = useState<RuntimeDiagnosticsSnapshot | null>(null);
+  const [history, setHistory] = useState<RuntimeHistoryResponse | null>(null);
+  const [historyWindow, setHistoryWindow] = useState<HistoryWindowSecs>('300');
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [stoppingPid, setStoppingPid] = useState<number | null>(null);
@@ -100,13 +127,17 @@ export function RuntimeResourceMonitor({
     try {
       const next = await resolvedApi.snapshot();
       setSnapshot(next);
+      if (resolvedApi.history) {
+        const nextHistory = await resolvedApi.history(Number(historyWindow));
+        setHistory(nextHistory);
+      }
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setRefreshing(false);
     }
-  }, [resolvedApi]);
+  }, [resolvedApi, historyWindow]);
 
   useEffect(() => {
     if (!resolvedApi) return;
@@ -261,7 +292,71 @@ export function RuntimeResourceMonitor({
                 })}
               </span>
             </div>
+
+            {snapshot.gpu ? (
+              <div className="kator-runtime__tile kator-runtime__tile--wide">
+                <span className="kator-runtime__tile-label">
+                  {t('settings.diagnostics.kpiGpu')} · {snapshot.gpu.name}
+                </span>
+                <span className="kator-runtime__tile-value kator-num">
+                  {snapshot.gpu.utilizationPercent.toFixed(1)}%
+                </span>
+                <span className="kator-muted kator-num">
+                  {t('settings.diagnostics.kpiGpuSub', {
+                    used: formatBytes(snapshot.gpu.memoryUsedBytes),
+                    total: formatBytes(snapshot.gpu.memoryTotalBytes),
+                  })}
+                </span>
+              </div>
+            ) : null}
           </div>
+
+          {history && history.buckets.length > 0 ? (
+            <div className="kator-runtime__history">
+              <div className="kator-runtime__history-head">
+                <span className="kator-runtime__tile-label">
+                  {t('settings.diagnostics.historyTitle')}
+                </span>
+                <Segmented<HistoryWindowSecs>
+                  ariaLabel={t('settings.diagnostics.historyWindowAria')}
+                  value={historyWindow}
+                  onChange={setHistoryWindow}
+                  options={[
+                    { value: '300', label: '5m' },
+                    { value: '900', label: '15m' },
+                    { value: '1800', label: '30m' },
+                    { value: '3600', label: '60m' },
+                  ]}
+                />
+              </div>
+              <div
+                className="kator-runtime__bars"
+                role="img"
+                aria-label={t('settings.diagnostics.historyChartAria')}
+              >
+                {(() => {
+                  const maxCpu = Math.max(
+                    10,
+                    ...history.buckets.map((bucket) => bucket.cpuPercent),
+                  );
+                  return history.buckets.map((bucket, idx) => {
+                    const heightPct = Math.max(
+                      4,
+                      Math.min(100, Math.round((bucket.cpuPercent / maxCpu) * 100)),
+                    );
+                    return (
+                      <span
+                        key={idx}
+                        className="kator-runtime__bar"
+                        style={{ height: `${heightPct}%` }}
+                        title={`${bucket.cpuPercent.toFixed(1)}% CPU · ${formatBytes(bucket.memoryBytes)}`}
+                      />
+                    );
+                  });
+                })()}
+              </div>
+            </div>
+          ) : null}
 
           <div className="kator-runtime__categories">
             {(

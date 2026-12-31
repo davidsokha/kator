@@ -5687,6 +5687,43 @@
   border: 1px solid var(--kator-border-subtle);
 }
 
+.kator-runtime__tile--wide {
+  grid-column: 1 / -1;
+}
+
+.kator-runtime__history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-3);
+  border-radius: var(--kator-radius-lg);
+  background: var(--kator-surface-elevated);
+  border: 1px solid var(--kator-border-subtle);
+}
+
+.kator-runtime__history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+}
+
+.kator-runtime__bars {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  align-items: end;
+  gap: 3px;
+  height: 56px;
+}
+
+.kator-runtime__bar {
+  display: block;
+  border-radius: var(--kator-radius-xs);
+  background: var(--kator-text-secondary);
+  opacity: 0.7;
+}
+
 .kator-runtime__tile-label {
   font-size: var(--kator-size-small);
   font-weight: 500;

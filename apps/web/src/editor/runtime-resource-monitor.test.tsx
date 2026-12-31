@@ -84,6 +84,12 @@ function makeSnapshot(): RuntimeDiagnosticsSnapshot {
       totalBytes: 500 * 1024 * 1024 * 1024,
       level: 'none',
     },
+    gpu: {
+      name: 'NVIDIA GeForce RTX 4070',
+      utilizationPercent: 35.0,
+      memoryUsedBytes: 3 * 1024 * 1024 * 1024,
+      memoryTotalBytes: 12 * 1024 * 1024 * 1024,
+    },
     collectionMs: 12.4,
     sampledAtMs: Date.now(),
     healthy: true,
@@ -103,6 +109,13 @@ describe('RuntimeResourceMonitor', () => {
   it('renders live KPIs, categories, and stops a child process', async () => {
     const api: RuntimeMonitorApi = {
       snapshot: vi.fn().mockResolvedValue(makeSnapshot()),
+      history: vi.fn().mockResolvedValue({
+        windowSecs: 300,
+        buckets: [
+          { startMs: 0, endMs: 1000, cpuPercent: 12, memoryBytes: 100_000_000, ioBytesPerSec: 0 },
+          { startMs: 1000, endMs: 2000, cpuPercent: 25, memoryBytes: 200_000_000, ioBytesPerSec: 0 },
+        ],
+      }),
       stopProcess: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -116,6 +129,8 @@ describe('RuntimeResourceMonitor', () => {
       expect(screen.getByText('18.4%')).toBeTruthy();
     });
     expect(screen.getByText('Healthy')).toBeTruthy();
+    expect(screen.getByText('35.0%')).toBeTruthy();
+    expect(screen.getByText('CPU & memory history')).toBeTruthy();
     expect(screen.getByText('Server & agents')).toBeTruthy();
     expect(screen.getByText('Media & export')).toBeTruthy();
 

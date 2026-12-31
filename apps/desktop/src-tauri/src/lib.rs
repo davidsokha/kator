@@ -118,6 +118,7 @@ pub fn run() {
             updater::update_rollback,
             updater::update_set_channel,
             resource_monitor::diagnostics_runtime_snapshot,
+            resource_monitor::diagnostics_runtime_history,
             resource_monitor::diagnostics_stop_process
         ])
         .setup(|app| {
