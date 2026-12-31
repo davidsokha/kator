@@ -405,10 +405,17 @@ export function RuntimeResourceMonitor({
                     const values = history.buckets.map((bucket) =>
                       historyMetric === 'cpu' ? bucket.cpuPercent : bucket.memoryBytes,
                     );
+                    const peakVal = Math.max(0, ...values);
                     const maxVal =
                       historyMetric === 'cpu'
-                        ? Math.max(100, ...values)
-                        : Math.max(256 * 1024 * 1024, ...values) * 1.15;
+                        ? peakVal <= 8
+                          ? 10
+                          : peakVal <= 20
+                            ? 25
+                            : peakVal <= 40
+                              ? 50
+                              : Math.max(100, Math.ceil(peakVal / 10) * 10)
+                        : Math.max(256 * 1024 * 1024, peakVal * 1.15);
                     const width = 480;
                     const height = 88;
                     const count = Math.max(1, values.length - 1);
