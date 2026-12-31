@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { ClipShape } from '@kator/contracts';
 import {
   SHAPE_POSITION_RANGE,
@@ -24,6 +24,7 @@ import { InspectorSection } from './InspectorSection.js';
 import { KeyframeControls, type KeyframeTools } from './KeyframeControls.js';
 import { planShape } from './keyframe-view.js';
 import { isSheet, shownSize, tidyAngle, titleLayout } from './picture-layout.js';
+import { useInspectorTextDraft } from './useInspectorTextDraft.js';
 import {
   stageOf,
   type MediaItemView,
@@ -176,12 +177,7 @@ export function ShapeSection({
         <>
           {shape.kind === 'text' ? (
             <>
-              <ShapeTextField
-                key={shape.text}
-                shape={shape}
-                disabled={disabled}
-                onCommit={commit}
-              />
+              <ShapeTextField shape={shape} disabled={disabled} onCommit={commit} />
               <FontFields
                 font={shape.font ?? 'sans'}
                 weight={shape.weight ?? 'heavy'}
@@ -253,29 +249,33 @@ function ShapeTextField({
   readonly onCommit: (shape: ClipShape) => void;
 }) {
   const { t } = useI18n();
-  const [text, setText] = useState(shape.text ?? '');
+  const draft = useInspectorTextDraft(shape.text ?? '');
   const [error, setError] = useState(false);
+  const errorId = useId();
   const commit = () => {
-    if (text === shape.text) return;
+    if (draft.conflicted) return;
+    if (draft.value === shape.text) return;
     try {
-      const next = validateShape({ ...shape, text })!;
+      const next = validateShape({ ...shape, text: draft.value })!;
       setError(false);
-      if (next.text === shape.text) setText(next.text ?? '');
-      else onCommit(next);
+      draft.markSubmitted(next.text ?? '');
+      if (next.text !== shape.text) onCommit(next);
     } catch {
       setError(true);
     }
   };
+  const showError = draft.conflicted || error;
   return (
     <>
       <textarea
         className="kator-textarea"
         aria-label={t('mask.textAria')}
-        aria-invalid={error}
-        rows={Math.min(5, Math.max(1, text.split('\n').length))}
-        value={text}
+        aria-invalid={showError || undefined}
+        aria-describedby={showError ? errorId : undefined}
+        rows={Math.min(5, Math.max(1, draft.value.split('\n').length))}
+        value={draft.value}
         disabled={disabled}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => draft.setValue(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -283,12 +283,16 @@ function ShapeTextField({
             commit();
           } else if (event.key === 'Escape') {
             event.stopPropagation();
-            setText(shape.text ?? '');
+            draft.reload();
             setError(false);
           }
         }}
       />
-      {error ? <InlineError>{t('mask.textProblem')}</InlineError> : null}
+      {draft.conflicted ? (
+        <InlineError id={errorId}>{t('mask.textChangedExternally')}</InlineError>
+      ) : error ? (
+        <InlineError id={errorId}>{t('mask.textProblem')}</InlineError>
+      ) : null}
     </>
   );
 }

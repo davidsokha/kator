@@ -20,6 +20,7 @@ import {
   CoreValidationError,
   canonicalJson,
   compileAndLintRoughCut,
+  closeSlips,
   lintEdit,
   inferMediaKind,
   parseFilmComposition,
@@ -1058,20 +1059,37 @@ export class ProjectManager {
   }): Promise<ProposalRecord> {
     return this.runSerialized(async () => {
       const { metadata: base, filmHtml } = this.readState();
-      const commands = this.reuseLibrarySounds(base, input.request.commands);
+      let commands = this.reuseLibrarySounds(base, input.request.commands);
       const now = new Date().toISOString();
       const proposalId = `prop-${randomUUID().slice(0, 8)}`;
 
       const metadata = await this.proposalMetadata(base, { commands });
       const readShot = shotReader(this.projectDir);
-      try {
-        const compiled = validateAndCompileEditBatch({
+      const compile = (batch: readonly EditCommand[]) =>
+        validateAndCompileEditBatch({
           html: filmHtml,
           metadata,
           currentRevision: metadata.activeRevision,
-          request: { ...input.request, commands },
+          request: { ...input.request, commands: batch },
           readShot,
         });
+      try {
+        let compiled = compile(commands);
+        if (input.sessionId !== null) {
+          const trims = closeSlips(
+            parseFilmComposition(filmHtml, metadata.defaultTimebase),
+            compiled.document,
+            metadata,
+          );
+          if (trims.length > 0) {
+            try {
+              compiled = compile([...commands, ...trims]);
+              commands = [...commands, ...trims];
+            } catch {
+              // A locked clip, or too many commands: the lint below names the gaps instead.
+            }
+          }
+        }
         const warnings =
           input.sessionId === null
             ? []

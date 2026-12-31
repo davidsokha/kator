@@ -1,10 +1,12 @@
 import type { ClipFraming, ProjectMetadata, SafeScalar } from '@kator/contracts';
 import { describe, expect, it } from 'vitest';
 import {
+  closeSlips,
   createRationalTime,
   DEFAULT_CAPTION_STYLE,
   lintEdit,
   parseFilmComposition,
+  rationalTimeToSeconds,
 } from './index.js';
 
 const asset = (assetId: string, width: number, height: number) => ({
@@ -60,6 +62,45 @@ describe('gaps an edit leaves', () => {
     expect(lint(before, film(clip('a', 0, 4) + clip('b', 4, 4) + clip('c', 12, 2)))).toMatchObject([
       { code: 'TIMELINE_GAP', clipId: 'c' },
     ]);
+  });
+
+  const title = (id: string, at: number, seconds: number, template = 'free_text') =>
+    `<iframe id="${id}" src="shots/${id}.html#t=0,${String(seconds)}" at="${String(at)}" data-kator-template="${template}"></iframe>`;
+  const over = (...clips: string[]) => `<section id="t1">${clips.join('')}</section>`;
+
+  it('names a hole in the footage behind a title, but not one a shape fills', () => {
+    const whole = film(clip('a', 0, 4) + clip('b', 4, 4));
+    const hole = clip('a', 0, 3) + clip('b', 4, 4);
+    const [found] = lintEdit(whole, film(hole, over(title('t', 2, 3))), META);
+    expect(found).toMatchObject({ code: 'TIMELINE_GAP', clipId: 'b' });
+    expect(found?.message).toContain('Only text on black');
+    expect(lint(whole, film(hole, over(title('s', 3, 1, 'shape'))))).toEqual([]);
+    // One warning when the title fills only a part of it.
+    expect(lint(whole, film(hole, over(title('t', 3.5, 1))))).toHaveLength(1);
+  });
+
+  it('leaves titles before and after the footage alone, and a film of titles', () => {
+    const whole = film(clip('a', 2, 4), over(title('t', 0, 2)));
+    expect(lint(film(''), whole)).toEqual([]);
+    expect(lint(film(''), film(clip('a', 0, 4), over(title('t', 4, 3))))).toEqual([]);
+    expect(lint(film(''), film('', over(title('t', 0, 2), title('u', 2, 2))))).toEqual([]);
+  });
+
+  it('names a single empty frame, but not a cut between two frames', () => {
+    const whole = film(clip('a', 0, 4) + clip('b', 4, 4));
+    expect(lint(whole, film(clip('a', 0, 119 / 30) + clip('b', 4, 4)))).toHaveLength(1);
+    expect(lint(whole, film(clip('a', 0, 3.99) + clip('b', 4, 4)))).toEqual([]);
+  });
+
+  it('closes a gap of a frame or two with the clip before it, when its source goes on', () => {
+    const whole = film(clip('a', 0, 4) + clip('b', 4, 4));
+    const trims = (html: string) => closeSlips(whole, film(html), META);
+    const [trim] = trims(clip('a', 0, 119 / 30) + clip('b', 4, 4));
+    expect(trim).toMatchObject({ kind: 'trim', clipId: 'a' });
+    expect(trim?.kind === 'trim' && rationalTimeToSeconds(trim.sourceOut)).toBeCloseTo(4, 3);
+    expect(trims(clip('a', 0, 3.8) + clip('b', 4, 4))).toEqual([]);
+    expect(trims(clip('a', 0, 30) + clip('b', 30 + 1 / 30, 4))).toEqual([]);
+    expect(closeSlips(film(clip('a', 0, 119 / 30) + clip('b', 4, 4)), whole, META)).toEqual([]);
   });
 
   it('counts every visible picture track, but not hidden tracks, sound or the end', () => {
