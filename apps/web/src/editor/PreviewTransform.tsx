@@ -116,14 +116,14 @@ const cursorAt = (degrees: number) => CURSORS[((Math.round(degrees / 45) % 4) + 
  * have no such cursor; this one is drawn like the system's resize arrows, white with a black edge.
  */
 const turnCursor = (degrees: number) => {
-  const arc = 'M5 13.5Q12 6.5 19 13.5';
-  const heads = 'M1.5 17V8.5L10 17ZM22.5 17V8.5L14 17Z';
+  const arc = 'M6.5 13Q12 7 17.5 13';
+  const heads = 'M4.5 15.5V10.5L9.5 15.5ZM19.5 15.5V10.5L14.5 15.5Z';
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
     `<g transform="rotate(${String(Math.round(degrees))} 12 12)" fill="none">` +
-    `<path d="${arc}" stroke="black" stroke-width="4.4"/>` +
-    `<path d="${heads}" fill="black" stroke="black" stroke-width="1.8"/>` +
-    `<path d="${arc}" stroke="white" stroke-width="2.6"/><path d="${heads}" fill="white"/></g></svg>`;
+    `<path d="${arc}" stroke="black" stroke-width="3.4"/>` +
+    `<path d="${heads}" fill="black" stroke="black" stroke-width="1.6"/>` +
+    `<path d="${arc}" stroke="white" stroke-width="1.8"/><path d="${heads}" fill="white"/></g></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, grab`;
 };
 const CORNER_AT: Readonly<Record<Corner, number>> = { ne: 45, se: 135, sw: 225, nw: 315 };
