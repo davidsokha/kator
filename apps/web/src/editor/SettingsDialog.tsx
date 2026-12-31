@@ -26,6 +26,7 @@ import {
   TranslateIcon,
 } from '../ui/icons.js';
 import {
+  Button,
   LinkButton,
   Modal,
   Notice,
@@ -213,6 +214,7 @@ export interface SettingsDialogProps {
   readonly diagnosticsApi?: DiagnosticsApi | undefined;
   /** Present only in the desktop app. */
   readonly desktopUpdate?: DesktopUpdate | null | undefined;
+  readonly onOpenWelcome?: (() => void) | undefined;
 }
 
 /** Workspace preferences dialog; changes apply immediately without creating project revisions. */
@@ -236,6 +238,7 @@ export function SettingsDialog({
   diagnosticsApi,
   desktopUpdate,
   outsideAgents,
+  onOpenWelcome,
 }: SettingsDialogProps) {
   const { t, locale, preference: contextLocalePreference, setPreference } = useI18n();
   const localePreference = localePreferenceProp ?? contextLocalePreference;
@@ -746,6 +749,19 @@ export function SettingsDialog({
                       {t('settings.about.viewBtn')}
                     </LinkButton>
                   </div>
+                  {onOpenWelcome ? (
+                    <div className="kator-settings__row">
+                      <div className="kator-settings__row-copy">
+                        <span className="kator-settings__row-label">
+                          {t('settings.about.welcomeLabel')}
+                        </span>
+                        <span className="kator-muted">{t('settings.about.welcomeDesc')}</span>
+                      </div>
+                      <Button size="sm" variant="secondary" onClick={onOpenWelcome}>
+                        {t('settings.about.openBtn')}
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
                 {desktopUpdate ? <UpdateSettings update={desktopUpdate} /> : null}
                 <div className="kator-settings__group">

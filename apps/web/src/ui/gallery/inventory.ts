@@ -877,6 +877,14 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
       'Live Rust-backed resource monitor for Kator processes, memory, CPU, disk I/O and storage space.',
   },
   {
+    name: 'WelcomeScreen',
+    displayName: 'WelcomeScreen',
+    source: 'apps/web/src/editor/WelcomeScreen.tsx',
+    group: 'dialogs',
+    summary:
+      'First-time welcome and setup screen for language, AI agents, local AI models and diagnostics.',
+  },
+  {
     name: 'TelemetryNotice',
     displayName: 'TelemetryNotice',
     source: 'apps/web/src/editor/TelemetryNotice.tsx',
