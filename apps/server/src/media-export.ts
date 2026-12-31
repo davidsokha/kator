@@ -1931,6 +1931,12 @@ interface ActiveExportClip {
   readonly seekSec: number;
   readonly localIn: number;
   readonly localOut: number;
+  /** Video trim/phase override for head-trimmed speed-retimed video clips. */
+  readonly videoPhase?: {
+    readonly localIn: number;
+    readonly localOut: number;
+    readonly anchor: number;
+  };
 }
 
 /**
@@ -2018,6 +2024,7 @@ function buildComposition(
 
     const inputIdx = activeClips.length;
     let seekSec = 0;
+    let videoPhase: ActiveExportClip['videoPhase'];
 
     if (item.kind === 'group') {
       const { width, height } = canvasOf(item);
@@ -2056,10 +2063,34 @@ function buildComposition(
       // Originals are untrusted containers: only the local file protocol may be opened.
       // FFmpeg's input-side `-ss` performs frame-accurate seeking by default; seeking directly to
       // `effectiveSourceIn` avoids stepping backwards across a keyframe into an entire prior GOP.
-      if (effectiveSourceIn > 1e-6) {
+      // For head-trimmed speed-retimed video, keep a small bounded preroll clamped to the clip's
+      // source range so the frame covering `effectiveSourceIn` is decoded and placed at its
+      // exact sub-frame phase while audio continues trimming at `effectiveSourceIn`.
+      const preserveSpeedPhase = needsVideo && item.kind === 'video' && speed !== 1 && headTrim > 0;
+      const videoPrerollSec = preserveSpeedPhase
+        ? Math.min(headTrim * speed, Math.max(2 / fps, 0.1))
+        : 0;
+      const videoTailSec = preserveSpeedPhase
+        ? Math.min(tailTrim * speed, Math.max(2 / fps, 0.1))
+        : 0;
+      if (preserveSpeedPhase) {
+        const seekTarget = effectiveSourceIn - videoPrerollSec;
+        if (seekTarget > 1e-6) {
+          seekSec = Number(seekTarget.toFixed(6));
+        }
+      } else if (effectiveSourceIn > 1e-6) {
         seekSec = effectiveSourceIn;
       }
-      const readDur = effectiveSourceOut - seekSec + (item.startShiftSec ?? 0) + 0.1;
+      const startShift =
+        item.kind === 'video' || item.kind === 'audio' ? (item.startShiftSec ?? 0) : 0;
+      if (preserveSpeedPhase) {
+        videoPhase = {
+          localIn: startShift,
+          localOut: effectiveSourceOut - seekSec + videoTailSec + startShift,
+          anchor: effectiveSourceIn - seekSec + startShift,
+        };
+      }
+      const readDur = effectiveSourceOut - seekSec + videoTailSec + startShift + 0.1;
       args.push('-protocol_whitelist', 'file');
       if (!includeVideo) args.push('-discard:v', 'all');
       if (!includeAudio) args.push('-discard:a', 'all');
@@ -2096,6 +2127,7 @@ function buildComposition(
         effectiveSourceOut -
         seekSec +
         (item.kind === 'video' || item.kind === 'audio' ? (item.startShiftSec ?? 0) : 0),
+      ...(videoPhase ? { videoPhase } : {}),
     });
   }
 
@@ -2105,9 +2137,14 @@ function buildComposition(
   const bound = (sec: number) => Math.max(0, sec - 1e-6).toFixed(6);
 
   // A sped-up or slowed-down clip is retimed before it is put on the project frame grid.
-  const restartPts = (item: PlannedExportClip) =>
-    (item.speed ? `setpts=(PTS-STARTPTS)/${String(item.speed)}` : 'setpts=PTS-STARTPTS') +
-    lookFilter(item);
+  const restartPts = (clip: ActiveExportClip) =>
+    (clip.videoPhase
+      ? `setpts=(PTS-(${clip.videoPhase.anchor.toFixed(6)})/TB)/${String(clip.item.speed)}`
+      : clip.item.speed
+        ? `setpts=(PTS-STARTPTS)/${String(clip.item.speed)}`
+        : 'setpts=PTS-STARTPTS') + lookFilter(clip.item);
+  const fpsFilter = (clip: ActiveExportClip) =>
+    clip.videoPhase ? `fps=${fpsExpr}:start_time=0` : `fps=${fpsExpr}`;
   // Its last picture is held to the clip's exact length, which is rounded to whole frames.
   const tailPad = (clip: ActiveExportClip) =>
     clip.item.speed
@@ -2309,15 +2346,15 @@ function buildComposition(
         }
         const { clip } = entry;
         const segFrames = entry.endFrame - entry.startFrame;
-        const startStr = bound(clip.localIn);
-        const endStr = bound(clip.localOut);
+        const startStr = bound(clip.videoPhase?.localIn ?? clip.localIn);
+        const endStr = bound(clip.videoPhase?.localOut ?? clip.localOut);
 
         // Trim FIRST so spatial masks (gblur/drawbox) only process kept frames.
         let srcLabel = `${String(clip.inputIdx)}:v`;
         if (clip.item.masks?.length) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip)}[${trimmed}]`,
           );
           srcLabel = appendMasks(trimmed, clip);
         }
@@ -2327,11 +2364,11 @@ function buildComposition(
         const filterIdx = filters.length;
         if (clip.item.masks?.length) {
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
+            `[${srcLabel}]${fpsFilter(clip)}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
           );
         } else {
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip)},${fpsFilter(clip)}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
           );
         }
         segments.push({ label, filterIdx });
@@ -2543,6 +2580,8 @@ function buildComposition(
       // What changes frame by frame is put on frames that start at zero, before they are placed.
       const framewise = Boolean(item.keyframes) || Boolean(item.shape);
       if (item.kind === 'video') {
+        const vStartStr = bound(clip.videoPhase?.localIn ?? clip.localIn);
+        const vEndStr = bound(clip.videoPhase?.localOut ?? clip.localOut);
         const colours = item.matrix ? `,scale=in_color_matrix=${item.matrix},format=rgba` : '';
         // Trim FIRST so masks (gblur/drawbox) only run on kept frames, in source coordinates.
         let srcLabel = `${String(clip.inputIdx)}:v`;
@@ -2550,11 +2589,11 @@ function buildComposition(
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           const placed = `vplace${String(clip.inputIdx)}`;
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
+            `[${srcLabel}]trim=start=${vStartStr}:end=${vEndStr},${restartPts(clip)}[${trimmed}]`,
           );
           srcLabel = appendMasks(trimmed, clip);
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha}${item.fades ? ',setpts=PTS-STARTPTS' : ''}${fitPart},format=yuva420p[${placed}]`,
+            `[${srcLabel}]${fpsFilter(clip)}${holdOverlay(clip)}${alpha}${item.fades ? ',setpts=PTS-STARTPTS' : ''}${fitPart},format=yuva420p[${placed}]`,
           );
           srcLabel = appendOpacity(placed, clip);
           filters.push(
@@ -2563,15 +2602,15 @@ function buildComposition(
         } else if (item.masks?.length) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
+            `[${srcLabel}]trim=start=${vStartStr}:end=${vEndStr},${restartPts(clip)}[${trimmed}]`,
           );
           srcLabel = appendMasks(trimmed, clip);
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1${colours}[${prepared}]`,
+            `[${srcLabel}]${fpsFilter(clip)}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1${colours}[${prepared}]`,
           );
         } else {
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1${colours}[${prepared}]`,
+            `[${srcLabel}]trim=start=${vStartStr}:end=${vEndStr},${restartPts(clip)},${fpsFilter(clip)}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1${colours}[${prepared}]`,
           );
         }
       } else {
