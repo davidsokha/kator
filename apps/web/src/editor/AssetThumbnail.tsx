@@ -142,7 +142,7 @@ function TitleThumb({
           x={cx}
           y={bandY + bandH * 0.8}
           fill="var(--kator-text-muted)"
-          fontSize={isCard ? 18 : 15}
+          fontSize={isCard ? 18 : 16}
           fontWeight={400}
           textAnchor="middle"
           fontFamily="var(--kator-font-sans)"
@@ -189,7 +189,7 @@ function TitleThumb({
           x={plateX + 14}
           y={plateY + plateH * 0.8}
           fill="var(--kator-text-muted)"
-          fontSize={isCard ? 17 : 14}
+          fontSize={isCard ? 16 : 14}
           fontWeight={400}
           textAnchor="start"
           fontFamily="var(--kator-font-sans)"
@@ -225,7 +225,7 @@ function TitleThumb({
           x={badgeX + badgeW / 2}
           y={badgeY + badgeH * 0.65}
           fill="var(--kator-chalk)"
-          fontSize={isCard ? 24 : 21}
+          fontSize={isCard ? 24 : 22}
           fontWeight={600}
           textAnchor="middle"
           fontFamily="var(--kator-font-sans)"
@@ -419,7 +419,7 @@ function SoundThumb({
       aria-hidden="true"
     >
       <AudioWaveformIcon
-        size={variant === 'preview' ? 22 : 18}
+        size={variant === 'preview' ? 20 : 16}
         className="kator-asset-thumb__sound-icon"
       />
       {variant === 'preview' && entry.durationSeconds !== undefined ? (

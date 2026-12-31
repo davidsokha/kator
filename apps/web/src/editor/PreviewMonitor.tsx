@@ -1,3 +1,4 @@
+import type { ProxyPreparationStatus } from '../agent-client.js';
 import {
   SmoothMediaTime,
   useDrawnTime,
@@ -18,6 +19,7 @@ import {
 } from 'react';
 import type { ClipBlend, ClipFraming, OcrRegion, RationalTime } from '@kator/contracts';
 import {
+  framingRect,
   DEFAULT_FRAMING,
   addRationalTime,
   compareRationalTime,
@@ -98,6 +100,7 @@ import {
   isSheet,
   ontoSheet,
   pictureRect,
+  pictureSize,
   placedTitleStyle,
   rectStyle,
   shapeRect,
@@ -115,6 +118,7 @@ import {
   deriveContactSheetUrl,
   deriveProxyUrl,
   resolveContactSheetTile,
+  tilePicture,
   type ContactSheetDescriptor,
 } from './contact-sheet.js';
 import { hideUntilFrame, holdFrame } from './first-frame.js';
@@ -128,6 +132,7 @@ import {
   formatTimecode,
   type MediaItemView,
   type PreviewZoomMode,
+  type StageSize,
   type TimelineClipView,
   type WorkspaceProjectView,
   clipCoversTime,
@@ -196,6 +201,8 @@ export interface PreviewMonitorProps {
   readonly onOpenGroup?: ((groupId: string) => void) | undefined;
   readonly inspectorOpen?: boolean | undefined;
   readonly onToggleInspector?: (() => void) | undefined;
+  /** Opens Subtitles, Transcript or Voice beside the preview. */
+  readonly panelButtons?: ReactNode;
   readonly timelineOpen?: boolean | undefined;
   readonly onToggleTimeline?: (() => void) | undefined;
   /** Normalized OCR subtitle area shown when the Transcript tab is open. */
@@ -444,13 +451,17 @@ function PreparingNotice() {
   );
 }
 
-/** One tile of a contact sheet stretched over its box, in percentages. */
-function sheetTilePosition(tile: ReturnType<typeof resolveContactSheetTile>): CSSProperties {
-  const spanX = tile.sheetWidth - tile.tileWidth;
-  const spanY = tile.sheetHeight - tile.tileHeight;
+/** The picture in one tile of a contact sheet stretched over its box, in percentages. */
+function sheetTilePosition(
+  tile: ReturnType<typeof resolveContactSheetTile>,
+  source: StageSize | null,
+): CSSProperties {
+  const part = tilePicture(tile, source);
+  const spanX = tile.sheetWidth - part.width;
+  const spanY = tile.sheetHeight - part.height;
   return {
-    backgroundSize: `${String((tile.sheetWidth / tile.tileWidth) * 100)}% ${String((tile.sheetHeight / tile.tileHeight) * 100)}%`,
-    backgroundPosition: `${String(spanX > 0 ? (tile.offsetX / spanX) * 100 : 0)}% ${String(spanY > 0 ? (tile.offsetY / spanY) * 100 : 0)}%`,
+    backgroundSize: `${String((tile.sheetWidth / part.width) * 100)}% ${String((tile.sheetHeight / part.height) * 100)}%`,
+    backgroundPosition: `${String(spanX > 0 ? ((tile.offsetX + part.x) / spanX) * 100 : 0)}% ${String(spanY > 0 ? ((tile.offsetY + part.y) / spanY) * 100 : 0)}%`,
     backgroundRepeat: 'no-repeat',
   };
 }
@@ -477,7 +488,7 @@ const SafeZoneToggle = memo(function SafeZoneToggle({
       title={portrait ? t('preview.safeZonesPortrait') : t('preview.safeZonesLandscape')}
       onClick={() => onChange((current) => !current)}
     >
-      <CropIcon size={14} />
+      <CropIcon size={16} />
       {t('preview.safeButton')}
     </ToggleButton>
   );
@@ -674,6 +685,7 @@ export function PreviewMonitor({
   onSelectClip,
   inspectorOpen,
   onToggleInspector,
+  panelButtons,
   timelineOpen,
   onToggleTimeline,
   ocrRegion,
@@ -751,6 +763,9 @@ export function PreviewMonitor({
   const lastScrubOverlayRef = useRef<{
     readonly tile: ReturnType<typeof resolveContactSheetTile>;
     readonly sheet: ContactSheetDescriptor;
+    /** The size of the video itself; null when it is not known. */
+    readonly source: StageSize | null;
+    readonly place: CSSProperties;
   } | null>(null);
   const stableVideoUrlRef = useRef<string | undefined>(undefined);
   const commitClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1666,7 +1681,24 @@ export function PreviewMonitor({
       : null;
 
   if (activeScrubTile && resolvedContactSheet) {
-    lastScrubOverlayRef.current = { tile: activeScrubTile, sheet: resolvedContactSheet };
+    const source = pictureSize(active?.media);
+    // With the place of its own clip: the next one may have another shape.
+    lastScrubOverlayRef.current = {
+      tile: activeScrubTile,
+      sheet: resolvedContactSheet,
+      source,
+      place:
+        (source && activeFrameStyle) ??
+        rectStyle(
+          ocrPictureRect ??
+            framingRect(
+              null,
+              { width: activeScrubTile.tileWidth, height: activeScrubTile.tileHeight },
+              stage,
+            ),
+          stage,
+        ),
+    };
   }
 
   // Keep the mounted video source URL stable while scrubbing with an active contact-sheet tile
@@ -1698,6 +1730,8 @@ export function PreviewMonitor({
   // Keep the approximate overlay visible across the scrub->commit transition until the
   // committed frame is presented (or a short safety timeout expires).
   useEffect(() => {
+    // The last tile stays up until it is known whether the clip's preview has to be built.
+    if (!activeScrubTile && activePreviewPending) return undefined;
     if (activeScrubTile) {
       if (commitClearTimerRef.current !== null) {
         clearTimeout(commitClearTimerRef.current);
@@ -1737,14 +1771,10 @@ export function PreviewMonitor({
       };
     }
     return undefined;
-  }, [activeScrubTile, awaitingCommittedFrame, frameStep]);
+  }, [activeScrubTile, awaitingCommittedFrame, frameStep, activePreviewPending]);
 
   const displayedScrubOverlay =
-    activeScrubTile && resolvedContactSheet
-      ? { tile: activeScrubTile, sheet: resolvedContactSheet }
-      : awaitingCommittedFrame
-        ? lastScrubOverlayRef.current
-        : null;
+    activeScrubTile || awaitingCommittedFrame ? lastScrubOverlayRef.current : null;
 
   // Coordinate source generation and explicit media teardown strictly on the actual mountedVideoUrl
   // so cross-asset scrubbing with a ready contact sheet never tears down the still-mounted video.
@@ -1776,6 +1806,7 @@ export function PreviewMonitor({
   function releaseHeldFrame() {
     if (heldFrameRef.current) delete heldFrameRef.current.dataset.held;
   }
+  const lastVideoRef = useRef<HTMLVideoElement | null>(null);
   /** The file the frame in the canvas is of. */
   const copiedSourceRef = useRef<string | null>(null);
   function copyPicture(video: HTMLVideoElement): boolean {
@@ -1798,6 +1829,23 @@ export function PreviewMonitor({
   }
   useEffect(releaseHeldFrame, [activeSlot, currentProjectId]);
 
+  // While the server is asked for a clip's preview there is no video at all, and the one that comes
+  // after it starts empty. The last picture stays up through both, or once the wait is long enough
+  // to say so, the panel does. Before paint, as the video before is already gone from the page.
+  const [panelStays, setPanelStays] = useState(false);
+  const lastPanelRef = useRef<{ url: string; label: string; status?: ProxyPreparationStatus }>(
+    null,
+  );
+  useLayoutEffect(() => {
+    if (!activePreviewPending) return;
+    if (lastVideoRef.current) holdPicture(lastVideoRef.current);
+    lastVideoRef.current = null;
+    setPanelStays(true);
+  }, [activePreviewPending]);
+  useLayoutEffect(() => {
+    if (videoRef.current) lastVideoRef.current = videoRef.current;
+  });
+
   useEffect(() => {
     const element = videoSlotRefs.current[0];
     const url = slotUrls[0];
@@ -1816,6 +1864,7 @@ export function PreviewMonitor({
       () => {
         if (replaced || activeSlotRef.current !== 0) return;
         releaseHeldFrame();
+        setPanelStays(false);
         copyPicture(element);
       },
     );
@@ -1845,6 +1894,7 @@ export function PreviewMonitor({
       () => {
         if (replaced || activeSlotRef.current !== 1) return;
         releaseHeldFrame();
+        setPanelStays(false);
         copyPicture(element);
       },
     );
@@ -1855,6 +1905,13 @@ export function PreviewMonitor({
       teardownMediaElement(element);
     };
   }, [slotUrls[1]]);
+
+  // A photo, a gap or a file that failed has no video whose first frame would end the wait.
+  useEffect(() => {
+    if (isVideoClip || activePreviewPending) return;
+    releaseHeldFrame();
+    setPanelStays(false);
+  });
 
   // After the effects above, so that they still read how the picture before this one was drawn.
   useEffect(() => {
@@ -2313,6 +2370,30 @@ export function PreviewMonitor({
     projectDuration,
   ]);
 
+  if (activePendingProxyUrl && active) {
+    const status = proxies.statusOf(activePendingProxyUrl);
+    lastPanelRef.current = {
+      url: activePendingProxyUrl,
+      label: active.clip.label,
+      ...(status ? { status } : {}),
+    };
+  }
+  const shownPanel =
+    activePendingProxyUrl || (panelStays && isVideoClip) ? lastPanelRef.current : null;
+
+  // Left out of the picture until its preview is there, which has to be said.
+  const layerWaits = extraVisualClips.some(
+    (layer) =>
+      !layer.trackHidden &&
+      resolveClipPreviewUrl(
+        layer.media,
+        layer.clip.missing,
+        lowSpecProfile,
+        failedProxyUrls,
+        proxies,
+      ).pendingProxyUrl,
+  );
+
   // One that plays in the standby slot has no second video here.
   const pictureLayers = inFixedOrder(extraVisualClips, upcomingVisualClips).filter(
     ({ item }) => item.clip.id !== joinedClipId,
@@ -2416,8 +2497,9 @@ export function PreviewMonitor({
         if (hit?.group) onOpenGroup(hit.id);
       }}
     >
-      {onToggleInspector || onToggleTimeline ? (
+      {onToggleInspector || onToggleTimeline || (project && panelButtons) ? (
         <div className="kator-preview-region__corner">
+          {project ? panelButtons : null}
           {onToggleInspector ? (
             <ToggleButton
               variant="ghost"
@@ -2479,7 +2561,7 @@ export function PreviewMonitor({
               id: 'play-pause',
               label: isPlaying ? t('preview.ctx.pause') : t('preview.ctx.play'),
               shortcut: 'Space',
-              icon: isPlaying ? <PauseIcon size={14} /> : <PlayIcon size={14} />,
+              icon: isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />,
               disabled: transportDisabled,
               onSelect: onTogglePlay,
             },
@@ -2487,7 +2569,7 @@ export function PreviewMonitor({
               id: 'jump-start',
               label: t('preview.jumpStartAria'),
               shortcut: 'Home',
-              icon: <SkipBackIcon size={14} />,
+              icon: <SkipBackIcon size={16} />,
               disabled: transportDisabled,
               onSelect: onJumpStart,
             },
@@ -2495,7 +2577,7 @@ export function PreviewMonitor({
               id: 'jump-end',
               label: t('preview.jumpEndAria'),
               shortcut: 'End',
-              icon: <SkipForwardIcon size={14} />,
+              icon: <SkipForwardIcon size={16} />,
               disabled: transportDisabled,
               onSelect: onJumpEnd,
             },
@@ -2503,13 +2585,13 @@ export function PreviewMonitor({
             {
               id: 'safe-zones',
               label: showSafeZones ? t('preview.safeZonesOn') : t('preview.safeZonesOff'),
-              icon: <CropIcon size={14} />,
+              icon: <CropIcon size={16} />,
               onSelect: () => setShowSafeZones((prev) => !prev),
             },
             {
               id: 'mute-preview',
               label: muted ? t('preview.unmuteAudio') : t('preview.muteAudio'),
-              icon: muted ? <VolumeIcon size={14} /> : <VolumeXIcon size={14} />,
+              icon: muted ? <VolumeIcon size={16} /> : <VolumeXIcon size={16} />,
               disabled: transportDisabled,
               onSelect: () => setMuted((prev) => !prev),
             },
@@ -2553,7 +2635,7 @@ export function PreviewMonitor({
               <div className="kator-preview-stage__clip">
                 {!project ? (
                   <div className="kator-preview-onboarding">
-                    <KatorMark size={28} />
+                    <KatorMark size={32} />
                     <strong className="kator-preview-onboarding__title">
                       {t('preview.notConnectedTitle')}
                     </strong>
@@ -2579,17 +2661,10 @@ export function PreviewMonitor({
                       {timecode} · {fpsLabel}
                     </span>
                   </>
-                ) : activePendingProxyUrl && active ? (
-                  <ProxyPreparationPanel
-                    status={proxies.statusOf(activePendingProxyUrl)}
-                    label={active.clip.label}
-                    onCancel={() => proxies.cancel(activePendingProxyUrl)}
-                    onRetry={() => proxies.retry(activePendingProxyUrl)}
-                    onOpenStorage={onOpenPreviewStorage}
-                  />
                 ) : activePreviewUrl && active?.media?.kind === 'image' ? (
                   <div className="kator-preview-group" style={primaryGroupStyle}>
                     <img
+                      decoding="sync"
                       src={activePreviewUrl}
                       alt={active.clip.label}
                       className="kator-preview-video kator-preview-video--image"
@@ -2754,14 +2829,6 @@ export function PreviewMonitor({
                         </div>
                       );
                     })}
-                    <div className="kator-preview-held" style={primaryGroupStyle}>
-                      <canvas
-                        ref={heldFrameRef}
-                        className="kator-preview-held-frame"
-                        data-hidden={pictureHidden ? 'true' : undefined}
-                        aria-hidden="true"
-                      />
-                    </div>
                   </>
                 ) : active?.clip.missing ? (
                   <>
@@ -2788,15 +2855,38 @@ export function PreviewMonitor({
                     {emptyAction}
                   </div>
                 ) : null}
-                {isVideoClip &&
-                mountedVideoUrl &&
-                !pictureHidden &&
-                loadedVideoUrl !== mountedVideoUrl ? (
+                {project ? (
+                  // Kept while there is no video, so that it can stand in for one.
+                  <div className="kator-preview-held" style={primaryGroupStyle}>
+                    <canvas
+                      ref={heldFrameRef}
+                      className="kator-preview-held-frame"
+                      data-hidden={pictureHidden ? 'true' : undefined}
+                      aria-hidden="true"
+                    />
+                  </div>
+                ) : null}
+                {shownPanel ? (
+                  <ProxyPreparationPanel
+                    status={shownPanel.status}
+                    label={shownPanel.label}
+                    onCancel={() => proxies.cancel(shownPanel.url)}
+                    onRetry={() => proxies.retry(shownPanel.url)}
+                    onOpenStorage={onOpenPreviewStorage}
+                  />
+                ) : null}
+                {shownPanel ? null : isVideoClip &&
+                  mountedVideoUrl &&
+                  !pictureHidden &&
+                  loadedVideoUrl !== mountedVideoUrl ? (
                   <PreparingNotice key={`preparing-${mountedVideoUrl}`} />
+                ) : layerWaits ? (
+                  <PreparingNotice key="preparing-layer" />
                 ) : null}
                 {displayedScrubOverlay ? (
                   <div
                     data-contact-sheet-overlay="true"
+                    data-stale={activeScrubTile ? undefined : 'true'}
                     aria-label={t('preview.scrubPreviewAria')}
                     style={{
                       position: 'absolute',
@@ -2805,35 +2895,23 @@ export function PreviewMonitor({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      backgroundColor:
-                        activeRect || ocrPictureRect ? '#000' : 'rgba(0, 0, 0, 0.85)',
+                      backgroundColor: displayedScrubOverlay.source
+                        ? '#000'
+                        : 'rgba(0, 0, 0, 0.85)',
                     }}
                   >
-                    {activeRect || ocrPictureRect ? (
-                      // Scrub in the exact fitted or reframed picture rectangle so the preview
-                      // matches the video and selection handles with zero aspect/size jump.
-                      <div
-                        style={{
-                          position: 'absolute',
-                          ...(activeFrameStyle ??
-                            rectStyle((activeRect ?? ocrPictureRect)!, stage)),
-                          backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
-                          ...sheetTilePosition(displayedScrubOverlay.tile),
-                        }}
-                      />
-                    ) : (
-                      <div
-                        style={{
-                          width: '100%',
-                          height: '100%',
-                          maxWidth: '100%',
-                          maxHeight: '100%',
-                          aspectRatio: `${String(displayedScrubOverlay.tile.tileWidth)} / ${String(displayedScrubOverlay.tile.tileHeight)}`,
-                          backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
-                          ...sheetTilePosition(displayedScrubOverlay.tile),
-                        }}
-                      />
-                    )}
+                    {/* In the exact picture rectangle, so that it matches the video and its handles. */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        ...displayedScrubOverlay.place,
+                        backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
+                        ...sheetTilePosition(
+                          displayedScrubOverlay.tile,
+                          displayedScrubOverlay.source,
+                        ),
+                      }}
+                    />
                     <span
                       style={{
                         position: 'absolute',

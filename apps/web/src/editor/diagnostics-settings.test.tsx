@@ -250,7 +250,11 @@ describe('DiagnosticsSettings', () => {
     };
 
     render(<DiagnosticsSettings api={api} />);
-    await screen.findByText('Usage and reliability stats');
+    await screen.findByText('Telemetry');
+    expect(screen.getByText(/^Sends nothing, not even an opt-out signal\./)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Learn more' }).getAttribute('href')).toContain(
+      'PRIVACY.md#optional-usage-and-reliability-telemetry',
+    );
 
     const components = agent
       .snapshot()
@@ -268,19 +272,24 @@ describe('DiagnosticsSettings', () => {
     expect(previewModal.textContent).toContain('"kator.telemetry.v1"');
     fireEvent.click(within(previewModal).getByRole('button', { name: 'Close', hidden: true }));
 
-    // Opt in to Basic via the Segmented control.
-    fireEvent.click(screen.getByRole('button', { name: 'Basic' }));
+    // Opt in to Basic via the compact Select.
+    const telemetrySelect = screen.getByRole('combobox', { name: 'Telemetry' });
+    expect(telemetrySelect.textContent).toContain('Off');
+    fireEvent.click(telemetrySelect);
+    const menu = () => document.querySelector<HTMLElement>('[data-slot="select-content"]')!;
+    fireEvent.click(within(menu()).getByRole('option', { hidden: true, name: 'Basic' }));
     await waitFor(() => expect(api.setTelemetryLevel).toHaveBeenCalledWith('basic'));
     await waitFor(() =>
-      expect(screen.getByText(/daily-rotating random ID/).getAttribute('aria-hidden')).toBe(
-        'false',
-      ),
+      expect(
+        screen.getByText(/^Sends basic usage data, such as the providers and models/),
+      ).toBeTruthy(),
     );
-    expect(screen.getByText(/Kator sends nothing/).getAttribute('aria-hidden')).toBe('true');
+    expect(screen.getByRole('combobox', { name: 'Telemetry' }).textContent).toContain('Basic');
+    expect(screen.queryByText(/Sends nothing/)).toBeNull();
 
     cleanup();
 
-    // Locked by DO_NOT_TRACK disables the segmented control and shows the env reason.
+    // Locked by DO_NOT_TRACK disables the Select and shows the env reason.
     const lockedApi: DiagnosticsApi = {
       ...api,
       readTelemetry: vi.fn(async () =>
@@ -289,8 +298,8 @@ describe('DiagnosticsSettings', () => {
     };
     render(<DiagnosticsSettings api={lockedApi} />);
     await screen.findByText('Disabled by environment variable (DO_NOT_TRACK).');
-    expect((screen.getByRole('button', { name: 'Basic' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole('combobox', { name: 'Telemetry' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });
