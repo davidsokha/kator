@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ProjectMetadata } from '@kator/contracts';
+import type { CheckpointRecord, ProjectMetadata } from '@kator/contracts';
 import { parseFilmComposition } from '@kator/core';
 import { resolveContainedPath } from '../security.js';
 import type { StoredJournalDetails } from '../store/sqlite-store.js';
@@ -19,6 +19,12 @@ export interface RollbackRecoveryDeps {
   readonly createError: (message: string) => Error;
 }
 
+export interface CompleteCommitDeps extends RollbackRecoveryDeps {
+  readonly getCheckpoint: (revisionId: string) => CheckpointRecord | null;
+  readonly saveCheckpoint: (checkpoint: CheckpointRecord) => void;
+  readonly createCheckpointId: () => string;
+}
+
 interface RollbackBaseline {
   readonly filmHtml: string;
   readonly projectJson: string;
@@ -29,6 +35,12 @@ function rollbackCommitSubject(
   journal: Pick<StoredJournalDetails, 'journalId' | 'fromRevision' | 'targetRevision'>,
 ): string {
   return `Rollback interrupted ${journal.targetRevision} to ${journal.fromRevision} (${journal.journalId})`;
+}
+
+function recoveredCommitSubject(
+  journal: Pick<StoredJournalDetails, 'journalId' | 'targetRevision'>,
+): string {
+  return `Recovered commit ${journal.targetRevision} (${journal.journalId})`;
 }
 
 function rollbackSubjectJournalId(subject: string): string | null {
@@ -451,6 +463,235 @@ export function rollbackRecoveryJournal(
     ...journal,
     state: 'rolled_back',
     errorMessage: 'Rolled back interrupted transaction cleanly',
+    updatedAt: now,
+  });
+}
+
+function assertDiskMatchesCommit(
+  deps: RollbackRecoveryDeps,
+  commitSha: string,
+  diskFilmHtml: string,
+  diskProjectJson: string,
+  stagedShotFiles: readonly string[],
+): void {
+  const filmSpec = `${commitSha}:film.html`;
+  const metaSpec = `${commitSha}:project.json`;
+  const shotSpecs = stagedShotFiles.map((relPath) => `${commitSha}:${relPath}`);
+  const blobs = deps.readGitBlobs([filmSpec, metaSpec, ...shotSpecs]);
+  if (blobs.get(filmSpec) !== diskFilmHtml || blobs.get(metaSpec) !== diskProjectJson) {
+    throw deps.createError(
+      `Disk project files do not match Git commit ${commitSha} during complete_commit`,
+    );
+  }
+  for (const relPath of stagedShotFiles) {
+    const diskPath = resolveContainedPath(deps.projectDir, relPath);
+    if (
+      !fs.existsSync(diskPath) ||
+      blobs.get(`${commitSha}:${relPath}`) !== fs.readFileSync(diskPath, 'utf8')
+    ) {
+      throw deps.createError(
+        `Disk shot "${relPath}" does not match Git commit ${commitSha} during complete_commit`,
+      );
+    }
+  }
+}
+
+/**
+ * Completes one unreconciled recovery journal into Git and SQLite only after verifying disk,
+ * staging (when present), and Git HEAD identity match the target revision.
+ */
+export function completeRecoveryJournal(
+  deps: CompleteCommitDeps,
+  journal: StoredJournalDetails,
+  now: string,
+): void {
+  if (journal.state === 'pending_staging') {
+    throw deps.createError(
+      `Cannot complete pre-rename journal "${journal.journalId}"; roll back instead`,
+    );
+  }
+
+  const diskFilmPath = resolveContainedPath(deps.projectDir, 'film.html');
+  const diskMetaPath = resolveContainedPath(deps.projectDir, 'project.json');
+  if (!fs.existsSync(diskFilmPath) || !fs.existsSync(diskMetaPath)) {
+    throw deps.createError(
+      `Cannot complete "${journal.journalId}": missing film.html or project.json on disk`,
+    );
+  }
+  const diskFilmHtml = fs.readFileSync(diskFilmPath, 'utf8');
+  const diskProjectJson = fs.readFileSync(diskMetaPath, 'utf8');
+  const diskMeta = validateSnapshotMeta(
+    deps,
+    diskProjectJson,
+    journal.projectId,
+    journal.targetRevision,
+    `Project disk state for "${journal.journalId}"`,
+  );
+  const diskDoc = parseFilmComposition(diskFilmHtml, diskMeta.defaultTimebase);
+  const hasStagingDir = Boolean(journal.stagingPath && fs.existsSync(journal.stagingPath));
+  const stagedShotFiles =
+    hasStagingDir && journal.stagingPath ? listRelativeFiles(journal.stagingPath, 'shots') : [];
+  if (hasStagingDir && journal.stagingPath) {
+    const stagedFilm = path.join(journal.stagingPath, 'film.html');
+    const stagedMeta = path.join(journal.stagingPath, 'project.json');
+    if (!fs.existsSync(stagedFilm) || !fs.existsSync(stagedMeta)) {
+      throw deps.createError(
+        `Cannot complete "${journal.journalId}": staging snapshot is missing film.html or project.json`,
+      );
+    }
+    if (
+      fs.readFileSync(stagedFilm, 'utf8') !== diskFilmHtml ||
+      fs.readFileSync(stagedMeta, 'utf8') !== diskProjectJson
+    ) {
+      throw deps.createError(
+        `Cannot complete "${journal.journalId}": disk state does not match staging snapshot`,
+      );
+    }
+    for (const relPath of stagedShotFiles) {
+      const stagedPath = resolveContainedPath(journal.stagingPath, relPath);
+      const diskPath = resolveContainedPath(deps.projectDir, relPath);
+      if (
+        !fs.existsSync(diskPath) ||
+        fs.readFileSync(stagedPath, 'utf8') !== fs.readFileSync(diskPath, 'utf8')
+      ) {
+        throw deps.createError(
+          `Cannot complete "${journal.journalId}": disk shot "${relPath}" does not match staging snapshot`,
+        );
+      }
+    }
+  }
+
+  const baselineCommit = deps.getCheckpointCommit(journal.fromRevision);
+  if (!baselineCommit || !gitCommitExists(deps, baselineCommit)) {
+    throw deps.createError(
+      `Cannot complete "${journal.journalId}": baseline checkpoint "${journal.fromRevision}" is missing or invalid in Git`,
+    );
+  }
+  const trackedBaselineShots = readCommitList(deps, [
+    'ls-tree',
+    '-r',
+    '--name-only',
+    baselineCommit,
+    '--',
+    'shots',
+  ]);
+  const trackedBaselineSet = new Set(trackedBaselineShots);
+  const stagedShotSet = new Set(stagedShotFiles);
+  for (const clip of diskDoc.tracks.flatMap((t) => t.clips)) {
+    const rel = clip.sourcePath?.replaceAll('\\', '/');
+    if (
+      rel?.startsWith('shots/') &&
+      (trackedBaselineSet.has(rel) || stagedShotSet.has(rel)) &&
+      !fs.existsSync(resolveContainedPath(deps.projectDir, rel))
+    ) {
+      throw deps.createError(
+        `Cannot complete "${journal.journalId}": missing referenced shot "${rel}" on disk`,
+      );
+    }
+  }
+
+  const currentHead = deps.runGit(['rev-parse', 'HEAD']);
+  const rolledBackById = new Map(
+    deps
+      .listRolledBackJournals(journal.projectId, journal.fromRevision)
+      .map((entry) => [entry.journalId, entry]),
+  );
+
+  let needsCommit = false;
+  if (currentHead === baselineCommit) {
+    needsCommit = true;
+  } else {
+    const subject = deps.runGit(['log', '-1', '--format=%s', currentHead]);
+    const priorId = rollbackSubjectJournalId(subject);
+    if (priorId && priorId !== journal.journalId && rolledBackById.has(priorId)) {
+      verifyRolledBackBaselineChain(deps, journal, baselineCommit, currentHead, rolledBackById);
+      needsCommit = true;
+    } else {
+      const baseBeforeCurrent = singleGitParent(deps, currentHead);
+      if (!baseBeforeCurrent) {
+        throw deps.createError(
+          `Cannot complete "${journal.journalId}": Git HEAD ${currentHead} has unexpected history`,
+        );
+      }
+      verifyRolledBackBaselineChain(
+        deps,
+        journal,
+        baselineCommit,
+        baseBeforeCurrent,
+        rolledBackById,
+      );
+      if (subject === recoveredCommitSubject(journal)) {
+        const metaSpec = `${currentHead}:project.json`;
+        const metaJson = deps.readGitBlobs([metaSpec]).get(metaSpec);
+        if (metaJson === undefined) {
+          throw deps.createError(
+            `Cannot complete "${journal.journalId}": recovered commit ${currentHead} is missing project.json`,
+          );
+        }
+        validateSnapshotMeta(
+          deps,
+          metaJson,
+          journal.projectId,
+          journal.targetRevision,
+          `Recovered commit ${currentHead}`,
+        );
+        assertOnlyOwnedCommitPaths(deps, journal.journalId, baseBeforeCurrent, currentHead);
+      } else {
+        verifyOwnedInterruptedCommit(
+          deps,
+          journal,
+          baseBeforeCurrent,
+          currentHead,
+          hasStagingDir ? new Set(stagedShotFiles) : null,
+        );
+      }
+      assertDiskMatchesCommit(deps, currentHead, diskFilmHtml, diskProjectJson, stagedShotFiles);
+    }
+  }
+
+  if (needsCommit) {
+    const deletedShots = trackedBaselineShots.filter(
+      (relPath) => !fs.existsSync(resolveContainedPath(deps.projectDir, relPath)),
+    );
+    const ownedPaths = [
+      ...new Set(['film.html', 'project.json', ...stagedShotFiles, ...deletedShots]),
+    ];
+    deps.runGit(['add', '-A', '--', ...ownedPaths]);
+    if (deps.runGit(['status', '--porcelain', '--', ...ownedPaths])) {
+      deps.runGit([
+        '-c',
+        'user.name=Kator',
+        '-c',
+        'user.email=kator@localhost',
+        'commit',
+        '--only',
+        '-m',
+        recoveredCommitSubject(journal),
+        '--',
+        ...ownedPaths,
+      ]);
+    }
+  }
+
+  const headSha = deps.runGit(['rev-parse', 'HEAD']);
+  if (!deps.getCheckpoint(journal.targetRevision)) {
+    deps.saveCheckpoint({
+      checkpointId: deps.createCheckpointId(),
+      revisionId: journal.targetRevision,
+      parentRevisionId: journal.fromRevision,
+      gitCommitSha: headSha,
+      authorKind: 'human',
+      sourceId: journal.requestId,
+      summary: `Recovered checkpoint ${journal.targetRevision}`,
+      createdAt: now,
+    });
+  }
+  if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
+    fs.rmSync(journal.stagingPath, { recursive: true, force: true });
+  }
+  deps.upsertJournal({
+    ...journal,
+    state: 'committed',
     updatedAt: now,
   });
 }

@@ -792,4 +792,157 @@ describe('@kator/server bug regressions', () => {
       expect(reopened.manager.store.getOpenRecoveryJournals('proj-rb-forged')).toHaveLength(1);
     });
   });
+
+  it('rejects complete_commit on pre-rename, mismatched disk/staging, and diverged HEAD before any writes', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-cc-safety');
+    const baselineHtml = manager.readState().filmHtml;
+
+    // 1. before_rename rejected both immediately (pending_staging) and after reopen (unreconciled).
+    await expect(
+      applyEdit(
+        manager,
+        'proj-cc-safety',
+        'rev-0001',
+        'req-cc-pre',
+        [trimCmd('48')],
+        'before_rename',
+      ),
+    ).rejects.toThrow(/Simulated crash before atomic filesystem rename/);
+    const headBefore = git(projectDir, 'rev-parse', 'HEAD');
+    const stagingBefore = fs.readdirSync(path.join(runtimeDir, 'staging'));
+    await expect(manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    manager.close();
+
+    await withReopened(projectDir, runtimeDir, async (reopened) => {
+      await expect(reopened.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(reopened.manager.readState().filmHtml).toBe(baselineHtml);
+      expect(git(projectDir, 'rev-parse', 'HEAD')).toBe(headBefore);
+      expect(fs.readdirSync(path.join(runtimeDir, 'staging'))).toEqual(stagingBefore);
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-cc-safety')).toHaveLength(1);
+      await reopened.manager.reconcileRecovery('rollback');
+    });
+
+    // 2. Mismatched disk vs staging snapshot rejected before any writes.
+    const { projectDir: p2, runtimeDir: r2, manager: m2 } = createProject('proj-cc-mismatch');
+    await expectCrash(
+      m2,
+      'proj-cc-mismatch',
+      'rev-0001',
+      'req-cc-mm',
+      [templateCmd('mm-01', 'Mismatch', { duration: '24' })],
+      'after_rename_before_git',
+    );
+    fs.appendFileSync(path.join(p2, 'shots', 'mm-01.html'), '<!-- tampered -->\n');
+    const head2 = git(p2, 'rev-parse', 'HEAD');
+    m2.close();
+    await withReopened(p2, r2, async (reopened) => {
+      await expect(reopened.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(git(p2, 'rev-parse', 'HEAD')).toBe(head2);
+      expect(reopened.manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-cc-mismatch')).toHaveLength(1);
+    });
+
+    // 3. Unknown Git divergence rejected before any writes.
+    const { projectDir: p3, runtimeDir: r3, manager: m3 } = createProject('proj-cc-diverged');
+    await expectCrash(
+      m3,
+      'proj-cc-diverged',
+      'rev-0001',
+      'req-cc-div',
+      [templateCmd('div-01', 'Diverged', { duration: '24' })],
+      'after_git_before_journal_commit',
+    );
+    fs.writeFileSync(path.join(p3, 'shots', 'user.html'), '<p>User</p>\n');
+    git(p3, 'add', 'shots/user.html');
+    git(p3, '-c', 'user.name=User', '-c', 'user.email=user@localhost', 'commit', '-m', 'User edit');
+    const head3 = git(p3, 'rev-parse', 'HEAD');
+    m3.close();
+    await withReopened(p3, r3, async (reopened) => {
+      await expect(reopened.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(git(p3, 'rev-parse', 'HEAD')).toBe(head3);
+      expect(reopened.manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-cc-diverged')).toHaveLength(1);
+    });
+  });
+
+  it('isolates complete_commit from unrelated files, supports consecutive recovery, and retries idempotently', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-cc-isolate');
+
+    // Roll back a first interrupted edit so HEAD is a compensating rollback commit.
+    await expectCrash(
+      manager,
+      'proj-cc-isolate',
+      'rev-0001',
+      'req-cc-rb-first',
+      [templateCmd('rb-01', 'Rolled back', { duration: '24' })],
+      'after_git_before_journal_commit',
+    );
+    await manager.reconcileRecovery('rollback');
+
+    // Second edit interrupts after rename with unrelated staged and worktree files present.
+    await expectCrash(
+      manager,
+      'proj-cc-isolate',
+      'rev-0001',
+      'req-cc-keep',
+      [templateCmd('keep-02', 'Keep Me', { duration: '24' })],
+      'after_rename_before_git',
+    );
+    const journal = manager.store.getOpenRecoveryJournals('proj-cc-isolate')[0]!;
+    fs.writeFileSync(path.join(projectDir, 'unrelated-staged.txt'), 'staged\n');
+    fs.writeFileSync(path.join(projectDir, 'unrelated-worktree.txt'), 'worktree\n');
+    fs.writeFileSync(path.join(projectDir, 'shots', 'user-note.txt'), 'note\n');
+    fs.writeFileSync(path.join(projectDir, 'shots', 'user-staged.txt'), 'user-staged\n');
+    git(projectDir, 'add', 'unrelated-staged.txt', 'shots/user-staged.txt');
+    manager.close();
+
+    await withReopened(projectDir, runtimeDir, async (reopened) => {
+      expect(await reopened.manager.reconcileRecovery('complete_commit')).toMatchObject({
+        reconciledCount: 1,
+        activeRevision: 'rev-0002',
+        strategy: 'complete_commit',
+      });
+      expect(reopened.manager.store.getCheckpointByRevision('rev-0002')).not.toBeNull();
+      expect(fs.existsSync(path.join(projectDir, 'shots', 'keep-02.html'))).toBe(true);
+      expect(git(projectDir, 'diff', '--cached', '--name-only').split('\n').sort()).toEqual([
+        'shots/user-staged.txt',
+        'unrelated-staged.txt',
+      ]);
+      const committed = git(projectDir, 'show', '--pretty=format:', '--name-only', 'HEAD')
+        .split('\n')
+        .filter(Boolean);
+      expect(committed).toContain('shots/keep-02.html');
+      for (const file of [
+        'unrelated-staged.txt',
+        'shots/user-staged.txt',
+        'shots/user-note.txt',
+        'unrelated-worktree.txt',
+      ]) {
+        expect(committed).not.toContain(file);
+      }
+
+      // Simulate retry after a second interruption before journal marked committed: no duplicate commit.
+      const countAfterFirst = git(projectDir, 'rev-list', '--count', 'HEAD');
+      reopened.manager.store.upsertRecoveryJournal({
+        ...journal,
+        state: 'unreconciled',
+        updatedAt: new Date().toISOString(),
+      });
+      expect(await reopened.manager.reconcileRecovery('complete_commit')).toMatchObject({
+        reconciledCount: 1,
+        activeRevision: 'rev-0002',
+        strategy: 'complete_commit',
+      });
+      expect(git(projectDir, 'rev-list', '--count', 'HEAD')).toBe(countAfterFirst);
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-cc-isolate')).toHaveLength(0);
+    });
+  });
 });

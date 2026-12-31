@@ -34,7 +34,7 @@ import {
 import { resolveContainedPath } from '../security.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
-import { rollbackRecoveryJournal } from './rollback-recovery.js';
+import { completeRecoveryJournal, rollbackRecoveryJournal } from './rollback-recovery.js';
 import { selectionMatches } from '../audio-selection.js';
 import {
   keepSoundEffect,
@@ -465,69 +465,33 @@ export class ProjectManager {
       }
 
       const now = new Date().toISOString();
+      const recoveryDeps = {
+        projectDir: this.projectDir,
+        runGit: (args: readonly string[]) => runGit(this.projectDir, args),
+        readGitBlobs: (specs: readonly string[]) => readGitBlobs(this.projectDir, specs),
+        writeAtomicSync,
+        getCheckpointCommit: (rev: string) =>
+          this.store.getCheckpointByRevision(rev)?.gitCommitSha ?? null,
+        listRolledBackJournals: (projectId: string, fromRevision: string) =>
+          this.store.listRolledBackRecoveryJournals(projectId, fromRevision),
+        upsertJournal: (entry: StoredJournalDetails) => this.store.upsertRecoveryJournal(entry),
+        createError: (message: string) =>
+          new ServerOperationError('UNRECONCILED_RECOVERY_STATE', message, 409),
+      };
       for (const journal of open) {
         if (strategy === 'rollback') {
-          rollbackRecoveryJournal(
+          rollbackRecoveryJournal(recoveryDeps, journal, now);
+        } else {
+          completeRecoveryJournal(
             {
-              projectDir: this.projectDir,
-              runGit: (args) => runGit(this.projectDir, args),
-              readGitBlobs: (specs) => readGitBlobs(this.projectDir, specs),
-              writeAtomicSync,
-              getCheckpointCommit: (rev) =>
-                this.store.getCheckpointByRevision(rev)?.gitCommitSha ?? null,
-              listRolledBackJournals: (projectId, fromRevision) =>
-                this.store.listRolledBackRecoveryJournals(projectId, fromRevision),
-              upsertJournal: (entry) => this.store.upsertRecoveryJournal(entry),
-              createError: (message) =>
-                new ServerOperationError('UNRECONCILED_RECOVERY_STATE', message, 409),
+              ...recoveryDeps,
+              getCheckpoint: (rev) => this.store.getCheckpointByRevision(rev),
+              saveCheckpoint: (cp) => this.store.saveCheckpoint(cp),
+              createCheckpointId: () => randomUUID(),
             },
             journal,
             now,
           );
-        } else {
-          // Complete interrupted commit: stage current validated files into Git + record checkpoint.
-          const latestMeta = JSON.parse(
-            fs.readFileSync(resolveContainedPath(this.projectDir, 'project.json'), 'utf8'),
-          ) as ProjectMetadata;
-          const latestHtml = fs.readFileSync(
-            resolveContainedPath(this.projectDir, 'film.html'),
-            'utf8',
-          );
-          parseFilmComposition(latestHtml, latestMeta.defaultTimebase);
-          const status = runGit(this.projectDir, ['status', '--porcelain']);
-          if (status) {
-            runGit(this.projectDir, ['add', 'film.html', 'project.json', 'shots']);
-            runGit(this.projectDir, [
-              '-c',
-              'user.name=Kator',
-              '-c',
-              'user.email=kator@localhost',
-              'commit',
-              '-m',
-              `Recovered commit ${latestMeta.activeRevision}`,
-            ]);
-          }
-          const headSha = runGit(this.projectDir, ['rev-parse', 'HEAD']);
-          if (!this.store.getCheckpointByRevision(latestMeta.activeRevision)) {
-            this.store.saveCheckpoint({
-              checkpointId: randomUUID(),
-              revisionId: latestMeta.activeRevision,
-              parentRevisionId: journal.fromRevision,
-              gitCommitSha: headSha,
-              authorKind: 'human',
-              sourceId: journal.requestId,
-              summary: `Recovered checkpoint ${latestMeta.activeRevision}`,
-              createdAt: now,
-            });
-          }
-          if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
-            fs.rmSync(journal.stagingPath, { recursive: true, force: true });
-          }
-          this.store.upsertRecoveryJournal({
-            ...journal,
-            state: 'committed',
-            updatedAt: now,
-          });
         }
       }
 
