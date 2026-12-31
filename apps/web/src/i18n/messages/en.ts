@@ -735,6 +735,8 @@ export const EN_MESSAGES = {
   'stage.widthAria': 'Stage width in pixels',
   'stage.heightAria': 'Stage height in pixels',
   'stage.unitPx': 'px',
+  'stage.changedExternally':
+    'The stage size changed elsewhere while you were editing. Your draft was kept; press Escape to load the latest size.',
 
   // Clip inspector & audio tracks
   'inspector.position': 'Position and size',
