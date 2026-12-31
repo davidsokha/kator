@@ -13,6 +13,7 @@ import type {
 } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { KatorRpcError } from '../agent-client.js';
+import { I18nProvider } from '../i18n/index.js';
 import type { PlannedEdit } from './edit-planning.js';
 import {
   describeTranscriptError,
@@ -835,6 +836,206 @@ describe('TranscriptPanel', () => {
       expect(api.acquire).toHaveBeenCalledWith('m1', { kind: 'embedded', streamIndex: 2 }),
     );
     expect(await screen.findByLabelText('Text at 0:01.00')).toBeTruthy();
+  });
+
+  it('filters to placed timeline clips with trim, repeated sources, speed and boundary overlap without creating revisions', async () => {
+    const cues: [string, number, number, string][] = [
+      ['c-before', 8_000, 10_000, 'Touching start'],
+      ['c-in-trim', 9_500, 10_500, 'Overlaps start'],
+      ['c-inside', 12_000, 14_000, 'Inside trimmed'],
+      ['c-after-trim', 20_000, 21_000, 'Touching end'],
+      ['c-repeated', 1_683_000, 1_685_000, 'At 28:03'],
+      ['c-speed', 1_705_000, 1_708_000, 'In 2x clip'],
+    ];
+    const project: WorkspaceProjectView = {
+      ...PROJECT,
+      clips: [
+        {
+          id: 'c1',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Part 1',
+          startTime: frames(0),
+          durationTime: frames(300),
+          sourceIn: frames(300), // 10s
+          sourceOut: frames(600), // 20s
+          locked: false,
+          missing: false,
+        },
+        {
+          id: 'c2',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Part 2',
+          startTime: frames(300),
+          durationTime: frames(300),
+          sourceIn: frames(50_400), // 28:00
+          sourceOut: frames(51_300), // 28:30
+          locked: false,
+          missing: false,
+        },
+        {
+          id: 'c3',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Part 3 fast',
+          startTime: frames(600),
+          durationTime: frames(300), // 10s timeline @ 2x playing source 28:20..28:40
+          sourceIn: frames(51_000),
+          sourceOut: frames(51_600),
+          speed: 2,
+          locked: false,
+          missing: false,
+        },
+      ],
+    };
+    const api = fakeApi({ cues, reviewed: ['c-inside'] });
+    const onSubmitEdit = vi.fn(() => Promise.resolve({}));
+    render(
+      <TranscriptPanel
+        project={project}
+        api={api}
+        disabled={false}
+        onSubmitEdit={onSubmitEdit as (plan: PlannedEdit) => Promise<unknown>}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /ep1\.srt/ }));
+    const reviewToggle = await screen.findByRole('button', { name: 'Review (optional)' });
+    if (reviewToggle.getAttribute('aria-expanded') === 'false') fireEvent.click(reviewToggle);
+    await screen.findByLabelText('Text at 0:08.00');
+
+    const toggle = screen.getByRole('button', { name: 'In timeline 4' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+
+    // Overall review progress stays intact while filter counts reflect the placed subset.
+    expect(screen.getByText('1 of 6 reviewed')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'All 4' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '3 unreviewed' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '0 skipped' })).toBeTruthy();
+
+    expect(screen.queryByLabelText('Text at 0:08.00')).toBeNull();
+    expect(screen.queryByLabelText('Text at 0:20.00')).toBeNull();
+    expect(screen.getByLabelText('Text at 0:09.50')).toBeTruthy();
+    expect(screen.getByLabelText('Text at 0:12.00')).toBeTruthy();
+    expect(screen.getAllByLabelText('Text at 28:03.00')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Text at 28:25.00')).toHaveLength(1);
+
+    // Composes with the unreviewed filter.
+    fireEvent.click(screen.getByRole('button', { name: '3 unreviewed' }));
+    expect(screen.queryByLabelText('Text at 0:12.00')).toBeNull();
+    expect(screen.getByLabelText('Text at 28:03.00')).toBeTruthy();
+
+    // Pure transient state: never mutates the project or saves review state.
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+    expect(api.saveReview).not.toHaveBeenCalled();
+  });
+
+  it('resets pagination when toggling In timeline and reaches cues past page 1 immediately', async () => {
+    const cues: [string, number, number, string][] = Array.from({ length: 250 }, (_, i) => [
+      `cue-${String(i).padStart(5, '0')}`,
+      i * 10_000,
+      i * 10_000 + 2_000,
+      `Line ${i}`,
+    ]);
+    const project: WorkspaceProjectView = {
+      ...PROJECT,
+      clips: [
+        {
+          id: 'c-late',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Late clip',
+          startTime: frames(0),
+          durationTime: frames(3600),
+          sourceIn: frames(38_400), // 1280s -> 21:20
+          sourceOut: frames(81_600), // 2720s -> 45:20 (122 cues overlap: i=128..249, > PAGE=100)
+          locked: false,
+          missing: false,
+        },
+      ],
+    };
+    const api = fakeApi({ cues, reviewed: [] });
+    render(<TranscriptPanel project={project} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /ep1\.srt/ }));
+    const reviewToggle = await screen.findByRole('button', { name: 'Review (optional)' });
+    if (reviewToggle.getAttribute('aria-expanded') === 'false') fireEvent.click(reviewToggle);
+    await screen.findByLabelText('Text at 0:00.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Show 100 more of 150' }));
+    expect(screen.getByText('Show 50 more of 50')).toBeTruthy();
+
+    // Filtering resets page size to 100 and brings 21:20 straight to the top.
+    fireEvent.click(screen.getByRole('button', { name: /In timeline 122/ }));
+    expect(screen.getByLabelText('Text at 21:20.00')).toBeTruthy();
+    expect(screen.queryByLabelText('Text at 0:00.00')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show 22 more of 22' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 22 more of 22' }));
+    expect(screen.queryByRole('button', { name: /Show .* more/ })).toBeNull();
+  });
+
+  it('shows distinct empty states, restores focus on Show all lines, and supports Khmer', async () => {
+    const api = fakeApi({
+      cues: [['cue-00001', 20_000, 22_000, 'Outside']],
+      reviewed: [],
+    });
+    const noClips: WorkspaceProjectView = { ...PROJECT, clips: [] };
+    const { rerender } = render(
+      <TranscriptPanel project={noClips} api={api} disabled={false} onSubmitEdit={vi.fn()} />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /ep1\.srt/ }));
+    const reviewToggle = await screen.findByRole('button', { name: 'Review (optional)' });
+    if (reviewToggle.getAttribute('aria-expanded') === 'false') fireEvent.click(reviewToggle);
+    const toggle = await screen.findByRole('button', { name: 'In timeline 0' });
+    fireEvent.click(toggle);
+    expect(screen.getByText('This source isn’t on the timeline yet.')).toBeTruthy();
+    const showAll = screen.getByRole('button', { name: 'Show all lines' });
+    fireEvent.click(showAll);
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(document.activeElement).toBe(toggle);
+    expect(screen.getByLabelText('Text at 0:20.00')).toBeTruthy();
+
+    // Placed clip that overlaps no cues.
+    rerender(
+      <TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'In timeline 0' }));
+    expect(screen.getByText('No lines overlap the clips on the timeline.')).toBeTruthy();
+
+    // Localized Khmer copy.
+    cleanup();
+    render(
+      <I18nProvider locale="km">
+        <TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /ep1\.srt/ }));
+    const kmReviewToggle = await screen.findByRole('button', { name: 'ពិនិត្យ (ស្រេចចិត្ត)' });
+    if (kmReviewToggle.getAttribute('aria-expanded') === 'false') fireEvent.click(kmReviewToggle);
+    const kmToggle = await screen.findByRole('button', { name: 'លើបន្ទាត់ពេល 0' });
+    fireEvent.click(kmToggle);
+    expect(screen.getByText('គ្មានបន្ទាត់ណាត្រួតលើឈុតនៅលើបន្ទាត់ពេលទេ។')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'បង្ហាញបន្ទាត់ទាំងអស់' })).toBeTruthy();
+  });
+
+  it('stays available on stale transcripts without enabling edits', async () => {
+    const api = fakeApi({
+      status: 'source-file-changed',
+      cues: [
+        ['cue-00001', 1_000, 2_000, 'Inside'],
+        ['cue-00002', 30_000, 31_000, 'Outside'],
+      ],
+    });
+    await open(api);
+    const toggle = screen.getByRole('button', { name: 'In timeline 1' });
+    expect((toggle as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(toggle);
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle.getAttribute('type')).toBe('button');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByLabelText('Text at 0:01.00')).toBeTruthy();
+    expect((screen.getByLabelText('Text at 0:01.00') as HTMLTextAreaElement).disabled).toBe(true);
+    expect(screen.queryByLabelText('Text at 0:30.00')).toBeNull();
   });
 });
 

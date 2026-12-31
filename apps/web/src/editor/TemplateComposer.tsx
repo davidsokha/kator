@@ -100,6 +100,37 @@ const TEXT_LIMITS: Record<TitleTemplateId, { readonly text: number; readonly sub
   free_text: { text: MAX_FREE_TITLE_CHARS, subtitle: 0 },
 };
 
+function composerStateKey(
+  templateId: ComposerStyle,
+  text: string,
+  subtitle: string,
+  anchor: string,
+  motion: TemplateMotion | 'fade',
+  style: FreeTitleProps,
+  durationSeconds: number,
+): string {
+  return JSON.stringify([
+    templateId,
+    text,
+    subtitle,
+    anchor,
+    motion,
+    [
+      style.font,
+      style.weight,
+      style.size,
+      style.x,
+      style.y,
+      style.align,
+      style.color,
+      style.letterSpacing,
+      style.lineHeight,
+      style.shadow,
+    ],
+    durationSeconds,
+  ]);
+}
+
 /** Form for inserting or updating a title, subtitle/lower-third, or callout template clip. */
 export function TemplateComposer({
   project,
@@ -120,17 +151,18 @@ export function TemplateComposer({
   disabled = false,
 }: TemplateComposerProps) {
   const { t } = useI18n();
+  const initialStyleState: FreeTitleProps = {
+    ...FREE_TITLE_DEFAULTS,
+    // Room to read over any picture, until the person decides otherwise.
+    shadow: true,
+    ...initialStyle,
+  };
   const [templateId, setTemplateId] = useState<ComposerStyle>(initialTemplateId);
   const [text, setText] = useState(initialText);
   const [subtitle, setSubtitle] = useState(initialSubtitle);
   const [anchor, setAnchor] = useState(initialAnchor);
   const [motion, setMotion] = useState<TemplateMotion | 'fade'>(initialMotion);
-  const [style, setStyle] = useState<FreeTitleProps>({
-    ...FREE_TITLE_DEFAULTS,
-    // Room to read over any picture, until the person decides otherwise.
-    shadow: true,
-    ...initialStyle,
-  });
+  const [style, setStyle] = useState<FreeTitleProps>(initialStyleState);
   const [packPrimary, setPackPrimary] = useState('');
   const [packSecondary, setPackSecondary] = useState('');
   const [packEyebrow, setPackEyebrow] = useState('');
@@ -153,6 +185,53 @@ export function TemplateComposer({
   }, [project.projectId]);
   const [durationSeconds, setDurationSeconds] = useState(initialDurationSeconds);
   const [error, setError] = useState<string | null>(null);
+  const externalKey = clipId
+    ? composerStateKey(
+        initialTemplateId,
+        initialText,
+        initialSubtitle,
+        initialAnchor,
+        initialMotion,
+        initialStyleState,
+        initialDurationSeconds,
+      )
+    : null;
+  const formKey = clipId
+    ? composerStateKey(templateId, text, subtitle, anchor, motion, style, durationSeconds)
+    : null;
+  const lastExternalKeyRef = useRef<string | null>(externalKey);
+  const latestExternalKeyRef = useRef<string | null>(externalKey);
+  latestExternalKeyRef.current = externalKey;
+  const isDirty = Boolean(clipId && formKey !== lastExternalKeyRef.current);
+  const isConflicted = Boolean(
+    clipId && !adding && isDirty && externalKey !== lastExternalKeyRef.current,
+  );
+  useEffect(() => {
+    if (!clipId || externalKey === null || submitTokenRef.current !== null) return;
+    if (externalKey === lastExternalKeyRef.current) return;
+    // Keep dirty drafts intact when the same clip changes externally.
+    if (formKey !== lastExternalKeyRef.current) return;
+    lastExternalKeyRef.current = externalKey;
+    setTemplateId(initialTemplateId);
+    setText(initialText);
+    setSubtitle(initialSubtitle);
+    setAnchor(initialAnchor);
+    setMotion(initialMotion);
+    setStyle({ ...FREE_TITLE_DEFAULTS, shadow: true, ...initialStyle });
+    setDurationSeconds(initialDurationSeconds);
+    setError(null);
+  }, [
+    clipId,
+    externalKey,
+    formKey,
+    initialTemplateId,
+    initialText,
+    initialSubtitle,
+    initialAnchor,
+    initialMotion,
+    initialStyle,
+    initialDurationSeconds,
+  ]);
   const isPack = !clipId && isTitlePackId(templateId);
   const singleTemplateId: TitleTemplateId = isTitlePackId(templateId) ? 'free_text' : templateId;
   const motions = templateMotionsFor(singleTemplateId);
@@ -285,6 +364,19 @@ export function TemplateComposer({
     onCancel?.();
   }
 
+  function reloadLatest() {
+    if (!clipId || externalKey === null) return;
+    lastExternalKeyRef.current = externalKey;
+    setTemplateId(initialTemplateId);
+    setText(initialText);
+    setSubtitle(initialSubtitle);
+    setAnchor(initialAnchor);
+    setMotion(initialMotion);
+    setStyle({ ...FREE_TITLE_DEFAULTS, shadow: true, ...initialStyle });
+    setDurationSeconds(initialDurationSeconds);
+    setError(null);
+  }
+
   function submitWithAck(promise: Promise<unknown>, fallbackError?: string) {
     const op = {};
     submitTokenRef.current = op;
@@ -294,6 +386,7 @@ export function TemplateComposer({
       () => {
         if (submitTokenRef.current !== op) return;
         submitTokenRef.current = null;
+        lastExternalKeyRef.current = latestExternalKeyRef.current;
         setAdding(false);
         onCancel?.();
       },
@@ -312,6 +405,10 @@ export function TemplateComposer({
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (disabled || submitTokenRef.current !== null) return;
+    if (isConflicted) {
+      setError(t('template.changedExternally'));
+      return;
+    }
     if (isPack && isTitlePackId(templateId)) {
       const plan = planInsertTitlePack(project, {
         packId: templateId,
@@ -577,6 +674,24 @@ export function TemplateComposer({
           </div>
         </>
       )}
+
+      {isConflicted ? (
+        <div
+          className="kator-template-composer__notice kator-template-composer__conflict"
+          role="status"
+        >
+          <span>{t('template.changedExternally')}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={fieldDisabled}
+            onClick={reloadLatest}
+          >
+            {t('template.loadLatest')}
+          </Button>
+        </div>
+      ) : null}
 
       {scriptNotice ? (
         <div className="kator-template-composer__notice" role="status">

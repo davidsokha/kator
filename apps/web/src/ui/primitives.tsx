@@ -924,12 +924,15 @@ export function Modal({
         if (!next) onClose();
       }}
     >
+      {/* Stop pointerdown bubbling so enclosing UiResizable handles do not capture modal clicks. */}
       <UiDialogBackdrop
         className="kator-modal__backdrop"
         onClick={hasTitlebar ? onClose : undefined}
+        onPointerDown={(event) => event.stopPropagation()}
       />
       <UiDialogContent
         className={['kator-modal', `kator-modal--${size}`, className].filter(Boolean).join(' ')}
+        onPointerDown={(event) => event.stopPropagation()}
         {...(initialFocus ? { initialFocus } : {})}
       >
         <header className="kator-modal__header">

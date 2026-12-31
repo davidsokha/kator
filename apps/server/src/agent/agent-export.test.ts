@@ -24,6 +24,7 @@ const TARGET = 'win-export-test-0001';
 describe('export_sequence', () => {
   let dir: string;
   let project: ReturnType<typeof createProjectFromMedia>;
+  const sessionManagers: SessionManager[] = [];
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-agent-export-test-'));
     const media = path.join(dir, 'media');
@@ -39,7 +40,12 @@ describe('export_sequence', () => {
       stateDir: path.join(dir, 'state'),
     });
   });
-  afterEach(() => {
+  afterEach(async () => {
+    while (sessionManagers.length > 0) {
+      const sm = sessionManagers.pop()!;
+      sm.diagnostics.stopIdleRetention();
+      await sm.diagnostics.flush();
+    }
     project.manager.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -75,6 +81,7 @@ describe('export_sequence', () => {
       autoApprovePermissions: true,
       uiClients,
     });
+    sessionManagers.push(sm);
     const { sessionId } = sm.startSession({
       ...{ provider: 'mock', model: 'm', prompt: 'x', consentGranted: true, uiClientId: TARGET },
     });
@@ -153,6 +160,7 @@ describe('export_sequence', () => {
     expect(nativeTools().filter((t) => t.name === 'export_sequence')).toHaveLength(1);
     expect(chatInstructions()).toContain('export_sequence');
     const sm = new SessionManager(project.manager, { adapters: [] });
+    sessionManagers.push(sm);
     const target = { projectId: project.metadata.projectId, clientId: TARGET };
     sm.uiClients.register(target);
     try {
