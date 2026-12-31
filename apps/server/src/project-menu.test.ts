@@ -60,12 +60,12 @@ const read = (dir: string) =>
   JSON.parse(fs.readFileSync(path.join(dir, 'project.json'), 'utf8')) as ProjectMetadata;
 const listed = () => library.recent().map((item) => [item.name, path.basename(item.path)]);
 
-/** Every file below a folder, except Git's own, with its contents. */
+/** Every file below a folder, except Git's own `.git` directories, with its contents. */
 function contents(dir: string): Record<string, string> {
   const files = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' });
   return Object.fromEntries(
     files
-      .filter((file) => !file.startsWith('.git') || file === '.gitignore')
+      .filter((file) => !file.split(/[\\/]/).includes('.git'))
       .filter((file) => fs.statSync(path.join(dir, file)).isFile())
       .sort()
       .map((file) => [file, fs.readFileSync(path.join(dir, file), 'utf8')]),
@@ -179,6 +179,9 @@ it('takes a project off the list without touching its files or its uploads', asy
   const id = 'a'.repeat(64);
   const upload = path.join(uploads, id, 'clip.mp4');
   const dir = project('Film', upload);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+  const headBefore = git('rev-parse', 'HEAD').trim();
+  const stagedBefore = git('diff', '--cached');
   const before = contents(root);
   library.forget(dir);
   expect(listed()).toEqual([]);
@@ -186,6 +189,8 @@ it('takes a project off the list without touching its files or its uploads', asy
   for (const file of Object.keys(before).filter((name) => !name.endsWith('projects.json'))) {
     expect(after[file], file).toBe(before[file]);
   }
+  expect(git('rev-parse', 'HEAD').trim()).toBe(headBefore);
+  expect(git('diff', '--cached')).toBe(stagedBefore);
   // Kator still knows that the project uses the upload.
   expect((await listUploads(uploads, library.recent())).uploads[0]?.usedBy).toEqual(['Film']);
   await expect(removeUploads(uploads, library.recent(), [id])).rejects.toMatchObject({
@@ -193,6 +198,52 @@ it('takes a project off the list without touching its files or its uploads', asy
   });
   library.open(dir).manager.close();
   expect(listed()).toEqual([['Film', 'Film']]);
+});
+
+it('ignores nested .git internals while keeping .gitignore, project files, uploads, and git state', () => {
+  const uploads = path.join(stateDir, 'uploads');
+  const id = 'b'.repeat(64);
+  const upload = path.join(uploads, id, 'clip.mp4');
+  const dir = project('Film', upload);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+  const gitignorePath = path.join(dir, '.gitignore');
+  const gitignoreBody = fs.existsSync(gitignorePath)
+    ? `${fs.readFileSync(gitignorePath, 'utf8')}# keep\n`
+    : 'node_modules/\n';
+  fs.writeFileSync(gitignorePath, gitignoreBody);
+  git('add', '.gitignore');
+  git('-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '-m', 'gitignore');
+
+  const stagedPath = path.join(dir, 'shots', 'staged.html');
+  fs.writeFileSync(stagedPath, '<p>Staged</p>\n');
+  git('add', stagedPath);
+  const headBefore = git('rev-parse', 'HEAD').trim();
+  const stagedBefore = git('diff', '--cached');
+
+  const transientLock = path.join(dir, '.git', 'objects', 'maintenance.lock');
+  fs.mkdirSync(path.dirname(transientLock), { recursive: true });
+  fs.writeFileSync(transientLock, 'lock');
+
+  const before = contents(root);
+  fs.rmSync(transientLock);
+  library.forget(dir);
+  const after = contents(root);
+
+  const relGitignore = path.relative(root, gitignorePath);
+  const relShot = path.relative(root, path.join(dir, 'shots', 'title.html'));
+  const relUpload = path.relative(root, upload);
+  const relLock = path.relative(root, transientLock);
+
+  expect(Object.keys(before)).not.toContain(relLock);
+  expect(Object.keys(before).some((file) => file.split(/[\\/]/).includes('.git'))).toBe(false);
+  expect(before[relGitignore]).toBe(gitignoreBody);
+  expect(before[relShot]).toBe('<p>Title</p>\n');
+  expect(before[relUpload]).toBe('original');
+  for (const file of Object.keys(before).filter((name) => !name.endsWith('projects.json'))) {
+    expect(after[file], file).toBe(before[file]);
+  }
+  expect(git('rev-parse', 'HEAD').trim()).toBe(headBefore);
+  expect(git('diff', '--cached')).toBe(stagedBefore);
 });
 
 it('takes a missing project off the list, and never replaces a list it cannot read', () => {
