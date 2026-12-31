@@ -21,8 +21,40 @@ export interface RollbackRecoveryDeps {
 
 export interface CompleteCommitDeps extends RollbackRecoveryDeps {
   readonly getCheckpoint: (revisionId: string) => CheckpointRecord | null;
-  readonly saveCheckpoint: (checkpoint: CheckpointRecord) => void;
+  readonly preflightCompletion: (input: {
+    readonly journal: StoredJournalDetails;
+    readonly checkpoint: CheckpointRecord | null;
+    readonly expectedCommitSha: string | null;
+    readonly requireExactCheckpointMeta: boolean;
+    readonly idempotencyRecord?: {
+      readonly projectId: string;
+      readonly requestId: string;
+      readonly payloadHash: string;
+    } | null;
+    readonly appliedProposalId?: string | null;
+    readonly createError: (message: string) => Error;
+  }) => void;
+  readonly completeAtomically: (input: {
+    readonly journal: StoredJournalDetails;
+    readonly now: string;
+    readonly checkpoint: CheckpointRecord;
+    readonly requireExactCheckpointMeta: boolean;
+    readonly idempotencyRecord?: {
+      readonly projectId: string;
+      readonly requestId: string;
+      readonly payloadHash: string;
+      readonly responseJson: string;
+    } | null;
+    readonly appliedProposalId?: string | null;
+    readonly errorMessage?: string | null;
+    readonly createError: (message: string) => Error;
+  }) => { readonly appliedProposalTransition: boolean };
   readonly createCheckpointId: () => string;
+}
+
+export interface CompleteCommitOutcome {
+  readonly legacyMetadataMissing: boolean;
+  readonly appliedProposalTransition: boolean;
 }
 
 interface RollbackBaseline {
@@ -218,7 +250,10 @@ function verifyOwnedInterruptedCommit(
     );
   }
   const subject = deps.runGit(['log', '-1', '--format=%s', commitSha]);
-  if (!subject.startsWith(`${journal.targetRevision}: `)) {
+  if (
+    !subject.startsWith(`${journal.targetRevision}: `) &&
+    subject !== recoveredCommitSubject(journal)
+  ) {
     throw deps.createError(
       `Cannot roll back "${journal.journalId}": Git HEAD ${commitSha} does not match interrupted revision ${journal.targetRevision}`,
     );
@@ -535,10 +570,23 @@ export function completeRecoveryJournal(
   deps: CompleteCommitDeps,
   journal: StoredJournalDetails,
   now: string,
-): void {
+): CompleteCommitOutcome {
   if (journal.state === 'pending_staging') {
     throw deps.createError(
       `Cannot complete pre-rename journal "${journal.journalId}"; roll back instead`,
+    );
+  }
+  const hasCompleteMeta = Boolean(
+    journal.payloadHash && journal.authorKind && journal.sourceId && journal.summary,
+  );
+  if (
+    !hasCompleteMeta &&
+    (journal.operationType === 'proposal_apply' ||
+      journal.operationType === 'checkpoint_restore') &&
+    (!journal.authorKind || !journal.sourceId)
+  ) {
+    throw deps.createError(
+      `Cannot complete legacy ${journal.operationType} journal "${journal.journalId}": authorship or source identity is unavailable; roll back instead`,
     );
   }
 
@@ -687,6 +735,39 @@ export function completeRecoveryJournal(
     }
   }
 
+  const appliedProposalId =
+    hasCompleteMeta && journal.operationType === 'proposal_apply' && journal.sourceId
+      ? journal.sourceId
+      : null;
+  const preflightCheckpoint = deps.getCheckpoint(journal.targetRevision);
+  deps.preflightCompletion({
+    journal,
+    checkpoint: needsCommit
+      ? null
+      : {
+          checkpointId: preflightCheckpoint?.checkpointId ?? '',
+          revisionId: journal.targetRevision,
+          parentRevisionId: journal.fromRevision,
+          gitCommitSha: currentHead,
+          authorKind: journal.authorKind ?? 'human',
+          sourceId: journal.sourceId ?? journal.requestId,
+          summary: journal.summary ?? `Recovered checkpoint ${journal.targetRevision}`,
+          createdAt: preflightCheckpoint?.createdAt ?? now,
+        },
+    expectedCommitSha: needsCommit ? null : currentHead,
+    requireExactCheckpointMeta: hasCompleteMeta,
+    idempotencyRecord:
+      hasCompleteMeta && journal.payloadHash
+        ? {
+            projectId: journal.projectId,
+            requestId: journal.requestId,
+            payloadHash: journal.payloadHash,
+          }
+        : null,
+    appliedProposalId,
+    createError: deps.createError,
+  });
+
   if (needsCommit) {
     if (!hasStagingDir) {
       throw deps.createError(
@@ -717,24 +798,50 @@ export function completeRecoveryJournal(
   }
 
   const headSha = deps.runGit(['rev-parse', 'HEAD']);
-  if (!deps.getCheckpoint(journal.targetRevision)) {
-    deps.saveCheckpoint({
-      checkpointId: deps.createCheckpointId(),
-      revisionId: journal.targetRevision,
-      parentRevisionId: journal.fromRevision,
-      gitCommitSha: headSha,
-      authorKind: 'human',
-      sourceId: journal.requestId,
-      summary: `Recovered checkpoint ${journal.targetRevision}`,
-      createdAt: now,
-    });
-  }
+  const existingCheckpoint = deps.getCheckpoint(journal.targetRevision);
+  const checkpoint: CheckpointRecord = {
+    checkpointId: existingCheckpoint?.checkpointId ?? deps.createCheckpointId(),
+    revisionId: journal.targetRevision,
+    parentRevisionId: journal.fromRevision,
+    gitCommitSha: headSha,
+    authorKind: journal.authorKind ?? 'human',
+    sourceId: journal.sourceId ?? journal.requestId,
+    summary: journal.summary ?? `Recovered checkpoint ${journal.targetRevision}`,
+    createdAt: existingCheckpoint?.createdAt ?? now,
+  };
+  const idempotencyRecord =
+    hasCompleteMeta && journal.payloadHash
+      ? {
+          projectId: journal.projectId,
+          requestId: journal.requestId,
+          payloadHash: journal.payloadHash,
+          responseJson: JSON.stringify({
+            revisionId: journal.targetRevision,
+            checkpoint,
+            metadata: diskMeta,
+            filmHtml: diskFilmHtml,
+            document: diskDoc,
+            deduplicated: false,
+          }),
+        }
+      : null;
+  const { appliedProposalTransition } = deps.completeAtomically({
+    journal,
+    now,
+    checkpoint,
+    requireExactCheckpointMeta: hasCompleteMeta,
+    idempotencyRecord,
+    appliedProposalId,
+    createError: deps.createError,
+    ...(hasCompleteMeta
+      ? {}
+      : {
+          errorMessage:
+            'Completed without idempotency record: legacy recovery journal lacked recorded payload metadata',
+        }),
+  });
   if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
     fs.rmSync(journal.stagingPath, { recursive: true, force: true });
   }
-  deps.upsertJournal({
-    ...journal,
-    state: 'committed',
-    updatedAt: now,
-  });
+  return { legacyMetadataMissing: !hasCompleteMeta, appliedProposalTransition };
 }

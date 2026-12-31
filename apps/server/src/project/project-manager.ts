@@ -453,6 +453,7 @@ export class ProjectManager {
     reconciledCount: number;
     activeRevision: string;
     strategy: string;
+    legacyMetadataMissingCount?: number;
   }> {
     return this.runSerialized(() => {
       const { metadata } = this.readState();
@@ -479,20 +480,24 @@ export class ProjectManager {
         createError: (message: string) =>
           new ServerOperationError('UNRECONCILED_RECOVERY_STATE', message, 409),
       };
+      let legacyMetadataMissingCount = 0;
       for (const journal of open) {
         if (strategy === 'rollback') {
           rollbackRecoveryJournal(recoveryDeps, journal, now);
         } else {
-          completeRecoveryJournal(
+          const outcome = completeRecoveryJournal(
             {
               ...recoveryDeps,
               getCheckpoint: (rev) => this.store.getCheckpointByRevision(rev),
-              saveCheckpoint: (cp) => this.store.saveCheckpoint(cp),
+              preflightCompletion: (input) => this.store.validateRecoveryCompletionRecords(input),
+              completeAtomically: (input) => this.store.completeRecoveryJournalAtomically(input),
               createCheckpointId: () => randomUUID(),
             },
             journal,
             now,
           );
+          if (outcome.legacyMetadataMissing) legacyMetadataMissingCount += 1;
+          if (outcome.appliedProposalTransition) this.proposalTransitionListener?.('applied');
         }
       }
 
@@ -501,6 +506,7 @@ export class ProjectManager {
         reconciledCount: open.length,
         activeRevision: reconciledState.metadata.activeRevision,
         strategy,
+        ...(legacyMetadataMissingCount > 0 ? { legacyMetadataMissingCount } : {}),
       };
     });
   }
@@ -1506,6 +1512,10 @@ export class ProjectManager {
       stagingPath,
       backupPath,
       state: 'pending_staging',
+      payloadHash: input.payloadHash,
+      authorKind: input.authorKind,
+      sourceId: input.sourceId,
+      summary: input.summary,
       createdAt: now,
       updatedAt: now,
     };

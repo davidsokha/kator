@@ -996,4 +996,401 @@ describe('@kator/server bug regressions', () => {
       );
     });
   });
+
+  it('persists idempotency records and replays applyHumanEdit and approveProposal across complete_commit and reopen', async () => {
+    const humanCases = ['after_rename_before_git', 'after_git_before_journal_commit'] as const;
+    for (const fault of humanCases) {
+      const projectId = `proj-cc-idemp-${fault}`;
+      const { projectDir, runtimeDir, manager } = createProject(projectId);
+      const req = {
+        projectId,
+        baseRevision: 'rev-0001',
+        requestId: 'req-cc-h1',
+        actor: 'human' as const,
+        commands: [trimCmd('60')],
+      };
+      await expectCrash(manager, projectId, 'rev-0001', 'req-cc-h1', req.commands, fault);
+      manager.close();
+
+      await withReopened(projectDir, runtimeDir, async (reopened) => {
+        const rec = await reopened.manager.reconcileRecovery('complete_commit');
+        expect(rec).toMatchObject({ reconciledCount: 1, activeRevision: 'rev-0002' });
+        expect(rec.legacyMetadataMissingCount).toBeUndefined();
+        expect(reopened.manager.store.getIdempotencyRecord(projectId, 'req-cc-h1')).not.toBeNull();
+
+        const replay = await reopened.manager.applyHumanEdit(req);
+        expect(replay.revisionId).toBe('rev-0002');
+        expect(replay.deduplicated).toBe(true);
+
+        await expect(
+          reopened.manager.applyHumanEdit({ ...req, commands: [trimCmd('40')] }),
+        ).rejects.toMatchObject({ code: 'IDEMPOTENCY_MISMATCH', statusCode: 409 });
+      });
+
+      await withReopened(projectDir, runtimeDir, async (reopened) => {
+        const replayAfterReopen = await reopened.manager.applyHumanEdit(req);
+        expect(replayAfterReopen.revisionId).toBe('rev-0002');
+        expect(replayAfterReopen.deduplicated).toBe(true);
+        expect(reopened.manager.store.listCheckpoints().map((c) => c.revisionId)).toEqual([
+          'rev-0001',
+          'rev-0002',
+        ]);
+      });
+    }
+
+    // Proposal approval crash -> complete_commit restores agent metadata, marks applied, deduplicates retry.
+    for (const fault of humanCases) {
+      const projectId = `proj-cc-prop-${fault}`;
+      const { projectDir, runtimeDir, manager } = createProject(projectId);
+      const transitions: string[] = [];
+      manager.setProposalTransitionListener((outcome) => transitions.push(outcome));
+      const proposal = await manager.stageProposal({
+        sessionId: null,
+        summary: 'Trim clip for proposal',
+        request: {
+          projectId,
+          baseRevision: 'rev-0001',
+          requestId: 'req-prop-1',
+          actor: 'agent',
+          commands: [trimCmd('60')],
+        },
+      });
+      await expect(manager.approveProposal(proposal.proposalId, 'rev-0001', fault)).rejects.toThrow(
+        /Simulated crash/,
+      );
+      expect(manager.store.getProposal(proposal.proposalId)?.status).toBe('reviewable');
+      manager.close();
+
+      await withReopened(projectDir, runtimeDir, async (reopened) => {
+        const reopenTransitions: string[] = [];
+        reopened.manager.setProposalTransitionListener((outcome) =>
+          reopenTransitions.push(outcome),
+        );
+        const rec = await reopened.manager.reconcileRecovery('complete_commit');
+        expect(rec.activeRevision).toBe('rev-0002');
+        const cp = reopened.manager.store.getCheckpointByRevision('rev-0002');
+        expect(cp).toMatchObject({ authorKind: 'agent', sourceId: proposal.proposalId });
+        expect(reopened.manager.store.getProposal(proposal.proposalId)?.status).toBe('applied');
+        expect(reopenTransitions).toEqual(['applied']);
+
+        const replay = await reopened.manager.approveProposal(proposal.proposalId, 'rev-0001');
+        expect(replay.revisionId).toBe('rev-0002');
+        expect(replay.deduplicated).toBe(true);
+        expect(reopened.manager.store.getProposal(proposal.proposalId)?.status).toBe('applied');
+        expect(reopenTransitions).toEqual(['applied']);
+      });
+    }
+  });
+
+  it('refuses legacy proposal_apply without identity and does not infer idempotency for legacy command journals', async () => {
+    // 1. Legacy proposal_apply journal lacking author/source metadata must refuse instead of fabricating human authorship.
+    const { projectDir, runtimeDir, manager } = createProject('proj-cc-legacy');
+    const proposal = await manager.stageProposal({
+      sessionId: null,
+      summary: 'Legacy proposal',
+      request: {
+        projectId: 'proj-cc-legacy',
+        baseRevision: 'rev-0001',
+        requestId: 'req-legacy-prop',
+        actor: 'agent',
+        commands: [trimCmd('60')],
+      },
+    });
+    await expect(
+      manager.approveProposal(proposal.proposalId, 'rev-0001', 'after_git_before_journal_commit'),
+    ).rejects.toThrow(/Simulated crash/);
+
+    const journal = manager.store.getOpenRecoveryJournals('proj-cc-legacy')[0]!;
+    storeDb(manager)
+      .prepare(
+        'UPDATE recovery_journal SET payload_hash = NULL, author_kind = NULL, source_id = NULL, summary = NULL WHERE journal_id = ?',
+      )
+      .run(journal.journalId);
+    manager.close();
+
+    await withReopened(projectDir, runtimeDir, async (reopened) => {
+      await expect(reopened.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+      });
+      expect(reopened.manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+      expect(
+        reopened.manager.store.getIdempotencyRecord(
+          'proj-cc-legacy',
+          `approve:${proposal.proposalId}`,
+        ),
+      ).toBeNull();
+      expect(reopened.manager.store.getProposal(proposal.proposalId)?.status).toBe('reviewable');
+      expect(reopened.manager.store.getOpenRecoveryJournals('proj-cc-legacy')).toHaveLength(1);
+    });
+
+    // 2. Legacy command journal with NULL metadata completes without fabricating an idempotency record.
+    const { projectDir: p2, runtimeDir: r2, manager: m2 } = createProject('proj-cc-legacy-cmd');
+    await expectCrash(
+      m2,
+      'proj-cc-legacy-cmd',
+      'rev-0001',
+      'req-legacy-cmd',
+      [trimCmd('60')],
+      'after_git_before_journal_commit',
+    );
+    const cmdJournal = m2.store.getOpenRecoveryJournals('proj-cc-legacy-cmd')[0]!;
+    storeDb(m2)
+      .prepare(
+        'UPDATE recovery_journal SET payload_hash = NULL, author_kind = NULL, source_id = NULL, summary = NULL WHERE journal_id = ?',
+      )
+      .run(cmdJournal.journalId);
+    m2.close();
+    await withReopened(p2, r2, async (reopened) => {
+      const rec = await reopened.manager.reconcileRecovery('complete_commit');
+      expect(rec.legacyMetadataMissingCount).toBe(1);
+      expect(
+        reopened.manager.store.getIdempotencyRecord('proj-cc-legacy-cmd', 'req-legacy-cmd'),
+      ).toBeNull();
+    });
+  });
+
+  it('rejects mismatched existing checkpoint, idempotency, or proposal records before committing', async () => {
+    const setupProposalCrash = async (projectId: string) => {
+      const ctx = createProject(projectId);
+      const proposal = await ctx.manager.stageProposal({
+        sessionId: null,
+        summary: 'Consistent proposal',
+        request: {
+          projectId,
+          baseRevision: 'rev-0001',
+          requestId: 'req-match-prop',
+          actor: 'agent',
+          commands: [trimCmd('60')],
+        },
+      });
+      await expect(
+        ctx.manager.approveProposal(
+          proposal.proposalId,
+          'rev-0001',
+          'after_git_before_journal_commit',
+        ),
+      ).rejects.toThrow(/Simulated crash/);
+      return { ...ctx, proposal };
+    };
+
+    // 1. Mismatched existing checkpoint SHA rolls back before modifying proposal/idempotency/journal.
+    const c1 = await setupProposalCrash('proj-cc-bad-cp');
+    c1.manager.store.saveCheckpoint({
+      checkpointId: 'cp-bad',
+      revisionId: 'rev-0002',
+      parentRevisionId: 'rev-0001',
+      gitCommitSha: '0'.repeat(40),
+      authorKind: 'agent',
+      sourceId: c1.proposal.proposalId,
+      summary: 'Wrong SHA',
+      createdAt: new Date().toISOString(),
+    });
+    await expect(c1.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    expect(c1.manager.store.getProposal(c1.proposal.proposalId)?.status).toBe('reviewable');
+    expect(
+      c1.manager.store.getIdempotencyRecord('proj-cc-bad-cp', `approve:${c1.proposal.proposalId}`),
+    ).toBeNull();
+    expect(c1.manager.store.getOpenRecoveryJournals('proj-cc-bad-cp')).toHaveLength(1);
+    c1.manager.close();
+
+    // 2. Mismatched existing idempotency record rolls back checkpoint/proposal/journal together.
+    const c2 = await setupProposalCrash('proj-cc-bad-idemp');
+    c2.manager.store.saveIdempotencyRecord(
+      'proj-cc-bad-idemp',
+      `approve:${c2.proposal.proposalId}`,
+      'f'.repeat(64),
+      JSON.stringify({ revisionId: 'rev-0099', checkpoint: { gitCommitSha: '0'.repeat(40) } }),
+      new Date().toISOString(),
+    );
+    await expect(c2.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    expect(c2.manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+    expect(c2.manager.store.getProposal(c2.proposal.proposalId)?.status).toBe('reviewable');
+    expect(c2.manager.store.getOpenRecoveryJournals('proj-cc-bad-idemp')).toHaveLength(1);
+    c2.manager.close();
+
+    // 3. Rejected/non-reviewable proposal refuses completion and rolls back checkpoint/idempotency.
+    const c3 = await setupProposalCrash('proj-cc-bad-prop');
+    await c3.manager.rejectProposal(c3.proposal.proposalId, 'nope');
+    await expect(c3.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    expect(c3.manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+    expect(
+      c3.manager.store.getIdempotencyRecord(
+        'proj-cc-bad-prop',
+        `approve:${c3.proposal.proposalId}`,
+      ),
+    ).toBeNull();
+    expect(c3.manager.store.getOpenRecoveryJournals('proj-cc-bad-prop')).toHaveLength(1);
+    c3.manager.close();
+
+    // 4. after_rename_before_git with rejected proposal leaves Git HEAD and index unchanged.
+    const c4 = createProject('proj-cc-preflight-prop');
+    const p4 = await c4.manager.stageProposal({
+      sessionId: null,
+      summary: 'Preflight reject',
+      request: {
+        projectId: 'proj-cc-preflight-prop',
+        baseRevision: 'rev-0001',
+        requestId: 'req-pf-prop',
+        actor: 'agent',
+        commands: [trimCmd('60')],
+      },
+    });
+    await expect(
+      c4.manager.approveProposal(p4.proposalId, 'rev-0001', 'after_rename_before_git'),
+    ).rejects.toThrow(/Simulated crash/);
+    await c4.manager.rejectProposal(p4.proposalId, 'no');
+    const head4 = git(c4.projectDir, 'rev-parse', 'HEAD');
+    const index4 = git(c4.projectDir, 'diff', '--cached', '--name-only');
+    await expect(c4.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    expect(git(c4.projectDir, 'rev-parse', 'HEAD')).toBe(head4);
+    expect(git(c4.projectDir, 'diff', '--cached', '--name-only')).toBe(index4);
+    c4.manager.close();
+
+    // 5. after_rename_before_git with existing idempotency key (even matching hash & revision,
+    //    but wrong/missing checkpoint SHA) leaves Git HEAD and index unchanged.
+    const c5 = createProject('proj-cc-preflight-idemp');
+    await expectCrash(
+      c5.manager,
+      'proj-cc-preflight-idemp',
+      'rev-0001',
+      'req-pf-idemp',
+      [trimCmd('60')],
+      'after_rename_before_git',
+    );
+    const j5 = c5.manager.store.getOpenRecoveryJournals('proj-cc-preflight-idemp')[0]!;
+    c5.manager.store.saveIdempotencyRecord(
+      'proj-cc-preflight-idemp',
+      'req-pf-idemp',
+      j5.payloadHash!,
+      JSON.stringify({ revisionId: 'rev-0002', checkpoint: { gitCommitSha: '0'.repeat(40) } }),
+      new Date().toISOString(),
+    );
+    const head5 = git(c5.projectDir, 'rev-parse', 'HEAD');
+    const index5 = git(c5.projectDir, 'diff', '--cached', '--name-only');
+    await expect(c5.manager.reconcileRecovery('complete_commit')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    expect(git(c5.projectDir, 'rev-parse', 'HEAD')).toBe(head5);
+    expect(git(c5.projectDir, 'diff', '--cached', '--name-only')).toBe(index5);
+    c5.manager.close();
+  });
+
+  it('allows rollback after complete_commit committed a recovered commit before failing SQLite completion', async () => {
+    const { projectDir, manager } = createProject('proj-cc-then-rb');
+    const baselineHtml = manager.readState().filmHtml;
+    await expectCrash(
+      manager,
+      'proj-cc-then-rb',
+      'rev-0001',
+      'req-cc-then-rb',
+      [templateCmd('rec-01', 'Recovered Then Rolled Back', { duration: '24' })],
+      'after_rename_before_git',
+    );
+    const db = storeDb(manager);
+    (db as unknown as { exec: (sql: string) => void }).exec(
+      "CREATE TRIGGER fail_journal_after_git BEFORE UPDATE OF state ON recovery_journal BEGIN SELECT RAISE(ABORT, 'sql failed'); END;",
+    );
+    await expect(manager.reconcileRecovery('complete_commit')).rejects.toThrow(/sql failed/);
+    (db as unknown as { exec: (sql: string) => void }).exec('DROP TRIGGER fail_journal_after_git;');
+
+    expect(git(projectDir, 'log', '-1', '--format=%s')).toMatch(/^Recovered commit rev-0002 \(/);
+    expect(manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+
+    const rec = await manager.reconcileRecovery('rollback');
+    expect(rec).toMatchObject({
+      reconciledCount: 1,
+      activeRevision: 'rev-0001',
+      strategy: 'rollback',
+    });
+    expect(manager.readState().filmHtml).toBe(baselineHtml);
+    expect(fs.existsSync(path.join(projectDir, 'shots', 'rec-01.html'))).toBe(false);
+    expect(git(projectDir, 'status', '--porcelain')).toBe('');
+    expect(manager.store.getOpenRecoveryJournals('proj-cc-then-rb')).toHaveLength(0);
+    manager.close();
+  });
+
+  it('preserves restore metadata on complete_commit and rolls back SQLite completion atomically on error', async () => {
+    const { projectDir, runtimeDir, manager } = createProject('proj-cc-atomic');
+    const proposal = await manager.stageProposal({
+      sessionId: null,
+      summary: 'Atomic test proposal',
+      request: {
+        projectId: 'proj-cc-atomic',
+        baseRevision: 'rev-0001',
+        requestId: 'req-atomic-prop',
+        actor: 'agent',
+        commands: [trimCmd('60')],
+      },
+    });
+    await expect(
+      manager.approveProposal(proposal.proposalId, 'rev-0001', 'after_git_before_journal_commit'),
+    ).rejects.toThrow(/Simulated crash/);
+    const journal = manager.store.getOpenRecoveryJournals('proj-cc-atomic')[0]!;
+
+    // Force an error on the final journal update inside completeRecoveryJournalAtomically.
+    const db = storeDb(manager);
+    (db as unknown as { exec: (sql: string) => void }).exec(
+      "CREATE TRIGGER fail_journal_commit BEFORE UPDATE OF state ON recovery_journal BEGIN SELECT RAISE(ABORT, 'forced failure'); END;",
+    );
+    await expect(manager.reconcileRecovery('complete_commit')).rejects.toThrow(/forced failure/);
+    // All SQLite writes rolled back together.
+    expect(manager.store.getCheckpointByRevision('rev-0002')).toBeNull();
+    expect(manager.store.getProposal(proposal.proposalId)?.status).toBe('reviewable');
+    expect(
+      manager.store.getIdempotencyRecord('proj-cc-atomic', `approve:${proposal.proposalId}`),
+    ).toBeNull();
+    expect(manager.store.getOpenRecoveryJournals('proj-cc-atomic')).toHaveLength(1);
+
+    // Drop the failing trigger and verify retry completes cleanly with full metadata.
+    (db as unknown as { exec: (sql: string) => void }).exec('DROP TRIGGER fail_journal_commit;');
+    const rec = await manager.reconcileRecovery('complete_commit');
+    expect(rec.activeRevision).toBe('rev-0002');
+    expect(manager.store.getCheckpointByRevision('rev-0002')).toMatchObject({
+      authorKind: 'agent',
+      sourceId: proposal.proposalId,
+    });
+    expect(manager.store.getProposal(proposal.proposalId)?.status).toBe('applied');
+    expect(
+      manager.store.getIdempotencyRecord('proj-cc-atomic', `approve:${proposal.proposalId}`),
+    ).not.toBeNull();
+    expect(journal.journalId).toBeTruthy();
+
+    // Verify restoreCheckpoint metadata fields round-trip cleanly through recovery_journal.
+    const restoreHash = sha256Hex('{"requestId":"req-cc-rest","restoreRevision":"rev-0001"}');
+    manager.store.upsertRecoveryJournal({
+      journalId: 'jrnl-rest-meta',
+      projectId: 'proj-cc-atomic',
+      operationType: 'checkpoint_restore',
+      requestId: 'req-cc-rest',
+      fromRevision: 'rev-0002',
+      targetRevision: 'rev-0003',
+      stagingPath: null,
+      backupPath: null,
+      state: 'unreconciled',
+      payloadHash: restoreHash,
+      authorKind: 'restore',
+      sourceId: 'rev-0001',
+      summary: 'Restored checkpoint rev-0001',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    const stored = manager.store
+      .getOpenRecoveryJournals('proj-cc-atomic')
+      .find((entry) => entry.journalId === 'jrnl-rest-meta');
+    expect(stored).toMatchObject({
+      payloadHash: restoreHash,
+      authorKind: 'restore',
+      sourceId: 'rev-0001',
+      summary: 'Restored checkpoint rev-0001',
+    });
+    manager.close();
+  });
 });
