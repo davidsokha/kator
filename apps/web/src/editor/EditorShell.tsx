@@ -83,6 +83,7 @@ import { useDesktopUpdate, type DesktopUpdate, type UpdateStatus } from '../desk
 import type { SubmitEditOptions } from './optimistic-edit.js';
 import type { PreviewStorageApi } from './PreviewStorageSettings.js';
 import { ModelDownloadButton } from './ModelDownloadButton.js';
+import { isWelcomeCompleted, WelcomeScreen } from './WelcomeScreen.js';
 import { UpdateButton } from './UpdateButton.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft, type TranslateCaptionsFn } from './CaptionsPanel.js';
@@ -559,6 +560,7 @@ interface EditorHeaderProps extends Pick<
   readonly projectsSidebarOpen?: boolean | undefined;
   readonly onToggleProjectsSidebar?: (() => void) | undefined;
   readonly showHome?: boolean | undefined;
+  readonly showWelcome?: boolean | undefined;
   readonly homeSearch: string;
   readonly onHomeSearchChange: (value: string) => void;
   readonly onToggleHome?: (() => void) | undefined;
@@ -608,6 +610,7 @@ const EditorHeader = memo(function EditorHeader({
   projectsSidebarOpen,
   onToggleProjectsSidebar,
   showHome,
+  showWelcome,
   homeSearch,
   onHomeSearchChange,
   onToggleHome,
@@ -689,50 +692,54 @@ const EditorHeader = memo(function EditorHeader({
           {...(desktopShell ? { 'data-tauri-drag-region': 'deep' } : {})}
         >
           <div className="kator-editor-header__left">
-            {projects && onToggleProjectsSidebar ? (
-              <ToggleButton
-                variant="ghost"
-                size="sm"
-                pressed={Boolean(projectsSidebarOpen)}
-                onPressedChange={onToggleProjectsSidebar}
-                className="kator-btn--icon"
-                aria-label={t('header.projectsTitle')}
-                title={t('header.projectsTitle')}
-              >
-                <PanelLeftIcon size={16} />
-              </ToggleButton>
-            ) : null}
-            {project && onToggleHome && !showHome ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="kator-header-brand"
-                aria-label={t('header.home')}
-                title={t('header.home')}
-                onClick={onToggleHome}
-              >
-                <KatorMark size={20} />
-                <span className="kator-editor-header__title">Kator</span>
-              </Button>
-            ) : (
-              <div className="kator-header-brand">
-                <KatorMark size={20} />
-                <span className="kator-editor-header__title">Kator</span>
-              </div>
+            {showWelcome ? null : (
+              <>
+                {projects && onToggleProjectsSidebar ? (
+                  <ToggleButton
+                    variant="ghost"
+                    size="sm"
+                    pressed={Boolean(projectsSidebarOpen)}
+                    onPressedChange={onToggleProjectsSidebar}
+                    className="kator-btn--icon"
+                    aria-label={t('header.projectsTitle')}
+                    title={t('header.projectsTitle')}
+                  >
+                    <PanelLeftIcon size={16} />
+                  </ToggleButton>
+                ) : null}
+                {project && onToggleHome && !showHome ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="kator-header-brand"
+                    aria-label={t('header.home')}
+                    title={t('header.home')}
+                    onClick={onToggleHome}
+                  >
+                    <KatorMark size={20} />
+                    <span className="kator-editor-header__title">Kator</span>
+                  </Button>
+                ) : (
+                  <div className="kator-header-brand">
+                    <KatorMark size={20} />
+                    <span className="kator-editor-header__title">Kator</span>
+                  </div>
+                )}
+                {project && onToggleHome && showHome ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="kator-home-back"
+                    aria-label={t('header.backToProject', { name: project.projectName })}
+                    title={t('header.backToProject', { name: project.projectName })}
+                    onClick={onToggleHome}
+                  >
+                    <ArrowLeftIcon size={16} />
+                    <span>{project.projectName}</span>
+                  </Button>
+                ) : null}
+              </>
             )}
-            {project && onToggleHome && showHome ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="kator-home-back"
-                aria-label={t('header.backToProject', { name: project.projectName })}
-                title={t('header.backToProject', { name: project.projectName })}
-                onClick={onToggleHome}
-              >
-                <ArrowLeftIcon size={16} />
-                <span>{project.projectName}</span>
-              </Button>
-            ) : null}
           </div>
 
           <div className="kator-editor-header__center">
@@ -824,18 +831,20 @@ const EditorHeader = memo(function EditorHeader({
                 ) : null}
               </ToggleButton>
             ) : null}
-            <IconButton
-              variant="ghost"
-              size="sm"
-              aria-label={t('header.settings')}
-              title={t('header.settingsTitle')}
-              aria-haspopup="dialog"
-              onClick={() => {
-                onOpenDialog('settings');
-              }}
-            >
-              <GearIcon size={16} />
-            </IconButton>
+            {showWelcome ? null : (
+              <IconButton
+                variant="ghost"
+                size="sm"
+                aria-label={t('header.settings')}
+                title={t('header.settingsTitle')}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  onOpenDialog('settings');
+                }}
+              >
+                <GearIcon size={16} />
+              </IconButton>
+            )}
             {!showHome && (project || !projects) ? (
               <>
                 {exportState?.status === 'failed' ? (
@@ -1803,13 +1812,19 @@ export function EditorShell({
     setOpenDialog('beats');
   }, []);
   const [showHome, setShowHome] = useState(false);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(() => isWelcomeCompleted());
+  const [welcomeForced, setWelcomeForced] = useState(false);
   const [homeSearch, setHomeSearch] = useState('');
   const onHome = !project || showHome;
+  const showWelcome =
+    Boolean(projects) &&
+    (welcomeForced ||
+      (!project && !welcomeDismissed && (projects?.library?.projects.length ?? 0) === 0));
   const [homeProjectsOpen, setHomeProjectsOpen] = useState(true);
   const [savedEditorProjectsOpen, setEditorProjectsOpen] = useState(readEditorProjectsOpen);
   const projectsFit = useMediaQuery(PROJECTS_BESIDE_EDITOR);
   const editorProjectsOpen = savedEditorProjectsOpen ?? projectsFit;
-  const projectsSidebarOpen = onHome ? homeProjectsOpen : editorProjectsOpen;
+  const projectsSidebarOpen = showWelcome ? false : onHome ? homeProjectsOpen : editorProjectsOpen;
   const handleToggleProjectsSidebar = useCallback(() => {
     if (onHome) {
       setHomeProjectsOpen((prev) => !prev);
@@ -3168,6 +3183,7 @@ export function EditorShell({
         projectsSidebarOpen={projectsSidebarOpen}
         onToggleProjectsSidebar={handleToggleProjectsSidebar}
         showHome={showHome}
+        showWelcome={showWelcome}
         homeSearch={homeSearch}
         onHomeSearchChange={setHomeSearch}
         onToggleHome={handleToggleHome}
@@ -3253,35 +3269,56 @@ export function EditorShell({
         ) : null}
         {(!project || showHome) && projects ? (
           <main className="kator-start-page" aria-label={t('shell.chooseProjectAria')}>
-            <ProjectStart
-              hideSidebar
-              library={projects.library}
-              search={homeSearch}
-              onSearchChange={setHomeSearch}
-              agent={agentSettings}
-              onOpenAgentSettings={() => {
-                setSettingsSection('agents');
-                setOpenDialog('settings');
-              }}
-              listFolder={projects.listFolder}
-              loadCover={projects.loadCover}
-              loadThumb={projects.loadThumb}
-              onCreate={async (input) => {
-                await projects.onCreate(input);
-                setShowHome(false);
-              }}
-              onCreateWithMedia={createWithMedia}
-              onCreateFromPrompt={projects.onStartPrompt ? createFromPrompt : undefined}
-              onRename={projects.onRename}
-              onDuplicate={projects.onDuplicate}
-              onRemove={projects.onRemove}
-              onDelete={projects.onDelete}
-              onOpen={async (path) => {
-                // The open project is still behind this page.
-                if (!project || path !== projects.library?.projectPath) await projects.onOpen(path);
-                setShowHome(false);
-              }}
-            />
+            {showWelcome ? (
+              <WelcomeScreen
+                providerAccountsApi={agentSettings?.accountsApi}
+                localAiApi={localAiApi}
+                diagnosticsApi={diagnosticsApi}
+                onOpenProviders={() => {
+                  setSettingsSection('agents');
+                  setOpenDialog('settings');
+                }}
+                onOpenLocalAi={() => {
+                  setSettingsSection('local-ai');
+                  setOpenDialog('settings');
+                }}
+                onComplete={() => {
+                  setWelcomeDismissed(true);
+                  setWelcomeForced(false);
+                }}
+              />
+            ) : (
+              <ProjectStart
+                hideSidebar
+                library={projects.library}
+                search={homeSearch}
+                onSearchChange={setHomeSearch}
+                agent={agentSettings}
+                onOpenAgentSettings={() => {
+                  setSettingsSection('agents');
+                  setOpenDialog('settings');
+                }}
+                listFolder={projects.listFolder}
+                loadCover={projects.loadCover}
+                loadThumb={projects.loadThumb}
+                onCreate={async (input) => {
+                  await projects.onCreate(input);
+                  setShowHome(false);
+                }}
+                onCreateWithMedia={createWithMedia}
+                onCreateFromPrompt={projects.onStartPrompt ? createFromPrompt : undefined}
+                onRename={projects.onRename}
+                onDuplicate={projects.onDuplicate}
+                onRemove={projects.onRemove}
+                onDelete={projects.onDelete}
+                onOpen={async (path) => {
+                  // The open project is still behind this page.
+                  if (!project || path !== projects.library?.projectPath)
+                    await projects.onOpen(path);
+                  setShowHome(false);
+                }}
+              />
+            )}
           </main>
         ) : (
           <ResizableGroup
@@ -3898,6 +3935,15 @@ export function EditorShell({
           previewStorageApi={previewStorageApi}
           diagnosticsApi={diagnosticsApi}
           desktopUpdate={desktopUpdate}
+          onOpenWelcome={
+            projects
+              ? () => {
+                  setOpenDialog(null);
+                  setShowHome(true);
+                  setWelcomeForced(true);
+                }
+              : undefined
+          }
         />
       ) : null}
       <div
