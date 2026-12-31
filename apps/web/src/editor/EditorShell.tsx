@@ -3185,7 +3185,7 @@ export function EditorShell({
         projectsSidebarOpen={projectsSidebarOpen}
         onToggleProjectsSidebar={handleToggleProjectsSidebar}
         showHome={showHome}
-        showWelcome={showWelcome}
+        showWelcome={showWelcome || openDialog === 'settings'}
         homeSearch={homeSearch}
         onHomeSearchChange={setHomeSearch}
         onToggleHome={handleToggleHome}
