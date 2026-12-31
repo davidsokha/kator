@@ -1795,6 +1795,7 @@ export function App() {
       throw new Error('Wait for the last edit to finish saving, then choose the track again.');
     }
     const { projectId: activeProjectId, activeRevision } = projectSnap.metadata;
+    const epoch = activeQueueEpochRef.current;
     mutationInFlightRef.current = true;
     try {
       const outcome = await client.chooseAudioTrack(
@@ -1803,10 +1804,16 @@ export function App() {
         assetId,
         streamIndex,
       );
+      if (activeQueueEpochRef.current !== epoch) return;
       if (applyAcceptedState(outcome.result)) recordRestoreStep(activeRevision, outcome.result);
     } finally {
-      endMutation();
+      if (activeQueueEpochRef.current === epoch) {
+        endMutation();
+      } else if (processingQueueEpochRef.current === null) {
+        mutationInFlightRef.current = false;
+      }
     }
+    if (activeQueueEpochRef.current !== epoch) return;
     await handleRefreshProject();
   }
   const chooseAudioTrackRef = useRef(handleChooseAudioTrack);
