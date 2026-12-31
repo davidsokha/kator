@@ -1583,4 +1583,149 @@ describe('@kator/server bug regressions', () => {
       ctx.manager.close();
     }
   });
+
+  it('fails closed before mutation on shot path collisions and recovers interrupted replaceShotsDir restores cleanly', async () => {
+    // 1. Restore collision: deleted tracked shot replaced by unrelated untracked file.
+    const c1 = createProject('proj-co-coll-untracked');
+    await applyEdit(c1.manager, 'proj-co-coll-untracked', 'rev-0001', 'req-s1', [
+      templateCmd('target-01', 'Originally Tracked', { duration: '24' }),
+    ]);
+    await c1.manager.restoreCheckpoint('rev-0001', 'req-del-s1');
+    expect(fs.existsSync(path.join(c1.projectDir, 'shots', 'target-01.html'))).toBe(false);
+    fs.writeFileSync(path.join(c1.projectDir, 'shots', 'target-01.html'), 'USER UNTRACKED\n');
+    const head1 = git(c1.projectDir, 'rev-parse', 'HEAD');
+    await expect(c1.manager.restoreCheckpoint('rev-0002', 'req-coll-1')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    expect(fs.readFileSync(path.join(c1.projectDir, 'shots', 'target-01.html'), 'utf8')).toBe(
+      'USER UNTRACKED\n',
+    );
+    expect(git(c1.projectDir, 'rev-parse', 'HEAD')).toBe(head1);
+    expect(c1.manager.readState().metadata.activeRevision).toBe('rev-0003');
+    expect(c1.manager.store.getOpenRecoveryJournals('proj-co-coll-untracked')).toHaveLength(0);
+    c1.manager.close();
+
+    // 2. Restore collision: deleted tracked shot staged as unrelated user file (absent on disk).
+    const c2 = createProject('proj-co-coll-staged');
+    await applyEdit(c2.manager, 'proj-co-coll-staged', 'rev-0001', 'req-s2', [
+      templateCmd('target-02', 'Originally Tracked', { duration: '24' }),
+    ]);
+    await c2.manager.restoreCheckpoint('rev-0001', 'req-del-s2');
+    fs.writeFileSync(path.join(c2.projectDir, 'shots', 'target-02.html'), 'USER STAGED\n');
+    git(c2.projectDir, 'add', 'shots/target-02.html');
+    fs.rmSync(path.join(c2.projectDir, 'shots', 'target-02.html'));
+    const head2 = git(c2.projectDir, 'rev-parse', 'HEAD');
+    await expect(c2.manager.restoreCheckpoint('rev-0002', 'req-coll-2')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    expect(git(c2.projectDir, 'show', ':shots/target-02.html')).toBe('USER STAGED');
+    expect(fs.existsSync(path.join(c2.projectDir, 'shots', 'target-02.html'))).toBe(false);
+    expect(git(c2.projectDir, 'rev-parse', 'HEAD')).toBe(head2);
+    expect(c2.manager.store.getOpenRecoveryJournals('proj-co-coll-staged')).toHaveLength(0);
+    c2.manager.close();
+
+    // 3. Dirty tracked shot about to be deleted on restore fails closed before mutation.
+    const c3 = createProject('proj-co-coll-dirty');
+    await applyEdit(c3.manager, 'proj-co-coll-dirty', 'rev-0001', 'req-s3', [
+      templateCmd('dirty-03', 'Tracked Shot', { duration: '24' }),
+    ]);
+    const dirtyPath = path.join(c3.projectDir, 'shots', 'dirty-03.html');
+    fs.writeFileSync(dirtyPath, 'USER DIRTY EDIT\n');
+    const head3 = git(c3.projectDir, 'rev-parse', 'HEAD');
+    await expect(c3.manager.restoreCheckpoint('rev-0001', 'req-coll-3')).rejects.toMatchObject({
+      code: 'UNRECONCILED_RECOVERY_STATE',
+    });
+    expect(fs.readFileSync(dirtyPath, 'utf8')).toBe('USER DIRTY EDIT\n');
+    expect(git(c3.projectDir, 'rev-parse', 'HEAD')).toBe(head3);
+    expect(c3.manager.store.getOpenRecoveryJournals('proj-co-coll-dirty')).toHaveLength(0);
+    c3.manager.close();
+
+    // 4. Interrupted checkpoint_restore (replaceShotsDir) after_rename_before_git recovers cleanly
+    //    via both rollback and complete_commit while preserving unrelated user files.
+    for (const strategy of ['rollback', 'complete_commit'] as const) {
+      const pid = `proj-co-int-restore-${strategy}`;
+      const ctx = createProject(pid);
+      const rev1Html = ctx.manager.readState().filmHtml;
+      await applyEdit(ctx.manager, pid, 'rev-0001', 'req-seed-int-r', [
+        templateCmd('later-01', 'Added Later', { duration: '24' }),
+      ]);
+      fs.writeFileSync(path.join(ctx.projectDir, 'shots', 'user-note.txt'), 'user-note\n');
+      fs.writeFileSync(path.join(ctx.projectDir, 'unrelated-staged.txt'), 'staged\n');
+      git(ctx.projectDir, 'add', 'unrelated-staged.txt');
+      const state = ctx.manager.readState();
+      const internalCommit = (
+        ctx.manager as unknown as {
+          commitRevision: (input: Record<string, unknown>) => unknown;
+        }
+      ).commitRevision.bind(ctx.manager);
+      expect(() =>
+        internalCommit({
+          metadata: state.metadata,
+          nextFilmHtml: rev1Html,
+          shotFiles: {},
+          replaceShotsDir: true,
+          operationType: 'checkpoint_restore',
+          authorKind: 'restore',
+          sourceId: 'rev-0001',
+          requestId: 'req-int-restore',
+          payloadHash: sha256Hex('int-restore'),
+          summary: 'Restored checkpoint rev-0001',
+          faultInjection: 'after_rename_before_git',
+        }),
+      ).toThrow(/Simulated crash after filesystem rename/);
+
+      const rec = await ctx.manager.reconcileRecovery(strategy);
+      expect(rec.activeRevision).toBe(strategy === 'rollback' ? 'rev-0002' : 'rev-0003');
+      expect(fs.existsSync(path.join(ctx.projectDir, 'shots', 'later-01.html'))).toBe(
+        strategy === 'rollback',
+      );
+      expect(fs.readFileSync(path.join(ctx.projectDir, 'shots', 'user-note.txt'), 'utf8')).toBe(
+        'user-note\n',
+      );
+      expect(git(ctx.projectDir, 'diff', '--cached', '--name-only')).toBe('unrelated-staged.txt');
+      if (strategy === 'complete_commit') {
+        expect(ctx.manager.store.getCheckpointByRevision('rev-0003')).toMatchObject({
+          authorKind: 'restore',
+          sourceId: 'rev-0001',
+        });
+      }
+      ctx.manager.close();
+    }
+
+    // 5. Literal exact path handling (no glob expansion on bracketed shot name).
+    const c5 = createProject('proj-co-literal');
+    const siblingPath = path.join(c5.projectDir, 'shots', 'clip 1.html');
+    fs.writeFileSync(siblingPath, 'SIBLING\n');
+    git(c5.projectDir, 'add', 'shots/clip 1.html');
+    git(
+      c5.projectDir,
+      '-c',
+      'user.name=User',
+      '-c',
+      'user.email=user@localhost',
+      'commit',
+      '-m',
+      'Add sibling',
+    );
+    const literalState = c5.manager.readState();
+    const commitFn = (
+      c5.manager as unknown as {
+        commitRevision: (input: Record<string, unknown>) => unknown;
+      }
+    ).commitRevision.bind(c5.manager);
+    commitFn({
+      metadata: literalState.metadata,
+      nextFilmHtml: literalState.filmHtml,
+      shotFiles: { 'shots/clip [1].html': '<p>Literal</p>\n' },
+      operationType: 'command',
+      authorKind: 'human',
+      sourceId: 'req-lit-add',
+      requestId: 'req-lit-add',
+      payloadHash: sha256Hex('lit-add'),
+      summary: 'Add bracketed shot',
+    });
+    expect(fs.existsSync(path.join(c5.projectDir, 'shots', 'clip [1].html'))).toBe(true);
+    expect(fs.readFileSync(siblingPath, 'utf8')).toBe('SIBLING\n');
+    c5.manager.close();
+  });
 });
