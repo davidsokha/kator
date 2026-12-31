@@ -283,7 +283,7 @@ const InspectorBody = memo(function InspectorBody({
 
         {editable ? (
           <ClipInspector
-            key={clip.id}
+            key={`${project.projectId}:${clip.id}`}
             project={project}
             clip={clip}
             disabled={Boolean(editingDisabled)}
@@ -296,7 +296,7 @@ const InspectorBody = memo(function InspectorBody({
 
         {clip.group && onSubmitEdit ? (
           <GroupSection
-            key={`group-${clip.id}:${clip.label}`}
+            key={`group-${project.projectId}:${clip.id}`}
             clip={clip}
             disabled={Boolean(editingDisabled) || clip.locked}
             onSubmitEdit={onSubmitEdit}
@@ -365,7 +365,7 @@ const InspectorBody = memo(function InspectorBody({
 
         {isSheet(clip) && onSubmitEdit && onDraft ? (
           <TitleSections
-            key={`settings-${clip.id}`}
+            key={`settings-${project.projectId}:${clip.id}`}
             project={project}
             clip={clip}
             disabled={Boolean(editingDisabled) || clip.locked}
