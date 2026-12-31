@@ -17,7 +17,9 @@ export interface SoundLibraryApi {
   readonly add: (
     soundId: SoundEffectId,
     frame: number,
-    options?: Parameters<typeof planPlaceSound>[3],
+    options?: Parameters<typeof planPlaceSound>[3] & {
+      readonly waitForCommit?: boolean | undefined;
+    },
   ) => Promise<void>;
 }
 

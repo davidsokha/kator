@@ -13,6 +13,15 @@ import { TelemetryClient } from './telemetry-client.js';
 import { graphicsGroups, hardwareDetails, rememberHardware } from './telemetry-hardware.js';
 
 const GIB = 1024 ** 3;
+const DAILY_ID_RE = /^[0-9a-f]{32}$/;
+const BASIC_FORBIDDEN_RE = /Ryzen|RTX|621/;
+const FULL_FORBIDDEN_RE = /621\.01|15\.4|487|83\.5/;
+
+const withoutDailyId = (batch: TelemetryBatch) => {
+  expect(batch.dailyId).toMatch(DAILY_ID_RE);
+  const { dailyId: _dailyId, ...rest } = batch;
+  return rest;
+};
 
 const card = (
   name: string,
@@ -148,11 +157,11 @@ describe('hardware in a batch', () => {
       });
       const basic = await client.buildBatch('basic');
       expect(basic.env).toMatchObject({ gpuVendor: 'nvidia', vramBucket: '6-8gb' });
-      expect(JSON.stringify(basic)).not.toMatch(/Ryzen|RTX|621/);
+      expect(JSON.stringify(withoutDailyId(basic))).not.toMatch(BASIC_FORBIDDEN_RE);
 
       const full = await client.buildBatch('full');
       expect(full.fullOnly?.hardware).toEqual(hardwareDetails(LAPTOP));
-      expect(JSON.stringify(full)).not.toMatch(/621\.01|15\.4|487|83\.5/);
+      expect(JSON.stringify(withoutDailyId(full))).not.toMatch(FULL_FORBIDDEN_RE);
 
       const withHardware = (change: object): unknown => ({
         ...full,
@@ -169,6 +178,50 @@ describe('hardware in a batch', () => {
       ]) {
         expect(projectTelemetryBatch(withHardware(change))).toBeNull();
       }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores random dailyId substring collisions while still catching leaked hardware elsewhere', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-telemetry-hardware-collision-'));
+    try {
+      const client = new TelemetryClient({
+        diagnosticsDir: dir,
+        diagnostics: new DiagnosticsStore({ diagnosticsDir: dir }),
+        env: {},
+        readHardware: async () => ({ computer: LAPTOP, cudaInstalled: true }),
+      });
+      const collidingDay = { utcDay: '2026-12-31', id: `${'0'.repeat(26)}621487` };
+
+      const basic = await client.buildBatch('basic', collidingDay);
+      expect(basic.dailyId).toMatch(BASIC_FORBIDDEN_RE);
+      expect(JSON.stringify(withoutDailyId(basic))).not.toMatch(BASIC_FORBIDDEN_RE);
+
+      const full = await client.buildBatch('full', collidingDay);
+      expect(full.dailyId).toMatch(FULL_FORBIDDEN_RE);
+      expect(JSON.stringify(withoutDailyId(full))).not.toMatch(FULL_FORBIDDEN_RE);
+
+      // Negative checks: the same helper still catches leaked digits outside dailyId.
+      expect(
+        JSON.stringify(
+          withoutDailyId({
+            ...basic,
+            env: { ...basic.env, leakedDriver: 621 } as TelemetryBatch['env'],
+          }),
+        ),
+      ).toMatch(BASIC_FORBIDDEN_RE);
+      expect(
+        JSON.stringify(
+          withoutDailyId({
+            ...full,
+            fullOnly: {
+              ...full.fullOnly!,
+              hardware: { ...full.fullOnly!.hardware!, storageGb: 487 },
+            },
+          }),
+        ),
+      ).toMatch(FULL_FORBIDDEN_RE);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

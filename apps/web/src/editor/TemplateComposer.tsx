@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   FREE_TITLE_DEFAULTS,
   MAX_FREE_TITLE_CHARS,
@@ -27,6 +27,7 @@ import {
 import { planApplyTemplate, type EditPlan, type PlannedEdit } from './edit-planning.js';
 import { FreeTitleFields } from './FreeTitleFields.js';
 import { planInsertTitlePack } from './title-pack-planning.js';
+import type { SubmitEditOptions } from './optimistic-edit.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 type ComposerStyle = TitleTemplateId | TitlePackId;
@@ -56,7 +57,7 @@ export interface TemplateComposerProps {
   readonly trackId?: string | undefined;
   readonly frame: number;
   readonly submitLabel: string;
-  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  readonly onSubmitEdit: (plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>;
   /** Adds the title with a soft whoosh, as one edit. Without it the choice is not offered. */
   readonly onSubmitWithWhoosh?:
     | ((plan: (project: WorkspaceProjectView) => EditPlan, frame: number) => Promise<void>)
@@ -99,6 +100,37 @@ const TEXT_LIMITS: Record<TitleTemplateId, { readonly text: number; readonly sub
   free_text: { text: MAX_FREE_TITLE_CHARS, subtitle: 0 },
 };
 
+function composerStateKey(
+  templateId: ComposerStyle,
+  text: string,
+  subtitle: string,
+  anchor: string,
+  motion: TemplateMotion | 'fade',
+  style: FreeTitleProps,
+  durationSeconds: number,
+): string {
+  return JSON.stringify([
+    templateId,
+    text,
+    subtitle,
+    anchor,
+    motion,
+    [
+      style.font,
+      style.weight,
+      style.size,
+      style.x,
+      style.y,
+      style.align,
+      style.color,
+      style.letterSpacing,
+      style.lineHeight,
+      style.shadow,
+    ],
+    durationSeconds,
+  ]);
+}
+
 /** Form for inserting or updating a title, subtitle/lower-third, or callout template clip. */
 export function TemplateComposer({
   project,
@@ -119,17 +151,18 @@ export function TemplateComposer({
   disabled = false,
 }: TemplateComposerProps) {
   const { t } = useI18n();
+  const initialStyleState: FreeTitleProps = {
+    ...FREE_TITLE_DEFAULTS,
+    // Room to read over any picture, until the person decides otherwise.
+    shadow: true,
+    ...initialStyle,
+  };
   const [templateId, setTemplateId] = useState<ComposerStyle>(initialTemplateId);
   const [text, setText] = useState(initialText);
   const [subtitle, setSubtitle] = useState(initialSubtitle);
   const [anchor, setAnchor] = useState(initialAnchor);
   const [motion, setMotion] = useState<TemplateMotion | 'fade'>(initialMotion);
-  const [style, setStyle] = useState<FreeTitleProps>({
-    ...FREE_TITLE_DEFAULTS,
-    // Room to read over any picture, until the person decides otherwise.
-    shadow: true,
-    ...initialStyle,
-  });
+  const [style, setStyle] = useState<FreeTitleProps>(initialStyleState);
   const [packPrimary, setPackPrimary] = useState('');
   const [packSecondary, setPackSecondary] = useState('');
   const [packEyebrow, setPackEyebrow] = useState('');
@@ -138,8 +171,67 @@ export function TemplateComposer({
   const [packTone, setPackTone] = useState<TitlePackTone>('light_text');
   const [whoosh, setWhoosh] = useState(false);
   const [adding, setAdding] = useState(false);
+  const fieldDisabled = disabled || adding;
+  const submitTokenRef = useRef<object | null>(null);
+  useEffect(
+    () => () => {
+      submitTokenRef.current = null;
+    },
+    [],
+  );
+  useEffect(() => {
+    submitTokenRef.current = null;
+    setAdding(false);
+  }, [project.projectId]);
   const [durationSeconds, setDurationSeconds] = useState(initialDurationSeconds);
   const [error, setError] = useState<string | null>(null);
+  const externalKey = clipId
+    ? composerStateKey(
+        initialTemplateId,
+        initialText,
+        initialSubtitle,
+        initialAnchor,
+        initialMotion,
+        initialStyleState,
+        initialDurationSeconds,
+      )
+    : null;
+  const formKey = clipId
+    ? composerStateKey(templateId, text, subtitle, anchor, motion, style, durationSeconds)
+    : null;
+  const lastExternalKeyRef = useRef<string | null>(externalKey);
+  const latestExternalKeyRef = useRef<string | null>(externalKey);
+  latestExternalKeyRef.current = externalKey;
+  const isDirty = Boolean(clipId && formKey !== lastExternalKeyRef.current);
+  const isConflicted = Boolean(
+    clipId && !adding && isDirty && externalKey !== lastExternalKeyRef.current,
+  );
+  useEffect(() => {
+    if (!clipId || externalKey === null || submitTokenRef.current !== null) return;
+    if (externalKey === lastExternalKeyRef.current) return;
+    // Keep dirty drafts intact when the same clip changes externally.
+    if (formKey !== lastExternalKeyRef.current) return;
+    lastExternalKeyRef.current = externalKey;
+    setTemplateId(initialTemplateId);
+    setText(initialText);
+    setSubtitle(initialSubtitle);
+    setAnchor(initialAnchor);
+    setMotion(initialMotion);
+    setStyle({ ...FREE_TITLE_DEFAULTS, shadow: true, ...initialStyle });
+    setDurationSeconds(initialDurationSeconds);
+    setError(null);
+  }, [
+    clipId,
+    externalKey,
+    formKey,
+    initialTemplateId,
+    initialText,
+    initialSubtitle,
+    initialAnchor,
+    initialMotion,
+    initialStyle,
+    initialDurationSeconds,
+  ]);
   const isPack = !clipId && isTitlePackId(templateId);
   const singleTemplateId: TitleTemplateId = isTitlePackId(templateId) ? 'free_text' : templateId;
   const motions = templateMotionsFor(singleTemplateId);
@@ -266,8 +358,57 @@ export function TemplateComposer({
     }
   }
 
+  function handleCancel() {
+    submitTokenRef.current = null;
+    setAdding(false);
+    onCancel?.();
+  }
+
+  function reloadLatest() {
+    if (!clipId || externalKey === null) return;
+    lastExternalKeyRef.current = externalKey;
+    setTemplateId(initialTemplateId);
+    setText(initialText);
+    setSubtitle(initialSubtitle);
+    setAnchor(initialAnchor);
+    setMotion(initialMotion);
+    setStyle({ ...FREE_TITLE_DEFAULTS, shadow: true, ...initialStyle });
+    setDurationSeconds(initialDurationSeconds);
+    setError(null);
+  }
+
+  function submitWithAck(promise: Promise<unknown>, fallbackError?: string) {
+    const op = {};
+    submitTokenRef.current = op;
+    setAdding(true);
+    setError(null);
+    promise.then(
+      () => {
+        if (submitTokenRef.current !== op) return;
+        submitTokenRef.current = null;
+        lastExternalKeyRef.current = latestExternalKeyRef.current;
+        setAdding(false);
+        onCancel?.();
+      },
+      (err: unknown) => {
+        if (submitTokenRef.current !== op) return;
+        submitTokenRef.current = null;
+        setAdding(false);
+        setError(
+          fallbackError ??
+            (err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err)),
+        );
+      },
+    );
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (disabled || submitTokenRef.current !== null) return;
+    if (isConflicted) {
+      setError(t('template.changedExternally'));
+      return;
+    }
     if (isPack && isTitlePackId(templateId)) {
       const plan = planInsertTitlePack(project, {
         packId: templateId,
@@ -284,10 +425,7 @@ export function TemplateComposer({
         setError(plan.reason);
         return;
       }
-      setError(null);
-      void onSubmitEdit(plan).then(() => {
-        onCancel?.();
-      });
+      submitWithAck(onSubmitEdit(plan, { waitForCommit: true }));
       return;
     }
     const input = {
@@ -307,21 +445,14 @@ export function TemplateComposer({
       setError(plan.reason);
       return;
     }
-    setError(null);
     if (whoosh && entrance !== 'fade' && onSubmitWithWhoosh) {
-      setAdding(true);
-      onSubmitWithWhoosh((current) => planApplyTemplate(current, input), frame).then(
-        () => onCancel?.(),
-        () => {
-          setAdding(false);
-          setError(t('template.whooshFailed'));
-        },
+      submitWithAck(
+        onSubmitWithWhoosh((current) => planApplyTemplate(current, input), frame),
+        t('template.whooshFailed'),
       );
       return;
     }
-    void onSubmitEdit(plan).then(() => {
-      onCancel?.();
-    });
+    submitWithAck(onSubmitEdit(plan, { waitForCommit: true }));
   }
 
   return (
@@ -338,7 +469,7 @@ export function TemplateComposer({
           value={templateId}
           options={templateOptions}
           onChange={handleStyleChange}
-          disabled={disabled}
+          disabled={fieldDisabled}
         />
       </div>
 
@@ -350,7 +481,7 @@ export function TemplateComposer({
               ariaLabel={t(primaryAriaKey)}
               placeholder={t('common.optional')}
               value={packPrimary}
-              disabled={disabled}
+              disabled={fieldDisabled}
               onValueChange={(v) => setPackPrimary(v.slice(0, MAX_FREE_TITLE_CHARS))}
             />
           </label>
@@ -360,7 +491,7 @@ export function TemplateComposer({
               ariaLabel={t(secondaryAriaKey)}
               placeholder={t('common.optional')}
               value={packSecondary}
-              disabled={disabled}
+              disabled={fieldDisabled}
               onValueChange={(v) => setPackSecondary(v.slice(0, MAX_FREE_TITLE_CHARS))}
             />
           </label>
@@ -373,7 +504,7 @@ export function TemplateComposer({
                     ariaLabel={t(badgeAriaKey)}
                     placeholder={t('common.optional')}
                     value={packBadge}
-                    disabled={disabled}
+                    disabled={fieldDisabled}
                     onValueChange={(v) => setPackBadge(v.slice(0, badgeMaxLength))}
                   />
                 </label>
@@ -385,7 +516,7 @@ export function TemplateComposer({
                     ariaLabel={t(eyebrowAriaKey)}
                     placeholder={t('common.optional')}
                     value={packEyebrow}
-                    disabled={disabled}
+                    disabled={fieldDisabled}
                     onValueChange={(v) => setPackEyebrow(v.slice(0, MAX_FREE_TITLE_CHARS))}
                   />
                 </label>
@@ -399,7 +530,7 @@ export function TemplateComposer({
                 ariaLabel={t(footerAriaKey)}
                 placeholder={t('common.optional')}
                 value={packFooter}
-                disabled={disabled}
+                disabled={fieldDisabled}
                 onValueChange={(v) => setPackFooter(v.slice(0, 60))}
               />
             </label>
@@ -409,7 +540,7 @@ export function TemplateComposer({
             <Segmented
               ariaLabel={t('template.pack.toneAria')}
               value={packTone}
-              disabled={disabled}
+              disabled={fieldDisabled}
               options={[
                 { value: 'light_text', label: t('template.pack.lightText') },
                 { value: 'dark_text', label: t('template.pack.darkText') },
@@ -427,7 +558,7 @@ export function TemplateComposer({
                 max={15}
                 step={0.5}
                 unit="s"
-                readOnly={disabled}
+                readOnly={fieldDisabled}
                 onValueChange={setDurationSeconds}
               />
             </div>
@@ -450,7 +581,7 @@ export function TemplateComposer({
                 rows={2}
                 placeholder={t('template.placeholderTitle')}
                 value={text}
-                disabled={disabled}
+                disabled={fieldDisabled}
                 onChange={(event) => setText(event.target.value.slice(0, limits.text))}
               />
             ) : (
@@ -462,14 +593,14 @@ export function TemplateComposer({
                     : t('template.placeholderTitle')
                 }
                 value={text}
-                disabled={disabled}
+                disabled={fieldDisabled}
                 onValueChange={(v) => setText(v.slice(0, limits.text))}
               />
             )}
           </label>
 
           {free ? (
-            <FreeTitleFields style={style} disabled={disabled} onChange={setStyle} />
+            <FreeTitleFields style={style} disabled={fieldDisabled} onChange={setStyle} />
           ) : (
             <label className="kator-template-composer__field">
               <div className="kator-template-composer__label-row">
@@ -482,7 +613,7 @@ export function TemplateComposer({
                 ariaLabel={t('template.secondLineAria')}
                 placeholder={t('common.optional')}
                 value={subtitle}
-                disabled={disabled}
+                disabled={fieldDisabled}
                 onValueChange={(v) => setSubtitle(v.slice(0, limits.subtitle))}
               />
             </label>
@@ -499,7 +630,7 @@ export function TemplateComposer({
                 ...motions.map((value) => ({ value, label: t(`template.motion.${value}`) })),
               ]}
               onChange={setMotion}
-              disabled={disabled}
+              disabled={fieldDisabled}
             />
           </div>
 
@@ -507,7 +638,7 @@ export function TemplateComposer({
             <SwitchField
               label={t('template.whoosh')}
               checked={whoosh}
-              disabled={disabled || adding}
+              disabled={fieldDisabled}
               onChange={setWhoosh}
             />
           ) : null}
@@ -522,7 +653,7 @@ export function TemplateComposer({
                   value={anchor}
                   options={anchorOptions}
                   onChange={setAnchor}
-                  disabled={disabled}
+                  disabled={fieldDisabled}
                 />
               </div>
             ) : null}
@@ -536,13 +667,31 @@ export function TemplateComposer({
                 max={15}
                 step={0.5}
                 unit="s"
-                readOnly={disabled}
+                readOnly={fieldDisabled}
                 onValueChange={setDurationSeconds}
               />
             </div>
           </div>
         </>
       )}
+
+      {isConflicted ? (
+        <div
+          className="kator-template-composer__notice kator-template-composer__conflict"
+          role="status"
+        >
+          <span>{t('template.changedExternally')}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={fieldDisabled}
+            onClick={reloadLatest}
+          >
+            {t('template.loadLatest')}
+          </Button>
+        </div>
+      ) : null}
 
       {scriptNotice ? (
         <div className="kator-template-composer__notice" role="status">
@@ -561,7 +710,7 @@ export function TemplateComposer({
         className={`kator-template-composer__actions${onCancel ? ' kator-template-composer__actions--pinned' : ''}`}
       >
         {onCancel ? (
-          <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+          <Button type="button" size="sm" variant="ghost" onClick={handleCancel}>
             {t('common.cancel')}
           </Button>
         ) : null}

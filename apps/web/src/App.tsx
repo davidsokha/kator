@@ -137,8 +137,10 @@ import {
   predictEdit,
   predictTemplateProps,
   replayPendingEdits,
+  type EditSettlement,
   type ProjectState,
   type QueuedEdit,
+  type SubmitEditOptions,
 } from './editor/optimistic-edit.js';
 import {
   describeEditError,
@@ -232,6 +234,17 @@ interface QueuedExport {
 
 /** About a second of status checks. */
 const POLL_FAILURES_SHOWN = 5;
+
+class StaleProjectOperationError extends Error {
+  constructor() {
+    super('The open project changed.');
+  }
+}
+
+function ignoreStaleProjectOperation(err: unknown): void {
+  if (err instanceof StaleProjectOperationError) return;
+  throw err;
+}
 
 export function App() {
   const { t, locale } = useI18n();
@@ -354,7 +367,11 @@ export function App() {
   const historyPressesRef = useRef<('undo' | 'redo')[]>([]);
   // Edits shown on screen but not yet confirmed by the server, oldest first.
   const editQueueRef = useRef<QueuedEdit[]>([]);
-  const editQueueProcessingRef = useRef(false);
+  // Incremented on project switch/unmount so an abandoned drain never strands, clobbers, or refreshes a new queue.
+  const activeQueueEpochRef = useRef(0);
+  const processingQueueEpochRef = useRef<number | null>(null);
+  const audioMutationOwnerRef = useRef<object | null>(null);
+  const katorMediaOwnerRef = useRef<object | null>(null);
   // How many edits are waiting, for the "Saving…" indicator.
   const [pendingEdits, setPendingEdits] = useState(0);
   const [requestedSettings, setRequestedSettings] = useState<
@@ -1494,6 +1511,18 @@ export function App() {
     historyPressesRef.current = [];
     acceptedHistoryState.current = null;
     confirmedRef.current = null;
+    activeQueueEpochRef.current += 1;
+    if (
+      processingQueueEpochRef.current !== null ||
+      audioMutationOwnerRef.current !== null ||
+      katorMediaOwnerRef.current !== null
+    ) {
+      processingQueueEpochRef.current = null;
+      audioMutationOwnerRef.current = null;
+      katorMediaOwnerRef.current = null;
+      mutationInFlightRef.current = false;
+    }
+    discardEditQueue(new Error('The open project changed before this edit could be saved.'));
     snapVersionRef.current += 1;
     setEditError(null);
     setMediaGrantError(null);
@@ -1624,12 +1653,23 @@ export function App() {
     failure: string,
   ): Promise<{ readonly view: WorkspaceProjectView; readonly mediaId: string }> {
     if (!client || !projectSnap) throw new Error('Open a project first.');
-    const { metadata } = await settledProject(projectSnap.metadata.projectId);
+    const epoch = activeQueueEpochRef.current;
+    let metadata: ProjectMetadata;
+    try {
+      ({ metadata } = await settledProject(projectSnap.metadata.projectId));
+    } catch (err) {
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
+      throw err;
+    }
+    if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
     let view: WorkspaceProjectView | null = null;
     let mediaId: string | undefined;
+    const op = {};
+    katorMediaOwnerRef.current = op;
     mutationInFlightRef.current = true;
     try {
       const added = await add(metadata);
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
       mediaId = [...added.importedIds, ...added.relinkedIds, ...added.existingIds][0];
       if (added.result) {
         // The timeline is unchanged, so steps that undo by restoring still apply to it.
@@ -1647,9 +1687,19 @@ export function App() {
           document: state.document,
         });
       }
+    } catch (err) {
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
+      throw err;
     } finally {
-      endMutation();
+      if (katorMediaOwnerRef.current === op) {
+        katorMediaOwnerRef.current = null;
+        if (processingQueueEpochRef.current === null) {
+          if (activeQueueEpochRef.current === epoch) endMutation();
+          else mutationInFlightRef.current = false;
+        }
+      }
     }
+    if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
     if (!view || !mediaId) throw new Error(failure);
     return { view, mediaId };
   }
@@ -1677,9 +1727,11 @@ export function App() {
       ({ projectId, activeRevision }) => client!.addSoundEffect(projectId, activeRevision, soundId),
       'That sound could not be added.',
     );
-    const plan = planPlaceSound(view, mediaId, frame, options);
+    const { waitForCommit, ...placeOptions } = options ?? {};
+    const plan = planPlaceSound(view, mediaId, frame, options ? placeOptions : undefined);
     if (!plan.ok) throw new Error(plan.reason);
-    enqueueEdit(plan.commands, 'edit');
+    if (waitForCommit) await enqueueEditAndWait(plan.commands);
+    else enqueueEdit(plan.commands, 'edit');
   }
 
   /**
@@ -1785,6 +1837,9 @@ export function App() {
       throw new Error('Wait for the last edit to finish saving, then choose the track again.');
     }
     const { projectId: activeProjectId, activeRevision } = projectSnap.metadata;
+    const epoch = activeQueueEpochRef.current;
+    const op = {};
+    audioMutationOwnerRef.current = op;
     mutationInFlightRef.current = true;
     try {
       const outcome = await client.chooseAudioTrack(
@@ -1793,10 +1848,21 @@ export function App() {
         assetId,
         streamIndex,
       );
+      if (activeQueueEpochRef.current !== epoch) return;
       if (applyAcceptedState(outcome.result)) recordRestoreStep(activeRevision, outcome.result);
+    } catch (err) {
+      if (activeQueueEpochRef.current !== epoch) return;
+      throw err;
     } finally {
-      endMutation();
+      if (audioMutationOwnerRef.current === op) {
+        audioMutationOwnerRef.current = null;
+        if (processingQueueEpochRef.current === null) {
+          if (activeQueueEpochRef.current === epoch) endMutation();
+          else mutationInFlightRef.current = false;
+        }
+      }
     }
+    if (activeQueueEpochRef.current !== epoch) return;
     await handleRefreshProject();
   }
   const chooseAudioTrackRef = useRef(handleChooseAudioTrack);
@@ -1928,6 +1994,26 @@ export function App() {
     }
   }
 
+  function settleEdit(job: QueuedEdit, outcome: EditSettlement) {
+    job.onSettled?.(outcome);
+  }
+
+  function discardEditQueue(error: Error, updateState = true) {
+    const dropped = editQueueRef.current;
+    editQueueRef.current = [];
+    if (updateState) setPendingEdits(0);
+    for (const job of dropped) settleEdit(job, { ok: false, error });
+  }
+
+  useEffect(
+    () => () => {
+      activeQueueEpochRef.current += 1;
+      processingQueueEpochRef.current = null;
+      discardEditQueue(new Error('The editor closed before this edit could be saved.'), false);
+    },
+    [],
+  );
+
   /**
    * Shows an edit, undo or redo at once and queues it for the server. The predicted result comes
    * from the same `@kator/core` compiler the server runs. The server still decides: each queued
@@ -1939,19 +2025,32 @@ export function App() {
     commands: readonly EditCommand[],
     label: QueuedEdit['label'],
     reversing?: QueuedEdit['reversing'],
+    onSettled?: QueuedEdit['onSettled'],
   ): boolean {
     const shown = displayRef.current;
-    if (!client || !shown) return false;
+    if (!client || !shown) {
+      onSettled?.({
+        ok: false,
+        error: new Error('The edit could not be saved because no project is open.'),
+      });
+      return false;
+    }
     if (restoreInFlightRef.current || (label === 'edit' && historyPressesRef.current.length > 0)) {
-      setEditError('Still undoing or redoing. Try again in a moment.');
+      const message = 'Still undoing or redoing. Try again in a moment.';
+      setEditError(message);
+      onSettled?.({ ok: false, error: new Error(message) });
       return false;
     }
     if (editQueueRef.current.some((job) => !job.reverse)) {
-      setEditError('Wait for the previous edit to finish saving before editing again.');
+      const message = 'Wait for the previous edit to finish saving before editing again.';
+      setEditError(message);
+      onSettled?.({ ok: false, error: new Error(message) });
       return false;
     }
     if (editQueueRef.current.length >= MAX_QUEUED_EDITS) {
-      setEditError('Still saving earlier edits. Try again in a moment.');
+      const message = 'Still saving earlier edits. Try again in a moment.';
+      setEditError(message);
+      onSettled?.({ ok: false, error: new Error(message) });
       return false;
     }
     const history = historyRef.current;
@@ -1965,6 +2064,7 @@ export function App() {
           updateHistory({ ...history, [label]: history[label].slice(0, -1) });
         }
       }
+      onSettled?.({ ok: false, error: new Error(prediction.message) });
       return false;
     }
 
@@ -1978,6 +2078,7 @@ export function App() {
       beforeTemplateProps: templatePropsRef.current,
       reverse,
       reversing,
+      onSettled,
     });
     setPendingEdits(editQueueRef.current.length);
     setEditError(null);
@@ -2002,14 +2103,19 @@ export function App() {
 
   /** Sends queued edits to the server one at a time, in order. */
   async function processEditQueue() {
-    if (editQueueProcessingRef.current || !client) return;
-    editQueueProcessingRef.current = true;
+    const epoch = activeQueueEpochRef.current;
+    if (processingQueueEpochRef.current === epoch || !client) return;
+    processingQueueEpochRef.current = epoch;
     mutationInFlightRef.current = true;
     try {
       while (editQueueRef.current.length > 0) {
+        if (activeQueueEpochRef.current !== epoch) break;
         const job = editQueueRef.current[0]!;
         const confirmed = confirmedRef.current;
-        if (!confirmed) break;
+        if (!confirmed) {
+          discardEditQueue(new Error('The open project changed before this edit could be saved.'));
+          break;
+        }
         const { projectId: activeProjectId, activeRevision } = confirmed.metadata;
         try {
           const result = await client.applyHumanEdit(activeProjectId, {
@@ -2019,12 +2125,22 @@ export function App() {
             actor: 'human',
             commands: job.commands,
           });
+          if (
+            activeQueueEpochRef.current !== epoch ||
+            editQueueRef.current[0] !== job ||
+            confirmedRef.current?.metadata.projectId !== activeProjectId
+          ) {
+            break;
+          }
           editQueueRef.current.shift();
           setPendingEdits(editQueueRef.current.length);
           if (!isAcceptedMutation(result)) {
             // Accepted, but without the new state: drop the rest and load the project.
-            editQueueRef.current = [];
-            setPendingEdits(0);
+            const unconfirmed = new Error(
+              'The server did not return the updated project state. Refresh to verify.',
+            );
+            settleEdit(job, { ok: false, error: unconfirmed });
+            discardEditQueue(unconfirmed);
             break;
           }
           const beforeStateId = historyStateId(activeRevision);
@@ -2065,34 +2181,46 @@ export function App() {
             showProjectState(result.metadata, replayed);
           } else {
             updateHistory(waiting[0]!.historyBefore);
-            editQueueRef.current = [];
-            setPendingEdits(0);
+            discardEditQueue(
+              new Error('Some edits could not be applied after the project changed.'),
+            );
             showProjectState(result.metadata, result.document);
             setEditError('Some edits could not be applied after the project changed.');
           }
+          settleEdit(job, { ok: true });
         } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
+          if (
+            activeQueueEpochRef.current !== epoch ||
+            editQueueRef.current[0] !== job ||
+            confirmedRef.current?.metadata.projectId !== activeProjectId
+          ) {
+            break;
+          }
+          const error = err instanceof Error ? err : new Error(String(err));
+          const message = error.message;
           const before = job.historyBefore;
           if (job.label === 'edit' || keepStepAfterRefusal(message)) {
             updateHistory(before);
           } else {
             updateHistory({ ...before, [job.label]: before[job.label].slice(0, -1) });
           }
-          editQueueRef.current = [];
           historyPressesRef.current = [];
-          setPendingEdits(0);
           showProjectState(confirmed.metadata, confirmed.document);
           setEditError(
             job.label === 'edit'
               ? describeEditError(message)
               : describeHistoryError(job.label, message),
           );
+          discardEditQueue(error);
         }
       }
     } finally {
-      editQueueProcessingRef.current = false;
-      endMutation();
+      if (processingQueueEpochRef.current === epoch) {
+        processingQueueEpochRef.current = null;
+        endMutation();
+      }
     }
+    if (activeQueueEpochRef.current !== epoch) return;
     // Checkpoints and proposal status, and the project itself if it moved on.
     await handleRefreshProject();
   }
@@ -2226,10 +2354,22 @@ export function App() {
     }
   }
 
+  function enqueueEditAndWait(commands: readonly EditCommand[]): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      enqueueEdit(commands, 'edit', undefined, (outcome) => {
+        if (outcome.ok) resolve();
+        else reject(outcome.error);
+      });
+    });
+  }
+
   /** Queues one manual edit; it shows at once and the server confirms it in the background. */
-  function handleSubmitEdit(plan: PlannedEdit): Promise<void> {
-    enqueueEdit(plan.commands, 'edit');
-    return Promise.resolve();
+  function handleSubmitEdit(plan: PlannedEdit, options?: SubmitEditOptions): Promise<void> {
+    if (!options?.waitForCommit) {
+      enqueueEdit(plan.commands, 'edit');
+      return Promise.resolve();
+    }
+    return enqueueEditAndWait(plan.commands);
   }
 
   function handleUndo() {
@@ -2437,13 +2577,15 @@ export function App() {
   const latestHandlersRef = useRef({ handleSubmitEdit, handleUndo, handleRedo });
   latestHandlersRef.current = { handleSubmitEdit, handleUndo, handleRedo };
   const stableSubmitEdit = useCallback(
-    (plan: PlannedEdit) => latestHandlersRef.current.handleSubmitEdit(plan),
+    (plan: PlannedEdit, options?: SubmitEditOptions) =>
+      latestHandlersRef.current.handleSubmitEdit(plan, options),
     [],
   );
   const freezeFrameRef = useRef(handleFreezeFrame);
   freezeFrameRef.current = handleFreezeFrame;
   const stableFreezeFrame = useCallback(
-    (request: FreezeFrameRequest) => freezeFrameRef.current(request),
+    (request: FreezeFrameRequest) =>
+      freezeFrameRef.current(request).catch(ignoreStaleProjectOperation),
     [],
   );
   const projectSnapId = projectSnap?.metadata.projectId;
@@ -2454,7 +2596,7 @@ export function App() {
       client && projectSnapId
         ? {
             load: (soundId) => client.fetchSoundEffect(projectSnapId, soundId),
-            add: (...sound) => addSoundRef.current(...sound),
+            add: (...sound) => addSoundRef.current(...sound).catch(ignoreStaleProjectOperation),
           }
         : undefined,
     [client, projectSnapId],

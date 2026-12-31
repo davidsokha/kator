@@ -743,4 +743,132 @@ describe('Gate 5 insert/remove persistence', () => {
       reopened.close();
     }
   });
+
+  it('deduplicates restoreCheckpoint requests and rejects payload mismatches without creating extra revisions', async () => {
+    const fixture = createTempProjectFixture();
+    const pm = ProjectManager.initialize({
+      projectDir: fixture.projectDir,
+      runtimeDir: fixture.runtimeDir,
+      metadata: fixture.metadata,
+      initialFilmHtml: fixture.initialHtml,
+    });
+    const journalCount = (manager: ProjectManager) =>
+      (
+        manager.store as unknown as {
+          db: { prepare: (sql: string) => { get: () => { c: number } } };
+        }
+      ).db
+        .prepare('SELECT COUNT(*) AS c FROM recovery_journal')
+        .get().c;
+
+    try {
+      const r2 = await pm.applyHumanEdit({
+        projectId: fixture.metadata.projectId,
+        baseRevision: 'rev-0001',
+        requestId: 'edit-orig',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'trim',
+            clipId: 'clip-01',
+            sourceIn: createRationalTime('0', 30000, 1001),
+            sourceOut: createRationalTime('25', 30000, 1001),
+          },
+        ],
+      });
+
+      const first = await pm.restoreCheckpoint('rev-0001', 'restore-dup', r2.revisionId);
+      expect(first.revisionId).toBe('rev-0003');
+      expect(first.deduplicated).toBe(false);
+
+      const checkpointsBefore = pm.store.listCheckpoints().map((c) => c.revisionId);
+      const journalsBefore = journalCount(pm);
+
+      // Case A: retry WITH expectedRevision returns cached result instead of STALE_REVISION.
+      const replayWithExpected = await pm.restoreCheckpoint(
+        'rev-0001',
+        'restore-dup',
+        r2.revisionId,
+      );
+      expect(replayWithExpected.revisionId).toBe('rev-0003');
+      expect(replayWithExpected.deduplicated).toBe(true);
+      expect(replayWithExpected.checkpoint.checkpointId).toBe(first.checkpoint.checkpointId);
+
+      // Case B: retry WITHOUT expectedRevision returns cached result instead of a duplicate revision.
+      const replayWithoutExpected = await pm.restoreCheckpoint('rev-0001', 'restore-dup');
+      expect(replayWithoutExpected.revisionId).toBe('rev-0003');
+      expect(replayWithoutExpected.deduplicated).toBe(true);
+
+      // Case C: same requestId targeting a different checkpoint rejects with IDEMPOTENCY_MISMATCH.
+      await expect(pm.restoreCheckpoint('rev-0002', 'restore-dup')).rejects.toMatchObject({
+        code: 'IDEMPOTENCY_MISMATCH',
+        statusCode: 409,
+      });
+
+      // Case D: same requestId reused from applyHumanEdit rejects with IDEMPOTENCY_MISMATCH.
+      await expect(pm.restoreCheckpoint('rev-0001', 'edit-orig')).rejects.toMatchObject({
+        code: 'IDEMPOTENCY_MISMATCH',
+        statusCode: 409,
+      });
+
+      // Genuine stale revision with a new requestId still rejects with STALE_REVISION.
+      await expect(
+        pm.restoreCheckpoint('rev-0001', 'restore-stale-new-key', r2.revisionId),
+      ).rejects.toMatchObject({
+        code: 'STALE_REVISION',
+        statusCode: 409,
+      });
+
+      expect(pm.readState().metadata.activeRevision).toBe('rev-0003');
+      expect(pm.store.listCheckpoints().map((c) => c.revisionId)).toEqual(checkpointsBefore);
+      expect(journalCount(pm)).toBe(journalsBefore);
+    } finally {
+      pm.close();
+    }
+
+    // Persisted retry after reopen still deduplicates with no extra revision, checkpoint, or journal.
+    const reopened = ProjectManager.open(fixture.projectDir, fixture.runtimeDir).manager;
+    try {
+      const checkpointsBefore = reopened.store.listCheckpoints().map((c) => c.revisionId);
+      const journalsBefore = journalCount(reopened);
+
+      const replayAfterReopen = await reopened.restoreCheckpoint(
+        'rev-0001',
+        'restore-dup',
+        'rev-0002',
+      );
+      expect(replayAfterReopen.revisionId).toBe('rev-0003');
+      expect(replayAfterReopen.deduplicated).toBe(true);
+      expect(reopened.readState().metadata.activeRevision).toBe('rev-0003');
+      expect(reopened.store.listCheckpoints().map((c) => c.revisionId)).toEqual(checkpointsBefore);
+      expect(journalCount(reopened)).toBe(journalsBefore);
+
+      // Idempotency check runs after reconciliation guard: unreconciled state refuses replay.
+      await expect(
+        reopened.applyHumanEdit(
+          {
+            projectId: fixture.metadata.projectId,
+            baseRevision: 'rev-0003',
+            requestId: 'crash-after-restore',
+            actor: 'human',
+            commands: [
+              {
+                kind: 'trim',
+                clipId: 'clip-01',
+                sourceIn: createRationalTime('0', 30000, 1001),
+                sourceOut: createRationalTime('20', 30000, 1001),
+              },
+            ],
+          },
+          'before_rename',
+        ),
+      ).rejects.toThrow(/Simulated crash/);
+      await expect(reopened.restoreCheckpoint('rev-0001', 'restore-dup')).rejects.toMatchObject({
+        code: 'UNRECONCILED_RECOVERY_STATE',
+        statusCode: 409,
+      });
+    } finally {
+      reopened.close();
+    }
+  });
 });

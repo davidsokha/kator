@@ -54,6 +54,37 @@ function sha256Of(file: string): string {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
+/** Builds a real long MP4 cheaply by stream-copy looping a 10 s H.264/AAC segment outside the import dir. */
+function makeLoopedVideo(file: string, seconds: number): void {
+  const segSeconds = Math.min(10, seconds);
+  const segDir = makeTempDir('kator-prep-seg-');
+  const seg = path.join(segDir, 'seg.mp4');
+  try {
+    makeVideo(seg, segSeconds);
+    const loops = Math.ceil(seconds / segSeconds) + 1;
+    execFileSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-stream_loop',
+        String(loops),
+        '-i',
+        seg,
+        '-t',
+        String(seconds),
+        '-c',
+        'copy',
+        file,
+      ],
+      { stdio: 'ignore' },
+    );
+  } finally {
+    fs.rmSync(segDir, { recursive: true, force: true });
+  }
+}
+
 function makeVideo(file: string, seconds: number): void {
   execFileSync(
     'ffmpeg',
@@ -668,7 +699,7 @@ suite('proxy preparation routes', () => {
     const TOKEN = 'proxy-prep-token-0123456789abcdef0123456789';
     const root = makeTempDir('kator-prep-202-');
     fs.mkdirSync(path.join(root, 'media'));
-    makeVideo(path.join(root, 'media', 'long.mp4'), 400);
+    makeLoopedVideo(path.join(root, 'media', 'long.mp4'), 400);
     const library = new ProjectLibrary({
       stateDir: path.join(root, 'state'),
       projectsDir: path.join(root, 'projects'),
