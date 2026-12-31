@@ -184,7 +184,7 @@ it('takes a project off the list without touching its files or its uploads', asy
   expect(listed()).toEqual([]);
   const after = contents(root);
   for (const file of Object.keys(before).filter((name) => !name.endsWith('projects.json'))) {
-    expect(after[file]).toBe(before[file]);
+    expect(after[file], file).toBe(before[file]);
   }
   // Kator still knows that the project uses the upload.
   expect((await listUploads(uploads, library.recent())).uploads[0]?.usedBy).toEqual(['Film']);
