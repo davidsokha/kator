@@ -396,5 +396,15 @@ describe('title and caption quality checks', () => {
         t2: { text: 'Two', x: 50, y: 50, size: 6, font: 'sans' },
       }),
     ).not.toContainEqual(['MIXED_FONT_FAMILIES', 't2']);
+
+    const mixed = (one: string, two: string) =>
+      codes(before, after, {
+        t1: { text: 'One', x: 50, y: 50, size: 6, font: one },
+        t2: { text: 'Two', x: 50, y: 50, size: 6, font: two },
+      }).some(([code]) => code === 'MIXED_FONT_FAMILIES');
+    // A headline font goes with a text font, but not with the other headline font.
+    expect(mixed('editorial', 'sans')).toBe(false);
+    expect(mixed('sans', 'display')).toBe(false);
+    expect(mixed('display', 'editorial')).toBe(true);
   });
 });

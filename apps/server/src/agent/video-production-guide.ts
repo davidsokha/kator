@@ -11,6 +11,11 @@ export type VideoPresetId = (typeof VIDEO_PRESET_IDS)[number];
 
 export const PRODUCTION_GUIDE_TOPICS = [
   'workflow',
+  'story',
+  'storyboard',
+  'look',
+  'ink',
+  'sculpt',
   'svg_scene',
   'voice_timing',
   'qa',
@@ -20,19 +25,23 @@ export const PRODUCTION_GUIDE_TOPICS = [
 export type ProductionGuideTopic = (typeof PRODUCTION_GUIDE_TOPICS)[number];
 
 /**
- * Compact creation playbook (~450 tokens) auto-injected when an agent starts a turn
+ * Compact creation playbook (~750 tokens) auto-injected when an agent starts a turn
  * on an empty timeline. Kept short so it guides execution without bloating context.
  */
 export const COMPACT_CREATION_PLAYBOOK = `[Kator Video Production Playbook]
-Follow this order when creating a video from scratch:
-1. Audit & setup: call get_project_summary and get_capabilities. If a needed Local AI package is missing and downloadable (clip-browser for make_clip, kokoro-82m for English TTS, voxpocket-v6.3 for Khmer TTS), install it with install_local_model first (in chat). Set the stage with setStage unless the user already chose a shape.
-2. Voice first (when narrated): write a tight script with a hook in the first 2 seconds (~2.2 words/s). Generate all narration lines in one make_speech call and size every scene from the returned sourceOutTicks (keep >=0.25s gaps between lines).
-3. One locked look + hero check: define one reusable 1–2 KB CSS/SVG style block (background palette, 1 accent, stroke weight, easing, lighting) and paste it verbatim into every make_clip page. Preview your hero scene first with make_clip(..., previewAt: [0.2, 2.5, 4.5]) (~2s contact sheet, no video saved) and fix composition before full renders.
-4. Time budget & variety: default to 5–6 scenes (at most 2 re-renders) so QA finishes comfortably within the turn limit. Vary scale, layout, and shot length; mix animated SVG, project media, and clean type-only beats. Avoid repetitive "01 / 06" counter pills and never build organic art from stacked primitive ovals.
-5. Transition-tail rule: when a cut uses a transition of T seconds (e.g. 0.5s), render the outgoing clip at (beat + T) seconds with motion alive through the tail, and insert it with sourceOut = beat. The spare tail absorbs the transition so later narration never shifts.
-6. Two-pass assembly: stage footage, narration (duckOthers: true), and SFX/music bed first (propose_revision, mode: "replace"). Then append native free_text titles, setCaptions, and transitions (mode: "add"). Headlines should add a number, name, or contrast—not repeat captions—and stay clear of caption bands and edge safe zones.
-7. QA before finishing: inspect hero, mid-scene, and transition frames with get_edit_frames and fix any lint warnings or visual flaws. The picture has no holes: each scene lasts until the next one starts (TIMELINE_GAP). Pauses between narration lines, titles or sounds are normal; leave them. Call listen_to_edit if available; otherwise rely on lint and make_speech results and note you did not listen. Call export_sequence last only if the user asked for an MP4.
-For starter SVG templates, safe-zone numbers, preset recipes, or QA checklists, call get_production_guide({ topic }).`;
+Work as a director first: a short prompt is a topic, not a brief. What the user asked for always wins over this playbook.
+1. Setup: call get_project_summary and get_capabilities. Install a missing Local AI package you need with install_local_model first, in chat (clip-browser for make_clip, kokoro-82m for English voice, voxpocket-v6.3 for Khmer). setStage unless the user chose a shape.
+2. Story, before any tool draws or speaks: read get_production_guide topic "story" and write the one-sentence story, then the script; edit it by its checklist. Then read "storyboard" and sketch every shot on one board with make_clip previewAt; fix the order and the weakest shot there, where it costs seconds.
+3. Look: read "look", "svg_scene" (the kit) and "ink" ("sculpt" instead of "ink" for 3D). One palette with its light source, one type pairing.
+4. Voice first (when narrated): hook in the first 2 seconds, ~2.2 words/s, all lines in one make_speech call. Size scenes from the returned sourceOutTicks, >=0.25s between lines.
+5. Style: 2D illustration drawn with kit.ink (topic "ink") unless the user asks for 3D, in words such as "3D", "CGI", "Pixar style", "clay" or "realistic render". Only then sculpt subjects with kit.sculpt (topic "sculpt"). Never switch to 3D on your own or mix the two in one film; you may offer 3D in your closing reply. Use the user's own media when there is some.
+6. Shots, not clip art: crop in, light from one side, layer foreground, subject and background, and move a camera through them with the built-in kit (kit.scene, kit.camera, kit.bake). Never a whole mascot centred on a gradient, bobbing. Check every scene with make_clip previewAt (~2s, nothing saved); if a frame could pass for a template or an icon, redo it before rendering.
+7. Two layers: mark the subject of each shot with layer "subject" (topic "svg_scene"). make_clip then returns mediaId (background) and subjectMediaId (the subject alone, see-through): insert both at the same time, the background on v1 and the subject on a video track above, so that the user can change either one alone. Leave a shot whole only when its subject fills the frame, such as a macro.
+   Time: default to 20–25s in 5–6 shots of uneven length. A frame takes up to ~0.7s in two layers, ~0.5s whole, ~1s or more when sculpted, of a 15-minute turn: sculpt at most 8s in all, preview freely and re-render at most 1 clip.
+8. Transition-tail rule: most cuts are hard cuts. For a transition of T seconds render the outgoing clip (beat + T) seconds long, still moving, and insert it with sourceOut = beat.
+9. Assembly: stage footage, narration (duckOthers: true) and sound first (propose_revision, mode: "replace"); then titles, setCaptions and transitions (mode: "add"). Titles are native free_text in the chosen pairing, on 2–4 key shots only, placed where that shot leaves room, never in the same spot every time and never repeating the caption.
+10. QA: get_edit_frames on the hook, each shot and each transition; fix lint and anything weak. The picture has no holes: each scene lasts until the next one starts (TIMELINE_GAP). Pauses between narration lines, titles or sounds are normal; leave them. Call listen_to_edit if available, otherwise say you did not listen. Call export_sequence last only if the user asked for an MP4.
+More: get_production_guide({ topic }) also has voice timing, QA and preset recipes.`;
 
 /** Compact preset-specific overrides appended automatically when a preset is detected. */
 const PRESET_ADDENDA: Record<VideoPresetId, string> = {
@@ -53,7 +62,7 @@ const PRESET_ADDENDA: Record<VideoPresetId, string> = {
 
   science_concept: `[Preset Workflow: Science Concept (16:9)]
 - Voice-first diagram pipeline: generate all narration lines first in one make_speech call; size each visual beat strictly from sourceOutTicks.
-- Visuals: 5–6 cohesive animated inline SVG diagrams via make_clip sharing one verbatim 1–2 KB CSS/SVG style block (dark editorial slate/navy ground, 1 bright data accent, clean Bezier paths, stroke-dashoffset reveals, motion alive through transition tails). Always verify Scene 1 with previewAt first.
+- Visuals: 5–6 cohesive animated inline SVG diagrams via make_clip sharing one palette and kit.scene look (a ground that suits the subject, 1 bright data accent, clean Bezier paths, stroke-dashoffset reveals, motion alive through transition tails). Mix macro, cutaway and wide views; plain diagram layers draw fast, so keep textured camera moves for 1–2 beats. Preview every scene with previewAt.
 - Hierarchy: use native free_text for key numbers, formulas, or short contrast labels (never repeat the full caption sentence).`,
 
   product_showcase: `[Preset Workflow: Product Showcase (1:1)]
@@ -106,6 +115,118 @@ export function buildCreationPlaybook(prompt: string): string {
     : COMPACT_CREATION_PLAYBOOK;
 }
 
+/** All shots of a film as rough shapes, drawn by the tests so that it keeps working. */
+export const BOARD_EXAMPLE = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}</style><body><script>
+const p = kit.ink(), W = innerWidth, H = innerHeight;
+const C = { dark: '#0d1638', sea: '#21407c', mist: '#4f86b4', hot: '#ff6b4a', wine: '#8e2350', cream: '#ffe2ae' };
+const box = (x, y, w, h, fill) => p.shape(\`M\${x * W} \${y * H}h\${w * W}v\${h * H}h\${-w * W}Z\`, { fill });
+const dot = (x, y, r, fill) => p.oval(x * W, y * H, r * W, r * W, { fill });                // all in parts of the stage
+const limb = (pts, r, fill) => p.limb(pts.map(([x, y]) => [x * W, y * H]), r.map(n => n * W), { fill });
+const type = (x, y, w, h = .035) => box(x, y, w, h, C.cream);                               // a bar where a title goes
+const octopus = (x, y, s, spread, drop) => {
+  for (let i = -3; i <= 3; i++) limb([[x, y], [x + i * s * spread * .6, y + s * .5], [x + i * s * spread, y + s * drop]], [s * .2, s * .13, s * .03], C.hot);
+  p.oval(x * W, (y - s * .25) * H, s * .5 * W, s * .72 * W, { fill: C.hot });
+};
+const shots = [
+  () => { box(0, 0, 1, 1, C.dark); dot(.72, .42, .62, C.hot); dot(.72, .42, .2, C.wine); type(.08, .8, .5); },                                  // 1 macro: a heart, mid beat, cut by the frame
+  () => { box(0, 0, 1, 1, C.wine); dot(.2, .3, .09, C.hot); dot(.8, .3, .09, C.hot); dot(.5, .55, .24, C.hot); },                               // 2 three hearts, formal, still
+  () => { box(0, 0, 1, 1, C.sea); octopus(.56, .42, .46, .24, 1.3); dot(.56, .34, .1, C.cream); },                                              // 3 medium: it shoots upward, arms trailing
+  () => { box(0, 0, 1, 1, C.dark); octopus(.66, .66, 1, .3, 1); box(0, 0, 1, 1, '#0d1638c8'); dot(.66, .5, .2, C.wine); type(.08, .1, .4); },       // 4 close, the same heart: its light is out
+  () => { box(0, 0, 1, 1, C.sea); box(0, .9, 1, .1, C.dark); octopus(.3, .62, .2, .34, .5); },                                                  // 5 wide: small and low, it sinks
+  () => { box(0, 0, 1, 1, C.mist); dot(.7, .24, .2, C.cream); box(0, .8, 1, .2, C.dark); octopus(.24, .755, .07, .5, .62); },                   // 6 very wide: tiny, walking under a huge moon
+];
+kit.scene(t => { p.clear(); shots[Math.min(shots.length - 1, Math.floor(t))](); }, false);
+</script>`;
+
+/** A flat illustrated shot, drawn by the tests so that it keeps working. */
+export const INK_EXAMPLE = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;background:#101c44}</style><body><script>
+const p = kit.ink({ light: [.5, -.85] });                       // background
+const q = kit.ink({ light: [.5, -.85], layer: 'subject' });     // the whale and what is in front of it: a clip of its own
+const C = { night: '#101c44', sea: '#21407c', mist: '#3f74a8', moon: '#ffe2ae', warm: '#ffb36b', pale: '#8fc1c9', skin: '#15204f', dark: '#0a1130', rose: '#e8677a', belly: '#ffd9b8' };
+const wave = (t, y, high, speed, style) => {                    // one band of water, wider than the stage
+  const top = Array.from({ length: 12 }, (_, i) => [-250 + i * 145, y + Math.sin(i * 1.1 + t * speed) * high]);
+  q.blob([...top, [1400, y + 900], [-300, y + 900]], style);
+};
+kit.scene(t => {
+  p.clear(); q.clear();
+  const z = kit.ease.sine(t / 5), up = Math.sin(t * .9) * 26;
+  p.group({ scale: 1 + .03 * z }, () => {                       // far: light
+    p.blob([[-200, -200], [1300, -200], [1300, 2100], [-200, 2100]], { fill: C.mist, shadow: C.sea, amount: .9, from: [0, 1] });
+    p.oval(640, 700, 560, 560, { fill: C.pale, shadow: C.mist, amount: .9, from: [0, -1] });
+    p.oval(640, 700, 400, 400, { fill: C.moon, shadow: C.warm, amount: .8 });
+  });
+  q.group({ scale: 1 + .08 * z, y: up, turn: Math.sin(t * .9 + .8) * 3 }, () => { // middle: the whale leaves the water
+    const at = q.limb([[430, 1900], [350, 1560], [380, 1180], [520, 850], [690, 640]], [150, 235, 255, 205, 70], {
+      fill: C.skin, shadow: C.dark, amount: .4, glow: C.mist, glowAmount: .28,
+      inside: () => {                                           // clipped to the body: belly and its folds
+        q.limb([[640, 1900], [590, 1560], [610, 1200], [690, 920], [760, 690]], [120, 175, 165, 110, 20], { fill: C.belly, shadow: C.rose, amount: .9, from: [1, -.3] });
+        for (let i = 0; i < 6; i++) q.line([[500 + i * 46, 1800], [470 + i * 44, 1500], [505 + i * 40, 1200], [620 + i * 26, 900]], 5, C.rose);
+      },
+    });
+    const e = at(.72);
+    q.oval(e.x - 10, e.y + 20, 24, 26, { fill: C.belly }); q.oval(e.x - 6, e.y + 20, 15, 18, { fill: C.dark }); q.oval(e.x, e.y + 13, 5, 5, { fill: C.belly });
+    q.limb([[300, 1230], [150, 1270 + up], [10, 1400 + up * 2.4]], [74, 66, 14], { fill: C.skin, shadow: C.dark, amount: .6, glow: C.mist });
+  });
+  q.group({ scale: 1 + .13 * z }, () => {                       // near: water in front of the body
+    wave(t, 1440, 34, 1.1, { fill: C.pale, shadow: C.sea, amount: .5, from: [0, -1] });
+    wave(t + 2, 1590, 42, 1.4, { fill: C.sea, shadow: C.night, amount: .6, from: [0, -1] });
+  });
+  q.group({ scale: 1 + .24 * z }, () => wave(t + 5, 1770, 30, 1.8, { fill: C.dark }));
+}, { shadows: '#0a1028', highlights: '#fffaf0', vignette: .2, grain: .035 });
+</script>`;
+
+/** A sculpted shot, drawn by the tests so that it keeps working. */
+export const SCULPT_EXAMPLE = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse 90% 60% at 30% 8%,#3fb5ae,#12667a 30%,#06293c 58%,#020b14 88%)}</style><body><script>
+const s = kit.sculpt({ light: [-.5,-.8,.5], key: '#fff0d8', fill: '#1c6478', rim: '#7cf3ff', fog: '#0a4658' });
+const dust = kit.dust({ color: '190,240,235', count: 40, opacity: .4 });
+const skin = { color: '#cf4a2c', under: '#eeb192', spots: '#7d1a1c', bump: .8, grain: 40, gloss: .5, sss: .8 };
+const cup = { color: '#f3c6ad', gloss: .5 }, hole = { color: '#a8503f', gloss: .3 };
+kit.scene(t => {
+  s.view({ yaw: kit.lerp(24, -16, kit.ease.sine(t / 5)), zoom: 1.05 + t * .03, lens: 1700 });
+  const path = []; let x = -120, y = 700, turn = .15;           // one arm, curling tighter to its tip
+  for (let k = 0; k < 16; k++) {
+    path.push([x, y, Math.sin(k * .5 + t) * 50 + k * 8]);
+    turn += .02 + k * .034 + .07 * Math.sin(t * 1.3 - k * .5);  // the wave runs down the arm
+    x += Math.cos(turn) * (150 - k * 5); y += Math.sin(turn) * (150 - k * 5);
+  }
+  const at = s.limb(path, [190, 160, 125, 90, 58, 30, 10], skin);
+  for (let u = .04; u < .97;) {                                 // two rows of suckers on the inside
+    const [px, py, pz, r] = at(u), q = at(u + .01), l = Math.hypot(q[0] - px, q[1] - py), nx = (py - q[1]) / l, ny = (q[0] - px) / l;
+    for (const [out, near] of [[.86, .34], [.42, .8]]) {
+      s.ball(px + nx * r * out, py + ny * r * out, pz + r * near, r * .27, cup);
+      s.ball(px + nx * r * out * 1.06, py + ny * r * out * 1.06, pz + r * (near + .15), r * .16, hole);
+    }
+    u += Math.max(.008, r * .00036);
+  }
+  s.show(); dust(t);
+}, { shadows: '#03101a', highlights: '#fff6e8', vignette: .6 });
+</script>`;
+
+/** A whole page in the intended style, drawn by the tests so that it keeps working. */
+export const SCENE_EXAMPLE = `<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0406}
+svg,canvas{position:fixed}.l{left:-12%;top:-12%;width:124%;height:124%}</style>
+<svg class="l still" data-depth=".3" viewBox="0 0 1080 1920" preserveAspectRatio="xMidYMid slice"><defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#2a1420"/><stop offset=".5" stop-color="#a5482a"/><stop offset=".75" stop-color="#ffc978"/><stop offset="1" stop-color="#5a2416"/></linearGradient>
+<radialGradient id="sun"><stop stop-color="#fff6d8"/><stop offset=".25" stop-color="#ffdc94"/><stop offset="1" stop-color="#ff9a3c" stop-opacity="0"/></radialGradient></defs>
+<path fill="url(#sky)" d="M0 0H1080V1920H0Z"/><circle cx="700" cy="1180" r="560" fill="url(#sun)"/></svg>
+<svg class="l still" data-depth="1" viewBox="0 0 1080 1920" preserveAspectRatio="xMidYMid slice"><defs>
+<filter id="rock" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency=".012 .02" numOctaves="4" seed="3"/>
+<feDiffuseLighting surfaceScale="16" lighting-color="#c8603a"><feDistantLight azimuth="290" elevation="24"/></feDiffuseLighting><feComposite in2="SourceAlpha" operator="in"/></filter>
+<linearGradient id="fall" x2="0" y2="1"><stop stop-color="#0b0406" stop-opacity=".2"/><stop offset=".6" stop-color="#0b0406"/></linearGradient>
+<filter id="rim"><feGaussianBlur stdDeviation="7"/></filter></defs>
+<path id="hill" filter="url(#rock)" d="M0 1500C260 1330 420 1290 560 1340 760 1410 900 1290 1080 1230V1920H0Z"/>
+<path fill="url(#fall)" d="M0 1500C260 1330 420 1290 560 1340 760 1410 900 1290 1080 1230V1920H0Z"/>
+<path fill="none" stroke="#ffd08a" stroke-width="9" filter="url(#rim)" d="M0 1500C260 1330 420 1290 560 1340 760 1410 900 1290 1080 1230"/></svg>
+<script>
+const dust = kit.dust({ color: '255,220,160', count: 40 });
+kit.bake('.still');
+kit.scene(t => {
+  kit.camera(t, [{ at: 0, zoom: 1.22, y: 60 }, { at: 5, zoom: 1, y: 0, ease: 'out' }], { handheld: 7 });
+  dust(t);
+}, { shadows: '#0b0406', highlights: '#fff0da', vignette: .5 });
+</script>`;
+
 const GUIDE_SECTIONS: Record<ProductionGuideTopic, string> = {
   workflow: `# Kator Video Production Workflow
 
@@ -114,19 +235,20 @@ const GUIDE_SECTIONS: Record<ProductionGuideTopic, string> = {
    - If \`clip-browser\` (for \`make_clip\`) or required TTS (\`kokoro-82m\`, \`voxpocket-v6.3\`) is missing and downloadable, call \`install_local_model\` first (asks user once, or runs automatically in Full access).
    - Call \`setStage\` if the user did not lock an aspect ratio (1080×1920 for vertical reels, 1920×1080 for widescreen, 1080×1080 for square).
 
-2. **Script & Voice First (when narrated)**
-   - Open with a visual + spoken hook in the first 2 seconds.
-   - Aim for **5–6 scenes** by default (~25–60s) and **at most 2 clip re-renders** so visual QA always finishes inside the turn timeout.
+2. **Story, then board (before anything is drawn or spoken)**
+   - Topic \`story\`: the story in one sentence with a "but" and a "so", the script, the editing checklist.
+   - Topic \`storyboard\`: three picture ideas a line, one row per shot, then all shots as rough shapes on one sheet (\`make_clip\` with \`previewAt\`). Fix order and the weakest shot there.
+   - Topics \`look\`, \`svg_scene\` and \`ink\` (\`sculpt\` only for 3D): one palette with its light source, one type pairing.
+   - Keep it to yourself or give the user the one-sentence story; do not stop to ask for approval of it.
+3. **Voice, then shots**
    - Generate all narration lines together in one \`make_speech\` call. Treat returned \`sourceOutTicks\` as the exact timing spine.
-
-3. **Locked Visual System & Hero Preview**
-   - Author one shared 1–2 KB CSS/SVG style block (palette variables, stroke width, shadow/glow, easing helper, background layer) and paste it verbatim into every \`make_clip\` page.
-   - Render Scene 1 with \`make_clip(..., previewAt: [0.2, 2.5, 4.5])\` first (~2s contact sheet, no video saved). Inspect framing, contrast, and negative space before committing to full 30 fps renders.
-   - Mix visual types for pacing: animated SVG scenes, user footage/photos, and occasional bold type-only beats.
+   - Default to **20–35s in 5–7 shots**. Drawing a layered 1080p scene takes up to ~0.4s per frame, so 30s is about 6 minutes of a 15-minute turn. For a longer film, make some beats plain type or simple layers, which draw several times faster.
+   - Preview every scene with \`previewAt\` first (~2s, no video saved). Re-render at most 2 finished clips.
+   - Paste the same palette variables and \`kit.scene\` look into every page, so the shots belong to one film.
 
 4. **Two-Pass Assembly**
    - **Pass 1 (\`propose_revision\`, \`mode: "replace"\`):** stage \`setStage\`, visual tracks (\`V1\`/\`V2\`), narration track (\`A1\` with \`duckOthers: true\`), and subtle SFX/ambient bed (\`A2\`).
-   - **Pass 2 (\`propose_revision\`, \`mode: "add"\`):** add native \`free_text\` titles (one font family, high contrast, non-redundant with captions), \`setCaptions\`, and \`setTransition\`.
+   - **Pass 2 (\`propose_revision\`, \`mode: "add"\`):** add native \`free_text\` titles (one pairing, high contrast, non-redundant with captions), \`setCaptions\`, and \`setTransition\`.
 
 5. **Visual & Audio QA**
    - Call \`get_edit_frames\` across hero (+0.4s), mid-scene, and cut/transition timestamps.
@@ -134,55 +256,218 @@ const GUIDE_SECTIONS: Record<ProductionGuideTopic, string> = {
    - Call \`listen_to_edit\` when available; otherwise verify via lint and \`make_speech\` results and note that audio was not listened to.
    - Call \`export_sequence\` last only if the user explicitly asked for an exported file.`,
 
-  svg_scene: `# Animated SVG Scene Guide (make_clip)
+  story: `# Story and Script
 
-## 1. Fast Still Preview First
-Always test your hero scene (and any complex layout) with \`previewAt\` before a full render:
-\`\`\`json
-{ "name": "Scene 1 Hero", "seconds": 5.5, "previewAt": [0.2, 2.5, 5.0], "html": "..." }
-\`\`\`
-This returns a JPEG contact sheet in ~2 seconds without encoding or saving a clip. Fix framing, contrast, or motion, then call \`make_clip\` again without \`previewAt\`.
+## 1. Find the story
+A topic ("octopuses") is not a story. List five true things about it, then pick the one that is strange, can be **seen**, and changes how the viewer looks at the subject. Skip the one everybody would think of first.
+- Write it in one sentence with a **but** and a **so**: "An octopus has three hearts, **but** the main one stops when it swims, **so** it walks." No but, no story: choose again.
+- Check every number and every "only", "never", "all": which one, how many, when? Leave out what you are not sure of. In your closing reply name the facts the film stands on, so that the user can check them.
+- A film for a product, event or person uses only what the user gave you. Ask for nothing, invent nothing: no prices, quotes, results or reviews.
 
-## 2. Shared 1–2 KB Style Block (Paste Verbatim Into Every Scene)
-Lock one cohesive visual system across all scenes so the video never drifts in style:
-- **Background:** rich radial/linear gradient + subtle atmospheric texture or vignette (fills 100% of the stage).
-- **Palette:** 1 deep background, 1 secondary surface, 1 warm/crisp focal color, 1 highlight accent.
-- **Line & Shape:** consistent \`stroke-width\`, rounded \`stroke-linecap="round"\`, consistent top-left light source.
-- **Negative Space:** keep main titles and captions out of the HTML so they remain editable native Kator layers.
+## 2. Choose a shape
+- **Reversal** (facts, nature, history): what seems true → the strange fact → why → now the first picture means something else.
+- **Question** (mystery, how things work): a strange picture → two clues → the answer, late.
+- **One day, one life** (people, places, animals): someone wants something, it is hard, it costs something.
+- **Before and after** (products, apps): one annoying moment, shown → the one thing that changes it → the same moment again. Features only as actions.
+- **Climb** (numbers, scale, records): each step larger than the last, then a sudden quiet one.
 
-## 3. Safe Zones (Stage Percentages)
-- **Vertical 9:16 (1080×1920):**
-  - Keep focal illustration in **y: 22%–64%**, **x: 8%–86%** (leaves room for top headline at y: 12%–20%, bottom captions at y: 74%–84%, and platform UI on right/bottom).
-  - Background gradients/atmosphere still fill 0%–100%.
-- **Widescreen 16:9 (1920×1080):**
-  - Keep text and key focal art inside **x: 6%–94%**, **y: 8%–90%**.
-- **Square 1:1 (1080×1080):**
-  - Keep focal art and text centered inside **x: 8%–92%**, **y: 10%–88%**.
+## 3. Beats for 30 seconds (scale for other lengths)
+| s | beat | job |
+| --- | --- | --- |
+| 0–3 | hook | the strangest true thing, stated flat |
+| 3–8 | ground | what must be known for it to make sense, no more |
+| 8–17 | tighten | each line raises the cost or the question |
+| 17–22 | turn | the fact that changes the meaning |
+| 22–27 | payoff | shortest line of the film |
+| 27–30 | last picture | no words; answers or repeats the first picture |
 
-## 4. Deterministic \`window.seek(seconds)\` Starter Pattern
+## 4. Write for the ear
+- One idea a line, 3–12 words, everyday words, active verbs. Mix lengths: a long line, then a short one.
+- About 45–60 words for 30 seconds. Leave at least two places with no voice, where the picture does the work.
+- Concrete beats large: "as heavy as a car", not "enormous". Show feelings through what someone does.
+- Say what the picture cannot; never describe what is on screen.
+- Put the strong word last: "so, with a whole ocean to cross, it walks."
+- Not allowed: "Did you know", "Think you know", "Let's dive in", "Meet the", "In a world", "secret", "amazing", "nature's", "It's not just X, it's Y", three adjectives in a row, a moral at the end, "Follow for more".
+- Write in the user's language from the start; do not translate an English script. Khmer: short spoken sentences, and take the timing from make_speech.
+
+## 5. Edit before recording
+1. Join neighbouring lines with "but" or "so". If only "and then" fits, cut or reorder.
+2. Delete the first line. Is it better? Often the second line is the hook.
+3. Delete each line in turn; keep only those that are missed.
+4. Put another subject into each line. If it still works ("cats are fascinating"), it says nothing: rewrite.
+5. Is the last line also the best one? If an earlier one is better, end there.
+
+## 6. Example: "make a video about octopuses"
+First draft: "Think you know ocean life? Octopuses are amazing creatures with three hearts, blue blood and eight arms!" It is a list, and it asks instead of telling.
+Final, 43 words:
+1. To swim, an octopus has to stop its own heart.
+2. It has three.
+3. Two push blood through the gills. The big one feeds everything else.
+4. And whenever it swims, the big one goes quiet.
+5. *(no voice: it sinks, tired)*
+6. So, with a whole ocean to cross,
+7. it walks.`,
+
+  storyboard: `# Storyboard
+
+## 1. Turn lines into pictures
+For each line write three ideas, then drop the first:
+- **literal:** the thing that is named (weakest; the voice has said it already)
+- **consequence:** what it does to someone or something
+- **comparison:** another thing that behaves the same way
+
+"The big one goes quiet": a heart (literal); the arms go slack one after another (consequence); the lights of a city go out (comparison).
+
+## 2. One row per shot
+| s | voice | size and angle | start → end | room for type | cut to next | sound |
+| --- | --- | --- | --- | --- | --- | --- |
+- **start → end:** something must be different at the end of every shot: a light goes out, a door opens, the small thing turns out large. A shot in which nothing changes is a slide: cut it or join it to another.
+- **size:** neighbours never share one. Macro, close, medium, wide, very wide, type only. Go close for a feeling, wide for loneliness or scale.
+- **composition:** subject left, right, low, high or cut by the frame; centred once at most, where it is meant to feel still or formal. Leave empty space on the side it looks or moves towards.
+- **length:** uneven. Quick while it tightens (1.5–2.5s), long on the turn and on the last picture (4–6s).
+
+## 3. What ties the film together
+- **One thing returns** and changes its meaning: a disc that is a moon, then an eye, then a heart. Put it in the first and in the last shot.
+- **Colour follows the story:** keep the palette, move its balance. Warm accent large at the hook, nearly gone at the low point, back at the payoff.
+- **Direction:** what moves left to right goes on that way after the cut, until the turn breaks it.
+- **Cuts** join shapes or movements: round to round, falling to falling. One hard contrast (loud to silent, crowded to empty) at the turn.
+- **Sound:** one bed, two or three accents on cuts, and silence just before the payoff.
+
+## 4. Sketch the board first
+Draw all shots as rough shapes in one page, one second each, and call make_clip with \`seconds: 6\` and \`previewAt: [0.5, 1.5, 2.5, 3.5, 4.5, 5.5]\`. You get the whole film on one sheet in seconds; nothing is saved. Only large shapes, tones and the place of the type; no details. For 7 or more shots call it twice.
 \`\`\`html
-<!doctype html><html><head><meta charset="utf-8"><style>
-  :root { --bg0:#0f141d; --bg1:#1b2434; --accent:#f5b041; --ink:#f4f1ea; }
-  html,body { margin:0; width:100%; height:100%; overflow:hidden; background:radial-gradient(circle at 50% 38%, var(--bg1), var(--bg0) 75%); }
-  svg { width:100%; height:100%; display:block; }
-</style></head><body>
-<svg viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
-  <g id="hero" transform="translate(540 820)"><!-- clean Bezier paths + defs gradients --></g>
-</svg>
-<script>
-  const clamp = (v, a=0, b=1) => Math.max(a, Math.min(b, v));
-  const easeOut = t => 1 - Math.pow(1 - clamp(t), 3);
-  const hero = document.getElementById('hero');
-  window.seek = (t) => {
-    const enter = easeOut(t / 0.7);
-    const floatY = Math.sin(t * 2.1) * 14;
-    hero.setAttribute('opacity', enter.toFixed(3));
-    hero.setAttribute('transform', \`translate(540 \${(820 + (1 - enter) * 60 + floatY).toFixed(1)}) scale(\${(0.92 + 0.08 * enter).toFixed(3)})\`);
-  };
-  window.seek(0);
-</script></body></html>
+${BOARD_EXAMPLE}
 \`\`\`
-- Never rely on \`Date.now()\` or CSS transitions alone; drive every animated attribute from \`window.seek(t)\`.
+Look at the sheet as a stranger:
+1. Cover the script. Is the story still clear? If not, change pictures, not words.
+2. Do two neighbours look alike? Change the size or the side of one.
+3. Which frame is the one people remember? Give it the most time and work.
+4. Which frame is the weakest? Replace it now.
+
+Then draw each shot properly, keeping its composition.`,
+
+  look: `# Look: Light, Colour, Type
+
+## 1. What makes a frame look expensive
+- **Crop.** Let the subject break the frame. A part, large, beats the whole, small. Whole animals, people and objects drawn in simple shapes read as clip art: use a silhouette against light, a macro detail or a texture instead.
+- **One light.** Decide where it comes from. Most of the frame is dark or quiet; one area is bright. Rim light on edges, falloff on forms, glow behind.
+- **Depth.** At least three layers: blurred foreground, sharp subject, soft background.
+- **Texture.** feTurbulence with feDiffuseLighting makes skin, rock, paper, cloth or water; kit.finish adds grain and vignette. No flat fills, no outlines around everything.
+- **Restraint.** Empty space on purpose. Remove anything that is only decoration: rings, sparkles, random dots, badges, glow on everything.
+
+## 2. Colour
+Take it from a real scene (dusk window, deep water, sodium street light), not from a list of hues: a tinted near-black, one or two midtones from the same light, one small hot accent. Avoid default navy or slate gradients and purple-to-blue. Keep it through the film; one shot may break it.
+
+## 3. Type
+Choose **one headline font and one text font** for the film:
+- **editorial** (Playfair Display): nature, history, culture, luxury. Size 11–16, letterSpacing -2, lineHeight 100, sentence case.
+- **display** (Anton): energy, numbers, sport, warnings. Size 16–30, letterSpacing 0, lineHeight 92, CAPITALS, 1–3 words.
+- **sans** heavy: product, tech. Size 10–16, letterSpacing -4, lineHeight 100.
+- Text beside it is sans regular or bold at 3.8–5; a small label can be CAPITALS with letterSpacing 12.
+- Khmer has no display faces: use sans or serif bold, lineHeight 150.
+
+Contrast of size is what reads as design: make the headline at least three times the label. Left-align as often as you centre; anchor type to an edge or to something in the picture. Break lines by sense. Colour type from the palette (a warm white, not FFFFFF). No card behind a title: make room in the shot, or use shadow: true. words_rise and lines_rise suit most titles; typewriter rarely.
+
+Captions stay quiet: \`cinema\` or \`outline\` for a premium film; pills only for a loud one.
+
+## 4. Motion
+- The camera always moves a little, and with a reason: push in to reveal, pull back to surprise.
+- Things start fast and settle slowly. Nothing moves linearly, and not everything at once: lead with one thing, let the rest follow 0.1s apart.
+- Contrast stillness with one sharp move (a blink, a snap of focus). Endless sine bobbing is the mark of a template.`,
+
+  ink: `# 2D Illustration (kit.ink in make_clip)
+
+The default style: bold flat shapes, few colours, shading sprayed in dots like a print. Do not imitate photographs; no realistic skin, fur or blur.
+
+## 1. Calls (stage pixels)
+- \`const p = kit.ink({ light: [.5, -.85] })\` once; light points towards the lamp. In kit.scene, each frame: \`p.clear()\`, then shapes from back to front.
+- \`const q = kit.ink({ light: [.5, -.85], layer: 'subject' })\`: a second drawing above it for the subject and whatever is in front of it. Kator makes it a clip of its own (topic svg_scene, Two layers). Give both the same camera and clear both.
+- \`p.blob([[x,y], ...], style)\`: a smooth closed shape through the points. Six to fourteen points make a head, a body, an ear, a hill. Two points close together make a corner.
+- \`p.limb([[x,y], ...], [half widths], style)\`: a tapering arm, tail, neck, stem. Returns \`at(u)\` → \`{ x, y, r, nx, ny, dx, dy }\` (nx, ny point to its side, dx, dy along it) to place suckers, leaves, stripes. \`edge: color, edgeAt: 1 | -1\` lays a shadow along one side.
+- \`p.oval(x, y, rx, ry, style)\`, \`p.line(points, width, color)\`, \`p.shape(svgPath, { ...style, box: [x0, y0, x1, y1] })\`.
+- style: \`fill\`; \`shadow\` and \`amount\` (sprayed from the side away from the light, 0–1 of the shape); \`glow\` and \`glowAmount\` (from the side of the light); \`from: [x, y]\` (another direction for this shape); \`inside: () => {}\` (drawn clipped to the shape: belly, spots, iris); \`line\`, \`width\`, \`turn\` (ovals), \`alpha\`.
+- \`p.group({ x, y, turn, scale, px, py, alpha }, () => {})\` moves parts together round the joint px, py. A group per depth with a larger scale growth in front is the camera.
+- \`p.morph(a, b, 0..1)\` turns one list of points into another of the same length: a drop into a heart, a pupil into a moon.
+
+## 2. What makes it look designed
+- **Palette:** five or six colours in all. Two darks, two midtones of one hue, one warm accent for the subject, one cream. The shadow of a shape is a deeper, shifted hue (coral → wine → plum), never grey or black.
+- **Silhouette first:** the subject must read filled with one colour. Simplify, then push one feature: huge eyes, tiny feet, very long arms. Contrast it with what is behind: light on dark or dark on light.
+- **Big simple backdrop:** a disc of light behind the head, two or three bands of hills, water or roofs, a dark shape cropped in front. No scattered stars or sparkles.
+- **Cream is rare:** eyes, one rim, a window.
+- Shade large shapes; leave small ones flat.
+
+## 3. Motion
+- Waves travel: \`Math.sin(t * 1.5 - k * .5)\` along the points of a limb, stronger to the tip. Each limb gets its own phase.
+- Parts follow: head first, ears and tail 0.1–0.2s later. Blink (0.1s), glance, twitch one ear; then hold still.
+- Squash and stretch on beats: wider when lower, about 5–9%.
+- Carry a shape over the cut: end a shot on a disc, begin the next with the same disc as an eye, a moon or a heart.
+
+## 4. Pattern
+\`\`\`html
+${INK_EXAMPLE}
+\`\`\``,
+
+  sculpt: `# Sculpted Subjects (kit.sculpt in make_clip)
+
+**Only when the user asked for 3D.** Otherwise draw in 2D (topic \`ink\`).
+
+Describe a body as limbs and balls in three dimensions; Kator computes light, shadow, skin, fur and eyes. Units are stage pixels: x right, y down, **z towards the viewer**. The page background, SVG layers and kit.dust go behind or over it as usual.
+
+## 1. Calls
+- \`const s = kit.sculpt({ light: [-.5,-.8,.5], key, fill, rim, rimFrom: [.75,-.55,-.35], rimPower: 2.2, fog, fogFrom: 0, fogTo: -900 })\` once. light points towards the lamp. Take key (lamp), fill (surroundings), rim (edge from behind) and fog (colour of the distance) from the palette; key and fill should contrast, warm against cool.
+- \`layer: 'subject'\` in the options makes what it draws a clip of its own (topic svg_scene, Two layers).
+- In kit.scene, each frame: \`s.view(...)\` first, then shapes, then \`s.show()\`.
+- \`s.view({ yaw, pitch, zoom, x, y, at: [540,960,0], lens: 1700 })\`: degrees round the point \`at\`. A slow yaw of 20–50 degrees over the shot is what shows the volume. A smaller lens exaggerates depth.
+- \`s.ball(x, y, z, r, look)\`; r can be \`[rx, ry, rz]\`, and look.turn tilts it.
+- \`s.limb([[x,y,z], ...], [radii from start to end], look)\` is a smooth tapering form through the points: arms, necks, tails, fingers, stems, and whole bodies. It returns \`at(u)\` → \`[x, y, z, radius]\` for u 0–1, to place things on it.
+- look: \`color\`, \`under\` (paler belly), \`spots\`, \`spotSize\`, \`stretch\` (.35 makes stripes), \`bump\` 0–1 with \`grain\` in pixels (skin texture), \`gloss\` (0 matte, .5 wet, 1 glass), \`sss\` (soft flesh 0–1), \`glow\`, \`hard: true\` (does not blend with its neighbours), \`fur\` (hair length, 12–30) with \`lay: [x, y]\` (its direction) and \`dense\`.
+- Eye: a ball with \`eye: { iris, rim, white, size: .95, pupil: .3, shape: 'round' | 'slit' | 'bar', look: [x, y], lid: .2, lower: .1 }\` and the colour of the lid. Animate lid to .8 and back in .2s for a blink, and look for a glance.
+
+## 2. Make it a creature, not a toy
+- Overlap parts by half their radius; they blend. Nothing may float or stick out like a knob: compute where the surface is (a ball's front is z + rz) and let features rise a little above it.
+- Set each eye in a larger ball of skin, with lid at least .15. Wide open eyes look like a cartoon.
+- Real proportions first, then push one thing. A cat's head: ball [285,245,235]; eyes 118 to each side at the middle; snout of two furry balls low in front; ears are limbs [118,74,9].
+- Motion: bodies breathe (radius ±3%), limbs carry a wave from root to tip with \`sin(t - k * .5)\`, heads lead and the rest follows. Blink once. Move the camera round, not the body up and down.
+- Crop in: the head, one arm, an eye with its skin. Keep zoom below 2.5, and show the whole body once at most.
+
+## 3. Time
+About 1s a frame, so 3s of film takes about 90 seconds. Sculpt at most 9–10s of a film (three or four short shots, the ones people will remember) and make the others type, or light and dust in the same palette. \`scale: .35\` in kit.sculpt saves time for a soft, distant or quick shot.
+
+## 4. Pattern
+\`\`\`html
+${SCULPT_EXAMPLE}
+\`\`\``,
+
+  svg_scene: `# Scene Guide (make_clip)
+
+## 1. Preview every scene
+\`{ "name": "Eye", "seconds": 5.5, "previewAt": [0.2, 1.4, 5.0], "html": "..." }\` returns a contact sheet in ~2 seconds and saves nothing. Ask of each frame: would this hold up as a film still? Is there one light, real depth, a clear subject? Fix it, then call again without \`previewAt\`.
+
+## 2. The kit
+A page that calls \`kit.\` gets it; there is nothing to import. All times are in seconds.
+- \`kit.scene(t => {...}, { grain: .04, vignette: .45, shadows: '#05070c', highlights: '#fff6e8' })\` runs your drawing for every frame and adds the film finish. Tint shadows and highlights from the palette; \`false\` instead of the look for none. Grain above .05 makes large files. Use it instead of window.seek.
+- \`kit.camera(t, [{ at: 0, zoom: 1.3, x: 0, y: 40 }, { at: 5, zoom: 1, ease: 'out' }], { handheld: 8 })\` moves every element with \`data-depth\` (0 stands still, 1 subject, 2 near the lens). x and y are pixels. Also \`roll\` in degrees, and \`focus\` (a depth) with \`{ aperture: 20 }\` to pull focus: both are slow to draw.
+- \`kit.bake('.still')\`, before kit.scene, paints SVG layers that do not change inside once, so filters, blur and texture cost nothing per frame. Each baked \`<svg>\` needs its own \`<defs>\` and attributes, not CSS classes. Animate only in small live layers.
+- \`kit.on(t, start, seconds, ease)\` goes 0 to 1. Eases: out, inOut, in, expo, back, sine, linear. \`kit.drift(t, seed, speed)\` is organic wandering from -1 to 1: use it, not Math.sin. \`kit.lerp\`, \`kit.clamp\`, \`kit.random(seed)()\`.
+- \`const dust = kit.dust({ color: '255,220,160', count: 40 })\`, then \`dust(t)\` in the scene: motes at different distances from the lens. Only where light would show them.
+- \`kit.type('#word', t, { at: .3, by: 'letter', from: 'mask', out: 3 })\` brings HTML text in by word or letter from a mask, blur or rise. Only for words that are part of the picture, such as a number or a label; the film's titles stay native.
+
+## 3. Two layers: background and subject apart
+Write and preview the scene as one page. Mark the subject, and everything in front of it, with \`data-layer="subject"\` on an HTML or SVG element, or \`layer: 'subject'\` in kit.ink and kit.sculpt. Its own shadow and glow belong to it; the ground, sky, light discs and everything behind it do not.
+- make_clip returns \`mediaId\` (background) and \`subjectMediaId\` (the rest see-through). Insert both with the same at, sourceIn and sourceOut: background on v1, subject on a video track above it (addTrack once, for example v2), titles above both. Together they look exactly like the preview. Split, trim, move and dissolve them together, with the same setTransition on both tracks.
+- Draw the background complete, also behind the subject: the user may move the subject or take it away.
+- **To change one of them later:** get_clip_page of either, change the page, call make_clip with \`only: "background"\` or \`only: "subject"\`, and put the new clip in place of that one alone. Keep the camera and the length. To give the subject other surroundings, footage of the user included, replace only the clip on v1.
+
+## 4. Pattern
+\`\`\`html
+${SCENE_EXAMPLE}
+\`\`\`
+Layers are larger than the stage, so that the camera never shows their edge.
+
+## 5. Room for type
+- **9:16:** captions at y 74–84%; platform buttons cover the right edge and the bottom. Decide per shot where the title goes, and keep that area calm.
+- **16:9:** text inside x 6–94%, y 8–90%. **1:1:** x 8–92%, y 10–88%.
+- The picture itself fills the whole frame. Keep main titles and captions out of the HTML.
 - Keep motion alive through the transition tail so dissolves never freeze.`,
 
   voice_timing: `# Voice-First Timing & Transition-Tail Guide
@@ -212,11 +497,13 @@ Call \`get_edit_frames\` with 4–6 targeted timestamps:
 - **Transition midpoint** (cut + 0.25s): no black dips, harsh borders, or ghosted layers.
 - **Outro** (duration - 0.5s): clean ending, readable call-to-action.
 
+Look at the frames side by side. Do two neighbours share a layout? Is a subject small and centred on a gradient? Is every title in the same place? Fix the weakest shot; that raises the film more than polishing the best one.
+
 ## 2. Resolve Deterministic Lint Warnings
 - \`TITLE_CAPTION_OVERLAP\`: move \`free_text\` \`y\` higher (e.g. 16–24%) or adjust caption \`bottom\`.
 - \`TEXT_OUTSIDE_SAFE_ZONE\`: keep 9:16 text inside \`x: 6–88%\`, \`y: 8–88%\`; 16:9 inside \`x: 5–95%\`, \`y: 5–93%\`.
 - \`TITLE_TOO_BRIEF\`: keep multi-word titles on screen for at least 0.8s (ideally 1.5s+).
-- \`MIXED_FONT_FAMILIES\`: stick to one font family (\`sans\` or \`serif\`) across titles unless asked otherwise.
+- \`MIXED_FONT_FAMILIES\`: keep one text font (\`sans\` or \`serif\`) and at most one headline font (\`display\` or \`editorial\`) across titles unless asked otherwise.
 - \`TEXT_TOO_SMALL\`: increase \`size\` so words stay legible on phones.
 - \`SPEECH_CUT_OFF\` / \`SPEECH_OVERLAPS\`: widen clip \`sourceOut\` or space speech clips >=0.25s apart.
 
@@ -251,7 +538,7 @@ ${PRESET_ADDENDA.walkthrough}
 
 ${PRESET_ADDENDA.science_concept}
 
-- **QA focus:** check Scene 1 via \`make_clip(..., previewAt: [0.2, 2.5, 4.8])\` before full renders, verify diagrams leave clear margin for headlines/captions, and check transition midpoints for zero freezes.`,
+- **QA focus:** check every scene via \`make_clip(..., previewAt: [0.2, 2.5, 4.8])\` before full renders, verify diagrams leave clear margin for headlines/captions, and check transition midpoints for zero freezes.`,
 
   product_showcase: `# Preset Guide: Product Showcase (1:1)
 

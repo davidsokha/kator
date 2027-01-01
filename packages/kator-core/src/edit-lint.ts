@@ -463,18 +463,20 @@ function briefTitles(
 }
 
 function mixedFonts(shown: readonly Shown[], propsOf: PropsOf): string | null {
-  const fonts = new Set<string>();
+  // A headline font goes with one text font, so the two kinds are counted apart.
+  const kinds = { headline: new Set<string>(), text: new Set<string>() };
   let secondClipId: string | null = null;
   for (const { clip } of shown) {
     if (clip.attrs['data-kator-template'] !== 'free_text') continue;
     const font =
       typeof propsOf(clip)?.['font'] === 'string' ? (propsOf(clip)!['font'] as string) : 'sans';
+    const fonts = kinds[font === 'display' || font === 'editorial' ? 'headline' : 'text'];
     if (fonts.size > 0 && !fonts.has(font) && secondClipId === null) {
       secondClipId = clip.id;
     }
     fonts.add(font);
   }
-  return fonts.size > 1 ? secondClipId : null;
+  return secondClipId;
 }
 
 /**
@@ -627,7 +629,7 @@ export function lintEdit(
           code: 'MIXED_FONT_FAMILIES',
           clipId: mixedClipId,
           message:
-            'Titles mix sans and serif fonts in the same video; keep one font family unless the user asked for both',
+            'Titles mix several text or headline fonts in the same video; keep one text font (sans or serif) and at most one headline font (display or editorial) unless the user asked for more',
           severity: 'warning',
         });
       }

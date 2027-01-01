@@ -171,6 +171,8 @@ export interface PlannedExportClip {
   readonly muted: boolean;
   readonly hidden: boolean;
   readonly hasAudio: boolean;
+  /** The decoder that reads a video's transparency. FFmpeg's own ones for VP8 and VP9 drop it. */
+  readonly alphaDecoder?: 'libvpx' | 'libvpx-vp9';
   /** Source picture dimensions when known; lets export skip no-op scaling. */
   readonly sourceWidth?: number;
   readonly sourceHeight?: number;
@@ -1379,7 +1381,15 @@ export async function buildCompositionRenderPlan(
         pictureKeyframes.some((item) => item.opacity !== undefined) ||
         (shape !== null && hasShapeMotion(pictureKeyframes));
       const frame =
-        (framing || look || blend || fades || motion || changes || shape || inside?.canvas) &&
+        (framing ||
+          look ||
+          blend ||
+          fades ||
+          motion ||
+          changes ||
+          shape ||
+          asset.transparent ||
+          inside?.canvas) &&
         clip.tag !== 'audio' &&
         source.width > 0 &&
         source.height > 0
@@ -1429,6 +1439,9 @@ export async function buildCompositionRenderPlan(
         muted: linkedSound ? isMuted(linkedSound.track) : muted,
         hidden,
         hasAudio: sound !== null,
+        ...(asset.transparent && clip.tag === 'video'
+          ? { alphaDecoder: asset.codec === 'vp8' ? 'libvpx' : 'libvpx-vp9' }
+          : {}),
         ...(asset.width > 0 && asset.height > 0
           ? { sourceWidth: source.width, sourceHeight: source.height }
           : {}),
@@ -1579,7 +1592,7 @@ function lookFilter(item: PlannedExportClip): string {
     const middle = '(maxval-minval)/2';
     const luma = `clip(minval+${middle}+${color.contrast.toFixed(4)}*(${lit}-${middle}),minval,maxval)`;
     parts.push(
-      `format=${item.kind === 'image' ? 'yuva420p' : 'yuv420p'}`,
+      `format=${item.kind === 'image' || item.alphaDecoder ? 'yuva420p' : 'yuv420p'}`,
       `lutyuv=y='${luma}':u='${chroma}':v='${chroma}'`,
     );
   }
@@ -1588,6 +1601,7 @@ function lookFilter(item: PlannedExportClip): string {
 
 function hasAlpha(item: PlannedExportClip): boolean {
   return (
+    Boolean(item.alphaDecoder) ||
     Boolean(item.fades) ||
     Boolean(item.keyframes) ||
     Boolean(item.shape) ||
@@ -2106,6 +2120,7 @@ function buildComposition(
       if (seekSec > 0) {
         args.push('-ss', seekSec.toFixed(6));
       }
+      if (includeVideo && item.alphaDecoder) args.push('-c:v', item.alphaDecoder);
       args.push('-t', readDur.toFixed(6), '-i', item.sourcePath);
     }
 

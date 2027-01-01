@@ -20,7 +20,10 @@ import { resolveRuntimeTool } from '../runtime-tools.js';
 import { resolveContainedPath } from '../security.js';
 import { CLIP_BROWSER_ID, clipBrowserBinary, clipBrowserPackage } from './clip-browser.js';
 import { pageFontScript } from './clip-fonts.js';
-import { ClipPageError, withClipPage } from './clip-page.js';
+import { ClipPageError, withClipPage, type ClipPage } from './clip-page.js';
+import { inkKitScript } from './ink-kit.js';
+import { sceneKitScript } from './scene-kit.js';
+import { sculptKitScript } from './sculpt-kit.js';
 
 /** Folder in the project's own media with each generated clip and the page it was made from. */
 export const GENERATED_CLIPS_DIR = 'generated-clips';
@@ -54,12 +57,18 @@ const refuse = (message: string, status = 400) =>
 const clipFile = (mediaDir: string, hash: string, extension: string) =>
   resolveContainedPath(mediaDir, `${GENERATED_CLIPS_DIR}/${hash}${extension}`);
 
+/** The video of a generated clip: a scene, or a subject with transparency. */
+const videoFile = (mediaDir: string, hash: string) =>
+  ['.mp4', '.webm']
+    .map((extension) => clipFile(mediaDir, hash, extension))
+    .find((file) => fs.existsSync(file));
+
 /** The kept video of a generated clip and the name its agent gave it. */
 export function keptGeneratedClip(mediaDir: string, hash: string) {
   // A project gets the folder with its first clip.
   if (!fs.existsSync(mediaDir)) return null;
-  const file = clipFile(mediaDir, hash, '.mp4');
-  if (!fs.existsSync(file)) return null;
+  const file = videoFile(mediaDir, hash);
+  if (!file) return null;
   let name = '';
   try {
     name = clipName(fs.readFileSync(clipFile(mediaDir, hash, '.txt'), 'utf8'));
@@ -76,7 +85,8 @@ export function readClipPage(mediaDir: string, mediaId: unknown) {
   if (!file || !fs.existsSync(file)) {
     throw new ServerOperationError('MISSING_ASSET', 'That is not a generated clip', 404);
   }
-  return { mediaId, html: fs.readFileSync(file, 'utf8') };
+  const layer = videoFile(mediaDir, hash)?.endsWith('.webm') ? { layer: 'subject' as const } : {};
+  return { mediaId, ...layer, html: fs.readFileSync(file, 'utf8') };
 }
 
 function clipName(value: unknown): string {
@@ -84,11 +94,15 @@ function clipName(value: unknown): string {
   return name.trim().slice(0, 80);
 }
 
+export type ClipLayer = 'background' | 'subject';
+
 export interface ClipRequest {
   readonly html: string;
   readonly name: string;
   readonly seconds: number;
   readonly previewAt?: readonly number[];
+  /** Makes only this layer of a page that marks a subject. */
+  readonly only?: ClipLayer;
 }
 
 export interface ClipPreviewResult extends ContactSheetResult {
@@ -109,6 +123,11 @@ export function parseClipRequest(args: Readonly<Record<string, unknown>>): ClipR
   }
   const name = clipName(args['name']);
   if (!name) throw refuse('make_clip needs a short name');
+  const { only } = args;
+  if (only !== undefined && only !== 'background' && only !== 'subject') {
+    throw refuse('only must be "background" or "subject"');
+  }
+  const layer = only ? { only: only as ClipLayer } : {};
   const rawPreview = args['previewAt'];
   if (rawPreview !== undefined) {
     if (
@@ -125,12 +144,11 @@ export function parseClipRequest(args: Readonly<Record<string, unknown>>): ClipR
       );
     }
     const sorted = [...new Set(rawPreview.map((t) => Number(t.toFixed(3))))].sort((a, b) => a - b);
-    return { html, name, seconds, previewAt: sorted };
+    return { html, name, seconds, ...layer, previewAt: sorted };
   }
-  return { html, name, seconds };
+  return { html, name, seconds, ...layer };
 }
 
-/** Puts the project's own pictures into the page: it cannot open files itself. */
 function withProjectImages(html: string, assets: readonly MediaAssetRecord[]): string {
   const images = new Map<string, string>();
   let total = 0;
@@ -162,39 +180,101 @@ function withProjectImages(html: string, assets: readonly MediaAssetRecord[]): s
   });
 }
 
-/** Writes PNG frames into an H.264 file with the same colours the exporter works in. */
-async function encodeFrames(
+/** What Kator adds to a page that names it. The page is kept without it. */
+function pageScripts(html: string): string[] {
+  return [
+    pageFontScript(html),
+    sceneKitScript(html),
+    sculptKitScript(html),
+    inkKitScript(html),
+  ].filter((script) => script !== null);
+}
+
+interface Encoder {
+  /** Takes the next PNG, and waits while the encoder is busy. */
+  write(png: Buffer): Promise<void>;
+  /** Waits for the finished file. */
+  finish(): Promise<void>;
+  /** Ends it, whether or not it finished. */
+  stop(): void;
+}
+
+/**
+ * The pictures of a subject alone, worked out from three of each frame: the whole scene, the scene
+ * without the subject, and the subject on nothing. What the subject adds to the scene is the
+ * difference, so its glow, its shadow and the film look over it are kept, and put back over the same
+ * background it gives the whole scene again. Colours go on a little past the edge, on grey, because
+ * video stores colour for blocks of four pixels; without that a dark line would surround it. The three pictures of a frame are given one time.
+ */
+const CUT_OUT = [
+  '[0:v]scale,format=gbrap,split=3[a][b][c]',
+  "[a]select='eq(mod(n,3),0)',setpts=N,format=gbrp[film]",
+  "[b]select='eq(mod(n,3),1)',setpts=N,format=gbrp,split[under][under2]",
+  "[c]select='eq(mod(n,3),2)',setpts=N,alphaextract,format=gray,split[alpha][alpha2]",
+  '[alpha2]format=gbrp[cover]',
+  '[under2]lutrgb=r=0:g=0:b=0[black]',
+  '[under][black][cover]maskedmerge[behind]',
+  '[film][behind]blend=all_mode=subtract[added]',
+  '[alpha]split[alpha1][alpha3]',
+  '[added][alpha1]alphamerge,format=gbrap,split=3[sharp][soft][size]',
+  '[sharp]unpremultiply=inplace=1[subject]',
+  "[soft]gblur=sigma=3:steps=2,unpremultiply=inplace=1,lutrgb=a='min(maxval,val*12)'[edge]",
+  '[size]lutrgb=r=128:g=128:b=128:a=maxval[grey]',
+  '[grey][edge]overlay=format=gbrp[wide]',
+  '[wide][subject]overlay=format=gbrp,format=gbrp[colour]',
+  '[colour][alpha3]alphamerge',
+].join(';');
+
+/**
+ * Writes PNG frames into a video with the same colours the exporter works in: H.264, or VP9 with
+ * transparency for a `subject`, whose frames come as three pictures each (see `CUT_OUT`).
+ */
+function openEncoder(
   target: string,
   timebase: ProjectMetadata['defaultTimebase'],
   size: { readonly width: number; readonly height: number },
-  frames: (write: (png: Buffer) => Promise<void>) => Promise<void>,
-): Promise<void> {
+  subject = false,
+): Encoder {
   const colour = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'];
   const rate = `${String(timebase.rateNumerator)}/${String(timebase.rateDenominator)}`;
-  const gop = String(Math.max(1, Math.round(timebase.rateNumerator / timebase.rateDenominator)));
+  const second = Math.max(1, Math.round(timebase.rateNumerator / timebase.rateDenominator));
+  const scale = `scale=${String(size.width)}:${String(size.height)}:out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int`;
   const child = spawn(
     resolveRuntimeTool('ffmpeg'),
     [
-      ...['-v', 'error', '-y', '-f', 'image2pipe', '-framerate', rate, '-c:v', 'png'],
-      ...['-i', 'pipe:0', '-an', '-map_metadata', '-1', '-fflags', '+bitexact'],
-      '-vf',
-      `scale=${String(size.width)}:${String(size.height)}:out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p`,
+      // Chrome leaves the alpha channel out of an opaque picture. The `scale` in front of `CUT_OUT`
+      // takes both kinds; by default FFmpeg would begin anew at each change.
       ...[
+        '-v',
+        'error',
+        '-y',
+        ...(subject ? ['-reinit_filter', '0'] : []),
+        '-f',
+        'image2pipe',
+        '-framerate',
+        rate,
         '-c:v',
-        'libx264',
-        '-preset',
-        'medium',
-        '-crf',
-        '14',
-        '-g',
-        gop,
-        '-bf',
-        '0',
-        ...colour,
-        '-color_range',
-        'tv',
+        'png',
       ],
-      ...['-movflags', '+faststart', '-f', 'mp4', target],
+      ...['-i', 'pipe:0', '-an', '-map_metadata', '-1', '-fflags', '+bitexact'],
+      ...(subject
+        ? [
+            '-filter_complex',
+            `${CUT_OUT},${scale},format=yuva420p[out]`,
+            ...['-map', '[out]', '-r', rate, '-flags:v', '+bitexact'],
+            ...['-c:v', 'libvpx-vp9', '-crf', '16', '-b:v', '0', '-deadline', 'realtime'],
+            // Alternate reference frames and transparency do not go together.
+            ...['-cpu-used', '7', '-row-mt', '1', '-tile-columns', '2', '-auto-alt-ref', '0'],
+            // A player decodes two pictures for each frame, so jumps need a near key frame.
+            ...['-g', String(Math.max(1, Math.round(second / 2)))],
+          ]
+        : [
+            ...['-vf', `${scale},format=yuv420p`, '-c:v', 'libx264', '-preset', 'medium'],
+            ...['-crf', '14', '-g', String(second), '-bf', '0'],
+          ]),
+      ...[...colour, '-color_range', 'tv'],
+      ...(subject ? ['-f', 'webm'] : ['-movflags', '+faststart', '-f', 'mp4']),
+      target,
     ],
     { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true },
   );
@@ -206,19 +286,25 @@ async function encodeFrames(
   });
   done.catch(() => undefined);
   input.on('error', () => undefined);
-  try {
-    await frames(async (png) => {
+  return {
+    write: async (png) => {
       if (!input.write(png)) await Promise.race([once(input, 'drain'), done]);
-    });
-    input.end();
-    await done;
-  } finally {
-    if (child.exitCode === null) child.kill('SIGKILL');
-  }
+    },
+    finish: async () => {
+      input.end();
+      await done;
+    },
+    stop: () => {
+      if (child.exitCode === null) child.kill('SIGKILL');
+    },
+  };
 }
 
 interface MadeClip {
-  readonly mediaId: string;
+  /** The whole scene, or all of it but the subject when the page marks one. */
+  readonly mediaId?: string;
+  /** The subject alone, on nothing, for a track above. */
+  readonly subjectMediaId?: string;
   readonly name: string;
   readonly seconds: number;
   readonly sourceOutTicks: string;
@@ -343,7 +429,10 @@ export class GeneratedClipMaker {
     const html = withProjectImages(request.html, metadata.assets);
     const jobId = createHash('sha256')
       .update(
-        JSON.stringify([mediaDir, html, request.seconds, request.name, width, height, timebase]),
+        JSON.stringify([
+          ...[mediaDir, html, request.seconds, request.name, width, height, timebase],
+          request.only ?? '',
+        ]),
       )
       .digest('hex')
       .slice(0, 16);
@@ -401,7 +490,7 @@ export class GeneratedClipMaker {
           height,
           scale,
           signal,
-          fontScript: pageFontScript(request.html),
+          scripts: pageScripts(request.html),
         },
         async (page) => {
           for (let index = 0; index < previewAt.length; index += 1) {
@@ -486,33 +575,86 @@ export class GeneratedClipMaker {
     const size = { width: even(width), height: even(height) };
     const startPerf = performance.now();
     try {
-      const target = path.join(work, 'clip.mp4');
+      const scenePath = path.join(work, 'clip.mp4');
+      const subjectPath = path.join(work, 'subject.webm');
       const pictures = new Set<string>();
       let notes: readonly string[] = [];
-      await encodeFrames(target, timebase, size, (write) =>
+      let scene: Encoder | undefined;
+      let subject: Encoder | undefined;
+      // Each layer has a browser of its own, which goes through the same page in step: pictures
+      // take most of the time, and one browser takes only one at once.
+      const open = <T>(use: (page: ClipPage) => Promise<T>) =>
         withClipPage(
           {
             ...{ html: input.html, executable: input.executable, width, height, scale, signal },
             // Looked for in the page as it was written, not in the data of its pictures.
-            fontScript: pageFontScript(request.html),
+            scripts: pageScripts(request.html),
           },
-          async (page) => {
-            for (let index = 0; index < frames; index += 1) {
-              const ms = (index * 1000 * timebase.rateDenominator) / timebase.rateNumerator;
-              const png = await page.frame(ms);
-              if (pictures.size < 2) pictures.add(createHash('sha1').update(png).digest('hex'));
-              await write(png);
-              progress((index + 1) / frames);
-            }
-            notes = page.messages();
-          },
-        ),
-      );
-      const hash = await sha256FileAsync(target);
-      const kept = clipFile(mediaDir, hash, '.mp4');
-      fs.writeFileSync(clipFile(mediaDir, hash, '.html'), request.html, { mode: 0o600 });
-      fs.writeFileSync(clipFile(mediaDir, hash, '.txt'), request.name, { mode: 0o600 });
-      if (!fs.existsSync(kept)) fs.renameSync(target, kept);
+          use,
+        );
+      const draw = async (
+        film: ClipPage,
+        layers?: { readonly under: ClipPage; readonly alone?: ClipPage },
+      ) => {
+        for (let index = 0; index < frames; index += 1) {
+          const ms = (index * 1000 * timebase.rateDenominator) / timebase.rateNumerator;
+          const layer = async (page: ClipPage | undefined, name: ClipLayer) => {
+            if (!page) return undefined;
+            const shot = await page.frame(ms);
+            return index === 0 ? ((await page.show(name)) ?? shot) : shot;
+          };
+          const [whole, under, alone] = await Promise.all([
+            // Its first frame was drawn to look for a subject.
+            index === 0 ? first : layers?.alone || !layers ? film.frame(ms) : undefined,
+            layer(layers?.under, 'background'),
+            layer(layers?.alone, 'subject'),
+          ]);
+          const seen = whole ?? under!;
+          if (pictures.size < 2) pictures.add(createHash('sha1').update(seen).digest('hex'));
+          await scene?.write(under ?? seen);
+          if (subject && whole && under && alone) {
+            for (const png of [whole, under, alone]) await subject.write(png);
+          }
+          progress((index + 1) / frames);
+        }
+        notes = film.messages();
+      };
+      let first: Buffer | undefined;
+      try {
+        await open(async (film) => {
+          first = await film.frame(0);
+          const layered = await film.hasSubject();
+          if (request.only && !layered) {
+            throw refuse(
+              'This page marks no subject, so it has no layers. Mark it with data-layer="subject"',
+            );
+          }
+          if (request.only !== 'subject') scene = openEncoder(scenePath, timebase, size);
+          if (!layered) return draw(film);
+          if (request.only === 'background') return open((under) => draw(film, { under }));
+          subject = openEncoder(subjectPath, timebase, size, true);
+          return open((under) => open((alone) => draw(film, { under, alone })));
+        });
+        await Promise.all([scene?.finish(), subject?.finish()]);
+      } finally {
+        scene?.stop();
+        subject?.stop();
+      }
+      const keep = async (file: string, extension: string, name: string) => {
+        const hash = await sha256FileAsync(file);
+        const kept = clipFile(mediaDir, hash, extension);
+        fs.writeFileSync(clipFile(mediaDir, hash, '.html'), request.html, { mode: 0o600 });
+        fs.writeFileSync(clipFile(mediaDir, hash, '.txt'), name, { mode: 0o600 });
+        if (!fs.existsSync(kept)) fs.renameSync(file, kept);
+        return `made-${hash}`;
+      };
+      const layered = Boolean(subject) || Boolean(request.only);
+      const label = (layer: string) =>
+        layered ? clipName(`${request.name.slice(0, 66)} (${layer})`) : request.name;
+      const made = {
+        ...(scene ? { mediaId: await keep(scenePath, '.mp4', label('background')) } : {}),
+        ...(subject ? { subjectMediaId: await keep(subjectPath, '.webm', label('subject')) } : {}),
+      };
       const still =
         frames > 1 && pictures.size === 1 ? ['Nothing moves: every frame is the same'] : [];
       this.onDiagnostic?.({
@@ -523,7 +665,7 @@ export class GeneratedClipMaker {
         durationMs: Math.max(0, Math.round(performance.now() - startPerf)),
       });
       return {
-        mediaId: `made-${hash}`,
+        ...made,
         name: request.name,
         seconds: (frames * timebase.rateDenominator) / timebase.rateNumerator,
         sourceOutTicks: String(frames),

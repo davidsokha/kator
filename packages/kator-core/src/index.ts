@@ -149,6 +149,8 @@ export {
   MAX_FREE_TITLE_CHARS,
   TITLE_TEXT_MOTIONS,
   freeTitleTextProblem,
+  freeTitleWeights,
+  nearestFreeTitleWeight,
   isTitleTextMotion,
   titleEntrance,
   titleEntranceSheet,

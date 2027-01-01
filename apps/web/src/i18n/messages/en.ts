@@ -1054,6 +1054,8 @@ export const EN_MESSAGES = {
   'template.free.font': 'Font',
   'template.free.font.sans': 'Sans',
   'template.free.font.serif': 'Serif',
+  'template.free.font.display': 'Display',
+  'template.free.font.editorial': 'Editorial',
   'template.free.weight': 'Weight',
   'template.free.weight.regular': 'Regular',
   'template.free.weight.bold': 'Bold',

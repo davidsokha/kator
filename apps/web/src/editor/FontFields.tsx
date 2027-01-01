@@ -1,4 +1,10 @@
-import { FREE_TITLE_FONTS, FREE_TITLE_WEIGHTS, type FreeTitleProps } from '@kator/core';
+import {
+  FREE_TITLE_FONTS,
+  FREE_TITLE_WEIGHTS,
+  freeTitleWeights,
+  nearestFreeTitleWeight,
+  type FreeTitleProps,
+} from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { Segmented } from '../ui/primitives.js';
 
@@ -27,12 +33,8 @@ export function FontFields({
             value,
             label: t(`template.free.font.${value}`),
           }))}
-          // The serif font has no heavy weight.
           onChange={(next) =>
-            onChange({
-              font: next,
-              weight: next === 'serif' && weight === 'heavy' ? 'bold' : weight,
-            })
+            onChange({ font: next, weight: nearestFreeTitleWeight(next, weight) })
           }
         />
       </div>
@@ -45,7 +47,7 @@ export function FontFields({
           options={FREE_TITLE_WEIGHTS.map((value) => ({
             value,
             label: t(`template.free.weight.${value}`),
-            disabled: value === 'heavy' && font === 'serif',
+            disabled: !freeTitleWeights(font).includes(value),
           }))}
           onChange={(next) => onChange({ font, weight: next })}
         />

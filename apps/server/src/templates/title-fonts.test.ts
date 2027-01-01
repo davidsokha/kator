@@ -17,6 +17,10 @@ const FONTS = [
   ['sans-heavy', 'Inter-ExtraBold.ttf', 'Inter ExtraBold', false, false],
   ['serif-regular', 'NotoSerif-Regular.ttf', 'Noto Serif', false, false],
   ['serif-bold', 'NotoSerif-Bold.ttf', 'Noto Serif', true, false],
+  ['display', 'Anton-Regular.ttf', 'Anton', false, false],
+  // Variable fonts: titles are drawn with their default weight, 400.
+  ['editorial', 'PlayfairDisplay-Variable.ttf', 'Playfair Display', false, false],
+  ['editorial-italic', 'PlayfairDisplay-Italic-Variable.ttf', 'Playfair Display', false, false],
   ['khmer-sans-regular', 'NotoSansKhmer-Regular.ttf', 'Noto Sans Khmer', false, true],
   ['khmer-sans-bold', 'NotoSansKhmer-Bold.ttf', 'Noto Sans Khmer', true, true],
   ['khmer-serif-regular', 'NotoSerifKhmer-Regular.ttf', 'Noto Serif Khmer', false, true],
@@ -31,6 +35,12 @@ function rows(values: readonly number[], indent: string): string {
   return out.join('\n');
 }
 
+/** Characters a display font may lack. A title that needs one is refused in that font. */
+const MAY_LACK: Readonly<Record<string, readonly string[]>> = {
+  editorial: ['µ'],
+  'editorial-italic': ['µ'],
+};
+
 /** The core data module as it must read for the bundled fonts. */
 function expectedData(): string {
   const latin = TEMPLATE_FONT.advances.filter((_, index) => index % 2 === 0);
@@ -39,10 +49,15 @@ function expectedData(): string {
   const metrics = FONTS.map(([, file]) =>
     readFontMetrics(fs.readFileSync(new URL(file, FONT_DIR))),
   );
+  const lacks = (key: string, code: number) =>
+    MAY_LACK[key]?.includes(String.fromCodePoint(code)) ?? false;
   // A character counts only when every font of its script draws it, so no style loses letters.
   const covered = (codes: readonly number[], isKhmer: boolean) =>
     codes.filter((code) =>
-      metrics.every((m, index) => FONTS[index]![4] !== isKhmer || m.advances.has(code)),
+      metrics.every((m, index) => {
+        const [key, , , , khmerFont] = FONTS[index]!;
+        return khmerFont !== isKhmer || m.advances.has(code) || lacks(key, code);
+      }),
     );
   const latinCodes = covered(latin, false);
   const khmerCodes = covered(khmer, true);
@@ -62,7 +77,7 @@ function expectedData(): string {
     descender: ${String(m.descender)},
     advances: [
 ${rows(
-  (isKhmer ? khmerCodes : latinCodes).map((code) => m.advances.get(code)!),
+  (isKhmer ? khmerCodes : latinCodes).map((code) => m.advances.get(code) ?? 0),
   '      ',
 )}
     ] as readonly number[],
@@ -95,7 +110,13 @@ describe('title fonts', () => {
   });
 
   it('come with their licences', () => {
-    for (const name of ['Inter-OFL.txt', 'NotoSerif-OFL.txt', 'NotoSansKhmer-OFL.txt']) {
+    for (const name of [
+      'Inter-OFL.txt',
+      'NotoSerif-OFL.txt',
+      'NotoSansKhmer-OFL.txt',
+      'Anton-OFL.txt',
+      'PlayfairDisplay-OFL.txt',
+    ]) {
       expect(fs.readFileSync(new URL(name, FONT_DIR), 'utf8')).toContain(
         'SIL Open Font License, Version 1.1',
       );

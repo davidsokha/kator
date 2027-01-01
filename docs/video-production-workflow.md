@@ -5,13 +5,15 @@
 
 ## Stages
 
-1. **Audit & Setup** — Read `get_project_summary` and `get_capabilities`. Install missing Local AI packages (`clip-browser`, `kokoro-82m`, `voxpocket-v6.3`) with `install_local_model` in chat when needed. Set stage dimensions with `setStage` unless the user already chose a shape.
-2. **Voice First** — Write a tight script with a 2-second hook (~2.2 words/s) and generate all lines in one `make_speech` call. Size every visual beat from returned `sourceOutTicks` with `>= 0.25s` breathing room between lines.
-3. **Locked Visual System & Hero Preview** — Write one reusable 1–2 KB CSS/SVG style block and paste it verbatim into every `make_clip` page. Preview Scene 1 first with `make_clip(..., previewAt: [0.2, 2.5, 4.5])` (~2 s still contact sheet, no video saved) before committing to full 30 fps renders.
-4. **Time Budget & Visual Variety** — Default to 5–6 scenes and at most 2 clip re-renders so QA finishes inside the turn limit. Mix animated SVG, user media, and clean type-only beats; avoid repetitive `01 / 06` counter pills and stacked primitive ovals.
-5. **Transition-Tail Rule** — For any cut using a transition of length `T` (e.g. `0.5s`), render the outgoing `make_clip` at `beat + T` seconds with motion alive through the tail, and insert it with `sourceOut = beat`. The spare tail absorbs the transition so narration timing never shifts.
-6. **Two-Pass Assembly** — Stage footage, narration (`duckOthers: true`), and SFX/music bed first (`propose_revision`, `mode: "replace"`). Then append native `free_text` titles, `setCaptions`, and `setTransition` (`mode: "add"`). Keep headlines non-redundant with captions and clear of caption bands and edge safe zones.
-7. **Deterministic Lint & Visual/Audio QA** — Inspect hero, mid-scene, and transition frames with `get_edit_frames`, resolve any `lintEdit` warnings (`TITLE_CAPTION_OVERLAP`, `TEXT_OUTSIDE_SAFE_ZONE`, `TITLE_TOO_BRIEF`, `MIXED_FONT_FAMILIES`, `SPEECH_CUT_OFF`, `SPEECH_OVERLAPS`), call `listen_to_edit` if available, and call `export_sequence` last only when the user requested an MP4.
+1. **Setup** — Read `get_project_summary` and `get_capabilities`. Install missing Local AI packages with `install_local_model` in chat when needed. Set the stage unless the user already chose a shape.
+2. **Story, then storyboard** — Before anything is drawn or spoken, the agent writes the story in one sentence with a "but" and a "so", then the script, and edits it (topic `story`). It sketches all shots as rough shapes on one sheet (topic `storyboard`, `make_clip` with `previewAt`) and repairs the order and the weakest shot there. Each shot is then drawn as two clips, background and subject, on two tracks, so that either can be changed alone ([generated clips](generated-clips.md#background-and-subject-as-two-clips)). The look follows: one palette with its light source and one type pairing (topics `look`, `svg_scene`, `ink`).
+3. **Voice first** — Generate all lines in one `make_speech` call (~2.2 words/s, hook in 2 seconds). Size every beat from `sourceOutTicks` with `>= 0.25s` between lines.
+4. **2D unless 3D is asked for** — Films are drawn as flat 2D illustration with `kit.ink` (topic `ink`): bold shapes, few colours, sprayed shading. When the user asks for 3D animation, subjects are built with `kit.sculpt` (topic `sculpt`) from limbs and balls in three dimensions, which Kator lights, shades and covers with skin or fur. The agent does not choose 3D by itself. The user's own media comes first.
+5. **Shots** — Cropped, lit from one side, layered in depth, with a moving camera from the scene kit. Preview every scene with `previewAt` and redo one that could pass for a template.
+6. **Time budget** — 20–35 seconds in 5–7 shots by default, and at most 2 clip re-renders. 30 seconds of layered 1080p scenes take about 6 minutes to draw.
+7. **Transition-tail rule** — Hard cuts by default. For a transition of `T` seconds render the outgoing clip at `beat + T` and insert it with `sourceOut = beat`.
+8. **Two-pass assembly** — Footage, narration and sound first (`mode: "replace"`), then native titles, captions and transitions (`mode: "add"`). Titles only on 2–4 key shots, placed where the shot leaves room.
+9. **QA** — Inspect the hook, each shot and each transition with `get_edit_frames`, resolve `lintEdit` warnings, call `listen_to_edit` if available, and `export_sequence` last only when the user requested an MP4.
 
 ## Preset-Tailored Workflows
 
@@ -22,6 +24,6 @@ When starting on an empty timeline, `buildCreationPlaybook(prompt)` detects matc
 | `chaotic_vlog` | 9:16 | 1.5–3s hard jump cuts, silence trimming, alternating punch-in zoom, snappy location callouts + energetic captions + SFX pops |
 | `logo_reveal` | 16:9 | Skip narration unless asked; 1 hero `make_clip` SVG (verified via `previewAt`) with entrance, light sweep, 2s hold, native tagline, single SFX sting |
 | `walkthrough` | 16:9 | Calm 4–6 chapter flow driven by narration, 0.5s cross-dissolves with transition tails, left-aligned lower-third chapter labels |
-| `science_concept` | 16:9 | Voice-first 5–6 animated SVG diagrams sharing one verbatim 1–2 KB CSS/SVG style block, `previewAt` check on Scene 1, non-redundant data callouts |
+| `science_concept` | 16:9 | Voice-first 5–6 animated SVG diagrams sharing one palette and `kit.scene` look, `previewAt` check on every scene, non-redundant data callouts |
 | `product_showcase` | 1:1 | Tight 20s 5-beat arc (hero hook, 3 feature beats, CTA), centered square balance, high-contrast 2–4 word feature cards, 0.25–0.35s cuts/wipes |
 | `montage` | 9:16 | Beat-first editing via `find_beats`, 1.5–3s rhythmic cuts, warm cohesive framing + gentle zoom keyframes, minimal opening title card only |

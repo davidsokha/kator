@@ -9,7 +9,7 @@ import type { MediaItemView, StageSize, TimelineClipView } from './workspace-sto
 
 export interface ShapeTextInput {
   readonly text: string;
-  readonly font: 'sans' | 'serif';
+  readonly font: NonNullable<ClipShape['font']>;
   readonly weight: 'regular' | 'bold' | 'heavy';
 }
 

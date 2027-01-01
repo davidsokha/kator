@@ -10,6 +10,17 @@ const PAGE_URL = 'http://clip.invalid/';
 const LOAD_TIMEOUT_MS = 20_000;
 const FRAME_TIMEOUT_MS = 20_000;
 const MAX_MESSAGES = 8;
+
+/** What a page marks with this is drawn as a clip of its own, apart from the background. */
+const SUBJECT = '[data-layer="subject"]';
+/** Shows one layer of a page. A part that the page itself hides stays hidden. */
+const LAYER_STYLE = `
+html[data-kator-layer="background"] :is(${SUBJECT},${SUBJECT} *){visibility:hidden!important}
+html[data-kator-layer="subject"],html[data-kator-layer="subject"] body{background:transparent!important}
+html[data-kator-layer="subject"]::before,html[data-kator-layer="subject"]::after,
+html[data-kator-layer="subject"] body::before,html[data-kator-layer="subject"] body::after,
+html[data-kator-layer="subject"] body *:not(${SUBJECT},${SUBJECT} *){visibility:hidden!important}
+:where(${SUBJECT}){visibility:visible}`;
 const MAX_REPLY_BYTES = 128 * 1024 * 1024;
 
 /** Second fence behind the refused requests: the page may only use what it carries itself. */
@@ -169,6 +180,13 @@ class Connection {
 export interface ClipPage {
   /** The page as it is at `ms`, as PNG. Times must not go back. */
   frame(ms: number): Promise<Buffer>;
+  /**
+   * From now on shows one layer: everything without the subject, or the subject alone on nothing.
+   * Returns the last frame that way, or null for a page that marks no subject.
+   */
+  show(layer: 'background' | 'subject'): Promise<Buffer | null>;
+  /** Whether the page marks a subject, as it is at the last frame. */
+  hasSubject(): Promise<boolean>;
   /** Errors the page reported, for whoever wrote it. */
   messages(): readonly string[];
 }
@@ -181,8 +199,8 @@ export async function withClipPage<T>(
   input: {
     readonly executable: string;
     readonly html: string;
-    /** Runs in the page before its own scripts, to give it Kator's fonts. */
-    readonly fontScript?: string | null | undefined;
+    /** Run in the page before its own scripts, to give it Kator's fonts and scene kit. */
+    readonly scripts?: readonly string[] | undefined;
     readonly width: number;
     readonly height: number;
     /** Below 1 to draw a large page with fewer pixels. */
@@ -300,9 +318,9 @@ export async function withClipPage<T>(
       }),
       send('Emulation.setTimezoneOverride', { timezoneId: 'UTC' }),
       send('Page.addScriptToEvaluateOnNewDocument', { source: PAGE_CLOCK_SCRIPT }),
-      ...(input.fontScript
-        ? [send('Page.addScriptToEvaluateOnNewDocument', { source: input.fontScript })]
-        : []),
+      ...(input.scripts ?? []).map((source) =>
+        send('Page.addScriptToEvaluateOnNewDocument', { source }),
+      ),
     ]);
 
     let timer: NodeJS.Timeout | undefined;
@@ -321,29 +339,51 @@ export async function withClipPage<T>(
       clearTimeout(timer);
     }
     const evaluate = async (expression: string) => {
-      const result = await send(
+      const reply = await send(
         'Runtime.evaluate',
-        { expression, awaitPromise: true },
+        { expression, awaitPromise: true, returnByValue: true },
         FRAME_TIMEOUT_MS,
       );
-      const thrown = result['exceptionDetails'] as
+      const thrown = reply['exceptionDetails'] as
         { text?: string; exception?: { description?: string } } | undefined;
       if (thrown) {
         const text = thrown.exception?.description ?? thrown.text ?? 'unknown error';
         throw new ClipPageError('page', `The page failed: ${text.slice(0, 400)}`);
       }
+      return (reply['result'] as { value?: unknown } | undefined)?.value;
     };
+    const shoot = async () => {
+      const shot = await send(
+        'Page.captureScreenshot',
+        { format: 'png', optimizeForSpeed: true },
+        FRAME_TIMEOUT_MS,
+      );
+      return Buffer.from(String(shot['data']), 'base64');
+    };
+    const hasSubject = async () =>
+      (await evaluate(`document.querySelector(${JSON.stringify(SUBJECT)}) !== null`)) === true;
     await evaluate('document.fonts.ready.then(() => undefined)');
 
     return await use({
       frame: async (ms) => {
         await evaluate(`window.__katorFrame(${String(ms)})`);
-        const shot = await send(
-          'Page.captureScreenshot',
-          { format: 'png', optimizeForSpeed: true },
-          FRAME_TIMEOUT_MS,
-        );
-        return Buffer.from(String(shot['data']), 'base64');
+        return shoot();
+      },
+      hasSubject,
+      show: async (layer) => {
+        if (!(await hasSubject())) return null;
+        await evaluate(`(() => {
+          const style = document.createElement('style');
+          style.textContent = ${JSON.stringify(LAYER_STYLE)};
+          document.head.append(style);
+          document.documentElement.dataset.katorLayer = ${JSON.stringify(layer)};
+        })()`);
+        if (layer === 'subject') {
+          await send('Emulation.setDefaultBackgroundColorOverride', {
+            color: { r: 0, g: 0, b: 0, a: 0 },
+          });
+        }
+        return shoot();
       },
       messages: () => messages,
     });

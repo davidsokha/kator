@@ -78,6 +78,8 @@ describe('free-text drawing', () => {
       { text: `${KHMER}\nKator`, font: 'serif', x: 5, y: 10, align: 'left' },
       { text: 'WIDE', letterSpacing: 60, weight: 'heavy', x: 97, y: 95, align: 'right' },
       { text: KHMER, weight: 'regular', letterSpacing: 60 },
+      { text: 'GO', font: 'display', size: 30, x: 50, y: 50 },
+      { text: `Qui?\n${KHMER}`, font: 'editorial', size: 14, x: 5, y: 50, align: 'left' },
     ]) {
       const input = title(props);
       const { imagePath } = await media.ensureTemplateRaster(input);

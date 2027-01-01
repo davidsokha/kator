@@ -24,6 +24,7 @@ export interface ProbedMedia {
   readonly height: number;
   /** Videos only: whether the file has an audio stream. */
   readonly hasAudio?: boolean;
+  readonly transparent?: true;
   /** `matroska` when a `.mkv` file's container was confirmed. */
   readonly container?: 'matroska';
 }
@@ -95,6 +96,15 @@ export function streamRotation(stream: Record<string, unknown>): number {
   return 0;
 }
 
+/** WebM keeps the transparency of VP8 and VP9 beside the picture and says so only in a tag. */
+function streamIsTransparent(stream: Record<string, unknown>): boolean {
+  if (stream['codec_name'] !== 'vp9' && stream['codec_name'] !== 'vp8') return false;
+  const tags = (stream['tags'] ?? {}) as Record<string, unknown>;
+  return Object.entries(tags).some(
+    ([key, value]) => key.toLowerCase() === 'alpha_mode' && String(value) === '1',
+  );
+}
+
 export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | null {
   let report: {
     format?: { duration?: string; format_name?: string };
@@ -158,7 +168,11 @@ export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | nul
       ? (parseRate(primary['avg_frame_rate']) ?? parseRate(primary['r_frame_rate']))
       : { numerator: 1000, denominator: 1 };
   if (!rate) return null;
-  const ticks = Math.floor((seconds * rate.numerator) / rate.denominator);
+  const transparent = kind === 'video' && streamIsTransparent(primary);
+  // WebM counts in whole milliseconds, so the time and length of the last frame can together read one short.
+  const ticks = Math.floor(
+    ((seconds + (transparent ? 0.001 : 0)) * rate.numerator) / rate.denominator,
+  );
   if (ticks <= 0) return null;
   return {
     duration: createRationalTime(String(ticks), rate.numerator, rate.denominator),
@@ -166,6 +180,7 @@ export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | nul
     width,
     height,
     ...(kind === 'video' ? { hasAudio: audio !== undefined } : {}),
+    ...(transparent ? { transparent: true as const } : {}),
     ...(matroska ? { container: 'matroska' as const } : {}),
   };
 }
@@ -252,6 +267,7 @@ export function scanMediaFolder(mediaDir: string, madeMediaDir?: string): MediaF
         height: probed.height,
         readOnly: true,
         ...(probed.hasAudio === undefined ? {} : { hasAudio: probed.hasAudio }),
+        ...(probed.transparent ? { transparent: true as const } : {}),
         ...matroska,
       },
     });
@@ -307,6 +323,7 @@ export async function probeFileForImport(filePath: string): Promise<ProbedFile |
       height: probed.height,
       readOnly: true,
       ...(probed.hasAudio === undefined ? {} : { hasAudio: probed.hasAudio }),
+      ...(probed.transparent ? { transparent: true as const } : {}),
       ...matroska,
     },
   };

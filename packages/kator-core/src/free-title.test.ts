@@ -39,6 +39,19 @@ describe('free-text props', () => {
     });
   });
 
+  it('gives a headline font its only weight, and refuses a character it lacks', () => {
+    for (const font of ['display', 'editorial']) {
+      expect(normalize({ text: KHMER, font, weight: 'heavy' })).toMatchObject({
+        font,
+        weight: 'regular',
+      });
+    }
+    expect(normalize({ text: '5 µm', font: 'display' })).toMatchObject({ text: '5 µm' });
+    expect(() => normalize({ text: '5 µm', font: 'editorial' })).toThrow(/editorial font cannot/);
+    const width = (font: string) => layout({ text: 'Wide', font }).lines[0]!.width;
+    expect(width('display')).toBeLessThan(width('editorial'));
+  });
+
   it('refuses what it cannot draw or does not know', () => {
     const refusals: [Record<string, SafeScalar>, RegExp][] = [
       [{ text: ' \n ' }, /non-empty/],

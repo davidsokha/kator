@@ -987,7 +987,7 @@ export class ProjectManager {
         ...video.record,
         ...(kept?.name ? { displayName: kept.name } : {}),
         assetId: mediaId,
-        aliasPath: `assets/originals/${mediaId}.mp4`,
+        aliasPath: `assets/originals/${mediaId}${path.extname(video.record.locator)}`,
       });
     }
     return assets.length === metadata.assets.length ? metadata : { ...metadata, assets };

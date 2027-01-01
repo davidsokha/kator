@@ -17,8 +17,26 @@ import { CoreValidationError } from './timing.js';
  * preview and the export show the frames it drew.
  */
 
-export const FREE_TITLE_FONTS = ['sans', 'serif'] as const;
+export const FREE_TITLE_FONTS = ['sans', 'serif', 'display', 'editorial'] as const;
 export const FREE_TITLE_WEIGHTS = ['regular', 'bold', 'heavy'] as const;
+type FreeTitleFont = (typeof FREE_TITLE_FONTS)[number];
+type FreeTitleWeight = (typeof FREE_TITLE_WEIGHTS)[number];
+
+/** The weights a font has. The headline fonts, display and editorial, have one. */
+export function freeTitleWeights(font: FreeTitleFont): readonly FreeTitleWeight[] {
+  if (font === 'sans') return FREE_TITLE_WEIGHTS;
+  return font === 'serif' ? ['regular', 'bold'] : ['regular'];
+}
+
+/** The heaviest weight a font has that is not heavier than the one asked for. */
+export function nearestFreeTitleWeight(
+  font: FreeTitleFont,
+  weight: FreeTitleWeight,
+): FreeTitleWeight {
+  const weights = freeTitleWeights(font);
+  return weights.includes(weight) ? weight : weights.at(-1)!;
+}
+
 export const FREE_TITLE_ALIGNS = ['left', 'center', 'right'] as const;
 
 /** Entrances that bring the text in piece by piece, instead of moving the whole title. */
@@ -82,6 +100,9 @@ function fontKeys(style: Pick<FreeTitleProps, 'font' | 'weight'>): {
   readonly latin: TitleFontKey;
   readonly khmer: TitleFontKey;
 } {
+  // Khmer has no such faces; the nearest in character stand in.
+  if (style.font === 'display') return { latin: 'display', khmer: 'khmer-sans-bold' };
+  if (style.font === 'editorial') return { latin: 'editorial', khmer: 'khmer-serif-regular' };
   const regular = style.weight === 'regular';
   if (style.font === 'serif') {
     return regular
@@ -95,7 +116,8 @@ function fontKeys(style: Pick<FreeTitleProps, 'font' | 'weight'>): {
 }
 
 /** Explains why a free-text title cannot draw this text, or returns null when it can. */
-export function freeTitleTextProblem(text: string): string | null {
+export function freeTitleTextProblem(text: string, font: FreeTitleFont = 'sans'): string | null {
+  const { latin } = fontKeys({ font, weight: nearestFreeTitleWeight(font, 'bold') });
   // These three characters are styling syntax in the renderer.
   if (/[{}\\]/.test(text)) return 'A title cannot contain {, } or \\';
   for (const char of text) {
@@ -104,12 +126,18 @@ export function freeTitleTextProblem(text: string): string | null {
     if (!TITLE_FONTS['sans-bold'].advances.has(code)) {
       return `The title fonts cannot draw "${char}" (U+${code.toString(16).toUpperCase().padStart(4, '0')}). Titles support Khmer and Latin text`;
     }
+    if (!TITLE_FONTS[latin].advances.has(code)) {
+      return `The ${font} font cannot draw "${char}"; use the sans or serif font for this title`;
+    }
   }
   return null;
 }
 
 /** Trims lines and joins runs of spaces; line breaks are kept, because they are part of the design. */
-export function normalizeFreeTitleText(raw: SafeScalar | undefined): string {
+export function normalizeFreeTitleText(
+  raw: SafeScalar | undefined,
+  font: FreeTitleFont = 'sans',
+): string {
   if (typeof raw !== 'string')
     invalid('Template "free_text" requires non-empty string prop "text"');
   const text = raw
@@ -122,7 +150,7 @@ export function normalizeFreeTitleText(raw: SafeScalar | undefined): string {
   if ([...text].length > MAX_FREE_TITLE_CHARS) {
     invalid(`Template prop "text" is longer than ${String(MAX_FREE_TITLE_CHARS)} characters`);
   }
-  const problem = freeTitleTextProblem(text);
+  const problem = freeTitleTextProblem(text, font);
   if (problem) invalid(problem);
   return text;
 }
@@ -171,7 +199,7 @@ export function normalizeFreeTitleStyle(
   if (typeof shadow !== 'boolean') invalid('Template prop "shadow" must be true or false');
   return {
     font,
-    weight,
+    weight: nearestFreeTitleWeight(font, weight),
     size: percent(props, 'size'),
     x: percent(props, 'x'),
     y: percent(props, 'y'),

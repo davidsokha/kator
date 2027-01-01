@@ -12,11 +12,21 @@ import type { AgentMediaToolsHost } from '../agent/agent-media-tools.js';
 import { ScopedProjectToolRouter } from '../agent/tool-router.js';
 import { ProjectManager } from '../index.js';
 import { LocalModelManager } from '../local-models.js';
+import { buildCompositionRenderPlan, renderComposition } from '../media-export.js';
 import { canDownload } from '../model-download.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { clipBrowserPackage, clipBrowserSources } from './clip-browser.js';
 import { pageFontScript } from './clip-fonts.js';
 import { withClipPage } from './clip-page.js';
+import { inkKitScript } from './ink-kit.js';
+import { sceneKitScript } from './scene-kit.js';
+import { sculptKitScript } from './sculpt-kit.js';
+import {
+  BOARD_EXAMPLE,
+  INK_EXAMPLE,
+  SCENE_EXAMPLE,
+  SCULPT_EXAMPLE,
+} from '../agent/video-production-guide.js';
 import { GeneratedClipMaker, MAX_CLIP_PAGE_BYTES } from './generated-clips.js';
 
 /**
@@ -143,6 +153,19 @@ describe('the fonts of a page', () => {
       'Noto Sans Khmer 400',
       'Noto Sans Khmer 700',
     ]);
+  });
+});
+
+describe('the scene kit', () => {
+  it('is added only to a page that calls it, and is valid script', () => {
+    expect(sceneKitScript('<p>A first-aid kit. Small</p>')).toBeNull();
+    expect(sceneKitScript('<script>window.seek = (t) => {}</script>')).toBeNull();
+    const script = sceneKitScript('<script>kit.scene((t) => {})</script>')!;
+    expect(() => new Function(script)).not.toThrow();
+    expect(sculptKitScript('<script>kit.scene((t) => {})</script>')).toBeNull();
+    expect(() => new Function(sculptKitScript(SCULPT_EXAMPLE)!)).not.toThrow();
+    expect(inkKitScript(SCULPT_EXAMPLE)).toBeNull();
+    expect(() => new Function(inkKitScript(INK_EXAMPLE)!)).not.toThrow();
   });
 });
 
@@ -385,6 +408,9 @@ describe.skipIf(!BROWSER && !DOWNLOAD)('make_clip in the sandboxed browser', () 
       ['800 100px Inter', 'nnnn', widthOf('sans-heavy', 'nnnn')],
       ['400 100px Inter', 'nnnn', widthOf('sans-regular', 'nnnn')],
       ['700 100px "Noto Serif"', 'nnnn', widthOf('serif-bold', 'nnnn')],
+      ['400 100px Anton', 'nnnn', widthOf('display', 'nnnn')],
+      ['400 100px "Playfair Display"', 'nnnn', widthOf('editorial', 'nnnn')],
+      ['italic 400 100px "Playfair Display"', 'nnnn', widthOf('editorial-italic', 'nnnn')],
       ['700 100px Inter, "Noto Sans Khmer"', 'កខ', widthOf('khmer-sans-bold', 'កខ')],
       ['400 100px "Noto Serif Khmer"', 'កខ', widthOf('khmer-serif-regular', 'កខ')],
     ] as const;
@@ -401,7 +427,7 @@ describe.skipIf(!BROWSER && !DOWNLOAD)('make_clip in the sandboxed browser', () 
       }
     </script>`;
     const measure = (fontScript: string | null) =>
-      withClipPage({ ...box, html, fontScript }, async (page) => {
+      withClipPage({ ...box, html, scripts: fontScript ? [fontScript] : [] }, async (page) => {
         await page.frame(0);
         return page.messages();
       });
@@ -412,6 +438,187 @@ describe.skipIf(!BROWSER && !DOWNLOAD)('make_clip in the sandboxed browser', () 
     const made = await run('make_clip', { html, name: 'Words', seconds: 0.1 });
     expect(made['notes']).toEqual(['Nothing moves: every frame is the same']);
     expect(await run('get_clip_page', { mediaId: made['mediaId'] })).toMatchObject({ html });
+  }, 30_000);
+
+  it('makes the subject a clip of its own that goes back over the background unchanged', async () => {
+    const maker = new GeneratedClipMaker(undefined);
+    const { run, pm, root } = project(maker);
+    // A solid part, a half see-through one and light mixed with what is behind it.
+    const page = (ground: string) => `<style>html,body{margin:0;height:100%;background:${ground}}
+      div{position:absolute;height:60px;width:60px;top:20px}</style>
+      <div style="left:230px;background:#102030"></div>
+      <div data-layer="subject" id="s" style="left:20px;background:#d04020">
+        <div style="left:70px;top:0;background:rgba(255,255,255,.5)"></div>
+        <div style="left:140px;top:0;background:#404040;mix-blend-mode:plus-lighter"></div></div>
+      <script>window.seek=t=>{document.getElementById('s').style.top=20+t*60+'px'}</script>`;
+    const html = page('#2a6a9c');
+    const args = { html, name: 'Parts', seconds: 1 };
+    const made = await run('make_clip', args);
+    const [mediaId, subjectMediaId] = [String(made['mediaId']), String(made['subjectMediaId'])];
+    expect(made, JSON.stringify(made)).toMatchObject({ status: 'completed', sourceOutTicks: '30' });
+    expect(made).not.toHaveProperty('notes');
+    expect(await run('get_clip_page', { mediaId })).toEqual({ mediaId, html });
+    expect(await run('get_clip_page', { mediaId: subjectMediaId })).toEqual({
+      ...{ mediaId: subjectMediaId, layer: 'subject', html },
+    });
+
+    const put = (clipId: string, media: string, trackId: string, from = 0) => ({
+      ...{ kind: 'insertClip', clipId, mediaId: media, trackId },
+      ...{ at: f(0), sourceIn: f(from), sourceOut: f(30) },
+    });
+    const drawn = async (commands: readonly object[], name: string) => {
+      const proposal = await run('propose_revision', { summary: name, mode: 'replace', commands });
+      expect(proposal['status'], JSON.stringify(proposal['diff'])).toBe('reviewable');
+      const { activeRevision } = pm.readState().metadata;
+      await pm.approveProposal(String(proposal['proposalId']), activeRevision);
+      const { metadata, filmHtml } = pm.readState();
+      const plan = await buildCompositionRenderPlan(filmHtml, metadata);
+      const file = path.join(root, `${name}.mp4`);
+      await renderComposition(
+        plan,
+        file,
+        { videoEncoder: 'libx264' },
+        { signal: new AbortController().signal, onProgress: () => undefined },
+      );
+      return decodeRgbFrames(file);
+    };
+    const both = await drawn(
+      [
+        { kind: 'addTrack', trackId: 'v2', trackKind: 'video' },
+        put('ground', mediaId, 'v1'),
+        put('subject', subjectMediaId, 'v2'),
+      ],
+      'both',
+    );
+    expect(pm.readState().metadata.assets[1]).toMatchObject({ codec: 'vp9', transparent: true });
+    const near = (frames: Buffer, frame: number, x: number, colour: readonly number[]) => {
+      const top = 20 + frame * 2;
+      const found = averageBoxColour(frames, 320, 180, frame, 40, 40, x + 10, top + 10);
+      const off = Math.max(...found.map((value, n) => Math.abs(value - colour[n]!)));
+      expect(off, `${String(frame)} ${String(x)} ${String(found)}`).toBeLessThan(7);
+    };
+    const expected = [
+      ...[
+        { x: 20, colour: [208, 64, 32] },
+        { x: 90, colour: [148, 180, 205] },
+      ],
+      { x: 160, colour: [106, 170, 220] },
+    ];
+    for (const frame of [0, 14, 29]) {
+      for (const { x, colour } of expected) near(both, frame, x, colour);
+    }
+    // No dark line around the subject, where its colour meets another.
+    const at = (frames: Buffer, x: number) => averageBoxColour(frames, 320, 180, 0, 1, 20, x, 40);
+    for (const x of [18, 19, 20, 21]) expect(at(both, x)[0], String(x)).toBeGreaterThan(30);
+
+    // Cut at any frame, the subject does not slip.
+    for (const from of [1, 7, 11]) {
+      const cut = await drawn(
+        [
+          { kind: 'removeClip', clipId: 'ground' },
+          { kind: 'removeClip', clipId: 'subject' },
+          put('ground', mediaId, 'v1', from),
+          put('subject', subjectMediaId, 'v2', from),
+        ],
+        `cut${String(from)}`,
+      );
+      for (const frame of [0, 5, 29 - from]) {
+        const edge = averageBoxColour(cut, 320, 180, frame, 40, 2, 30, 20 + (frame + from) * 2);
+        const above = averageBoxColour(cut, 320, 180, frame, 40, 1, 30, 18 + (frame + from) * 2);
+        expect(edge[0], `${String(from)} ${String(frame)}`).toBeGreaterThan(170);
+        expect(above[0], `${String(from)} ${String(frame)}`).toBeLessThan(80);
+      }
+    }
+
+    // Another background under the same subject, made alone.
+    const other = await run('make_clip', { ...args, html: page('#9c6a2a'), only: 'background' });
+    expect(other).not.toHaveProperty('subjectMediaId');
+    await expect(
+      run('make_clip', { ...args, html: '<p>x', only: 'subject' }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION' });
+  }, 60_000);
+
+  it.each([
+    ['flat', SCENE_EXAMPLE],
+    ['storyboard', BOARD_EXAMPLE],
+    ['illustrated', INK_EXAMPLE],
+    ['sculpted', SCULPT_EXAMPLE],
+  ])(
+    'draws the %s example of the guide, the same way twice',
+    async (_kind, html) => {
+      const draw = () =>
+        withClipPage(
+          {
+            ...box,
+            ...{ width: 1080, height: 1920, scale: 0.1 },
+            html,
+            scripts: [sceneKitScript(html), sculptKitScript(html), inkKitScript(html)].filter(
+              (script) => script !== null,
+            ),
+          },
+          async (page) => ({
+            frames: [await page.frame(0), await page.frame(2500)],
+            notes: page.messages(),
+          }),
+        );
+      const [first, second] = await Promise.all([draw(), draw()]);
+      expect(first.notes).toEqual([]);
+      expect(first.frames[0]!.equals(first.frames[1]!)).toBe(false);
+      expect(first.frames.every((frame, i) => frame.equals(second.frames[i]!))).toBe(true);
+    },
+    30_000,
+  );
+
+  it('shades a ball from the side of the light, and refuses a place that is not a number', async () => {
+    const html = `<body style="margin:0;background:#000"><script>
+      const s = kit.sculpt({ light: [-1, 0, 0.2], rimPower: 0, scale: 1 });
+      const at = (x) => s.canvas.getContext('2d').getImageData(x, innerHeight / 2, 1, 1).data;
+      kit.scene(() => {
+        s.ball(innerWidth / 2, innerHeight / 2, 0, 40, { color: '#888' });
+        s.show();
+        const [left, right, out] = [at(innerWidth / 2 - 25), at(innerWidth / 2 + 25), at(innerWidth / 2 + 60)];
+        if (!(left[0] > right[0] + 60)) console.error('the light is on the wrong side');
+        if (out[3] !== 0) console.error('drawn outside the ball');
+        try { s.ball(NaN, 0, 0, 5); console.error('took NaN'); } catch {}
+      }, false);</script>`;
+    const notes = await withClipPage(
+      { ...box, html, scripts: [sceneKitScript(html)!, sculptKitScript(html)!] },
+      async (page) => {
+        await page.frame(0);
+        return page.messages();
+      },
+    );
+    expect(notes).toEqual([]);
+  }, 30_000);
+
+  it('bakes layers, moves the camera and brings words in, Khmer uncut', async () => {
+    const html = `<style>svg,canvas{position:fixed;inset:0;width:100%;height:100%}</style>
+      <svg class="still" data-depth="1"><rect width="100%" height="100%" fill="#00ff00"/></svg>
+      <h1 id="a">Two words</h1><h1 id="b">ខ្មែរ ល្អ</h1><script>
+      const check = (ok, what) => ok || console.error(what);
+      kit.bake('.still');
+      kit.scene((t) => {
+        kit.camera(t, [{ at: 0, zoom: 1 }, { at: 1, zoom: 2 }]);
+        kit.type('#a', t, { by: 'letter' });
+        kit.type('#b', t, { by: 'letter', from: 'blur' });
+        const canvas = document.querySelector('canvas.still');
+        const [, green] = canvas.getContext('2d').getImageData(9, 9, 1, 1).data;
+        check(green === 255, 'not baked');
+        if (t === 1) check(canvas.style.transform.includes('scale(2)'), canvas.style.transform);
+        check(a.textContent === 'Two words' && b.textContent === 'ខ្មែរ ល្អ', 'text changed');
+        check(a.querySelectorAll('span span').length === 8, 'letters');
+        check(b.querySelectorAll('span span').length === 2, 'Khmer was cut');
+      }, false);
+      </script>`;
+    const notes = await withClipPage(
+      { ...box, html, scripts: [sceneKitScript(html)!] },
+      async (page) => {
+        await page.frame(0);
+        await page.frame(1000);
+        return page.messages();
+      },
+    );
+    expect(notes).toEqual([]);
   }, 30_000);
 
   it('lets a long clip be waited for in several calls', async () => {
