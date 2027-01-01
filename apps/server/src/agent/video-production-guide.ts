@@ -32,7 +32,7 @@ export const COMPACT_CREATION_PLAYBOOK = `[Kator Video Production Playbook]
 Work as a director first: a short prompt is a topic, not a brief. What the user asked for always wins over this playbook.
 1. Setup: call get_project_summary and get_capabilities. Install a missing Local AI package you need with install_local_model first, in chat (clip-browser for make_clip, kokoro-82m for English voice, voxpocket-v6.3 for Khmer). setStage unless the user chose a shape.
 2. Story, before any tool draws or speaks: read get_production_guide topic "story" and write the one-sentence story, then the script; edit it by its checklist. Then read "storyboard" and sketch every shot on one board with make_clip previewAt; fix the order and the weakest shot there, where it costs seconds.
-3. Look: read "look", "svg_scene" (the kit) and "ink" ("sculpt" instead of "ink" for 3D). One palette with its light source, one type pairing.
+3. Look: read "look", "svg_scene" (the kit) and "ink" ("sculpt" instead of "ink" for 3D). One palette with its light source, whose ground changes colour at the turn; one type pairing.
 4. Voice first (when narrated): hook in the first 2 seconds, ~2.2 words/s, all lines in one make_speech call. Size scenes from the returned sourceOutTicks, >=0.25s between lines.
 5. Style: 2D illustration drawn with kit.ink (topic "ink") unless the user asks for 3D, in words such as "3D", "CGI", "Pixar style", "clay" or "realistic render". Only then sculpt subjects with kit.sculpt (topic "sculpt"). Never switch to 3D on your own or mix the two in one film; you may offer 3D in your closing reply. Use the user's own media when there is some.
 6. Shots, not clip art: crop in, light from one side, layer foreground, subject and background, and move a camera through them with the built-in kit (kit.scene, kit.camera, kit.bake). Never a whole mascot centred on a gradient, bobbing. Check every scene with make_clip previewAt (~2s, nothing saved); if a frame could pass for a template or an icon, redo it before rendering.
@@ -321,14 +321,14 @@ For each line write three ideas, then drop the first:
 ## 2. One row per shot
 | s | voice | size and angle | start → end | room for type | cut to next | sound |
 | --- | --- | --- | --- | --- | --- | --- |
-- **start → end:** something must be different at the end of every shot: a light goes out, a door opens, the small thing turns out large. A shot in which nothing changes is a slide: cut it or join it to another.
+- **start → end:** something must be different at the end of every shot: a light goes out, a door opens, the small thing turns out large. A shot in which nothing changes is a slide: cut it or join it to another. In a shot over 3s something new happens about every 2s (a part arrives, turns, opens or breaks); a slow camera or a blink alone does not count.
 - **size:** neighbours never share one. Macro, close, medium, wide, very wide, type only. Go close for a feeling, wide for loneliness or scale.
 - **composition:** subject left, right, low, high or cut by the frame; centred once at most, where it is meant to feel still or formal. Leave empty space on the side it looks or moves towards.
-- **length:** uneven. Quick while it tightens (1.5–2.5s), long on the turn and on the last picture (4–6s).
+- **length:** uneven. Quick while it tightens (1.5–2.5s), long on the turn (4–6s). The last picture ends at most 2s after the last word, unless something still happens in it.
 
 ## 3. What ties the film together
 - **One thing returns** and changes its meaning: a disc that is a moon, then an eye, then a heart. Put it in the first and in the last shot.
-- **Colour follows the story:** keep the palette, move its balance. Warm accent large at the hook, nearly gone at the low point, back at the payoff.
+- **Colour follows the story:** at the turn the ground itself changes, such as brown night to cold green or a red sky, and the light with it. Plan two or three grounds from one palette and name the ground of each shot in its row. Keep the accent and the grain, so that it is still one film. Warm accent large at the hook, nearly gone at the low point, back at the payoff.
 - **Direction:** what moves left to right goes on that way after the cut, until the turn breaks it.
 - **Cuts** join shapes or movements: round to round, falling to falling. One hard contrast (loud to silent, crowded to empty) at the turn.
 - **Sound:** one bed, two or three accents on cuts, and silence just before the payoff.
@@ -340,7 +340,7 @@ ${BOARD_EXAMPLE}
 \`\`\`
 Look at the sheet as a stranger:
 1. Cover the script. Is the story still clear? If not, change pictures, not words.
-2. Do two neighbours look alike? Change the size or the side of one.
+2. Do two neighbours look alike? Change the size or the side of one. Squint: if every frame is the same colour, give the turn another ground.
 3. Which frame is the one people remember? Give it the most time and work.
 4. Which frame is the weakest? Replace it now.
 
@@ -356,17 +356,17 @@ Then draw each shot properly, keeping its composition.`,
 - **Restraint.** Empty space on purpose. Remove anything that is only decoration: rings, sparkles, random dots, badges, glow on everything.
 
 ## 2. Colour
-Take it from a real scene (dusk window, deep water, sodium street light), not from a list of hues: a tinted near-black, one or two midtones from the same light, one small hot accent. Avoid default navy or slate gradients and purple-to-blue. Keep it through the film; one shot may break it.
+Take it from a real scene (dusk window, deep water, sodium street light), not from a list of hues: a tinted near-black, one or two midtones from the same light, one small hot accent. Avoid default navy or slate gradients and purple-to-blue. Use it through the film, but not the same ground in every shot: two or three grounds from it, changing where the story turns (topic \`storyboard\`).
 
 ## 3. Type
 Choose **one headline font and one text font** for the film:
 - **editorial** (Playfair Display): nature, history, culture, luxury. Size 11–16, letterSpacing -2, lineHeight 100, sentence case.
 - **display** (Anton): energy, numbers, sport, warnings. Size 16–30, letterSpacing 0, lineHeight 92, CAPITALS, 1–3 words.
 - **sans** heavy: product, tech. Size 10–16, letterSpacing -4, lineHeight 100.
-- Text beside it is sans regular or bold at 3.8–5; a small label can be CAPITALS with letterSpacing 12.
+- Text beside it is sans bold at 6–7.5, so that it reads on a phone at a glance. A label of one or two words can be CAPITALS with letterSpacing 8.
 - Khmer has no display faces: use sans or serif bold, lineHeight 150.
 
-Contrast of size is what reads as design: make the headline at least three times the label. Left-align as often as you centre; anchor type to an edge or to something in the picture. Break lines by sense. Colour type from the palette (a warm white, not FFFFFF). No card behind a title: make room in the shot, or use shadow: true. words_rise and lines_rise suit most titles; typewriter rarely.
+Contrast of size is what reads as design: make the headline about twice the label or more. Left-align as often as you centre; anchor type to an edge or to something in the picture. Break lines by sense. Colour type from the palette (a warm white, not FFFFFF). No card behind a title: make room in the shot, or use shadow: true. words_rise and lines_rise suit most titles; typewriter rarely.
 
 Captions stay quiet: \`cinema\` or \`outline\` for a premium film; pills only for a loud one.
 
@@ -495,7 +495,9 @@ Call \`get_edit_frames\` with 4–6 targeted timestamps:
 - **Opening hook** (~0.4s): immediate visual clarity, no half-formed pop-in.
 - **Mid-scene frames** (2–3 beats): verify subject contrast, negative space, and title/caption separation.
 - **Transition midpoint** (cut + 0.25s): no black dips, harsh borders, or ghosted layers.
-- **Outro** (duration - 0.5s): clean ending, readable call-to-action.
+- **Outro** (duration - 0.5s): clean ending, at most 2s after the last word.
+- **Long shots** (over 3s): one frame near the start and one near the end. If you have to search for the difference, shorten the shot or make something happen in it.
+- **Colour:** all shots side by side show more than one ground.
 
 Look at the frames side by side. Do two neighbours share a layout? Is a subject small and centred on a gradient? Is every title in the same place? Fix the weakest shot; that raises the film more than polishing the best one.
 
