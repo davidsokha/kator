@@ -178,6 +178,78 @@ export interface LocalAiHardware {
   readonly uses: HardwareInfo['uses'];
 }
 
+const SMBIOS_MEMORY_TYPE: Readonly<Record<number, string>> = {
+  20: 'DDR',
+  21: 'DDR2',
+  24: 'DDR3',
+  26: 'DDR4',
+  27: 'LPDDR',
+  28: 'LPDDR2',
+  29: 'LPDDR3',
+  30: 'LPDDR4',
+  34: 'DDR5',
+  35: 'LPDDR5',
+};
+
+const MEMORY_FORM_FACTOR: Readonly<Record<number, string>> = {
+  8: 'DIMM',
+  12: 'SODIMM',
+};
+
+interface MemoryDetails {
+  readonly type: string | null;
+  readonly speedMts: number | null;
+  readonly formFactor: string | null;
+  readonly slotsUsed: number | null;
+  readonly slotsTotal: number | null;
+}
+
+export function parseWindowsMemoryJson(output: string): MemoryDetails | null {
+  try {
+    const parsed = JSON.parse(output) as {
+      sticks?: unknown;
+      slotsTotal?: unknown;
+    };
+    const rawSticks = Array.isArray(parsed.sticks)
+      ? parsed.sticks
+      : parsed.sticks
+        ? [parsed.sticks]
+        : [];
+    const sticks = rawSticks.filter(
+      (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+    );
+    if (sticks.length === 0) return null;
+    const first = sticks[0]!;
+    const smbios = Number(first.SMBIOSMemoryType);
+    const speed = Number(first.ConfiguredClockSpeed || first.Speed);
+    const ff = Number(first.FormFactor);
+    const slotsTotal = Number(parsed.slotsTotal);
+    return {
+      type: SMBIOS_MEMORY_TYPE[smbios] ?? null,
+      speedMts: Number.isFinite(speed) && speed > 0 ? speed : null,
+      formFactor: MEMORY_FORM_FACTOR[ff] ?? null,
+      slotsUsed: sticks.length,
+      slotsTotal: Number.isFinite(slotsTotal) && slotsTotal > 0 ? slotsTotal : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readMemoryDetails(
+  platform: NodeJS.Platform,
+  run: RunCommand,
+): Promise<MemoryDetails | null> {
+  if (platform !== 'win32') return null;
+  const output = await run('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    '$s = @(Get-CimInstance Win32_PhysicalMemory | Select-Object SMBIOSMemoryType,ConfiguredClockSpeed,Speed,FormFactor); $a = (Get-CimInstance Win32_PhysicalMemoryArray | Measure-Object -Property MemoryDevices -Sum).Sum; @{ sticks = $s; slotsTotal = $a } | ConvertTo-Json -Compress',
+  ]);
+  return output === null ? null : parseWindowsMemoryJson(output);
+}
+
 export async function readHardware(options: {
   readonly storageDir: string;
   readonly localAi: LocalAiHardware;
@@ -186,19 +258,26 @@ export async function readHardware(options: {
   readonly run?: RunCommand;
 }): Promise<HardwareInfo> {
   const { platform = process.platform, run = runCommand, localAi } = options;
-  const [system, graphics, storage] = await Promise.all([
+  const [system, graphics, storage, memoryDetails] = await Promise.all([
     systemName(platform, run),
     readGraphics(platform, run, localAi.devices),
     readStorage(options.storageDir),
+    readMemoryDetails(platform, run),
   ]);
   const cpus = os.cpus();
+  const speedMhz = cpus[0]?.speed && cpus[0].speed > 0 ? cpus[0].speed : null;
   return {
     system,
     processor: {
       name: processorName(cpus[0]?.model),
       threads: cpus.length || os.availableParallelism(),
+      ...(speedMhz !== null ? { speedMhz } : {}),
     },
-    memory: { totalBytes: os.totalmem(), freeBytes: os.freemem() },
+    memory: {
+      totalBytes: os.totalmem(),
+      freeBytes: os.freemem(),
+      ...(memoryDetails ?? {}),
+    },
     graphics,
     storage,
     uses: localAi.uses,

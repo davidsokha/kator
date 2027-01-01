@@ -204,6 +204,20 @@
   margin-inline-end: calc(-1 * var(--kator-space-3));
 }
 
+.kator-settings-dialog > .kator-modal__header {
+  display: none;
+}
+
+.kator-settings__window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: var(--kator-header-height, 44px);
+  display: flex;
+  align-items: stretch;
+  padding-inline-end: var(--kator-space-3);
+}
+
 .kator-window-control {
   display: grid;
   place-items: center;
@@ -5153,14 +5167,6 @@
   background-color: var(--kator-surface-base);
 }
 
-.kator-settings-dialog .kator-modal__header {
-  position: absolute;
-  inset-block-start: calc(1.5 * var(--kator-space-4));
-  inset-inline-end: calc(1.5 * var(--kator-space-4));
-  z-index: 1;
-  padding: 0;
-}
-
 .kator-settings-dialog .kator-modal__body {
   padding: 0;
   overflow: hidden;
@@ -5174,28 +5180,98 @@
   min-height: 0;
 }
 
+.kator-settings__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.kator-settings__topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-3);
+  height: 44px;
+  padding: 0 var(--kator-space-3) 0 var(--kator-space-6);
+  border-bottom: 1px solid var(--kator-border-subtle);
+  flex: none;
+}
+
+.kator-settings__breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  font-size: var(--kator-size-large);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.kator-settings__breadcrumb-current {
+  font-weight: 600;
+  color: var(--kator-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kator-settings__topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+  flex: none;
+}
+
 .kator-settings__sidebar {
   display: flex;
   flex-direction: column;
-  gap: var(--kator-space-3);
   min-height: 0;
-  padding: calc(1.5 * var(--kator-space-4)) var(--kator-space-4) var(--kator-space-4);
-  overflow-y: auto;
+  padding: 0;
+  overflow: hidden;
   border-inline-end: 1px solid var(--kator-border-subtle);
   background-color: var(--kator-surface-subtle);
 }
 
 .kator-settings__search {
-  --kator-input-bg: var(--kator-surface-input);
-  --kator-input-border: var(--kator-border-subtle);
+  --kator-input-bg: transparent;
+  --kator-input-border: transparent;
+  position: relative;
+  display: flex;
+  align-items: center;
   flex: none;
+  height: 44px;
   margin: 0;
+  padding: 0 var(--kator-space-4);
+}
+
+.kator-settings__search .kator-search-field {
+  width: 100%;
+}
+
+.kator-settings__search-kbd {
+  position: absolute;
+  inset-inline-end: calc(var(--kator-space-4) + var(--kator-space-1));
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--kator-radius-sm);
+  background: var(--kator-surface-hover);
+  color: var(--kator-text-muted);
+  font-family: inherit;
+  font-size: var(--kator-size-micro);
 }
 
 .kator-settings__nav {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--kator-space-1);
+  min-height: 0;
+  padding: var(--kator-space-3) var(--kator-space-4) var(--kator-space-4);
+  overflow-y: auto;
 }
 
 .kator-settings__nav-group {
@@ -5267,7 +5343,9 @@
 }
 
 .kator-settings__links {
+  flex: none;
   margin-block-start: auto;
+  padding-top: var(--kator-space-2);
 }
 
 .kator-settings__link {
@@ -5320,7 +5398,6 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--kator-space-2);
-  padding-inline-end: calc(2 * var(--kator-space-4));
 }
 
 .kator-settings__section-title {
@@ -5691,6 +5768,18 @@
   gap: var(--kator-space-2);
 }
 
+.kator-hardware__meter {
+  margin-top: var(--kator-space-2);
+  max-width: 240px;
+}
+
+.kator-hardware__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  flex: none;
+}
+
 .kator-runtime__title-row,
 .kator-runtime__header-actions {
   display: flex;
@@ -5698,20 +5787,43 @@
   gap: var(--kator-space-2);
 }
 
+.kator-runtime__card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--kator-radius-lg);
+  background: transparent;
+  border: 1px solid var(--kator-border-subtle);
+  overflow: hidden;
+}
+
+.kator-runtime__card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--kator-space-3) var(--kator-space-4);
+  border-bottom: 1px solid var(--kator-border-subtle);
+}
+
+.kator-runtime__card-title {
+  font-size: var(--kator-size-base);
+  font-weight: 600;
+  color: var(--kator-text-primary);
+}
+
 .kator-runtime__kpis {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--kator-space-2);
+  gap: 1px;
+  background: var(--kator-border-subtle);
+  border-bottom: 1px solid var(--kator-border-subtle);
 }
 
 .kator-runtime__tile {
   display: flex;
   flex-direction: column;
   gap: var(--kator-space-1);
-  padding: var(--kator-space-3);
-  border-radius: var(--kator-radius-lg);
-  background: transparent;
-  border: 1px solid var(--kator-border-subtle);
+  padding: var(--kator-space-3) var(--kator-space-4);
+  background: var(--kator-surface-base);
 }
 
 .kator-runtime__tile--wide {
@@ -5721,11 +5833,10 @@
 .kator-runtime__history {
   display: flex;
   flex-direction: column;
-  gap: var(--kator-space-2);
-  padding: var(--kator-space-3);
-  border-radius: var(--kator-radius-lg);
-  background: transparent;
-  border: 1px solid var(--kator-border-subtle);
+  gap: var(--kator-space-3);
+  padding: var(--kator-space-3) var(--kator-space-4);
+  background: var(--kator-surface-base);
+  border-top: 1px solid var(--kator-border-subtle);
 }
 
 .kator-runtime__history-head {
@@ -5736,19 +5847,51 @@
   gap: var(--kator-space-2);
 }
 
-.kator-runtime__bars {
-  display: grid;
-  grid-template-columns: repeat(24, minmax(0, 1fr));
-  align-items: end;
-  gap: 3px;
-  height: 56px;
+.kator-runtime__history-meta,
+.kator-runtime__history-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
 }
 
-.kator-runtime__bar {
+.kator-runtime__chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kator-runtime__chart-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--kator-size-micro);
+  color: var(--kator-text-secondary);
+}
+
+.kator-runtime__chart {
   display: block;
-  border-radius: var(--kator-radius-xs);
-  background: var(--kator-text-secondary);
-  opacity: 0.7;
+  width: 100%;
+  height: 88px;
+  border-radius: var(--kator-radius-sm);
+  border: 1px solid var(--kator-border-subtle);
+  background: var(--kator-surface-base);
+}
+
+.kator-runtime__grid-line {
+  stroke: var(--kator-border-subtle);
+  stroke-width: 1;
+}
+
+.kator-runtime__area {
+  fill: var(--kator-status-info);
+  fill-opacity: 0.16;
+}
+
+.kator-runtime__line {
+  fill: none;
+  stroke: var(--kator-status-info);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
 }
 
 .kator-runtime__tile-label {
@@ -5765,48 +5908,87 @@
 
 .kator-runtime__categories {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--kator-space-2);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--kator-border-subtle);
 }
 
 .kator-runtime__category {
   display: flex;
   flex-direction: column;
-  gap: var(--kator-space-1);
-  padding: var(--kator-space-2) var(--kator-space-3);
-  border-radius: var(--kator-radius-lg);
-  background: transparent;
-  border: 1px solid var(--kator-border-subtle);
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-3);
+  background: var(--kator-surface-base);
 }
 
-.kator-runtime__category-head,
-.kator-runtime__category-stats {
+.kator-runtime__category-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--kator-space-2);
 }
 
+.kator-runtime__pill {
+  padding: 1px 6px;
+  border-radius: var(--kator-radius-sm);
+  background: var(--kator-surface-elevated);
+  color: var(--kator-text-secondary);
+  font-size: var(--kator-size-small);
+}
+
 .kator-runtime__category-name {
-  font-size: var(--kator-size-base);
+  font-size: var(--kator-size-small);
   font-weight: 500;
   color: var(--kator-text-primary);
 }
 
-.kator-runtime__category-stats {
-  font-size: var(--kator-size-small);
+.kator-runtime__category-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--kator-space-2);
+}
+
+.kator-runtime__mini-label {
+  display: block;
+  font-size: var(--kator-size-micro);
   color: var(--kator-text-secondary);
 }
 
-.kator-runtime__health-row {
+.kator-runtime__mini-val {
+  display: block;
+  font-size: var(--kator-size-small);
+  font-weight: 500;
+  color: var(--kator-text-primary);
+}
+
+.kator-runtime__health-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--kator-border-subtle);
+  border-top: 1px solid var(--kator-border-subtle);
+}
+
+.kator-runtime__health-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-3) var(--kator-space-4);
+  background: var(--kator-surface-base);
+}
+
+.kator-runtime__health-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--kator-space-3);
-  padding: var(--kator-space-2) var(--kator-space-3);
-  border-radius: var(--kator-radius-lg);
-  background: transparent;
-  border: 1px solid var(--kator-border-subtle);
+  gap: var(--kator-space-2);
+}
+
+@media (max-width: 720px) {
+  .kator-runtime__categories,
+  .kator-runtime__health-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .kator-runtime__processes-section {
@@ -6038,20 +6220,17 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--kator-space-2);
-    padding: var(--kator-space-2) var(--kator-space-4);
+    padding: 0;
     border-inline-end: 0;
     border-block-end: 1px solid var(--kator-border-subtle);
   }
 
   .kator-settings__search {
     grid-column: 1 / -1;
-    margin-inline-end: calc(2.5 * var(--kator-space-4));
   }
 
-  .kator-settings-dialog .kator-modal__header {
-    inset-block-start: var(--kator-space-3);
-    inset-inline-end: var(--kator-space-4);
+  .kator-settings__nav {
+    padding: var(--kator-space-2) var(--kator-space-4);
   }
 
   .kator-settings__nav-items {

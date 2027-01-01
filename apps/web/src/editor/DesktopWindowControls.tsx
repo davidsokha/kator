@@ -15,20 +15,28 @@ function reportWindowError(error: unknown): void {
 
 export interface DesktopWindowControlsProps {
   readonly theme: ResolvedTheme;
+  /** Only the primary header instance needs to sync the native window background color. */
+  readonly syncBackground?: boolean | undefined;
 }
+
+let lastKnownMaximized = false;
 
 /**
  * Custom titlebar controls for the frameless Tauri window. Rendered only when the desktop
  * bridge is present so browser builds and visual baselines keep their existing header.
  * Also syncs the native window backdrop with the editor theme to prevent resize flicker.
  */
-export function DesktopWindowControls({ theme }: DesktopWindowControlsProps) {
+export function DesktopWindowControls({
+  theme,
+  syncBackground = true,
+}: DesktopWindowControlsProps) {
   const { t } = useI18n();
-  const [maximized, setMaximized] = useState(false);
+  const [maximized, setMaximized] = useState(lastKnownMaximized);
 
   useEffect(() => {
+    if (!syncBackground) return;
     void invokeDesktop('window_set_background_color', { theme }).catch(reportWindowError);
-  }, [theme]);
+  }, [theme, syncBackground]);
 
   useEffect(() => {
     // Desktop app chrome replaces the WebView's Back/Refresh/Print/Inspect menu. Custom app
@@ -47,7 +55,9 @@ export function DesktopWindowControls({ theme }: DesktopWindowControlsProps) {
     const refresh = () => {
       void invokeDesktop<boolean>('window_is_maximized')
         .then((value) => {
-          if (!disposed) setMaximized(Boolean(value));
+          const next = Boolean(value);
+          lastKnownMaximized = next;
+          if (!disposed) setMaximized(next);
         })
         .catch(reportWindowError);
     };

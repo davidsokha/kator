@@ -48,7 +48,6 @@ export function DiagnosticsSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inspectOpen, setInspectOpen] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -127,20 +126,6 @@ export function DiagnosticsSettings({
     }
   }
 
-  async function openTelemetryPreview() {
-    if (!api.readTelemetry) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setTelemetry(await api.readTelemetry());
-      setPreviewOpen(true);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function confirmClear() {
     setBusy(true);
     setError(null);
@@ -156,7 +141,6 @@ export function DiagnosticsSettings({
   }
 
   const formattedJson = bundle ? JSON.stringify(bundle, null, 2) : '';
-  const formattedTelemetryJson = telemetry ? JSON.stringify(telemetry.preview, null, 2) : '';
 
   async function copyReport() {
     if (!formattedJson || !navigator.clipboard) return;
@@ -186,7 +170,6 @@ export function DiagnosticsSettings({
 
   return (
     <>
-      <RuntimeResourceMonitor api={runtimeApi} />
       <div className="kator-settings__group">
         <h4 className="kator-settings__group-title">{t('settings.diagnostics.title')}</h4>
         <div className="kator-settings__card">
@@ -257,14 +240,6 @@ export function DiagnosticsSettings({
                 )}
               </div>
               <div className="kator-diagnostics__telemetry-controls">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => void openTelemetryPreview()}
-                >
-                  {t('settings.diagnostics.telemetryPreviewBtn')}
-                </Button>
                 <Select
                   ariaLabel={t('settings.diagnostics.telemetryLabel')}
                   size="md"
@@ -313,28 +288,6 @@ export function DiagnosticsSettings({
             )
           : null}
 
-        {previewOpen && telemetry
-          ? createPortal(
-              <Modal
-                open
-                onClose={() => setPreviewOpen(false)}
-                title={t('settings.diagnostics.telemetryPreviewTitle')}
-                description={t('settings.diagnostics.telemetryPreviewDesc', {
-                  endpoint: telemetry.endpoint,
-                })}
-                size="lg"
-              >
-                <Notice tone="info">
-                  {telemetry.effectiveLevel === 'off'
-                    ? t('settings.diagnostics.telemetryPreviewOffNotice')
-                    : t('settings.diagnostics.telemetryPreviewOnNotice')}
-                </Notice>
-                <pre className="kator-diagnostics__preview">{formattedTelemetryJson}</pre>
-              </Modal>,
-              document.body,
-            )
-          : null}
-
         {confirmClearOpen
           ? createPortal(
               <Modal
@@ -371,6 +324,7 @@ export function DiagnosticsSettings({
             )
           : null}
       </div>
+      <RuntimeResourceMonitor api={runtimeApi} />
     </>
   );
 }

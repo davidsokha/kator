@@ -42,13 +42,13 @@ describe('HardwareSettings', () => {
       'Intel Core i7-8750HProcessor12 threads',
       expect.stringMatching(/^NVIDIA GeForce RTX 3080Graphics card · Driver 580\.18(\.0)? GB$/),
       'Intel UHD Graphics 630Built-in graphics',
-      expect.stringMatching(/^16(\.0)? GBMemory6(\.0)? GB free$/),
-      expect.stringMatching(/^500(\.0)? GBStorage120(\.0)? GB free$/),
+      expect.stringMatching(/^16(\.0)? GBMemory.*6(\.0)? GB free$/),
+      expect.stringMatching(/^500(\.0)? GBStorage.*120(\.0)? GB free$/),
       'Windows 11 ProOperating system',
     ]);
     expect(rows('Local AI runs on')).toEqual([
-      'NVIDIA GeForce RTX 3080Transcription',
-      'NVIDIA GeForce RTX 3080 · CUDAKhmer voices',
+      'NVIDIA GeForce RTX 3080TranscriptionGPU',
+      'NVIDIA GeForce RTX 3080 · CUDAKhmer voicesCUDA',
     ]);
   });
 
@@ -64,7 +64,7 @@ describe('HardwareSettings', () => {
     await show({ ...INFO, graphics: null, storage: null, uses: { ...uses, voice: 'cpu' } });
     expect(rows('This computer')[1]).toBe('Not knownGraphics');
     expect(rows('This computer')[3]).toBe('Not knownStorage');
-    expect(rows('Local AI runs on')[1]).toBe('ProcessorKhmer voices');
+    expect(rows('Local AI runs on')[1]).toBe('ProcessorKhmer voicesCPU');
   });
 
   it('checks again, and keeps the last answer when that fails', async () => {

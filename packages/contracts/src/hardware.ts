@@ -9,8 +9,20 @@ export interface HardwareGraphics {
 
 export interface HardwareInfo {
   readonly system: string;
-  readonly processor: { readonly name: string | null; readonly threads: number };
-  readonly memory: { readonly totalBytes: number; readonly freeBytes: number };
+  readonly processor: {
+    readonly name: string | null;
+    readonly threads: number;
+    readonly speedMhz?: number | null | undefined;
+  };
+  readonly memory: {
+    readonly totalBytes: number;
+    readonly freeBytes: number;
+    readonly type?: string | null | undefined;
+    readonly speedMts?: number | null | undefined;
+    readonly formFactor?: string | null | undefined;
+    readonly slotsUsed?: number | null | undefined;
+    readonly slotsTotal?: number | null | undefined;
+  };
   /** Null when Kator could not ask; empty when there is none. */
   readonly graphics: readonly HardwareGraphics[] | null;
   /** The drive that holds Kator's models. */
