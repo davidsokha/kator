@@ -1,7 +1,7 @@
 /**
  * Pinned runtime tool archives for the experimental Windows x64 desktop runtime (ADR-D01).
  * Checksums were read from the official release metadata on 2026-12-16;
- * Node.js and FFmpeg were updated on 2026-12-21. Update this file with
+ * Node.js was updated on 2026-12-21 and FFmpeg on 2027-01-01. Update this file with
  * reviewed pins only; downloaded archives are verified before extraction and are never committed.
  */
 export const RUNTIME_TARGETS = {
@@ -19,12 +19,12 @@ export const RUNTIME_TARGETS = {
       sha256: 'e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28',
     },
     ffmpeg: {
-      // FFmpeg-Builds deletes daily builds after about two weeks and keeps only month-end ones.
-      // Move this pin to the next month-end build once it exists, or the download stops working.
-      version: '9.1-55-g7b14643730',
-      archiveName: 'ffmpeg-n9.1-55-g7b14643730-win64-gpl-shared-9.1.zip',
-      url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-20-12-53/ffmpeg-n9.1-55-g7b14643730-win64-gpl-shared-9.1.zip',
-      sha256: '3a24035f2498b7d63214c87873420d7d221f1139d2a0e0a317351f8b22c63cbf',
+      // The month-end build of December 2026. FFmpeg-Builds deletes daily builds after about two
+      // weeks and keeps only month-end ones, so pin only those.
+      version: '9.1-70-g8012bd6348',
+      archiveName: 'ffmpeg-n9.1-70-g8012bd6348-win64-gpl-shared-9.1.zip',
+      url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-31-12-43/ffmpeg-n9.1-70-g8012bd6348-win64-gpl-shared-9.1.zip',
+      sha256: '0f20e09e8488cb414206742534610d12b863a365a85ed654026f1056a3912ca9',
     },
     onnxruntime: {
       version: '1.32.0',
