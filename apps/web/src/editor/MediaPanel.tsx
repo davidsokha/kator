@@ -11,7 +11,7 @@ import {
 } from 'react';
 import type { AssetRegistryCategory, DrawnShapeKind, TitleTemplateId } from '@kator/core';
 import { formatLength } from './clock.js';
-import type { CaptionPreset, SoundEffectId } from '@kator/contracts';
+import type { CaptionPreset, MusicTrackId, SoundEffectId } from '@kator/contracts';
 import { useI18n } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
@@ -68,6 +68,7 @@ import { AddVoiceDialog } from './AddVoiceDialog.js';
 import type { LocalAiApi } from './local-models-store.js';
 import { useVoiceList } from './voice-catalog.js';
 import { SoundLibrary, type SoundLibraryApi } from './SoundLibrary.js';
+import { MusicLibrary, type MusicLibraryApi } from './MusicLibrary.js';
 import { allClips } from './group-view.js';
 import { canInsertPart, type MediaParts, type PlannedEdit } from './edit-planning.js';
 import type {
@@ -100,6 +101,8 @@ export interface MediaPanelProps {
     ((mediaId: string, event: ReactPointerEvent<HTMLButtonElement>) => void) | undefined;
   readonly soundLibrary?: SoundLibraryApi | undefined;
   readonly onAddSound?: ((soundId: SoundEffectId) => Promise<void>) | undefined;
+  readonly musicLibrary?: MusicLibraryApi | undefined;
+  readonly onAddMusic?: ((trackId: MusicTrackId) => Promise<void>) | undefined;
   readonly onAddShape?: ((kind: DrawnShapeKind) => void) | undefined;
   readonly onAddTitle?: ((templateId: TitleTemplateId) => void) | undefined;
   readonly onApplyCaptionPreset?: ((preset: CaptionPreset) => Promise<void> | void) | undefined;
@@ -269,6 +272,8 @@ export const MediaPanel = memo(function MediaPanel({
   onMediaPointerDown,
   soundLibrary,
   onAddSound,
+  musicLibrary,
+  onAddMusic,
   onAddShape,
   onAddTitle,
   onApplyCaptionPreset,
@@ -397,6 +402,7 @@ export const MediaPanel = memo(function MediaPanel({
   const showsSounds = Boolean(
     project && soundLibrary && category === 'sounds' && scope !== 'import',
   );
+  const showsMusic = Boolean(project && musicLibrary && category === 'music' && scope !== 'import');
 
   const browserCategories = useMemo<readonly AssetRegistryCategory[] | undefined>(() => {
     if (category === 'builtin') return undefined;
@@ -664,7 +670,7 @@ export const MediaPanel = memo(function MediaPanel({
                 {scope === 'favorites' ? <StarFilledIcon size={16} /> : <StarIcon size={16} />}
               </IconButton>
             ) : null}
-            {showsSounds ? null : (
+            {showsSounds || showsMusic ? null : (
               <Segmented
                 ariaLabel={t('media.viewAria')}
                 size="sm"
@@ -788,6 +794,14 @@ export const MediaPanel = memo(function MediaPanel({
                     query={searchQuery}
                     favoritesOnly={scope === 'favorites'}
                     onAdd={onAddSound}
+                  />
+                ) : showsMusic && musicLibrary ? (
+                  <MusicLibrary
+                    key={project?.projectId ?? ''}
+                    load={musicLibrary.load}
+                    query={searchQuery}
+                    favoritesOnly={scope === 'favorites'}
+                    onAdd={onAddMusic}
                   />
                 ) : showsAssetBrowser ? (
                   <AssetBrowser

@@ -40,6 +40,12 @@ The sound effects in `apps/server/assets/sound-effects` are dedicated to the pub
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Makers and sources are listed in
 [PROVENANCE.md](apps/server/assets/sound-effects/PROVENANCE.md).
 
+## Music
+
+The music tracks in `apps/server/assets/music` are dedicated to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Makers and sources are listed in
+[PROVENANCE.md](apps/server/assets/music/PROVENANCE.md).
+
 ## Marked 17.0.1
 
 [Marked](https://github.com/markedjs/marked/tree/v17.0.1) provides the Markdown lexer for agent replies. Kator renders an allowlist of tokens with React.

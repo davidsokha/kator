@@ -8,6 +8,7 @@ import {
   FilmIcon,
   HistoryIcon,
   MicrophoneIcon,
+  MusicIcon,
   ScissorsIcon,
   TranslateIcon,
 } from '../ui/icons.js';
@@ -31,6 +32,7 @@ const TOOL_ICONS: Record<DiagnosticAllowedToolName, typeof FilmIcon> = {
   find_beats: AudioWaveformIcon,
   list_assets: FilmIcon,
   list_sound_effects: AudioWaveformIcon,
+  list_music_tracks: MusicIcon,
   make_clip: FilmIcon,
   install_local_model: FilmIcon,
   make_speech: MicrophoneIcon,

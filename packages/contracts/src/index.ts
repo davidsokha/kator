@@ -51,6 +51,14 @@ export * from './dubbing.js';
 export * from './kokoro-voices.js';
 
 export {
+  MUSIC_TRACKS,
+  MUSIC_TRACK_GROUPS,
+  isMusicTrackId,
+  type MusicTrackGroup,
+  type MusicTrackId,
+} from './music-tracks.js';
+
+export {
   SOUND_EFFECTS,
   SOUND_EFFECT_GROUPS,
   isSoundEffectId,
