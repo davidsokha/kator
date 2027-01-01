@@ -632,6 +632,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Built-in sound effects to play, star and place at the playhead.',
   },
   {
+    name: 'MusicLibrary',
+    displayName: 'MusicLibrary',
+    source: 'apps/web/src/editor/MusicLibrary.tsx',
+    group: 'media',
+    summary: 'Built-in CC0 music tracks to play, star and place at the playhead.',
+  },
+  {
     name: 'TransitionLibrary',
     displayName: 'TransitionLibrary',
     source: 'apps/web/src/editor/TransitionLibrary.tsx',
