@@ -33,6 +33,7 @@ export const EN_MESSAGES = {
 
   // Settings dialog
   'settings.title': 'Settings',
+  'settings.restoreDefaults': 'Restore defaults',
   'settings.sectionsLabel': 'Settings sections',
   'settings.searchLabel': 'Search settings',
   'settings.searchPlaceholder': 'Search',
@@ -1997,6 +1998,13 @@ export const EN_MESSAGES = {
   'settings.diagnostics.historyTitle': 'CPU & memory history',
   'settings.diagnostics.historyWindowAria': 'History time window',
   'settings.diagnostics.historyChartAria': 'CPU usage history bars',
+  'settings.diagnostics.historyMetricAria': 'History metric',
+  'settings.diagnostics.footprintTitle': 'Kator system footprint',
+  'settings.diagnostics.footprintDesc':
+    'Live native counters for desktop, server, agents, FFmpeg and local AI.',
+  'settings.diagnostics.memShort': 'Memory',
+  'settings.diagnostics.collectionHealthLabel': 'Native process monitor',
+  'settings.diagnostics.collectionTimeValue': 'Collection time · {ms} ms',
   'settings.diagnostics.catBackend': 'Server & agents',
   'settings.diagnostics.catMedia': 'Media & export',
   'settings.diagnostics.catLocalAi': 'Local AI',

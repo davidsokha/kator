@@ -1,4 +1,6 @@
 import { EditModePicker } from './EditModePicker.js';
+import { isDesktopShell } from '../desktop-native.js';
+import { DesktopWindowControls } from './DesktopWindowControls.js';
 import type { EditMode } from './auto-edit.js';
 import { ModelPicker } from './AgentChatPanel.js';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
@@ -11,6 +13,7 @@ import type {
 import type { DesktopUpdate } from '../desktop-update.js';
 import { useI18n, type LocalePreference, type MessageKey } from '../i18n/index.js';
 import {
+  CloseIcon,
   PencilIcon,
   CpuIcon,
   DarkThemeIcon,
@@ -20,6 +23,7 @@ import {
   KeyboardIcon,
   LightThemeIcon,
   LinkIcon,
+  ResetIcon,
   SlidersIcon,
   SystemThemeIcon,
   TerminalIcon,
@@ -27,6 +31,7 @@ import {
 } from '../ui/icons.js';
 import {
   Button,
+  IconButton,
   LinkButton,
   Modal,
   Notice,
@@ -105,14 +110,6 @@ const SETTINGS_SECTIONS: readonly {
       'whisper krama cohere nano crispasr kokoro english voxcpm2 voxpocket pyannote htdemucs pp-ocrv6 nvidia cuda gpu acceleration speed up faster download downloads transcription transcribe transcript subtitles speaker identification separation dub dubbing voices hugging face offline model models install verify remove import folder ocr speech voice storage AI ក្នុងម៉ាស៊ីន ម៉ូដែល',
   },
   {
-    id: 'hardware',
-    label: 'Hardware',
-    labelKey: 'settings.section.hardware',
-    group: 'Preferences',
-    terms:
-      'speed up driver operating computer spec cpu processor gpu graphics card nvidia memory ram storage disk system ផ្នែករឹង កុំព្យូទ័រ អង្គចងចាំ',
-  },
-  {
     id: 'shortcuts',
     label: 'Shortcuts',
     labelKey: 'settings.section.shortcuts',
@@ -141,6 +138,14 @@ const SETTINGS_SECTIONS: readonly {
     group: 'Agents',
     terms:
       'mcp server command external outside agent claude code codex cursor disconnect connected ភ្ជាប់ ភ្នាក់ងារ ផ្ដាច់',
+  },
+  {
+    id: 'hardware',
+    label: 'Hardware',
+    labelKey: 'settings.section.hardware',
+    group: 'Resources',
+    terms:
+      'speed up driver operating computer spec cpu processor gpu graphics card nvidia memory ram storage disk system ផ្នែករឹង កុំព្យូទ័រ អង្គចងចាំ',
   },
   {
     id: 'maintenance',
@@ -248,6 +253,31 @@ export function SettingsDialog({
   const [search, setSearch] = useState('');
   const [showModel, setShowModel] = useState<LocalModelId | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      searchRef.current?.querySelector<HTMLInputElement>('input')?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
+  function handleRestoreDefaults() {
+    onThemePreferenceChange('system');
+    onLocalePreferenceChange('system');
+    onPreviewProxyModeChange?.('proxy');
+  }
 
   useLocalModelsPreload(localAiApi, open);
 
@@ -373,8 +403,14 @@ export function SettingsDialog({
         className="kator-settings-dialog"
       >
         <div className="kator-settings">
+          {isDesktopShell() ? (
+            <div className="kator-settings__window-controls">
+              <DesktopWindowControls theme={resolvedTheme} syncBackground={false} />
+            </div>
+          ) : null}
           <aside className="kator-settings__sidebar">
             <form
+              ref={searchRef}
               className="kator-settings__search"
               role="search"
               aria-label={t('settings.title')}
@@ -390,6 +426,11 @@ export function SettingsDialog({
                 value={search}
                 onValueChange={setSearch}
               />
+              {search.length === 0 ? (
+                <kbd className="kator-settings__search-kbd" aria-hidden="true">
+                  /
+                </kbd>
+              ) : null}
             </form>
             <nav
               className="kator-settings__nav"
@@ -463,379 +504,418 @@ export function SettingsDialog({
             </nav>
           </aside>
 
-          <div ref={contentRef} className="kator-settings__content">
-            {displayedSection === 'shortcuts' ? <ShortcutsSettings /> : null}
-            {displayedSection === 'general' ? (
-              <section
-                key="general"
-                className="kator-settings__section"
-                aria-labelledby="kator-settings-general"
-              >
-                <h3 id="kator-settings-general" className="kator-settings__section-title">
-                  {t('settings.section.general')}
-                </h3>
-                <div className="kator-settings__group">
-                  <h4 className="kator-settings__group-title">{t('settings.appearance')}</h4>
-                  <div className="kator-settings__card">
-                    <div className="kator-settings__row">
-                      <div className="kator-settings__row-copy">
-                        <span className="kator-settings__row-label">{t('settings.language')}</span>
-                        <span className="kator-muted">
-                          {localePreference === 'system'
-                            ? t('settings.language.followingSystem', {
-                                language: resolvedLanguageWord,
-                              })
-                            : t('settings.language.appliesAcross')}
-                        </span>
-                      </div>
-                      <Select
-                        ariaLabel={t('settings.language')}
-                        icon={<TranslateIcon size={16} />}
-                        size="md"
-                        value={localePreference}
-                        options={languageOptions}
-                        onChange={onLocalePreferenceChange}
-                      />
-                    </div>
-                    <div className="kator-settings__row">
-                      <div className="kator-settings__row-copy">
-                        <span className="kator-settings__row-label">{t('settings.theme')}</span>
-                        <span className="kator-muted">
-                          {themePreference === 'system'
-                            ? t('settings.theme.followingSystem', {
-                                theme: resolvedThemeWord.toLowerCase(),
-                              })
-                            : t('settings.theme.appliesAcross')}
-                        </span>
-                      </div>
-                      <Segmented
-                        ariaLabel={t('settings.theme')}
-                        size="lg"
-                        fit="content"
-                        value={themePreference}
-                        options={themeOptions}
-                        onChange={onThemePreferenceChange}
-                      />
-                    </div>
-                  </div>
-                </div>
-                {onPreviewProxyModeChange || previewStorageApi ? (
+          <div className="kator-settings__main">
+            <header className="kator-settings__topbar">
+              <div className="kator-settings__breadcrumb">
+                <span className="kator-muted">{`${t('settings.title')} /`}</span>
+                <span className="kator-settings__breadcrumb-current">
+                  {t(
+                    (
+                      SETTINGS_SECTIONS.find((section) => section.id === displayedSection) ??
+                      SETTINGS_SECTIONS[0]!
+                    ).labelKey,
+                  )}
+                </span>
+              </div>
+              <div className="kator-settings__topbar-actions">
+                <Button size="sm" variant="ghost" onClick={handleRestoreDefaults}>
+                  <ResetIcon size={16} />
+                  {t('settings.restoreDefaults')}
+                </Button>
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t('common.closeEsc')}
+                  title={t('common.closeEsc')}
+                  onClick={onClose}
+                >
+                  <CloseIcon size={16} />
+                </IconButton>
+              </div>
+            </header>
+            <div ref={contentRef} className="kator-settings__content">
+              {displayedSection === 'shortcuts' ? <ShortcutsSettings /> : null}
+              {displayedSection === 'general' ? (
+                <section
+                  key="general"
+                  className="kator-settings__section"
+                  aria-labelledby="kator-settings-general"
+                >
+                  <h3 id="kator-settings-general" className="kator-settings__section-title">
+                    {t('settings.section.general')}
+                  </h3>
                   <div className="kator-settings__group">
-                    <h4 className="kator-settings__group-title">{t('settings.playback')}</h4>
+                    <h4 className="kator-settings__group-title">{t('settings.appearance')}</h4>
                     <div className="kator-settings__card">
-                      {onPreviewProxyModeChange ? (
-                        <div className="kator-settings__row">
-                          <div className="kator-settings__row-copy">
-                            <span className="kator-settings__row-label">
-                              {t('settings.previewQuality')}
-                            </span>
-                            <span className="kator-muted">
-                              {previewProxyMode === 'proxy'
-                                ? t('settings.previewQuality.proxyHint')
-                                : t('settings.previewQuality.originalHint')}
-                            </span>
-                          </div>
-                          <Segmented
-                            ariaLabel={t('settings.previewQuality')}
-                            size="lg"
-                            fit="content"
-                            value={previewProxyMode}
-                            options={[
-                              {
-                                value: 'proxy' as const,
-                                label: t('settings.previewQuality.proxy'),
-                              },
-                              {
-                                value: 'original' as const,
-                                label: t('settings.previewQuality.original'),
-                              },
-                            ]}
-                            onChange={onPreviewProxyModeChange}
-                          />
+                      <div className="kator-settings__row">
+                        <div className="kator-settings__row-copy">
+                          <span className="kator-settings__row-label">
+                            {t('settings.language')}
+                          </span>
+                          <span className="kator-muted">
+                            {localePreference === 'system'
+                              ? t('settings.language.followingSystem', {
+                                  language: resolvedLanguageWord,
+                                })
+                              : t('settings.language.appliesAcross')}
+                          </span>
                         </div>
-                      ) : null}
-                      {previewStorageApi ? (
-                        <PreviewStorageSettings api={previewStorageApi} />
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
-                {uploadsApi ? <UploadsSettings api={uploadsApi} /> : null}
-              </section>
-            ) : null}
-
-            {displayedSection === 'maintenance' ? (
-              <section
-                key="maintenance"
-                className="kator-settings__section"
-                aria-labelledby="kator-settings-maintenance"
-              >
-                <h3 id="kator-settings-maintenance" className="kator-settings__section-title">
-                  {t('settings.section.maintenance')}
-                </h3>
-                {diagnosticsApi ? <DiagnosticsSettings api={diagnosticsApi} /> : null}
-              </section>
-            ) : null}
-
-            {displayedSection === 'edit-mode' && agentSettings?.onEditModeChange && (
-              <section className="kator-settings__section" aria-labelledby="kator-edit-mode">
-                <div className="kator-settings__group">
-                  <h3 id="kator-edit-mode" className="kator-settings__section-title">
-                    {t('agent.editMode')}
-                  </h3>
-                  <p className="kator-settings__hint">{t('agent.modeScope')}</p>
-                </div>
-                <EditModePicker
-                  mode={agentSettings.editMode ?? 'propose'}
-                  onChange={agentSettings.onEditModeChange}
-                  disabled={agentLocked}
-                />
-                {agentSettings.busyReason && (
-                  <p className="kator-settings__hint">{agentSettings.busyReason}</p>
-                )}
-              </section>
-            )}
-            {displayedSection === 'agents' && agentSettings ? (
-              <section className="kator-settings__section" aria-labelledby="kator-settings-agents">
-                <div className="kator-settings__section-header">
-                  <h3 id="kator-settings-agents" className="kator-settings__section-title">
-                    {t('settings.section.providers')}
-                  </h3>
-                  {agentSettings.accountsApi ? <ProviderCheck state={accountsState} /> : null}
-                </div>
-                {providerRows.length > 0 ? (
-                  <>
-                    {providerGroups.map((group) => (
-                      <div key={group.title} className="kator-settings__group">
-                        <h4 className="kator-settings__group-title">{group.title}</h4>
-                        <ProviderList
-                          label={group.title}
-                          providers={group.rows}
-                          state={accountsState}
-                          disabledProviders={agentSettings.disabledProviders ?? []}
-                          locked={agentLocked}
-                          onEnabledChange={agentSettings.onProviderEnabledChange}
+                        <Select
+                          ariaLabel={t('settings.language')}
+                          icon={<TranslateIcon size={16} />}
+                          size="md"
+                          value={localePreference}
+                          options={languageOptions}
+                          onChange={onLocalePreferenceChange}
                         />
                       </div>
-                    ))}
-                    {installedProviders.length > 0 && !provider ? (
-                      <p className="kator-settings__hint">{t('agent.allProvidersOffDesc')}</p>
-                    ) : null}
-                    {provider && agentSettings.onProviderChange && agentSettings.onModelChange && (
-                      <div className="kator-settings__group">
-                        <h4 className="kator-settings__group-title">
-                          {t('settings.providers.defaults')}
-                        </h4>
-                        <div className="kator-settings__card">
+                      <div className="kator-settings__row">
+                        <div className="kator-settings__row-copy">
+                          <span className="kator-settings__row-label">{t('settings.theme')}</span>
+                          <span className="kator-muted">
+                            {themePreference === 'system'
+                              ? t('settings.theme.followingSystem', {
+                                  theme: resolvedThemeWord.toLowerCase(),
+                                })
+                              : t('settings.theme.appliesAcross')}
+                          </span>
+                        </div>
+                        <Segmented
+                          ariaLabel={t('settings.theme')}
+                          size="lg"
+                          fit="content"
+                          value={themePreference}
+                          options={themeOptions}
+                          onChange={onThemePreferenceChange}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  {onPreviewProxyModeChange || previewStorageApi ? (
+                    <div className="kator-settings__group">
+                      <h4 className="kator-settings__group-title">{t('settings.playback')}</h4>
+                      <div className="kator-settings__card">
+                        {onPreviewProxyModeChange ? (
                           <div className="kator-settings__row">
-                            <span className="kator-settings__row-heading">
-                              <span className="kator-provider-row__icon" aria-hidden="true">
-                                <TerminalIcon size={16} />
-                              </span>
+                            <div className="kator-settings__row-copy">
                               <span className="kator-settings__row-label">
-                                {t('settings.providers.agentGroup')}
-                              </span>
-                            </span>
-                            <ModelPicker
-                              provider={provider}
-                              providerOptions={agentSettings.providerOptions}
-                              model={agentSettings.model}
-                              modelOptions={agentSettings.modelOptions}
-                              reasoningEffort={agentSettings.reasoningEffort}
-                              onProviderChange={agentSettings.onProviderChange}
-                              onModelChange={agentSettings.onModelChange}
-                              onReasoningChange={agentSettings.onReasoningChange}
-                              isRunning={agentLocked}
-                              settingsRow
-                            />
-                          </div>
-                          {translationPicker ? (
-                            <div className="kator-settings__row">
-                              <span className="kator-settings__row-heading">
-                                <span className="kator-provider-row__icon" aria-hidden="true">
-                                  <TranslateIcon size={16} />
-                                </span>
-                                <span className="kator-settings__row-label">
-                                  {t('settings.providers.translation')}
-                                </span>
-                              </span>
-                              <ModelPicker
-                                {...translationPicker}
-                                isRunning={agentLocked}
-                                settingsRow
-                                hint={[
-                                  t('settings.providers.translationHint', {
-                                    destination: translationPicker.destination,
-                                  }),
-                                  translationPicker.mayTrain
-                                    ? t('settings.providers.translationFree')
-                                    : '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' ')}
-                              />
-                            </div>
-                          ) : (
-                            <div className="kator-settings__row">
-                              <span className="kator-settings__row-heading">
-                                <span className="kator-provider-row__icon" aria-hidden="true">
-                                  <TranslateIcon size={16} />
-                                </span>
-                                <span className="kator-settings__row-label">
-                                  {t('settings.providers.translation')}
-                                </span>
+                                {t('settings.previewQuality')}
                               </span>
                               <span className="kator-muted">
-                                {t('settings.providers.translationNeeds')}
+                                {previewProxyMode === 'proxy'
+                                  ? t('settings.previewQuality.proxyHint')
+                                  : t('settings.previewQuality.originalHint')}
                               </span>
                             </div>
-                          )}
-                        </div>
+                            <Segmented
+                              ariaLabel={t('settings.previewQuality')}
+                              size="lg"
+                              fit="content"
+                              value={previewProxyMode}
+                              options={[
+                                {
+                                  value: 'proxy' as const,
+                                  label: t('settings.previewQuality.proxy'),
+                                },
+                                {
+                                  value: 'original' as const,
+                                  label: t('settings.previewQuality.original'),
+                                },
+                              ]}
+                              onChange={onPreviewProxyModeChange}
+                            />
+                          </div>
+                        ) : null}
+                        {previewStorageApi ? (
+                          <PreviewStorageSettings api={previewStorageApi} />
+                        ) : null}
                       </div>
-                    )}
-                    {agentSettings.busyReason ? (
-                      <Notice tone="warning">{agentSettings.busyReason}</Notice>
-                    ) : null}
-                  </>
-                ) : !agentSettings.connected ? (
-                  <p className="kator-settings__hint">
-                    {t(
-                      agentSettings.serverReachable
-                        ? 'settings.providers.openProject'
-                        : 'settings.server.notAnswering',
-                    )}
-                  </p>
-                ) : (
-                  <div className="kator-settings__group">
-                    <h4 className="kator-settings__group-title">
-                      {t('settings.providers.noneTitle')}
-                    </h4>
-                    <p className="kator-settings__hint">{t('settings.providers.noneInstall')}</p>
-                  </div>
-                )}
-              </section>
-            ) : null}
-
-            {displayedSection === 'connect' && outsideAgents ? (
-              <ConnectAgentSettings state={outsideAgents} />
-            ) : null}
-
-            {displayedSection === 'about' ? (
-              <section className="kator-settings__section" aria-labelledby="kator-settings-about">
-                <div className="kator-settings__section-header">
-                  <h3 id="kator-settings-about" className="kator-settings__section-title">
-                    {t('settings.section.about')}
-                  </h3>
-                </div>
-                <div className="kator-settings__group">
-                  <h4 className="kator-settings__group-title">{t('settings.about.appGroup')}</h4>
-                  <div className="kator-settings__card">
-                    <div className="kator-settings__row">
-                      <div className="kator-settings__row-copy">
-                        <span className="kator-settings__row-label">
-                          {t('settings.about.appTitle')}
-                        </span>
-                        <span className="kator-muted">
-                          {desktopUpdate
-                            ? t('settings.about.appVersion', {
-                                version: desktopUpdate.status.currentVersion,
-                              })
-                            : t('settings.about.appDesc')}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="kator-settings__row">
-                      <div className="kator-settings__row-copy">
-                        <span className="kator-settings__row-label">
-                          {t('settings.about.sourceLabel')}
-                        </span>
-                        <span className="kator-muted">{t('settings.about.sourceDesc')}</span>
-                      </div>
-                      <LinkButton
-                        href="https://github.com/davidsokha/kator"
-                        target="_blank"
-                        rel="noreferrer"
-                        size="sm"
-                        variant="secondary"
-                      >
-                        {t('settings.about.viewBtn')}
-                      </LinkButton>
-                    </div>
-                  </div>
-                  {onOpenWelcome ? (
-                    <div className="kator-settings__row">
-                      <div className="kator-settings__row-copy">
-                        <span className="kator-settings__row-label">
-                          {t('settings.about.welcomeLabel')}
-                        </span>
-                        <span className="kator-muted">{t('settings.about.welcomeDesc')}</span>
-                      </div>
-                      <Button size="sm" variant="secondary" onClick={onOpenWelcome}>
-                        {t('settings.about.openBtn')}
-                      </Button>
                     </div>
                   ) : null}
-                </div>
-                {desktopUpdate ? <UpdateSettings update={desktopUpdate} /> : null}
-                <div className="kator-settings__group">
-                  <h4 className="kator-settings__group-title">{t('settings.about.legalGroup')}</h4>
-                  <div className="kator-settings__card">
-                    <div className="kator-settings__row">
-                      <div className="kator-settings__row-copy">
-                        <span className="kator-settings__row-label">
-                          {t('settings.about.privacyLabel')}
-                        </span>
-                        <span className="kator-muted">{t('settings.about.privacyDesc')}</span>
-                      </div>
-                      <LinkButton
-                        href="https://github.com/davidsokha/kator/blob/main/PRIVACY.md"
-                        target="_blank"
-                        rel="noreferrer"
-                        size="sm"
-                        variant="secondary"
-                      >
-                        {t('settings.about.viewPolicyBtn')}
-                      </LinkButton>
+                  {uploadsApi ? <UploadsSettings api={uploadsApi} /> : null}
+                </section>
+              ) : null}
+
+              {displayedSection === 'maintenance' ? (
+                <section
+                  key="maintenance"
+                  className="kator-settings__section"
+                  aria-labelledby="kator-settings-maintenance"
+                >
+                  <h3 id="kator-settings-maintenance" className="kator-settings__section-title">
+                    {t('settings.section.maintenance')}
+                  </h3>
+                  {diagnosticsApi ? <DiagnosticsSettings api={diagnosticsApi} /> : null}
+                </section>
+              ) : null}
+
+              {displayedSection === 'edit-mode' && agentSettings?.onEditModeChange && (
+                <section className="kator-settings__section" aria-labelledby="kator-edit-mode">
+                  <div className="kator-settings__group">
+                    <h3 id="kator-edit-mode" className="kator-settings__section-title">
+                      {t('agent.editMode')}
+                    </h3>
+                    <p className="kator-settings__hint">{t('agent.modeScope')}</p>
+                  </div>
+                  <EditModePicker
+                    mode={agentSettings.editMode ?? 'propose'}
+                    onChange={agentSettings.onEditModeChange}
+                    disabled={agentLocked}
+                  />
+                  {agentSettings.busyReason && (
+                    <p className="kator-settings__hint">{agentSettings.busyReason}</p>
+                  )}
+                </section>
+              )}
+              {displayedSection === 'agents' && agentSettings ? (
+                <section
+                  className="kator-settings__section"
+                  aria-labelledby="kator-settings-agents"
+                >
+                  <div className="kator-settings__section-header">
+                    <h3 id="kator-settings-agents" className="kator-settings__section-title">
+                      {t('settings.section.providers')}
+                    </h3>
+                    {agentSettings.accountsApi ? <ProviderCheck state={accountsState} /> : null}
+                  </div>
+                  {providerRows.length > 0 ? (
+                    <>
+                      {providerGroups.map((group) => (
+                        <div key={group.title} className="kator-settings__group">
+                          <h4 className="kator-settings__group-title">{group.title}</h4>
+                          <ProviderList
+                            label={group.title}
+                            providers={group.rows}
+                            state={accountsState}
+                            disabledProviders={agentSettings.disabledProviders ?? []}
+                            locked={agentLocked}
+                            onEnabledChange={agentSettings.onProviderEnabledChange}
+                          />
+                        </div>
+                      ))}
+                      {installedProviders.length > 0 && !provider ? (
+                        <p className="kator-settings__hint">{t('agent.allProvidersOffDesc')}</p>
+                      ) : null}
+                      {provider &&
+                        agentSettings.onProviderChange &&
+                        agentSettings.onModelChange && (
+                          <div className="kator-settings__group">
+                            <h4 className="kator-settings__group-title">
+                              {t('settings.providers.defaults')}
+                            </h4>
+                            <div className="kator-settings__card">
+                              <div className="kator-settings__row">
+                                <span className="kator-settings__row-heading">
+                                  <span className="kator-provider-row__icon" aria-hidden="true">
+                                    <TerminalIcon size={16} />
+                                  </span>
+                                  <span className="kator-settings__row-label">
+                                    {t('settings.providers.agentGroup')}
+                                  </span>
+                                </span>
+                                <ModelPicker
+                                  provider={provider}
+                                  providerOptions={agentSettings.providerOptions}
+                                  model={agentSettings.model}
+                                  modelOptions={agentSettings.modelOptions}
+                                  reasoningEffort={agentSettings.reasoningEffort}
+                                  onProviderChange={agentSettings.onProviderChange}
+                                  onModelChange={agentSettings.onModelChange}
+                                  onReasoningChange={agentSettings.onReasoningChange}
+                                  isRunning={agentLocked}
+                                  settingsRow
+                                />
+                              </div>
+                              {translationPicker ? (
+                                <div className="kator-settings__row">
+                                  <span className="kator-settings__row-heading">
+                                    <span className="kator-provider-row__icon" aria-hidden="true">
+                                      <TranslateIcon size={16} />
+                                    </span>
+                                    <span className="kator-settings__row-label">
+                                      {t('settings.providers.translation')}
+                                    </span>
+                                  </span>
+                                  <ModelPicker
+                                    {...translationPicker}
+                                    isRunning={agentLocked}
+                                    settingsRow
+                                    hint={[
+                                      t('settings.providers.translationHint', {
+                                        destination: translationPicker.destination,
+                                      }),
+                                      translationPicker.mayTrain
+                                        ? t('settings.providers.translationFree')
+                                        : '',
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' ')}
+                                  />
+                                </div>
+                              ) : (
+                                <div className="kator-settings__row">
+                                  <span className="kator-settings__row-heading">
+                                    <span className="kator-provider-row__icon" aria-hidden="true">
+                                      <TranslateIcon size={16} />
+                                    </span>
+                                    <span className="kator-settings__row-label">
+                                      {t('settings.providers.translation')}
+                                    </span>
+                                  </span>
+                                  <span className="kator-muted">
+                                    {t('settings.providers.translationNeeds')}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      {agentSettings.busyReason ? (
+                        <Notice tone="warning">{agentSettings.busyReason}</Notice>
+                      ) : null}
+                    </>
+                  ) : !agentSettings.connected ? (
+                    <p className="kator-settings__hint">
+                      {t(
+                        agentSettings.serverReachable
+                          ? 'settings.providers.openProject'
+                          : 'settings.server.notAnswering',
+                      )}
+                    </p>
+                  ) : (
+                    <div className="kator-settings__group">
+                      <h4 className="kator-settings__group-title">
+                        {t('settings.providers.noneTitle')}
+                      </h4>
+                      <p className="kator-settings__hint">{t('settings.providers.noneInstall')}</p>
                     </div>
-                    <div className="kator-settings__row">
-                      <div className="kator-settings__row-copy">
-                        <span className="kator-settings__row-label">
-                          {t('settings.about.licenseLabel')}
-                        </span>
-                        <span className="kator-muted">{t('settings.about.licenseDesc')}</span>
+                  )}
+                </section>
+              ) : null}
+
+              {displayedSection === 'connect' && outsideAgents ? (
+                <ConnectAgentSettings state={outsideAgents} />
+              ) : null}
+
+              {displayedSection === 'about' ? (
+                <section className="kator-settings__section" aria-labelledby="kator-settings-about">
+                  <div className="kator-settings__section-header">
+                    <h3 id="kator-settings-about" className="kator-settings__section-title">
+                      {t('settings.section.about')}
+                    </h3>
+                  </div>
+                  <div className="kator-settings__group">
+                    <h4 className="kator-settings__group-title">{t('settings.about.appGroup')}</h4>
+                    <div className="kator-settings__card">
+                      <div className="kator-settings__row">
+                        <div className="kator-settings__row-copy">
+                          <span className="kator-settings__row-label">
+                            {t('settings.about.appTitle')}
+                          </span>
+                          <span className="kator-muted">
+                            {desktopUpdate
+                              ? t('settings.about.appVersion', {
+                                  version: desktopUpdate.status.currentVersion,
+                                })
+                              : t('settings.about.appDesc')}
+                          </span>
+                        </div>
                       </div>
-                      <LinkButton
-                        href="https://github.com/davidsokha/kator/blob/main/THIRD_PARTY_NOTICES.md"
-                        target="_blank"
-                        rel="noreferrer"
-                        size="sm"
-                        variant="secondary"
-                      >
-                        {t('settings.about.viewLicensesBtn')}
-                      </LinkButton>
+                      <div className="kator-settings__row">
+                        <div className="kator-settings__row-copy">
+                          <span className="kator-settings__row-label">
+                            {t('settings.about.sourceLabel')}
+                          </span>
+                          <span className="kator-muted">{t('settings.about.sourceDesc')}</span>
+                        </div>
+                        <LinkButton
+                          href="https://github.com/davidsokha/kator"
+                          target="_blank"
+                          rel="noreferrer"
+                          size="sm"
+                          variant="secondary"
+                        >
+                          {t('settings.about.viewBtn')}
+                        </LinkButton>
+                      </div>
+                    </div>
+                    {onOpenWelcome ? (
+                      <div className="kator-settings__row">
+                        <div className="kator-settings__row-copy">
+                          <span className="kator-settings__row-label">
+                            {t('settings.about.welcomeLabel')}
+                          </span>
+                          <span className="kator-muted">{t('settings.about.welcomeDesc')}</span>
+                        </div>
+                        <Button size="sm" variant="secondary" onClick={onOpenWelcome}>
+                          {t('settings.about.openBtn')}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                  {desktopUpdate ? <UpdateSettings update={desktopUpdate} /> : null}
+                  <div className="kator-settings__group">
+                    <h4 className="kator-settings__group-title">
+                      {t('settings.about.legalGroup')}
+                    </h4>
+                    <div className="kator-settings__card">
+                      <div className="kator-settings__row">
+                        <div className="kator-settings__row-copy">
+                          <span className="kator-settings__row-label">
+                            {t('settings.about.privacyLabel')}
+                          </span>
+                          <span className="kator-muted">{t('settings.about.privacyDesc')}</span>
+                        </div>
+                        <LinkButton
+                          href="https://github.com/davidsokha/kator/blob/main/PRIVACY.md"
+                          target="_blank"
+                          rel="noreferrer"
+                          size="sm"
+                          variant="secondary"
+                        >
+                          {t('settings.about.viewPolicyBtn')}
+                        </LinkButton>
+                      </div>
+                      <div className="kator-settings__row">
+                        <div className="kator-settings__row-copy">
+                          <span className="kator-settings__row-label">
+                            {t('settings.about.licenseLabel')}
+                          </span>
+                          <span className="kator-muted">{t('settings.about.licenseDesc')}</span>
+                        </div>
+                        <LinkButton
+                          href="https://github.com/davidsokha/kator/blob/main/THIRD_PARTY_NOTICES.md"
+                          target="_blank"
+                          rel="noreferrer"
+                          size="sm"
+                          variant="secondary"
+                        >
+                          {t('settings.about.viewLicensesBtn')}
+                        </LinkButton>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </section>
-            ) : null}
+                </section>
+              ) : null}
 
-            {displayedSection === 'hardware' && hardwareApi ? (
-              <HardwareSettings
-                api={hardwareApi}
-                onSpeedUpVoices={
-                  localAiApi
-                    ? () => {
-                        selectSection('local-ai');
-                        setShowModel('voxpocket-cuda');
-                      }
-                    : undefined
-                }
-              />
-            ) : null}
+              {displayedSection === 'hardware' && hardwareApi ? (
+                <HardwareSettings
+                  api={hardwareApi}
+                  onSpeedUpVoices={
+                    localAiApi
+                      ? () => {
+                          selectSection('local-ai');
+                          setShowModel('voxpocket-cuda');
+                        }
+                      : undefined
+                  }
+                />
+              ) : null}
 
-            {displayedSection === 'local-ai' && localAiApi ? (
-              <LocalModelsSettings api={localAiApi} showModel={showModel} />
-            ) : null}
+              {displayedSection === 'local-ai' && localAiApi ? (
+                <LocalModelsSettings api={localAiApi} showModel={showModel} />
+              ) : null}
+            </div>
           </div>
         </div>
       </Modal>

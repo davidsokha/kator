@@ -28,6 +28,9 @@
     "allow-update-cancel",
     "allow-update-install",
     "allow-update-rollback",
-    "allow-update-set-channel"
+    "allow-update-set-channel",
+    "allow-diagnostics-runtime-snapshot",
+    "allow-diagnostics-runtime-history",
+    "allow-diagnostics-stop-process"
   ]
 }

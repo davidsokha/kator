@@ -134,7 +134,7 @@ describe('RuntimeResourceMonitor', () => {
     await waitFor(() => {
       expect(screen.getByText('18.4%')).toBeTruthy();
     });
-    expect(screen.getByText('Healthy')).toBeTruthy();
+    expect(screen.getAllByText('Healthy').length).toBeGreaterThan(0);
     expect(screen.getByText('35.0%')).toBeTruthy();
     expect(screen.getByText('CPU & memory history')).toBeTruthy();
     expect(screen.getByText('Server & agents')).toBeTruthy();

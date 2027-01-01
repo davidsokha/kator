@@ -62,7 +62,7 @@ import { Stack } from '@phosphor-icons/react/dist/ssr/Stack';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
 import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
 import { ArrowUUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUUpRight';
-import { ArrowsClockwise } from '@phosphor-icons/react/dist/ssr/ArrowsClockwise';
+import { ArrowCounterClockwise } from '@phosphor-icons/react/dist/ssr/ArrowCounterClockwise';
 import { CaretDown } from '@phosphor-icons/react/dist/ssr/CaretDown';
 import { Diamond } from '@phosphor-icons/react/dist/ssr/Diamond';
 import { CaretLeft } from '@phosphor-icons/react/dist/ssr/CaretLeft';
@@ -932,7 +932,19 @@ export function RedoIcon({ size = 16, className, style }: IconProps) {
 
 export function RefreshIcon({ size = 16, className, style }: IconProps) {
   return (
-    <ArrowsClockwise
+    <ArrowClockwise
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function ResetIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowCounterClockwise
       size={size}
       weight={ICON_WEIGHT}
       className={className}
