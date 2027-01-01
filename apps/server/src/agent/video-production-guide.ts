@@ -252,7 +252,7 @@ const GUIDE_SECTIONS: Record<ProductionGuideTopic, string> = {
 
 5. **Visual & Audio QA**
    - Call \`get_edit_frames\` across hero (+0.4s), mid-scene, and cut/transition timestamps.
-   - Fix any \`lintEdit\` warnings (\`TITLE_CAPTION_OVERLAP\`, \`TEXT_OUTSIDE_SAFE_ZONE\`, \`TITLE_TOO_BRIEF\`, \`MIXED_FONT_FAMILIES\`, \`SPEECH_CUT_OFF\`, \`SPEECH_OVERLAPS\`).
+   - Fix any \`lintEdit\` warnings (\`TITLE_CAPTION_OVERLAP\`, \`TITLE_OVER_SUBJECT\`, \`TEXT_OUTSIDE_SAFE_ZONE\`, \`TITLE_TOO_BRIEF\`, \`MIXED_FONT_FAMILIES\`, \`SPEECH_CUT_OFF\`, \`SPEECH_OVERLAPS\`).
    - Call \`listen_to_edit\` when available; otherwise verify via lint and \`make_speech\` results and note that audio was not listened to.
    - Call \`export_sequence\` last only if the user explicitly asked for an exported file.`,
 
@@ -501,6 +501,7 @@ Look at the frames side by side. Do two neighbours share a layout? Is a subject 
 
 ## 2. Resolve Deterministic Lint Warnings
 - \`TITLE_CAPTION_OVERLAP\`: move \`free_text\` \`y\` higher (e.g. 16–24%) or adjust caption \`bottom\`.
+- \`TITLE_OVER_SUBJECT\`: the edge of a moving subject passes behind the letters. Move the title to the \`y\` it names, show it before or after that moment, or redraw the shot with room for it.
 - \`TEXT_OUTSIDE_SAFE_ZONE\`: keep 9:16 text inside \`x: 6–88%\`, \`y: 8–88%\`; 16:9 inside \`x: 5–95%\`, \`y: 5–93%\`.
 - \`TITLE_TOO_BRIEF\`: keep multi-word titles on screen for at least 0.8s (ideally 1.5s+).
 - \`MIXED_FONT_FAMILIES\`: keep one text font (\`sans\` or \`serif\`) and at most one headline font (\`display\` or \`editorial\`) across titles unless asked otherwise.

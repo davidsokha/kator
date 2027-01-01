@@ -507,6 +507,23 @@ describe.skipIf(!BROWSER && !DOWNLOAD)('make_clip in the sandboxed browser', () 
     for (const frame of [0, 14, 29]) {
       for (const { x, colour } of expected) near(both, frame, x, colour);
     }
+    // Kator sees that the subject passes behind a title, and where there is room for it.
+    const title = (y: number) => ({
+      ...{ kind: 'applyTemplate', clipId: 'words', trackId: 't1', at: f(0), duration: f(30) },
+      ...{ templateId: 'free_text', version: 1 },
+      props: { text: 'Some words here', size: 12, align: 'left', x: 8, y },
+    });
+    const codes = async (y: number) => {
+      const proposal = await run('propose_revision', {
+        ...{ summary: 'Title', mode: 'replace' },
+        commands: [{ kind: 'addTrack', trackId: 't1', trackKind: 'overlay' }, title(y)],
+      });
+      const { diagnostics } = proposal['diff'] as { diagnostics: { code: string }[] };
+      return diagnostics.map(({ code }) => code);
+    };
+    expect(await codes(35)).toContain('TITLE_OVER_SUBJECT');
+    expect(await codes(88)).not.toContain('TITLE_OVER_SUBJECT');
+
     // No dark line around the subject, where its colour meets another.
     const at = (frames: Buffer, x: number) => averageBoxColour(frames, 320, 180, 0, 1, 20, x, 40);
     for (const x of [18, 19, 20, 21]) expect(at(both, x)[0], String(x)).toBeGreaterThan(30);

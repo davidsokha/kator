@@ -443,3 +443,9 @@ export {
   type TransitionFilm,
   type TransitionPlan,
 } from './transitions.js';
+export {
+  titlesOverSubjects,
+  type FootageOf,
+  type SampledFootage,
+  type TitleOverSubject,
+} from './title-over-subject.js';

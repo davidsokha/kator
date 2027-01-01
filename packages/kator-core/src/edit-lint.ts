@@ -22,6 +22,7 @@ import {
   rationalTimeToSeconds,
   subtractRationalTime,
 } from './timing.js';
+import { titlesOverSubjects, type FootageOf } from './title-over-subject.js';
 import { restingBox, type PropsOf } from './title-props.js';
 
 /** Shorter differences between clips are not worth naming. */
@@ -489,6 +490,8 @@ export function lintEdit(
   metadata: ProjectMetadata,
   /** The designs of titles before and after the edit. Without them their size is not judged. */
   propsOf?: { readonly before: PropsOf; readonly after: PropsOf },
+  /** What the footage looks like. Without it titles are not compared with the subjects. */
+  footageOf?: FootageOf,
 ): DiagnosticEntry[] {
   const shownBefore = shownClips(before);
   const shownAfter = shownClips(after);
@@ -590,6 +593,27 @@ export function lintEdit(
         message: `The title at ${overlapsAfter[0].start.toFixed(2)}s${rest ? ` and ${String(rest)} more` : ''} sits in the same vertical band as active captions; move the title higher or adjust caption bottom`,
         severity: 'warning',
       });
+    }
+
+    if (footageOf) {
+      const metBefore = new Set(
+        titlesOverSubjects(before, metadata, propsOf.before, footageOf).map(({ key }) => key),
+      );
+      const met = titlesOverSubjects(after, metadata, propsOf.after, footageOf).filter(
+        ({ key }) => !metBefore.has(key),
+      );
+      for (const { clipId, start, at, clearY } of met) {
+        const advice =
+          clearY === undefined
+            ? 'no height is free all the time, so show it once the subject has passed, make it smaller or redraw the shot with room for it'
+            : `y ${String(clearY)} is free all the time`;
+        warnings.push({
+          code: 'TITLE_OVER_SUBJECT',
+          clipId,
+          message: `The edge of the subject runs through the title at ${start.toFixed(2)}s (see ${at.toFixed(2)}s); ${advice}`,
+          severity: 'warning',
+        });
+      }
     }
 
     const unsafeBefore = new Set(

@@ -32,6 +32,7 @@ import {
   type ParsedFilmDocument,
   type RoughCutRepairSummary,
 } from '@kator/core';
+import { sampleSubjects } from '../clips/footage-samples.js';
 import { resolveContainedPath } from '../security.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
@@ -1049,6 +1050,7 @@ export class ProjectManager {
                   before: propsFrom(readShot),
                   after: propsFrom((path) => compiled.shotFiles[path] ?? readShot(path)),
                 },
+                await sampleSubjects(metadata.assets, compiled.document),
               );
         return this.saveReviewableProposal({
           proposalId,
