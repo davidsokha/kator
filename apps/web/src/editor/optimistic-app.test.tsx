@@ -74,6 +74,13 @@ class FakeServer {
   answersAgent = false;
   /** Keeps turns running until `endTurn`. */
   holdsTurns = false;
+  sceneStillReads = 0;
+  failSceneStillOnce = false;
+  failRenderedGrantOnce = false;
+  snapshotDelayMs = 0;
+  pendingSnapshots = 0;
+  maxPendingSnapshots = 0;
+  sceneDraftId: string | null = null;
   /** Status checks to refuse before answering again. */
   failingChecks = 0;
   /** Edits of outside agents, and the notices the open window has not collected yet. */
@@ -227,6 +234,24 @@ class FakeServer {
           captionChanges: [],
           trackListChanges: [],
           stageChange: null,
+          ...(proposalId === this.sceneDraftId
+            ? {
+                beforeDuration: f(0),
+                afterDuration: f(180),
+                proposedDocument: parseFilmComposition(FILM, TB),
+                removedClips: [],
+                addedClips: [
+                  {
+                    clipId: 'clip-01',
+                    trackId: 'v1',
+                    tag: 'video',
+                    sourcePath: 'assets/originals/a.mp4',
+                    at: f(0),
+                    duration: f(60),
+                  },
+                ],
+              }
+            : {}),
         },
       };
     }
@@ -289,6 +314,38 @@ class FakeServer {
       continuity: { canResumeProvider: true },
     } as unknown as SessionSnapshotResponse;
     return this.session;
+  }
+
+  showSceneStill() {
+    this.session = {
+      ...this.session!,
+      sceneStillReady: true,
+      sceneProgress: { name: 'Outro', fraction: 0.36 },
+    };
+  }
+
+  finishScene(name: string, seconds: number) {
+    this.session = {
+      ...this.session!,
+      renderedClips: [
+        ...(this.session?.renderedClips ?? []),
+        { mediaId: `made-${name}`, name, seconds },
+      ],
+    };
+  }
+
+  stageSceneDraft() {
+    const proposalId = 'first-draft';
+    this.stage(proposalId);
+    this.notices.length = 0;
+    this.sceneDraftId = proposalId;
+    this.session = {
+      ...this.session!,
+      proposals: this.proposals.map((proposal) => ({
+        ...proposal,
+        sessionId: this.session!.session.sessionId,
+      })),
+    };
   }
 
   /** Ends the running turn the way a real one would. */
@@ -450,12 +507,42 @@ class FakeServer {
       this.endTurn('cancelled');
       return json({ session: this.session?.session });
     }
+    if (/\/sessions\/[^/?]+\/rendered-clips\/[^/?]+\/grant\?clientId=/.test(url)) {
+      if (this.failRenderedGrantOnce) {
+        this.failRenderedGrantOnce = false;
+        return json({ error: 'TEST', message: 'Grant temporarily unavailable' }, 503);
+      }
+      return json({ path: '/signed-rendered-preview.mp4' });
+    }
+    if (/\/sessions\/[^/?]+\/scene-still\?clientId=/.test(url)) {
+      this.sceneStillReads += 1;
+      if (this.failSceneStillOnce) {
+        this.failSceneStillOnce = false;
+        return json({ error: 'TEST', message: 'Still temporarily unavailable' }, 503);
+      }
+      return json({
+        name: 'Opening scene',
+        pngBase64:
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+      });
+    }
     if (/\/sessions\/[^/?]+\?sinceSeq=/.test(url)) {
       if (this.session?.session.status === 'running' && this.failingChecks > 0) {
         this.failingChecks -= 1;
         return json({ error: 'TEST', message: 'Connection lost' }, 500);
       }
-      return json(this.session);
+      const detail = this.session;
+      if (this.snapshotDelayMs > 0) {
+        this.pendingSnapshots += 1;
+        this.maxPendingSnapshots = Math.max(this.maxPendingSnapshots, this.pendingSnapshots);
+        await new Promise((resolve) => setTimeout(resolve, this.snapshotDelayMs));
+        this.pendingSnapshots -= 1;
+      }
+      if (detail && !url.includes('clientId=')) {
+        const { sceneProgress, sceneStillReady, renderedClips, ...unbound } = detail;
+        return json(unbound);
+      }
+      return json(detail);
     }
     if (url.endsWith('/api/projects/proj-1') && (init?.method ?? 'GET') === 'GET') {
       return json(this.snapshot());
@@ -1557,17 +1644,161 @@ describe('a turn that is still going, stops or fails', () => {
   const bubbles = () =>
     [...document.querySelectorAll('.kator-chat-bubble')].map(({ textContent }) => textContent);
 
-  async function startTurn() {
+  async function startTurn(empty = false) {
     window.localStorage.clear();
     server.answersAgent = true;
     server.holdsTurns = true;
     server.availableProviders = ['claude'];
+    if (empty) server.html = FILM.replace(/<video[^>]+><\/video>/g, '');
     render(<App />);
-    await waitFor(() => expect(clip('clip-01')).not.toBeNull());
+    if (empty) await screen.findByText('Timeline is empty');
+    else await waitFor(() => expect(clip('clip-01')).not.toBeNull());
     fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
     write('make a reel');
     await screen.findByRole('button', { name: 'Stop the agent' });
   }
+
+  it('shows an early still without editing the timeline and clears it on stop', async () => {
+    await startTurn(true);
+    expect(screen.getByText('Preparing your video')).toBeTruthy();
+    expect(screen.queryByText('Timeline is empty')).toBeNull();
+    server.showSceneStill();
+
+    expect(await screen.findByRole('img', { name: 'Opening scene · Still preview' })).toBeTruthy();
+    const progress = screen.getByRole('progressbar', { name: 'Rendering Outro' });
+    expect(progress.getAttribute('aria-valuenow')).toBe('36');
+    expect(progress.closest('.kator-preview-controls')).not.toBeNull();
+    expect(screen.getByText('Still preview').closest('.kator-preview-controls')).not.toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Preview zoom' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop the agent' })).toBeTruthy();
+    expect(server.received).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
+    await screen.findByText('Timeline is empty');
+    expect(screen.queryByRole('img', { name: 'Opening scene · Still preview' })).toBeNull();
+  });
+
+  it('retries a failed still while keeping one status poll in flight', async () => {
+    await startTurn(true);
+    server.snapshotDelayMs = 500;
+    server.failSceneStillOnce = true;
+    server.showSceneStill();
+
+    await screen.findByRole('img', { name: 'Opening scene · Still preview' }, { timeout: 3000 });
+    expect(server.sceneStillReads).toBe(2);
+    expect(server.maxPendingSnapshots).toBe(1);
+  });
+
+  it('retries a failed grant or video when the same clip is clicked again', async () => {
+    await startTurn(true);
+    server.finishScene('Opening scene', 4);
+    server.failRenderedGrantOnce = true;
+    const play = await screen.findByRole('button', { name: 'Play Opening scene' });
+    fireEvent.click(play);
+    const source = () => screen.getByRole('region', { name: 'Source preview: Opening scene' });
+    await within(source()).findByText('Media unavailable');
+
+    fireEvent.click(play);
+    await waitFor(() =>
+      expect(source().querySelector('video')?.getAttribute('src')).toContain(
+        '/signed-rendered-preview.mp4',
+      ),
+    );
+    const failedVideo = source().querySelector('video')!;
+    fireEvent.error(failedVideo);
+    await within(source()).findByText('Media unavailable');
+    fireEvent.click(play);
+    await waitFor(() => {
+      const retriedVideo = source().querySelector('video');
+      expect(retriedVideo?.getAttribute('src')).toContain('/signed-rendered-preview.mp4');
+      expect(retriedVideo).not.toBe(failedVideo);
+    });
+  });
+
+  it('adds ready clips to the read-only lane in completion order and clears it on stop', async () => {
+    await startTurn(true);
+    server.showSceneStill();
+    await screen.findByRole('img', { name: 'Opening scene · Still preview' });
+    const label = 'Rendered clips in completion order';
+    expect(screen.queryByRole('list', { name: label })).toBeNull();
+
+    server.finishScene('Opening scene', 4);
+    const lane = await screen.findByRole('list', { name: label });
+    expect(within(lane).getByRole('listitem').textContent).toBe('Opening scene');
+
+    server.finishScene('Outro', 6);
+    await waitFor(() => {
+      expect(
+        within(lane)
+          .getAllByRole('listitem')
+          .map((item) => item.textContent),
+      ).toEqual(['Opening scene', 'Outro']);
+    });
+    fireEvent.click(within(lane).getByRole('button', { name: 'Play Opening scene' }));
+    const source = await screen.findByRole('region', { name: 'Source preview: Opening scene' });
+    await waitFor(() =>
+      expect(source.querySelector('video')?.getAttribute('src')).toContain(
+        '/signed-rendered-preview.mp4',
+      ),
+    );
+    expect(source.querySelector('video')?.autoplay).toBe(true);
+    expect(within(source).getByRole('progressbar', { name: 'Rendering Outro' })).toBeTruthy();
+    expect(within(source).queryByRole('button', { name: /Add to timeline|Mark in/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop the agent' })).toBeTruthy();
+
+    fireEvent.click(within(source).getByRole('button', { name: 'Close source preview' }));
+    expect(screen.queryByRole('region', { name: 'Source preview: Opening scene' })).toBeNull();
+    expect(screen.getByRole('img', { name: 'Opening scene · Still preview' })).toBeTruthy();
+    expect(server.received).toHaveLength(0);
+    expect(server.rev).toBe('rev-0001');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
+    await waitFor(() => expect(screen.queryByRole('list', { name: label })).toBeNull());
+  });
+
+  it('keeps a playing preview open when the agent gets permission', async () => {
+    await startTurn(true);
+    server.finishScene('Opening scene', 4);
+    fireEvent.click(await screen.findByRole('button', { name: 'Play Opening scene' }));
+    const source = await screen.findByRole('region', { name: 'Source preview: Opening scene' });
+    await waitFor(() => expect(source.querySelector('video')).not.toBeNull());
+    const video = source.querySelector('video');
+
+    server.askToExport();
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull());
+    expect(screen.getByRole('region', { name: 'Source preview: Opening scene' })).toBe(source);
+    expect(source.querySelector('video')).toBe(video);
+  });
+
+  it('hands off the still to the staged draft while the agent is still running', async () => {
+    await startTurn(true);
+    server.showSceneStill();
+    await screen.findByRole('img', { name: 'Opening scene · Still preview' });
+    server.finishScene('Opening scene', 4);
+    fireEvent.click(await screen.findByRole('button', { name: 'Play Opening scene' }));
+    await screen.findByRole('region', { name: 'Source preview: Opening scene' });
+    server.stageSceneDraft();
+
+    await waitFor(() => expect(clip('clip-01')).not.toBeNull());
+    expect(screen.getByRole('button', { name: 'Stop the agent' })).toBeTruthy();
+    expect(screen.queryByRole('img', { name: 'Opening scene · Still preview' })).toBeNull();
+    expect(server.rev).toBe('rev-0001');
+    expect(screen.queryByRole('list', { name: 'Rendered clips in completion order' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Source preview: Opening scene' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Before' }));
+    expect(await screen.findByText('Timeline is empty')).toBeTruthy();
+    expect(screen.queryByRole('img', { name: 'Opening scene · Still preview' })).toBeNull();
+  });
+
+  it('keeps a populated timeline in the monitor while the agent generates a scene', async () => {
+    await startTurn();
+    server.showSceneStill();
+    await waitFor(() => expect(server.sceneStillReads).toBeGreaterThan(0));
+    expect(clip('clip-01')).not.toBeNull();
+    expect(screen.queryByRole('img', { name: 'Opening scene · Still preview' })).toBeNull();
+  });
 
   it('sends a waiting message when the turn ends, and keeps the next draft', async () => {
     await startTurn();

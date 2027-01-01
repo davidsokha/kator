@@ -56,7 +56,11 @@ import {
   resolvePlaybackAudio,
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
-import { GeneratedClipMaker } from './clips/generated-clips.js';
+import {
+  GeneratedClipMaker,
+  generatedClipHash,
+  keptGeneratedClip,
+} from './clips/generated-clips.js';
 import { getSeparationReadiness, separateBackgroundAudio } from './audio-separation.js';
 import { localSpeech, localVoice, type AgentSpeechMaker } from './agent/agent-speech.js';
 import { AgentDubber } from './agent/agent-dub.js';
@@ -2561,13 +2565,45 @@ async function handleProjectApiRequest(
     return;
   }
 
+  const renderedGrantMatch = /^\/sessions\/([^/]+)\/rendered-clips\/([^/]+)\/grant$/.exec(subPath);
+  if (renderedGrantMatch?.[1] && renderedGrantMatch[2] && req.method === 'GET') {
+    const sessionId = decodeRouteSegment(renderedGrantMatch[1]);
+    const mediaId = decodeRouteSegment(renderedGrantMatch[2]);
+    const clientId = url.searchParams.get('clientId');
+    const preview = sessionManager.getRenderedClipPreview(sessionId, mediaId, clientId);
+    if (!preview || !clientId || !generatedClipHash(mediaId)) {
+      throw new ServerOperationError('MISSING_ASSET', 'No rendered clip is available', 404);
+    }
+    const { grant } = mediaSignerFor(runtime).issue(metadata.projectId, preview.grantScope);
+    const query = new URLSearchParams({ grant, clientId });
+    writeJson(res, 200, {
+      path: `${encodedPrefix}/sessions/${encodeURIComponent(sessionId)}/rendered-clips/${encodeURIComponent(mediaId)}?${query.toString()}`,
+    });
+    return;
+  }
+
+  const sceneMatch = /^\/sessions\/([^/]+)\/scene-still$/.exec(subPath);
+  if (sceneMatch?.[1] && req.method === 'GET') {
+    const scene = sessionManager.getSceneStill(
+      decodeRouteSegment(sceneMatch[1]),
+      url.searchParams.get('clientId'),
+    );
+    if (!scene) throw new ServerOperationError('MISSING_ASSET', 'No scene still is available', 404);
+    writeJson(res, 200, scene);
+    return;
+  }
+
   const sessionMatch = /^\/sessions\/([^/]+)$/.exec(subPath);
   if (sessionMatch?.[1] && req.method === 'GET') {
     const sinceSeq = Number(url.searchParams.get('sinceSeq') ?? '0') || 0;
     writeJson(
       res,
       200,
-      sessionManager.getSessionSnapshot(decodeRouteSegment(sessionMatch[1]), sinceSeq),
+      sessionManager.getSessionSnapshot(
+        decodeRouteSegment(sessionMatch[1]),
+        sinceSeq,
+        url.searchParams.get('clientId'),
+      ),
     );
     return;
   }
@@ -3312,6 +3348,50 @@ export function handleLocalRequest(
       filePath: exportedFile ?? '',
       contentType: 'video/mp4',
     });
+    return;
+  }
+
+  const renderedFileMatch = runtime
+    ? /^\/api\/projects\/([A-Za-z0-9._-]{1,128})\/sessions\/([A-Za-z0-9_-]{1,80})\/rendered-clips\/(made-[a-f0-9]{64})$/.exec(
+        req.url?.split('?')[0] ?? '',
+      )
+    : null;
+  if (runtime && renderedFileMatch?.[1] && renderedFileMatch[2] && renderedFileMatch[3]) {
+    const projectId = renderedFileMatch[1];
+    const sessionId = renderedFileMatch[2];
+    const mediaId = renderedFileMatch[3];
+    const url = new URL(req.url ?? '/', 'http://kator.invalid');
+    const signer = mediaSignerFor(runtime);
+    const metadata = runtime.projectManager.readState().metadata;
+    const preview = runtime.sessionManager.getRenderedClipPreview(
+      sessionId,
+      mediaId,
+      url.searchParams.get('clientId'),
+    );
+    if (
+      projectId !== metadata.projectId ||
+      !preview ||
+      !signer.verify(url.searchParams.get('grant'), projectId, preview.grantScope)
+    ) {
+      writeJson(res, 401, { error: 'UNAUTHORIZED' });
+      return;
+    }
+    try {
+      const hash = generatedClipHash(mediaId);
+      const clip = hash && keptGeneratedClip(runtime.projectManager.madeMediaDir, hash);
+      serveDerivedFile(req, res, {
+        url,
+        metadata,
+        projectId,
+        assetId: preview.grantScope,
+        signer,
+        filePath: clip ? clip.file : '',
+        contentType: 'video/mp4',
+      });
+    } catch {
+      if (!res.headersSent) writeJson(res, 404, { error: 'MISSING_ASSET' });
+      else res.destroy();
+    }
     return;
   }
 

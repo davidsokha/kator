@@ -3,6 +3,9 @@ import { KatorRpcError, readServerJson, serverFetch } from './server-fetch.js';
 import type {
   AgentEventRecord,
   AgentSessionRecord,
+  AgentSceneProgress,
+  AgentSceneStill,
+  AgentRenderedClip,
   ChatHandoff,
   AgentUsageMetrics,
   BackgroundAgent,
@@ -81,6 +84,9 @@ export interface SessionSnapshotResponse {
   readonly session: AgentSessionRecord;
   readonly events: readonly AgentEventRecord[];
   readonly proposals: readonly ProposalRecord[];
+  readonly sceneStillReady?: true;
+  readonly renderedClips?: readonly AgentRenderedClip[];
+  readonly sceneProgress?: AgentSceneProgress;
   readonly continuity?: {
     readonly mode: 'event_replay' | 'provider_resumed';
     readonly replayedAfterSeq: number;
@@ -597,10 +603,46 @@ export class KatorAgentRpcClient {
     projectId: string,
     sessionId: string,
     sinceSeq = 0,
+    clientId?: string,
+    signal?: AbortSignal,
   ): Promise<SessionSnapshotResponse> {
+    const query = new URLSearchParams({ sinceSeq: String(sinceSeq) });
+    if (clientId) query.set('clientId', clientId);
     return this.request(
       'GET',
-      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}?sinceSeq=${String(sinceSeq)}`,
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}?${query.toString()}`,
+      undefined,
+      signal ? { signal } : undefined,
+    );
+  }
+
+  async getRenderedClipPreview(
+    projectId: string,
+    sessionId: string,
+    mediaId: string,
+    clientId: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const { path } = await this.request<{ path: string }>(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/rendered-clips/${encodeURIComponent(mediaId)}/grant?clientId=${encodeURIComponent(clientId)}`,
+      undefined,
+      { signal },
+    );
+    return this.signedUrl(path);
+  }
+
+  getAgentSceneStill(
+    projectId: string,
+    sessionId: string,
+    clientId: string,
+    signal: AbortSignal,
+  ): Promise<AgentSceneStill> {
+    return this.request(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/scene-still?clientId=${encodeURIComponent(clientId)}`,
+      undefined,
+      { signal },
     );
   }
 

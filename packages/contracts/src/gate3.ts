@@ -619,6 +619,22 @@ export interface AgentUsageMetrics {
   readonly latencyMs: number | null;
 }
 
+export interface AgentSceneStill {
+  readonly name: string;
+  readonly pngBase64: string;
+}
+
+export interface AgentRenderedClip {
+  readonly mediaId: string;
+  readonly name: string;
+  readonly seconds: number;
+}
+
+export interface AgentSceneProgress {
+  readonly name: string;
+  readonly fraction: number;
+}
+
 export interface AgentSessionRecord {
   readonly sessionId: string;
   readonly projectId: string;

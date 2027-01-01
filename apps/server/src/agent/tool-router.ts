@@ -52,7 +52,11 @@ import {
 } from './media-context.js';
 import { getEditFrames, type EditToShow } from './edit-frames.js';
 import { getEditSound } from './edit-sound.js';
-import { parseClipRequest, readClipPage } from '../clips/generated-clips.js';
+import {
+  parseClipRequest,
+  readClipPage,
+  type ClipPreviewObserver,
+} from '../clips/generated-clips.js';
 import { listSoundEffects } from '../sound-effects.js';
 import { parseSpeechLines } from './agent-speech.js';
 import { buildProjectSummary } from './project-summary.js';
@@ -311,6 +315,7 @@ export class ScopedProjectToolRouter {
     readonly exportSource?: 'chat' | 'outside';
     readonly permissionApproved?: boolean;
     readonly allowCrossSessionReplace?: boolean | undefined;
+    readonly clipPreviewObserver?: ClipPreviewObserver | undefined;
     /** Ends a wait for a local job when the turn stops or the agent disconnects. */
     readonly signal?: AbortSignal | undefined;
   }): Promise<{ readonly result: unknown; readonly stagedProposal?: ProposalRecord }> {
@@ -610,12 +615,15 @@ export class ScopedProjectToolRouter {
         );
       }
       if (args['jobId'] !== undefined) {
-        return { result: await maker.resume(args['jobId'], signal) };
+        const result = await maker.resume(args['jobId'], signal);
+        if (result.status === 'completed') input.clipPreviewObserver?.onReady(result);
+        return { result };
       }
       const request = parseClipRequest(args);
       if (request.previewAt?.length) {
         return {
           result: await maker.preview({
+            observer: input.clipPreviewObserver,
             request,
             metadata,
             stage: document,
@@ -623,15 +631,16 @@ export class ScopedProjectToolRouter {
           }),
         };
       }
-      return {
-        result: await maker.make({
-          request,
-          metadata,
-          stage: document,
-          mediaDir: this.projectManager.madeMediaDir,
-          signal,
-        }),
-      };
+      const result = await maker.make({
+        observer: input.clipPreviewObserver,
+        request,
+        metadata,
+        stage: document,
+        mediaDir: this.projectManager.madeMediaDir,
+        signal,
+      });
+      if (result.status === 'completed') input.clipPreviewObserver?.onReady(result);
+      return { result };
     }
 
     if (normalizedTool === 'make_speech') {
