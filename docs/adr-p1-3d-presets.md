@@ -14,11 +14,7 @@ Core evaluates renderer-neutral projected geometry from the validated preset and
 
 ## Follow-on feasibility
 
-Consider one built-in phone reveal only after 2.5D evidence shows a validated workflow needs actual 3D. A separate owner-approved, timeboxed ADR must define the fixture, acceptance thresholds, isolation and stop conditions. [ADR-D02](adr-d02-playback-feasibility.md) covers playback feasibility. [ADR-GC-01](08-roadmap-decisions.md#adr-gc-01--generated-clips-drawn-by-a-sandboxed-browser-owner-approved-2026-12-26) provides a precedent for isolated baking, and extending that path to Three.js and transparent output requires explicit approval.
-
-Test baking first with a built-in mesh and an approved screenshot asset. Evaluate frames by clip-local time at the output frame rate, using a pinned renderer. Reuse the baked alpha media for preview and FFmpeg composition in timeline order. Key derived files by preset and validated props, asset fingerprints, renderer version, duration, frame rate, output dimensions, and alpha format. Test transparency over light and dark footage, layer order, reproducible seeks, and cache invalidation.
-
-Measure bake time, cache size, playback with overlapping clips, and startup and idle cost on a project without 3D against a same-machine baseline. Use the [Gate 6 reference hardware](launch-checklist.md) for the proposed targets of at most 2 s cold start, at most 300 MB idle RAM, and at least 29 fps at 30 fps playback. Any live-rendering follow-up needs a measurable advantage over baking and must use a single lazy renderer with a capped preview buffer. Missing reference-hardware evidence leaves feasibility open. Failure to meet the study criteria ends it without integration.
+The first 3D feasibility candidate is the [baked mannequin motion sequence](adr-p1-motion-sequence.md). Its isolated implementation can proceed in parallel with Gate 6 and the 2.5D workstream. Any later transparent preset still needs alpha, layer order and preview/export parity evidence.
 
 ## Scope
 
