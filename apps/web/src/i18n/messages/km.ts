@@ -35,6 +35,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
 
   // Settings dialog
   'settings.title': 'ការកំណត់',
+  'settings.restoreDefaults': 'ស្តារលំនាំដើម',
   'settings.sectionsLabel': 'ផ្នែកការកំណត់',
   'settings.searchLabel': 'ស្វែងរកការកំណត់',
   'settings.searchPlaceholder': 'ស្វែងរក',

@@ -33,6 +33,7 @@ export const EN_MESSAGES = {
 
   // Settings dialog
   'settings.title': 'Settings',
+  'settings.restoreDefaults': 'Restore defaults',
   'settings.sectionsLabel': 'Settings sections',
   'settings.searchLabel': 'Search settings',
   'settings.searchPlaceholder': 'Search',

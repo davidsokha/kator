@@ -242,7 +242,7 @@ a.kator-btn {
 .kator-input:focus-visible,
 .kator-textarea:focus-visible,
 .kator-select:focus-visible {
-  outline: 2px solid var(--kator-focus-ring);
+  outline: 1px solid var(--kator-focus-ring);
   outline-offset: var(--kator-field-focus-offset);
 }
 
@@ -734,7 +734,7 @@ a.kator-btn {
 }
 
 .kator-number-input:focus-within {
-  outline: 2px solid var(--kator-focus-ring);
+  outline: 1px solid var(--kator-focus-ring);
   outline-offset: var(--kator-field-focus-offset);
 }
 
@@ -857,7 +857,7 @@ a.kator-btn {
 }
 
 .kator-select-trigger:focus-visible {
-  outline: 2px solid var(--kator-focus-ring);
+  outline: 1px solid var(--kator-focus-ring);
   outline-offset: var(--kator-field-focus-offset);
 }
 
@@ -1207,7 +1207,7 @@ a.kator-btn {
 }
 
 .kator-field-box:focus-within {
-  outline: 2px solid var(--kator-focus-ring);
+  outline: 1px solid var(--kator-focus-ring);
   outline-offset: var(--kator-field-focus-offset);
 }
 
