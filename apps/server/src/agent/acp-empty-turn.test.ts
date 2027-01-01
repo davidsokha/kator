@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectLibrary } from '../project-library.js';
 import type { ProjectManager } from '../project/project-manager.js';
 import { AcpCliAdapter } from './acp-provider.js';
@@ -113,6 +113,22 @@ const reply = (detail: Awaited<ReturnType<typeof settled>>) =>
 
 // The fake CLI is a script with a shebang, which Windows cannot start directly.
 describe.skipIf(process.platform === 'win32')('a provider that ends a turn without a reply', () => {
+  it('may run longer when it makes a film from an empty timeline', async () => {
+    script([{ text: 'Made it.' }, { text: 'Changed it.' }]);
+    const runTurn = vi.spyOn(AcpCliAdapter.prototype, 'runTurn');
+    const resumeTurn = vi.spyOn(AcpCliAdapter.prototype, 'resumeTurn');
+    try {
+      const { session } = await start('make a video about coffee');
+      await followUp(session.sessionId, 'thanks');
+      expect(runTurn.mock.calls[0]?.[0].policy.executionTimeoutMs).toBe(30 * 60_000);
+      expect(resumeTurn).toHaveBeenCalledOnce();
+      expect(resumeTurn.mock.calls[0]?.[0].policy.executionTimeoutMs).toBeUndefined();
+    } finally {
+      runTurn.mockRestore();
+      resumeTurn.mockRestore();
+    }
+  });
+
   it('is asked once more in the same conversation', async () => {
     script([{ text: 'Fixed the cues.' }, {}, { text: 'Fixed cue 4.' }]);
     const first = await start('fix bad subtitle transcribed');

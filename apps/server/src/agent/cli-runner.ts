@@ -749,6 +749,8 @@ const FORBIDDEN_CLI_FLAGS = new Set([
  * a turn at any time, so this only ends an agent that hangs.
  */
 export const DEFAULT_TURN_TIMEOUT_MS = 15 * 60_000;
+/** A turn that makes a film from nothing also draws every shot and speaks the narration. */
+export const CREATION_TURN_TIMEOUT_MS = 30 * 60_000;
 /**
  * Agents can repeat tool results in their output, contact sheets included, so one turn over many clips
  * can be tens of megabytes. Lines are read and dropped one at a time; only the line limit bounds memory.

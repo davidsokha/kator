@@ -30,7 +30,11 @@ import {
   type ProviderRuntimePolicy,
   type ProviderTurnContext,
 } from './provider-adapter.js';
-import { callNativeKatorTool, type NativeToolOutcome } from './cli-runner.js';
+import {
+  callNativeKatorTool,
+  CREATION_TURN_TIMEOUT_MS,
+  type NativeToolOutcome,
+} from './cli-runner.js';
 import { withChatHandoff } from './chat-handoff.js';
 import type { AgentMediaToolsHost } from './agent-media-tools.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
@@ -554,12 +558,20 @@ export class SessionManager {
       refining && input.provider !== 'mock'
         ? withRefiningProposalContext(refining, basePrompt)
         : basePrompt;
-    if (!refining && input.provider !== 'mock') {
-      if (document.tracks.every((track) => track.clips.length === 0)) {
-        prompt = `${buildCreationPlaybook(input.prompt)}\n\n${prompt}`;
-      }
-    }
-    const turnPromise = this.executeTurn(adapter, record, prompt, controller.signal, pids);
+    const createsFilm =
+      !refining &&
+      input.provider !== 'mock' &&
+      document.tracks.every((track) => track.clips.length === 0);
+    if (createsFilm) prompt = `${buildCreationPlaybook(input.prompt)}\n\n${prompt}`;
+    const turnPromise = this.executeTurn(
+      adapter,
+      record,
+      prompt,
+      controller.signal,
+      pids,
+      undefined,
+      createsFilm ? CREATION_TURN_TIMEOUT_MS : undefined,
+    );
     this.activeTurns.set(sessionId, { controller, pids, promise: turnPromise });
     return this.projectManager.store.getSession(sessionId) ?? record;
   }
@@ -1046,6 +1058,7 @@ export class SessionManager {
     signal: AbortSignal,
     pids: Set<number>,
     resumeProviderSessionRef?: string,
+    defaultTimeoutMs?: number,
   ): Promise<void> {
     const approvedPermissions = new Set<string>();
     const turnStartPerf = performance.now();
@@ -1083,7 +1096,13 @@ export class SessionManager {
         ),
         canExport: true,
         consentGranted: session.consentGranted,
-        policy: this.policy,
+        policy:
+          defaultTimeoutMs === undefined
+            ? this.policy
+            : {
+                ...this.policy,
+                executionTimeoutMs: this.policy.executionTimeoutMs ?? defaultTimeoutMs,
+              },
         sandboxRuntimeDir: this.projectManager.runtimeDir,
         canonicalProjectDir: this.projectManager.projectDir,
         signal,

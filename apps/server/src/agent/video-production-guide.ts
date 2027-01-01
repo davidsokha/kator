@@ -37,9 +37,9 @@ Work as a director first: a short prompt is a topic, not a brief. What the user 
 5. Style: 2D illustration drawn with kit.ink (topic "ink") unless the user asks for 3D, in words such as "3D", "CGI", "Pixar style", "clay" or "realistic render". Only then sculpt subjects with kit.sculpt (topic "sculpt"). Never switch to 3D on your own or mix the two in one film; you may offer 3D in your closing reply. Use the user's own media when there is some.
 6. Shots, not clip art: crop in, light from one side, layer foreground, subject and background, and move a camera through them with the built-in kit (kit.scene, kit.camera, kit.bake). Never a whole mascot centred on a gradient, bobbing. Check every scene with make_clip previewAt (~2s, nothing saved); if a frame could pass for a template or an icon, redo it before rendering.
 7. Two layers: mark the subject of each shot with layer "subject" (topic "svg_scene"). make_clip then returns mediaId (background) and subjectMediaId (the subject alone, see-through): insert both at the same time, the background on v1 and the subject on a video track above, so that the user can change either one alone. Leave a shot whole only when its subject fills the frame, such as a macro.
-   Time: default to 20–25s in 5–6 shots of uneven length. A frame takes up to ~0.7s in two layers, ~0.5s whole, ~1s or more when sculpted, of a 15-minute turn: sculpt at most 8s in all, preview freely and re-render at most 1 clip.
+   Time: default to 20–25s in 5–6 shots of uneven length. A frame takes up to ~0.7s in two layers, ~0.5s whole, ~1s or more when sculpted, of a 30-minute turn: sculpt at most 8s in all, preview freely and re-render at most 1 clip.
 8. Transition-tail rule: most cuts are hard cuts. For a transition of T seconds render the outgoing clip (beat + T) seconds long, still moving, and insert it with sourceOut = beat.
-9. Assembly: stage footage, narration (duckOthers: true) and sound first (propose_revision, mode: "replace"); then titles, setCaptions and transitions (mode: "add"). Titles are native free_text in the chosen pairing, on 2–4 key shots only, placed where that shot leaves room, never in the same spot every time and never repeating the caption.
+9. Assembly: as soon as the last clip is made, stage footage and narration (duckOthers: true) with propose_revision, mode: "replace", so that a turn cut short still leaves a film; then sounds, titles, setCaptions and transitions (mode: "add"). Titles are native free_text in the chosen pairing, on 2–4 key shots only, placed where that shot leaves room, never in the same spot every time and never repeating the caption.
 10. QA: get_edit_frames on the hook, each shot and each transition; fix lint and anything weak. The picture has no holes: each scene lasts until the next one starts (TIMELINE_GAP). Pauses between narration lines, titles or sounds are normal; leave them. Call listen_to_edit if available, otherwise say you did not listen. Call export_sequence last only if the user asked for an MP4.
 More: get_production_guide({ topic }) also has voice timing, QA and preset recipes.`;
 
@@ -242,13 +242,13 @@ const GUIDE_SECTIONS: Record<ProductionGuideTopic, string> = {
    - Keep it to yourself or give the user the one-sentence story; do not stop to ask for approval of it.
 3. **Voice, then shots**
    - Generate all narration lines together in one \`make_speech\` call. Treat returned \`sourceOutTicks\` as the exact timing spine.
-   - Default to **20–35s in 5–7 shots**. Drawing a layered 1080p scene takes up to ~0.4s per frame, so 30s is about 6 minutes of a 15-minute turn. For a longer film, make some beats plain type or simple layers, which draw several times faster.
+   - Default to **20–35s in 5–7 shots**. Drawing a layered 1080p scene takes up to ~0.4s per frame, so 30s is about 6 minutes of a 30-minute turn. For a longer film, make some beats plain type or simple layers, which draw several times faster.
    - Preview every scene with \`previewAt\` first (~2s, no video saved). Re-render at most 2 finished clips.
    - Paste the same palette variables and \`kit.scene\` look into every page, so the shots belong to one film.
 
 4. **Two-Pass Assembly**
-   - **Pass 1 (\`propose_revision\`, \`mode: "replace"\`):** stage \`setStage\`, visual tracks (\`V1\`/\`V2\`), narration track (\`A1\` with \`duckOthers: true\`), and subtle SFX/ambient bed (\`A2\`).
-   - **Pass 2 (\`propose_revision\`, \`mode: "add"\`):** add native \`free_text\` titles (one pairing, high contrast, non-redundant with captions), \`setCaptions\`, and \`setTransition\`.
+   - **Pass 1 (\`propose_revision\`, \`mode: "replace"\`):** stage \`setStage\`, visual tracks (\`V1\`/\`V2\`), and narration track (\`A1\` with \`duckOthers: true\`). Do it as soon as the last clip is made, so that a turn cut short still leaves a film.
+   - **Pass 2 (\`propose_revision\`, \`mode: "add"\`):** add subtle SFX/ambient bed (\`A2\`), native \`free_text\` titles (one pairing, high contrast, non-redundant with captions), \`setCaptions\`, and \`setTransition\`.
 
 5. **Visual & Audio QA**
    - Call \`get_edit_frames\` across hero (+0.4s), mid-scene, and cut/transition timestamps.
