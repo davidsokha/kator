@@ -135,7 +135,7 @@ describe('insert/remove contract', () => {
         ...meta,
         assets: [{ ...meta.assets[0]!, duration }],
       }),
-    ).toThrow(/sourceOut exceeds/);
+    ).toThrow(/sourceOut runs past the end/);
   });
   it('rejects unknown removal and every property/element lock', () => {
     expect(() => apply(FILM, [{ kind: 'removeClip', clipId: 'absent' }])).toThrow(

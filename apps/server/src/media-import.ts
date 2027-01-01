@@ -170,8 +170,9 @@ export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | nul
   if (!rate) return null;
   const transparent = kind === 'video' && streamIsTransparent(primary);
   // WebM counts in whole milliseconds, so the time and length of the last frame can together read one short.
+  // ffprobe prints microseconds, so a whole frame count can land a hair under: 103 frames read 102.99999.
   const ticks = Math.floor(
-    ((seconds + (transparent ? 0.001 : 0)) * rate.numerator) / rate.denominator,
+    ((seconds + (transparent ? 0.001 : 0)) * rate.numerator) / rate.denominator + 0.001,
   );
   if (ticks <= 0) return null;
   return {

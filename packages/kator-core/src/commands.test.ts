@@ -200,7 +200,7 @@ describe('@kator/core composition & command compiler', () => {
           ],
         },
       }),
-    ).toThrow(/exceeds sourceDuration/);
+    ).toThrow(/runs past the end of \S+, which is \d+ ticks long/);
   });
 
   it('compiles split, override, and safe parameterized templates while rejecting XSS props', () => {
