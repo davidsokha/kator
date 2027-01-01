@@ -57,6 +57,7 @@ import {
   readClipPage,
   type ClipPreviewObserver,
 } from '../clips/generated-clips.js';
+import { listMusicTracks } from '../music-tracks.js';
 import { listSoundEffects } from '../sound-effects.js';
 import { parseSpeechLines } from './agent-speech.js';
 import { buildProjectSummary } from './project-summary.js';
@@ -86,6 +87,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'find_beats',
   'list_assets',
   'list_sound_effects',
+  'list_music_tracks',
   'make_clip',
   'install_local_model',
   'make_speech',
@@ -585,13 +587,17 @@ export class ScopedProjectToolRouter {
           total: ASSET_REGISTRY.length,
           matched: assets.length,
           assets,
-          note: 'Use list_sound_effects for sound mediaId and project-grid sourceOutTicks, list_voices for installed local voice packs, and propose_revision to apply editable assets.',
+          note: 'Use list_sound_effects for sound mediaId and project-grid sourceOutTicks, list_music_tracks for CC0 background music, list_voices for installed local voice packs, and propose_revision to apply editable assets.',
         },
       };
     }
 
     if (normalizedTool === 'list_sound_effects') {
       return { result: listSoundEffects(metadata.defaultTimebase) };
+    }
+
+    if (normalizedTool === 'list_music_tracks') {
+      return { result: listMusicTracks(metadata.defaultTimebase) };
     }
 
     if (normalizedTool === 'get_clip_page') {

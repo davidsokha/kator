@@ -132,7 +132,8 @@ import { probeFileForImport, projectRateFor, type ProbedFile } from './media-imp
 import type { SvgRefusal } from './svg-file.js';
 import { drawSvgPicture } from './svg-picture.js';
 import { receiveUpload } from './media-upload.js';
-import { isSoundEffectId } from '@kator/contracts';
+import { isMusicTrackId, isSoundEffectId } from '@kator/contracts';
+import { keepMusicTrack, musicTrackFile } from './music-tracks.js';
 import { keepSoundEffect, soundEffectFile } from './sound-effects.js';
 import { saveStillFrame } from './still-frame.js';
 import { listUploads, recordUploadUse, removeUploads } from './upload-usage.js';
@@ -1780,6 +1781,26 @@ async function handleSoundEffect(
   await importFiles(res, projectManager, [file], requestId, [`${soundId}.wav`], true);
 }
 
+async function handleMusicTrack(
+  req: IncomingMessage,
+  res: ServerResponse,
+  projectManager: ProjectManager,
+): Promise<void> {
+  const body = await readJsonBody(req);
+  const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+  const trackId = body['trackId'];
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(requestId) || !isMusicTrackId(trackId)) {
+    throw new ServerOperationError(
+      'UNSUPPORTED_MUTATION',
+      'Choose a music track from the library',
+      400,
+    );
+  }
+  assertReadyToImport(projectManager, body['baseRevision']);
+  const file = await keepMusicTrack(trackId, projectManager.madeMediaDir);
+  await importFiles(res, projectManager, [file], requestId, [`${trackId}.wav`], true);
+}
+
 function assertReadyToImport(projectManager: ProjectManager, baseRevision: unknown): void {
   if (baseRevision !== projectManager.readState().metadata.activeRevision) {
     throw new ServerOperationError('STALE_REVISION', 'The project changed; try again', 409);
@@ -2011,6 +2032,26 @@ async function handleProjectApiRequest(
       throw new ServerOperationError('MISSING_ASSET', 'Unknown sound', 404);
     }
     const bytes = fs.readFileSync(soundEffectFile(soundId));
+    res.writeHead(200, {
+      'content-type': 'audio/ogg',
+      'content-length': bytes.length,
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(bytes);
+    return;
+  }
+
+  if (subPath === '/music-track' && req.method === 'POST') {
+    await handleMusicTrack(req, res, projectManager);
+    return;
+  }
+
+  if (subPath === '/music-track' && req.method === 'GET') {
+    const trackId = url.searchParams.get('id');
+    if (!isMusicTrackId(trackId)) {
+      throw new ServerOperationError('MISSING_ASSET', 'Unknown music track', 404);
+    }
+    const bytes = fs.readFileSync(musicTrackFile(trackId));
     res.writeHead(200, {
       'content-type': 'audio/ogg',
       'content-length': bytes.length,

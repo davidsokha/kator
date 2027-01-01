@@ -44,6 +44,12 @@ import {
 } from './rollback-recovery.js';
 import { selectionMatches } from '../audio-selection.js';
 import {
+  keepMusicTrack,
+  keptMusicTrack,
+  libraryMusicId,
+  libraryMusicMediaId,
+} from '../music-tracks.js';
+import {
   keepSoundEffect,
   keptSoundEffect,
   librarySoundId,
@@ -904,7 +910,8 @@ export class ProjectManager {
   async proposalMetadata(base: ProjectMetadata, proposal: Pick<ProposalRecord, 'commands'>) {
     const { commands } = proposal;
     const withSounds = await this.withLibrarySounds(base, commands);
-    return this.withGeneratedAudio(await this.withGeneratedClips(withSounds, commands), commands);
+    const withMusic = await this.withLibraryMusic(withSounds, commands);
+    return this.withGeneratedAudio(await this.withGeneratedClips(withMusic, commands), commands);
   }
 
   /** Adds the speech Kator made for this project, checked against the hash in its ID. */
@@ -963,6 +970,48 @@ export class ProjectManager {
     return assets.length === metadata.assets.length ? metadata : { ...metadata, assets };
   }
 
+  /** Uses the copy of a library music track the project already has, instead of adding it again. */
+  private reuseLibraryMusic(
+    metadata: ProjectMetadata,
+    commands: readonly EditCommand[],
+  ): readonly EditCommand[] {
+    return commands.map((command) => {
+      const trackId = command.kind === 'insertClip' ? libraryMusicId(command.mediaId) : null;
+      if (command.kind !== 'insertClip' || !trackId) return command;
+      const copy = keptMusicTrack(trackId, this.madeMediaDir);
+      const known = metadata.assets.find((asset) => asset.locator === copy);
+      return known ? { ...command, mediaId: known.assetId } : command;
+    });
+  }
+
+  private async withLibraryMusic(
+    metadata: ProjectMetadata,
+    commands: readonly EditCommand[],
+  ): Promise<ProjectMetadata> {
+    const assets = [...metadata.assets];
+    for (const command of commands) {
+      const trackId = command.kind === 'insertClip' ? libraryMusicId(command.mediaId) : null;
+      if (!trackId) continue;
+      const assetId = libraryMusicMediaId(trackId);
+      if (assets.some((asset) => asset.assetId === assetId)) continue;
+      const track = await probeFileForImport(await keepMusicTrack(trackId, this.madeMediaDir));
+      if (track?.kind !== 'audio') {
+        throw new ServerOperationError(
+          'MISSING_ASSET',
+          'The music track could not be prepared',
+          503,
+        );
+      }
+      const taken = new Set(assets.map((asset) => asset.aliasPath.toLowerCase()));
+      let aliasPath = `assets/originals/${trackId}.wav`;
+      for (let n = 2; taken.has(aliasPath); n += 1) {
+        aliasPath = `assets/originals/${trackId} (${String(n)}).wav`;
+      }
+      assets.push({ ...track.record, assetId, aliasPath });
+    }
+    return assets.length === metadata.assets.length ? metadata : { ...metadata, assets };
+  }
+
   /** Adds the clips an agent made with `make_clip`, checked against the hash in their ID. */
   private async withGeneratedClips(
     metadata: ProjectMetadata,
@@ -1007,7 +1056,10 @@ export class ProjectManager {
   }): Promise<ProposalRecord> {
     return this.runSerialized(async () => {
       const { metadata: base, filmHtml } = this.readState();
-      let commands = this.reuseLibrarySounds(base, input.request.commands);
+      let commands = this.reuseLibraryMusic(
+        base,
+        this.reuseLibrarySounds(base, input.request.commands),
+      );
       const now = new Date().toISOString();
       const proposalId = `prop-${randomUUID().slice(0, 8)}`;
 

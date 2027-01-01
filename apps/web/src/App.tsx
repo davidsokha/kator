@@ -10,6 +10,7 @@ import {
   openPermissionId,
 } from './editor/auto-edit.js';
 import type { SoundLibraryApi } from './editor/SoundLibrary.js';
+import type { MusicLibraryApi } from './editor/MusicLibrary.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   EditCommand,
@@ -1755,6 +1756,21 @@ export function App() {
     else enqueueEdit(plan.commands, 'edit');
   }
 
+  /** Adds a music track to the project's media, then places it at `frame` as one undoable edit. */
+  async function handleAddMusic(
+    ...[trackId, frame, options]: Parameters<MusicLibraryApi['add']>
+  ): Promise<void> {
+    const { view, mediaId } = await addKatorMedia(
+      ({ projectId, activeRevision }) => client!.addMusicTrack(projectId, activeRevision, trackId),
+      'That track could not be added.',
+    );
+    const { waitForCommit, ...placeOptions } = options ?? {};
+    const plan = planPlaceSound(view, mediaId, frame, options ? placeOptions : undefined);
+    if (!plan.ok) throw new Error(plan.reason);
+    if (waitForCommit) await enqueueEditAndWait(plan.commands);
+    else enqueueEdit(plan.commands, 'edit');
+  }
+
   /**
    * Browser upload: sends each file's bytes (the page cannot see paths), one at a time, on the same
    * revision-checked import path. Unsupported types are reported without uploading them.
@@ -2618,6 +2634,18 @@ export function App() {
         ? {
             load: (soundId) => client.fetchSoundEffect(projectSnapId, soundId),
             add: (...sound) => addSoundRef.current(...sound).catch(ignoreStaleProjectOperation),
+          }
+        : undefined,
+    [client, projectSnapId],
+  );
+  const addMusicRef = useRef(handleAddMusic);
+  addMusicRef.current = handleAddMusic;
+  const musicLibrary = useMemo<MusicLibraryApi | undefined>(
+    () =>
+      client && projectSnapId
+        ? {
+            load: (trackId) => client.fetchMusicTrack(projectSnapId, trackId),
+            add: (...track) => addMusicRef.current(...track).catch(ignoreStaleProjectOperation),
           }
         : undefined,
     [client, projectSnapId],
@@ -3807,6 +3835,7 @@ export function App() {
         onSubmitEdit={stableSubmitEdit}
         onFreezeFrame={client ? stableFreezeFrame : undefined}
         soundLibrary={soundLibrary}
+        musicLibrary={musicLibrary}
         editingDisabled={!client || !projectSnap || hasUnreconciled}
         editError={editError ?? (hasUnreconciled ? t('shell.editingPausedRecovery') : null)}
         serverStatusLabel={

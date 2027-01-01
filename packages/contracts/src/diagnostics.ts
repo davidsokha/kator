@@ -122,6 +122,7 @@ export const DIAGNOSTIC_ALLOWED_TOOL_NAMES = [
   'find_beats',
   'list_assets',
   'list_sound_effects',
+  'list_music_tracks',
   'make_clip',
   'install_local_model',
   'make_speech',

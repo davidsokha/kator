@@ -21,6 +21,7 @@ import {
   type RationalTime,
   type TranslationProviderKind,
   type CaptionPreset,
+  type MusicTrackId,
   type SoundEffectId,
 } from '@kator/contracts';
 import {
@@ -185,6 +186,7 @@ import {
 } from './edit-planning.js';
 import { defaultTitleInput, planCaptionPresetApply } from './asset-browser.js';
 import type { SoundLibraryApi } from './SoundLibrary.js';
+import type { MusicLibraryApi } from './MusicLibrary.js';
 import { planAddShape } from './drawn-shape-planning.js';
 import type { TemplateComposerProps } from './TemplateComposer.js';
 import { BeatMarkersDialog } from './BeatMarkersDialog.js';
@@ -253,6 +255,7 @@ export interface EditorShellProps {
   /** Makes a picture of a video frame and holds it on the timeline. Rejects with the reason. */
   readonly onFreezeFrame?: ((request: FreezeFrameRequest) => Promise<void>) | undefined;
   readonly soundLibrary?: SoundLibraryApi | undefined;
+  readonly musicLibrary?: MusicLibraryApi | undefined;
   /** True while edits cannot be sent (no connection, an edit pending, recovery needed). */
   readonly editingDisabled?: boolean | undefined;
   /** The server's answer to the last refused edit, shown on the timeline. */
@@ -985,6 +988,7 @@ export function EditorShell({
   onSubmitEdit,
   onFreezeFrame,
   soundLibrary,
+  musicLibrary,
   editingDisabled = false,
   editError = null,
   exportState,
@@ -2177,6 +2181,20 @@ export function EditorShell({
       }
     },
     [project, soundLibrary],
+  );
+  const handleAddMusic = useCallback(
+    async (trackId: MusicTrackId) => {
+      if (!project || !musicLibrary) return;
+      setEditNotice(null);
+      try {
+        await musicLibrary.add(trackId, toFrames(playheadRef.current, project), {
+          groupId: openGroupIdRef.current,
+        });
+      } catch (error) {
+        setEditNotice(describeEditError(error instanceof Error ? error.message : String(error)));
+      }
+    },
+    [project, musicLibrary],
   );
   // What to select, or where to put the playhead, once an edit shows in the project.
   const afterEditRef = useRef<{
@@ -3449,6 +3467,8 @@ export function EditorShell({
                       onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
                       soundLibrary={soundLibrary}
                       onAddSound={canSubmitEdits && soundLibrary ? handleAddSound : undefined}
+                      musicLibrary={musicLibrary}
+                      onAddMusic={canSubmitEdits && musicLibrary ? handleAddMusic : undefined}
                       onAddShape={canSubmitEdits ? handleAddShape : undefined}
                       onAddTitle={canSubmitEdits ? handleAddTitle : undefined}
                       onApplyCaptionPreset={canSubmitEdits ? handleApplyCaptionPreset : undefined}
