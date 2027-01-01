@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectLibrary } from '../project-library.js';
 import type { ProjectManager } from '../project/project-manager.js';
-import { AcpCliAdapter } from './acp-provider.js';
+import { AcpCliAdapter, readAcpTokens } from './acp-provider.js';
 import { SessionManager } from './session-manager.js';
 
 /** What the fake agent does for each prompt it gets, in order, across processes. */
@@ -13,6 +13,8 @@ interface Step {
   readonly stopReason?: string;
   /** Asks to run a shell command first, and stops the turn if the answer is not valid ACP. */
   readonly runsCommand?: boolean;
+  readonly usage?: Record<string, number>;
+  readonly cost?: number;
 }
 
 let root: string;
@@ -64,7 +66,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 let pending;
 function finish(step) {
   if (step.text) send({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.text } } } });
-  send({ id: pending.id, result: { stopReason: step.stopReason ?? 'end_turn' } });
+  if (step.cost !== undefined) send({ method: 'session/update', params: { update: { sessionUpdate: 'usage_update', used: 1, size: 2, cost: { amount: step.cost, currency: 'USD' } } } });
+  send({ id: pending.id, result: { stopReason: step.stopReason ?? 'end_turn', usage: step.usage } });
 }
 `,
     { mode: 0o755 },
@@ -113,6 +116,44 @@ const reply = (detail: Awaited<ReturnType<typeof settled>>) =>
 
 // The fake CLI is a script with a shebang, which Windows cannot start directly.
 describe.skipIf(process.platform === 'win32')('a provider that ends a turn without a reply', () => {
+  it('reports its tokens, and its cost only when that is known for the turn', async () => {
+    const usage = {
+      inputTokens: 100,
+      outputTokens: 20,
+      totalTokens: 1035,
+      thoughtTokens: 10,
+      cachedReadTokens: 900,
+      cachedWriteTokens: 5,
+    };
+    script([
+      { text: 'One.', usage, cost: 0.02 },
+      { text: 'Two.', usage, cost: 0.05 },
+    ]);
+    const tokens = { available: true, inputTokens: 1005, cachedInputTokens: 900, outputTokens: 30 };
+    const first = await start('make a video about coffee');
+    expect(first.session.usage).toMatchObject({ ...tokens, estimatedCostUsd: 0.02 });
+    // The second cost is that of both turns.
+    const second = await followUp(first.session.sessionId, 'thanks');
+    expect(second.session.usage).toMatchObject({ ...tokens, estimatedCostUsd: null });
+
+    // A subscription reports no money, and some agents report nothing.
+    script([{ text: 'Three.', usage, cost: 0 }, { text: 'Four.' }]);
+    expect((await start('x')).session.usage).toMatchObject({ ...tokens, estimatedCostUsd: null });
+    expect((await start('y')).session.usage).toMatchObject({ available: false, inputTokens: null });
+  });
+
+  it('does not count cached tokens twice when the agent includes them', () => {
+    expect(
+      readAcpTokens({
+        inputTokens: 1000,
+        outputTokens: 50,
+        totalTokens: 1050,
+        cachedReadTokens: 900,
+        thoughtTokens: 30,
+      }),
+    ).toEqual({ input: 1000, cached: 900, output: 50 });
+  });
+
   it('may run longer when it makes a film from an empty timeline', async () => {
     script([{ text: 'Made it.' }, { text: 'Changed it.' }]);
     const runTurn = vi.spyOn(AcpCliAdapter.prototype, 'runTurn');

@@ -73,7 +73,8 @@ Before adding `opencode` or `antigravity` to `ProviderKind`, refactor existing b
 5. **Resource Bounds & Cancellation:**
    - Enforce `ProviderRuntimePolicy` bounds (`executionTimeoutMs`, `maxStdoutBytes`, `maxStderrBytes`, `maxLineBytes`). A turn may run for 15 minutes by default, or 30 when it starts on an empty timeline.
    - On cancel or shutdown: send ACP `session/cancel`, wait briefly, close `stdin`, and kill the full process tree (Windows Job Object / POSIX `-pgid`) so zero orphan processes remain.
-6. **Diagnostics & Redaction:**
+6. **Usage:** Tokens come from the optional `usage` of the `session/prompt` response, and cost from `usage_update`. That cost is for the whole conversation, so it is recorded for the first turn only. Zero counts as unavailable, because subscriptions report it too. Kator does not read the agent's own database or credentials for usage.
+7. **Diagnostics & Redaction:**
    - Never pipe raw `stderr` into persistent logs or store/display chain-of-thought. Keep a bounded in-memory `stderr` tail and record only allowlisted error codes per [docs/10-telemetry-diagnostics.md](10-telemetry-diagnostics.md).
 
 ---

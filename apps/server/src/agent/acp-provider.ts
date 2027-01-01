@@ -174,6 +174,45 @@ function acceptedModel(result: unknown, model: string): boolean {
   return current?.['currentValue'] === undefined || current['currentValue'] === model;
 }
 
+export interface AcpTokens {
+  /** All prompt tokens, cached ones included. */
+  readonly input: number;
+  readonly cached: number | null;
+  readonly output: number;
+}
+
+/**
+ * The optional `usage` of a `session/prompt` response. OpenCode counts cached and thinking tokens
+ * apart from input and output; an agent whose input and output make up the total includes them.
+ */
+export function readAcpTokens(value: unknown): AcpTokens | null {
+  if (!value || typeof value !== 'object') return null;
+  const count = (key: string): number | null => {
+    const n = (value as Record<string, unknown>)[key];
+    return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  };
+  const input = count('inputTokens');
+  const output = count('outputTokens');
+  if (input === null || output === null) return null;
+  const cached = count('cachedReadTokens');
+  const total = count('totalTokens');
+  if (total === null || total === input + output) return { input, cached, output };
+  return {
+    input: input + (cached ?? 0) + (count('cachedWriteTokens') ?? 0),
+    cached,
+    output: output + (count('thoughtTokens') ?? 0),
+  };
+}
+
+function addAcpTokens(a: AcpTokens | null, b: AcpTokens | null): AcpTokens | null {
+  if (!a || !b) return a ?? b;
+  return {
+    input: a.input + b.input,
+    cached: a.cached === null && b.cached === null ? null : (a.cached ?? 0) + (b.cached ?? 0),
+    output: a.output + b.output,
+  };
+}
+
 /**
  * Executes a single turn over ACP (stdio JSON-RPC 2.0):
  * initialize (no fs/terminal capabilities) -> session/new or session/resume -> session/prompt -> exit.
@@ -210,6 +249,9 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
   /** What the agent has said about each tool call; a permission request may carry only its ID. */
   const toolCalls = new Map<unknown, Record<string, unknown>>();
   let refusedTool: string | null = null;
+  let tokens = null as AcpTokens | null;
+  let sessionCostUsd = null as number | null;
+  const startedAt = Date.now();
 
   const pending = new Map<
     number,
@@ -365,6 +407,13 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
           ...toolCalls.get(id),
           ...definedFields({ name, title, kind, rawInput }),
         });
+      }
+      if (update?.['sessionUpdate'] === 'usage_update') {
+        const cost = update['cost'] as Record<string, unknown> | null | undefined;
+        const amount = cost?.['currency'] === 'USD' ? cost['amount'] : null;
+        // Zero also means a subscription or an unknown price, so it is no cost to show.
+        if (typeof amount === 'number' && Number.isFinite(amount) && amount > 0)
+          sessionCostUsd = amount;
       }
       if (update?.['sessionUpdate'] === 'agent_message_chunk') {
         const content =
@@ -549,6 +598,7 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
         sessionId: acpSessionId,
         prompt: [{ type: 'text', text }],
       })) as Record<string, unknown> | null | undefined;
+      tokens = addAcpTokens(tokens, readAcpTokens(response?.['usage']));
       return response?.['stopReason'];
     };
     const isEmpty = () => !textChunks.join('').trim() && !options.hasResult?.();
@@ -585,11 +635,13 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
       acpSessionId,
       message: textChunks.join(''),
       usage: {
-        available: false,
-        inputTokens: null,
-        outputTokens: null,
-        estimatedCostUsd: null,
-        latencyMs: null,
+        available: tokens !== null,
+        inputTokens: tokens?.input ?? null,
+        cachedInputTokens: tokens?.cached ?? null,
+        outputTokens: tokens?.output ?? null,
+        // The agent reports the cost of the whole conversation, so only the first turn's is its own.
+        estimatedCostUsd: options.sessionId ? null : sessionCostUsd,
+        latencyMs: Date.now() - startedAt,
       },
       exitCode,
     };
