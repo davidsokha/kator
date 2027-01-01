@@ -91,6 +91,12 @@ export interface ClipRequest {
   readonly previewAt?: readonly number[];
 }
 
+export interface ClipPreviewObserver {
+  readonly onStill: (name: string, png: Buffer) => void;
+  readonly onReady: (clip: MadeClip) => void;
+  readonly onProgress: (name: string, fraction: number | null) => void;
+}
+
 export interface ClipPreviewResult extends ContactSheetResult {
   readonly preview: true;
 }
@@ -316,6 +322,7 @@ export class GeneratedClipMaker {
     readonly metadata: ProjectMetadata;
     readonly stage: { readonly width: number; readonly height: number };
     readonly mediaDir: string;
+    readonly observer?: ClipPreviewObserver | undefined;
     readonly signal?: AbortSignal | undefined;
   }) {
     const { request, metadata, mediaDir } = input;
@@ -351,7 +358,16 @@ export class GeneratedClipMaker {
       jobId,
       (signal, progress) =>
         this.draw(
-          { request, html, width, height, timebase, mediaDir, executable },
+          {
+            request,
+            html,
+            width,
+            height,
+            timebase,
+            mediaDir,
+            executable,
+            observer: input.observer,
+          },
           signal,
           progress,
         ),
@@ -365,6 +381,7 @@ export class GeneratedClipMaker {
     readonly metadata: ProjectMetadata;
     readonly stage: { readonly width: number; readonly height: number };
     readonly signal?: AbortSignal | undefined;
+    readonly observer?: ClipPreviewObserver | undefined;
   }): Promise<ClipPreviewResult> {
     const { request, metadata } = input;
     const previewAt = request.previewAt;
@@ -407,6 +424,10 @@ export class GeneratedClipMaker {
           for (let index = 0; index < previewAt.length; index += 1) {
             const seconds = previewAt[index]!;
             const png = await page.frame(seconds * 1000);
+            // The second sample usually shows the scene after its entrance.
+            if (index === Math.min(1, previewAt.length - 1)) {
+              input.observer?.onStill(request.name, png);
+            }
             if (pictures.size < 2) pictures.add(createHash('sha1').update(png).digest('hex'));
             fs.writeFileSync(path.join(work, `${String(index).padStart(2, '0')}.png`), png);
             tiles.push({
@@ -466,11 +487,12 @@ export class GeneratedClipMaker {
       readonly timebase: ProjectMetadata['defaultTimebase'];
       readonly mediaDir: string;
       readonly executable: string;
+      readonly observer: ClipPreviewObserver | undefined;
     },
     stopped: AbortSignal,
     progress: (fraction: number) => void,
   ): Promise<MadeClip> {
-    const { request, width, height, timebase, mediaDir } = input;
+    const { request, width, height, timebase, mediaDir, observer } = input;
     const frames = Math.max(
       1,
       Math.round((request.seconds * timebase.rateNumerator) / timebase.rateDenominator),
@@ -486,9 +508,14 @@ export class GeneratedClipMaker {
     const size = { width: even(width), height: even(height) };
     const startPerf = performance.now();
     try {
+      observer?.onProgress(request.name, 0);
       const target = path.join(work, 'clip.mp4');
       const pictures = new Set<string>();
       let notes: readonly string[] = [];
+      const stillFrame = Math.min(
+        frames - 1,
+        Math.round(timebase.rateNumerator / timebase.rateDenominator / 2),
+      );
       await encodeFrames(target, timebase, size, (write) =>
         withClipPage(
           {
@@ -501,8 +528,11 @@ export class GeneratedClipMaker {
               const ms = (index * 1000 * timebase.rateDenominator) / timebase.rateNumerator;
               const png = await page.frame(ms);
               if (pictures.size < 2) pictures.add(createHash('sha1').update(png).digest('hex'));
+              if (index === stillFrame) observer?.onStill(request.name, png);
               await write(png);
-              progress((index + 1) / frames);
+              const fraction = (index + 1) / frames;
+              progress(fraction);
+              observer?.onProgress(request.name, fraction);
             }
             notes = page.messages();
           },
@@ -522,7 +552,7 @@ export class GeneratedClipMaker {
         outcome: 'success',
         durationMs: Math.max(0, Math.round(performance.now() - startPerf)),
       });
-      return {
+      const clip: MadeClip = {
         mediaId: `made-${hash}`,
         name: request.name,
         seconds: (frames * timebase.rateDenominator) / timebase.rateNumerator,
@@ -530,6 +560,8 @@ export class GeneratedClipMaker {
         ...size,
         ...(notes.length + still.length ? { notes: [...still, ...notes] } : {}),
       };
+      observer?.onReady(clip);
+      return clip;
     } catch (error) {
       const durationMs = Math.max(0, Math.round(performance.now() - startPerf));
       const cancelled =
@@ -560,6 +592,7 @@ export class GeneratedClipMaker {
       );
       throw clipFailure(error);
     } finally {
+      observer?.onProgress(request.name, null);
       await fs.promises
         .rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
         .catch(() => undefined);

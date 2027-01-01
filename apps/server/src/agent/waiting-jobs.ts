@@ -8,7 +8,9 @@ interface Job<T> {
   readonly result: Promise<T>;
   readonly controller: AbortController;
   done: number;
-  waiting: number;
+  readonly owners: Set<AbortSignal>;
+  readonly ownership: AbortController;
+  unowned: boolean;
   state: 'open' | 'made' | 'failed';
 }
 
@@ -32,6 +34,7 @@ export class WaitingJobs<T extends object> {
     work: (signal: AbortSignal, progress: (fraction: number) => void) => Promise<T>,
     signal?: AbortSignal,
   ) {
+    if (signal?.aborted) return Promise.reject(this.stopped());
     let job = this.jobs.get(jobId);
     if (!job || job.state === 'failed') job = this.start(jobId, work);
     return this.wait(jobId, job, signal);
@@ -46,7 +49,10 @@ export class WaitingJobs<T extends object> {
 
   /** Stops everything, when Kator closes. */
   close(): void {
-    for (const job of this.jobs.values()) job.controller.abort();
+    for (const job of this.jobs.values()) {
+      job.ownership.abort();
+      job.controller.abort();
+    }
     this.jobs.clear();
   }
 
@@ -61,11 +67,28 @@ export class WaitingJobs<T extends object> {
       }
       return work(controller.signal, (fraction) => (job.done = fraction));
     });
-    const job: Job<T> = { result, controller, done: 0, waiting: 0, state: 'open' };
-    this.last = result.then(
-      () => (job.state = 'made'),
-      () => (job.state = 'failed'),
-    );
+    const job: Job<T> = {
+      result,
+      controller,
+      done: 0,
+      owners: new Set(),
+      ownership: new AbortController(),
+      unowned: false,
+      state: 'open',
+    };
+    this.last = result
+      .then(
+        () => {
+          job.state = 'made';
+        },
+        () => {
+          job.state = 'failed';
+        },
+      )
+      .finally(() => {
+        job.ownership.abort();
+        job.owners.clear();
+      });
     this.jobs.delete(jobId);
     this.jobs.set(jobId, job);
     for (const [id, old] of this.jobs) {
@@ -75,17 +98,43 @@ export class WaitingJobs<T extends object> {
     return job;
   }
 
+  private stopped(): ServerOperationError {
+    return new ServerOperationError('PROVIDER_UNAVAILABLE', 'The turn was stopped', 409);
+  }
+
+  private trackOwner(jobId: string, job: Job<T>, signal?: AbortSignal): void {
+    if (job.state !== 'open') return;
+    if (!signal) {
+      job.unowned = true;
+      return;
+    }
+    if (job.owners.has(signal)) return;
+    job.owners.add(signal);
+    // The turn owns the render even when no tool call is currently waiting for it.
+    signal.addEventListener(
+      'abort',
+      () => {
+        job.owners.delete(signal);
+        if (!job.unowned && job.owners.size === 0 && job.state === 'open') {
+          job.controller.abort();
+          if (this.jobs.get(jobId) === job) this.jobs.delete(jobId);
+        }
+      },
+      { once: true, signal: job.ownership.signal },
+    );
+  }
+
   private async wait(jobId: string, job: Job<T>, signal?: AbortSignal) {
     const done = new AbortController();
     let timer: NodeJS.Timeout | undefined;
-    job.waiting += 1;
+    if (signal?.aborted) throw this.stopped();
+    this.trackOwner(jobId, job, signal);
     try {
       const made = await Promise.race([
         job.result,
         new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), this.waitMs))),
         new Promise<never>((_resolve, reject) => {
-          const stop = () =>
-            reject(new ServerOperationError('PROVIDER_UNAVAILABLE', 'The turn was stopped', 409));
+          const stop = () => reject(this.stopped());
           if (signal?.aborted) stop();
           signal?.addEventListener('abort', stop, { once: true, signal: done.signal });
         }),
@@ -96,12 +145,6 @@ export class WaitingJobs<T extends object> {
     } finally {
       clearTimeout(timer);
       done.abort();
-      job.waiting -= 1;
-      // A stopped turn stops its work, unless another call wants the same.
-      if (signal?.aborted && job.waiting === 0 && job.state === 'open') {
-        job.controller.abort();
-        this.jobs.delete(jobId);
-      }
     }
   }
 }

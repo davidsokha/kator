@@ -10,14 +10,23 @@ import type { ProjectMetadata } from '@kator/contracts';
 import { TITLE_FONTS, createRationalTime } from '@kator/core';
 import type { AgentMediaToolsHost } from '../agent/agent-media-tools.js';
 import { ScopedProjectToolRouter } from '../agent/tool-router.js';
-import { ProjectManager } from '../index.js';
+import {
+  createDefaultServerConfig,
+  ProjectManager,
+  SessionManager,
+  startLocalServer,
+} from '../index.js';
 import { LocalModelManager } from '../local-models.js';
 import { canDownload } from '../model-download.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { clipBrowserPackage, clipBrowserSources } from './clip-browser.js';
 import { pageFontScript } from './clip-fonts.js';
 import { withClipPage } from './clip-page.js';
-import { GeneratedClipMaker, MAX_CLIP_PAGE_BYTES } from './generated-clips.js';
+import {
+  GeneratedClipMaker,
+  MAX_CLIP_PAGE_BYTES,
+  type ClipPreviewObserver,
+} from './generated-clips.js';
 
 /**
  * These need a Chrome that the system lets use its sandbox: one named by KATOR_CLIP_BROWSER, or
@@ -144,6 +153,139 @@ describe('the fonts of a page', () => {
       'Noto Sans Khmer 700',
     ]);
   });
+});
+
+it('delivers the first scene and completed clips of a running turn only to its bound window', async () => {
+  const maker = new GeneratedClipMaker(undefined);
+  const { pm } = project(maker);
+  let markStillReady!: () => void;
+  const stillReady = new Promise<void>((resolve) => (markStillReady = resolve));
+  let finishRender!: () => void;
+  const renderDone = new Promise<void>((resolve) => (finishRender = resolve));
+  let lateObserver: ClipPreviewObserver | undefined;
+  const opening = {
+    mediaId: `made-${'a'.repeat(64)}`,
+    name: 'Opening scene',
+    seconds: 2,
+    sourceOutTicks: '60',
+    width: 320,
+    height: 180,
+  };
+  const closing = { ...opening, mediaId: `made-${'b'.repeat(64)}`, name: 'Closing scene' };
+  const generatedDir = path.join(pm.madeMediaDir, 'generated-clips');
+  fs.mkdirSync(generatedDir, { recursive: true });
+  fs.writeFileSync(path.join(generatedDir, `${opening.mediaId.slice(5)}.mp4`), 'opening-frame');
+  fs.writeFileSync(path.join(generatedDir, `${closing.mediaId.slice(5)}.mp4`), 'closing-frame');
+  vi.spyOn(maker, 'make').mockImplementation(async ({ observer, request }) => {
+    lateObserver = observer;
+    observer?.onStill(request.name, Buffer.from('opening-frame'));
+    observer?.onStill('Later scene', Buffer.from('later-frame'));
+    observer?.onReady(opening);
+    observer?.onProgress('Outro', 0.36);
+    markStillReady();
+    await renderDone;
+    return { status: 'running', jobId: 'clip', percent: 36, note: 'Still drawing' };
+  });
+  const sessions = new SessionManager(pm, {
+    autoApprovePermissions: true,
+    adapters: [
+      {
+        kind: 'mock',
+        async runTurn(ctx) {
+          await ctx.requestPermission('make_clip', 'Render a scene', 'propose');
+          await ctx.callTool('make_clip', {
+            name: 'Opening scene',
+            html: '<p>Opening</p>',
+            seconds: 2,
+          });
+          return {
+            threadId: ctx.threadId,
+            message: 'Done',
+            usage: {
+              available: false,
+              inputTokens: null,
+              outputTokens: null,
+              estimatedCostUsd: null,
+              latencyMs: null,
+            },
+          };
+        },
+      },
+    ],
+  });
+  const token = 'clip-test-token';
+  const server = await startLocalServer(createDefaultServerConfig(0, token), {
+    projectManager: pm,
+    sessionManager: sessions,
+  });
+  sessions.setMediaToolsHost({ generatedClips: maker } as AgentMediaToolsHost);
+  const { sessionId } = sessions.startSession({
+    provider: 'mock',
+    model: 'mock-default',
+    prompt: 'Make an opening scene',
+    consentGranted: true,
+    uiClientId: 'window-one',
+  });
+  const url = `${server.url}/api/projects/proj-clips/sessions/${sessionId}`;
+  const get = (suffix: string) =>
+    fetch(url + suffix, { headers: { authorization: `Bearer ${token}` } });
+  const clipGrant = `/rendered-clips/${opening.mediaId}/grant`;
+  let playbackUrl = '';
+  try {
+    await Promise.race([
+      stillReady,
+      sessions.waitForSessionSettled(sessionId).then((session) => {
+        throw new Error(session.errorMessage ?? 'Turn ended before generating a scene');
+      }),
+    ]);
+    const poll = await (await get('?clientId=window-one')).json();
+    expect(poll).toMatchObject({
+      session: { status: 'running' },
+      sceneStillReady: true,
+      sceneProgress: { name: 'Outro', fraction: 0.36 },
+      renderedClips: [{ mediaId: opening.mediaId, name: opening.name, seconds: 2 }],
+    });
+    lateObserver?.onReady(opening);
+    lateObserver?.onReady(closing);
+    const nextPoll = await (await get('?clientId=window-one')).json();
+    expect(nextPoll.renderedClips).toEqual([
+      { mediaId: opening.mediaId, name: opening.name, seconds: 2 },
+      { mediaId: closing.mediaId, name: closing.name, seconds: 2 },
+    ]);
+    expect(JSON.stringify(poll)).not.toContain(Buffer.from('opening-frame').toString('base64'));
+    expect(await (await get('/scene-still?clientId=window-one')).json()).toEqual({
+      name: 'Opening scene',
+      pngBase64: Buffer.from('opening-frame').toString('base64'),
+    });
+    expect((await get('/scene-still?clientId=window-two')).status).toBe(404);
+    const otherPoll = await (await get('?clientId=window-two')).json();
+    expect(otherPoll).not.toHaveProperty('sceneStillReady');
+    expect(otherPoll).not.toHaveProperty('renderedClips');
+    expect((await fetch(url + '/scene-still?clientId=window-one')).status).toBe(401);
+    expect((await get(`${clipGrant}?clientId=window-two`)).status).toBe(404);
+    const grant = await get(`${clipGrant}?clientId=window-one`);
+    expect(grant.status).toBe(200);
+    playbackUrl = new URL(((await grant.json()) as { path: string }).path, server.url).href;
+    const range = await fetch(playbackUrl, { headers: { range: 'bytes=0-6' } });
+    expect(range.status).toBe(206);
+    expect(range.headers.get('content-type')).toBe('video/mp4');
+    expect(await range.text()).toBe('opening');
+    expect((await fetch(playbackUrl.replace(opening.mediaId, closing.mediaId))).status).toBe(401);
+    expect((await fetch(playbackUrl.replace('window-one', 'window-two'))).status).toBe(401);
+    expect(pm.readState().metadata.activeRevision).toBe('rev-0001');
+  } finally {
+    finishRender();
+    await sessions.waitForSessionSettled(sessionId);
+    try {
+      if (playbackUrl) expect((await fetch(playbackUrl)).status).toBe(401);
+      lateObserver?.onStill('Late scene', Buffer.from('late-frame'));
+      lateObserver?.onReady(closing);
+      expect(await (await get('?clientId=window-one')).json()).not.toHaveProperty('renderedClips');
+      expect((await get('/scene-still?clientId=window-one')).status).toBe(404);
+    } finally {
+      await server.close();
+    }
+  }
 });
 
 describe('make_clip without a browser', () => {
