@@ -15,7 +15,22 @@ For editor integration, persist the sequence in canonical `film.html` using the 
 ## Evidence before editor integration
 
 - Verify pose repeatability through blends and confirm that the HUD and sound line up with the intended frame in the exported reel after reorder and speed changes.
-- Record bake wall time, peak memory, cache size and baked playback on Windows with UHD 620 and 8 GB RAM. Compare startup and idle memory against a same-machine project without the preset. Set numeric bake and memory limits before running the study. Missing hardware evidence leaves integration pending.
+- Record bake wall time, peak memory, cache size and baked playback on the Windows study machine defined in the [2027-01-02 amendment](#amendment--study-machine-2027-01-02). Compare startup and idle memory against a same-machine project without the preset. Set numeric bake and memory limits before the study. Missing study evidence leaves integration pending.
 - Stop the slice if deterministic sampling, local isolation or the agreed resource limits fail.
 
-Development can proceed while Gate 6 remains open. The slice is outside Gate 6 acceptance and does not change [ADR-D02](adr-d02-playback-feasibility.md) or expand the existing generated-clips runtime. Perspective tilt remains an independent 2.5D workstream. Live WebGL playback, alpha output, user model or motion imports, paid packs, and rigging tools are deferred.
+Development can proceed while Gate 6 remains open. The slice is outside Gate 6 acceptance and does not change [ADR-D02](adr-d02-playback-feasibility.md) or expand the existing generated-clips runtime. Perspective tilt remains an independent 2.5D workstream. Live WebGL playback, alpha output, user model or motion imports, paid packs, and rigging tools are deferred. The isolated slice and its open evidence are recorded in [motion sequences](motion-sequences.md).
+
+## Amendment — study machine (2027-01-02)
+
+The owner confirmed on 2027-01-02 that no Intel UHD 620 / 8 GB RAM machine is available. That profile belongs to the separate Gate 6 reference requirement and is unchanged. Motion-sequence results must not be described as UHD 620 / 8 GB evidence.
+
+For this motion-sequence study, the study machine is the available Windows laptop: Windows 11 Home `10.0.26300` x64, AMD Ryzen 9 5900HS (8 cores / 16 threads), 16 GB RAM and AMD Radeon integrated graphics. The baker runs on CPU SwiftShader with the GPU disabled; a separate laptop GPU is not used. The [2027-01-02 Windows diagnostic](evidence/motion-sequence-windows-amd-diagnostic-2027-01-02.md) is the first study-machine baseline: 1080x1920 at 30 fps, 132 frames baked in about 24 s, 0.8 MiB cache file, full reel fixture exported in 26.6 s, SwiftShader `software: true`, and sampled process-tree working set about 1.4 GB.
+
+Provisional study limits for a 1080x1920, 30 fps bake of up to 150 frames on this machine:
+
+- bake wall time at most 60 s;
+- cache file at most 4 MiB;
+- sampled process-tree working set at most 2 GB;
+- cached playback meets the existing playback target, with no added idle or startup cost when a project has no motion clip.
+
+The initial diagnostic predates these limits and is a baseline, not a pass/fail result. Repeat bakes met the limits, and the [study evidence](evidence/motion-sequence-windows-amd-diagnostic-2027-01-02.md) records the Kator WebView2 results: the 9:16 fixture played in preview at real time, startup was within run-to-run noise of an empty same-stage project, and the loaded clip added about 144 MiB to idle process-tree working set (ordinary video-preview cost). Editor integration may proceed. After wiring, re-check that a project without a motion clip adds no idle or startup cost from the preset. No Gate 6 threshold, release requirement or public performance claim is relaxed.

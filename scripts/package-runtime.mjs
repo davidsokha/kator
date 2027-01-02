@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -131,6 +132,17 @@ for (const workspacePackage of ['contracts', 'kator-core']) {
     path.join(packageDir, 'package.json'),
     path.join(modulePackage, 'package.json'),
   );
+}
+const requireFromServer = createRequire(path.join(repoRoot, 'apps', 'server', 'package.json'));
+const threePackageRoot = path.dirname(path.dirname(requireFromServer.resolve('three')));
+for (const file of [
+  'package.json',
+  'LICENSE',
+  'build/three.cjs',
+  'build/three.core.js',
+  'build/three.module.js',
+]) {
+  copyInto(path.join(threePackageRoot, file), path.join(outDir, 'node_modules', 'three', file));
 }
 for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
   copyInto(path.join(repoRoot, file), path.join(outDir, file));

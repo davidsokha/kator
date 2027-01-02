@@ -169,6 +169,8 @@ class Connection {
 export interface ClipPage {
   /** The page as it is at `ms`, as PNG. Times must not go back. */
   frame(ms: number): Promise<Buffer>;
+  /** Evaluates a JSON-returning expression in the page and returns its value. */
+  evaluate<T = unknown>(expression: string): Promise<T>;
   /** Errors the page reported, for whoever wrote it. */
   messages(): readonly string[];
 }
@@ -320,10 +322,10 @@ export async function withClipPage<T>(
     } finally {
       clearTimeout(timer);
     }
-    const evaluate = async (expression: string) => {
+    const evaluate = async <T = unknown>(expression: string): Promise<T> => {
       const result = await send(
         'Runtime.evaluate',
-        { expression, awaitPromise: true },
+        { expression, awaitPromise: true, returnByValue: true },
         FRAME_TIMEOUT_MS,
       );
       const thrown = result['exceptionDetails'] as
@@ -332,6 +334,8 @@ export async function withClipPage<T>(
         const text = thrown.exception?.description ?? thrown.text ?? 'unknown error';
         throw new ClipPageError('page', `The page failed: ${text.slice(0, 400)}`);
       }
+      const value = result['result'] as { value?: unknown } | undefined;
+      return value?.value as T;
     };
     await evaluate('document.fonts.ready.then(() => undefined)');
 
@@ -345,6 +349,7 @@ export async function withClipPage<T>(
         );
         return Buffer.from(String(shot['data']), 'base64');
       },
+      evaluate: <T = unknown>(expression: string) => evaluate<T>(expression),
       messages: () => messages,
     });
   } catch (error) {
