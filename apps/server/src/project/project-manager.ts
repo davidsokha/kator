@@ -21,11 +21,14 @@ import {
   canonicalJson,
   compileAndLintRoughCut,
   closeSlips,
+  createRationalTime,
   lintEdit,
   inferMediaKind,
   parseFilmComposition,
+  planMotionSequence,
   propsFrom,
   validateAndCompileEditBatch,
+  validateClipMotionSequence,
   validateEditRequest,
   type AssembleRoughCutPlan,
   type CompiledEditResult,
@@ -58,6 +61,12 @@ import {
 import { MADE_MEDIA_DIR, locateMedia, withLocatedMedia } from './locate-media.js';
 import { shotReader } from '../templates/template-clips.js';
 import { probeFileForImport, sha256FileContents, type ImportedAsset } from '../media-import.js';
+import {
+  keptMotionClip,
+  motionCacheKeyFromMediaId,
+  motionMediaId,
+} from '../motion/motion-sequence-media.js';
+import { motionOutputSize, motionSequenceBakeKey } from '../motion/motion-sequence-key.js';
 
 export type CrashFaultStage =
   'before_rename' | 'after_rename_before_git' | 'after_git_before_journal_commit';
@@ -556,9 +565,9 @@ export class ProjectManager {
     request: EditRequest,
     faultInjection?: CrashFaultStage,
   ): Promise<AppliedMutationResult> {
-    return this.runSerialized(() => {
-      const { metadata, filmHtml } = this.readState();
-      this.assertReconciled(metadata.projectId);
+    return this.runSerialized(async () => {
+      const { metadata: baseMetadata, filmHtml, document } = this.readState();
+      this.assertReconciled(baseMetadata.projectId);
 
       let validatedRequest: EditRequest;
       try {
@@ -572,7 +581,7 @@ export class ProjectManager {
 
       const payloadHash = sha256Hex(canonicalJson(validatedRequest));
       const existingIdemp = this.store.getIdempotencyRecord(
-        metadata.projectId,
+        baseMetadata.projectId,
         validatedRequest.requestId,
       );
       if (existingIdemp) {
@@ -587,6 +596,11 @@ export class ProjectManager {
         return { ...cached, deduplicated: true };
       }
 
+      const metadata = await this.withMotionClips(
+        baseMetadata,
+        validatedRequest.commands,
+        document,
+      );
       const compiled = this.compileWithServerErrors(filmHtml, metadata, validatedRequest);
       return this.commitRevision({
         metadata,
@@ -911,7 +925,102 @@ export class ProjectManager {
     const { commands } = proposal;
     const withSounds = await this.withLibrarySounds(base, commands);
     const withMusic = await this.withLibraryMusic(withSounds, commands);
-    return this.withGeneratedAudio(await this.withGeneratedClips(withMusic, commands), commands);
+    const withGenerated = await this.withGeneratedClips(withMusic, commands);
+    const withMotion = await this.withMotionClips(
+      withGenerated,
+      commands,
+      this.readState().document,
+    );
+    return this.withGeneratedAudio(withMotion, commands);
+  }
+
+  /**
+   * Registers baked mannequin motion pictures named by a motion media ID and checks that a
+   * clip's declarative sequence still matches the cached bake for the project's stage and rate.
+   */
+  private async withMotionClips(
+    metadata: ProjectMetadata,
+    commands: readonly EditCommand[],
+    document: ParsedFilmDocument,
+  ): Promise<ProjectMetadata> {
+    const motionCommands = commands.filter(
+      (command): command is Extract<EditCommand, { kind: 'insertClip' }> =>
+        command.kind === 'insertClip' &&
+        (command.motion !== undefined || motionCacheKeyFromMediaId(command.mediaId) !== null),
+    );
+    if (motionCommands.length === 0) return metadata;
+    let width = document.width;
+    let height = document.height;
+    for (const command of commands) {
+      if (command.kind === 'setStage') {
+        width = command.width;
+        height = command.height;
+      }
+    }
+    const output = motionOutputSize(width, height);
+    const assets = [...metadata.assets];
+    for (const command of motionCommands) {
+      let exactDuration: ReturnType<typeof createRationalTime> | undefined;
+      if (command.motion) {
+        let expected: string;
+        try {
+          const motion = validateClipMotionSequence(command.motion);
+          expected = motionMediaId(
+            motionSequenceBakeKey({
+              spec: motion.sequence,
+              timebase: metadata.defaultTimebase,
+              width: output.width,
+              height: output.height,
+            }),
+          );
+          const plan = planMotionSequence(motion.sequence, metadata.defaultTimebase);
+          exactDuration = createRationalTime(
+            plan.frameCount,
+            metadata.defaultTimebase.rateNumerator,
+            metadata.defaultTimebase.rateDenominator,
+          );
+        } catch (error) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            error instanceof Error ? error.message : 'Invalid motion sequence',
+            400,
+          );
+        }
+        if (command.mediaId !== expected) {
+          throw new ServerOperationError(
+            'MISSING_ASSET',
+            'The motion picture does not match its sequence revision. Bake the sequence again.',
+            409,
+          );
+        }
+      }
+      const cacheKey = motionCacheKeyFromMediaId(command.mediaId);
+      if (!cacheKey || assets.some((asset) => asset.assetId === command.mediaId)) continue;
+      let file: string | null = null;
+      try {
+        file = fs.existsSync(this.madeMediaDir)
+          ? keptMotionClip(this.madeMediaDir, cacheKey)
+          : null;
+      } catch {
+        file = null;
+      }
+      const video = file && fs.existsSync(file) ? await probeFileForImport(file) : null;
+      if (!video || video.kind !== 'video') {
+        throw new ServerOperationError(
+          'MISSING_ASSET',
+          'The baked motion clip is missing. Bake the sequence again.',
+          409,
+        );
+      }
+      assets.push({
+        ...video.record,
+        ...(exactDuration ? { duration: exactDuration } : {}),
+        displayName: 'Mannequin motion',
+        assetId: command.mediaId,
+        aliasPath: `assets/originals/${command.mediaId}.mp4`,
+      });
+    }
+    return assets.length === metadata.assets.length ? metadata : { ...metadata, assets };
   }
 
   /** Adds the speech Kator made for this project, checked against the hash in its ID. */

@@ -56,6 +56,18 @@ Startup was within run-to-run noise. The loaded `1080x1920` preview added about 
 
 Preview playback of the baked clip was measured in the same WebView2 app with `requestVideoFrameCallback`. Playback delivered `131` callbacks spanning media time `0.033 s` to `4.367 s` over `4.326 s` wall time, with presented frame count reaching `132` at the end; the preview returned to its Play button. Sampled working set moved from `622 MiB` before play to `674 MiB` after play.
 
+## Post-wiring startup and idle re-check
+
+After the `make_motion_sequence` editor integration was added, the same arranged runtime was rebuilt from the worktree and verified again. Three launches of the empty `1080x1920` project gave:
+
+| Metric | Pre-wiring baseline | After wiring |
+| --- | --- | --- |
+| Connected (median) | `1,837 ms` (range `1,792-1,929`) | `1,602 ms` (range `1,516-1,836`) |
+| Editor ready (median) | `2,245 ms` (range `2,167-2,278`) | `2,031 ms` (range `1,851-2,402`) |
+| Idle working set (median) | `537.6 MiB` (range `537.5-544.2`) | `543.3 MiB` (range `537.3-588.6`, one noisy sample) |
+
+The server Node process stayed at `74-75 MiB`. The re-check shows no measurable idle or startup cost from the motion preset when no motion clip is present; the one higher idle sample fits normal WebView2 variance. The fixture clip in the comparative project still played with the same frame-callback behavior.
+
 ## Renderer
 
 The new bake reported:

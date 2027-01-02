@@ -1,7 +1,7 @@
 # Baked mannequin motion sequences
 
 The decision and its limits are in [ADR-P1-MOTION](adr-p1-motion-sequence.md). This page records the
-isolated first slice and what remains before editor integration.
+isolated slice, its study evidence and the first editor integration.
 
 ## Current slice
 
@@ -44,22 +44,51 @@ the fixture before and after swapping moves and retiming one move to `0.5x`:
 - every SFX onset lands within one output frame of its cue time;
 - the exported frame count follows the retimed plan.
 
-The fixture only exercises existing overlay/audio export paths. The sequence is still not persisted
-in `film.html` and no editor or agent command exists yet.
+The fixture exercises the existing overlay/audio export paths directly.
+
+## Editor integration
+
+The first editor slice is the agent tool `make_motion_sequence` in
+`apps/server/src/agent/tool-router.ts` plus the planner in
+`apps/server/src/motion/motion-sequence-edit.ts`.
+
+- The agent calls `make_motion_sequence` with a `sequenceId`, ordered `moves` (1 to 10, with
+  optional speed and pause), an optional background, timeline `atSeconds` and an optional video
+  track. The tool validates the sequence, lays out the HUD, bakes the mannequin picture into the
+  project's `motion-sequences/` derived-media folder and returns one atomic batch of existing edit
+  commands.
+- The tool returns commands for the baked picture `insertClip` (carrying the declarative
+  `data-kator-motion` record on the clip), `applyTemplate` free-text HUD clips (a base list on one
+  overlay track and the active row above it on another, with solid keyframes so the highlight does
+  not fade), and library SFX `insertClip` commands. Passing the commands to `propose_revision`
+  stages one reviewable proposal; approval persists the sequence in canonical `film.html` through
+  the revision-aware command path. No preview/export renderer changes were needed: the picture,
+  HUD and sound are ordinary native clips.
+- `get_project_summary` lists each saved sequence with its moves, speeds, pauses, step frames and
+  seconds, cue frames and sound IDs, and marks its picture clip with `motionSequenceId`.
+- Re-running the same `sequenceId` removes the old derived clips and adds revision-tagged new
+  clips in one batch, so reorder, retime and background changes appear as removed/added clips in
+  staged review. Stale revisions, locked clips/tracks, mismatched bake keys and missing baked
+  files reject the whole batch without changing the project.
+- The bake is shared with the fixture: output is keyed by normalized inputs, pack fingerprint,
+  renderer version, project timebase and output dimensions. A failed bake publishes no partial
+  file and returns no commands; a superseded proposal cannot apply its output.
 
 ## Not yet wired
 
-Editor integration is not implemented yet: the preset is not written to `film.html`, exposed as an
-agent command, or inserted into preview/export. There is also no UI for editing a sequence. The
-current slice is importable and tested in isolation; the study evidence above unblocks editor
-integration.
+There is no manual timeline/Inspector UI for editing a motion sequence yet; it is driven through
+the agent tool and normal proposal review. The post-wiring startup/idle check on a project without
+a motion clip is recorded in the study evidence above.
 
 ## Checks
 
 Core timing, validation, and deterministic pose tests run with the normal workspace suite. Browser
 baking tests run only when `KATOR_CLIP_BROWSER` names a `chrome-headless-shell` that the system
 allows to use its sandbox (the same requirement as generated clips). They check opaque MP4 output,
-cache reuse, and that random seeks match sequential playback.
+cache reuse, and that random seeks match sequential playback. Editor integration tests cover the
+saved `data-kator-motion` record, native HUD/SFX clips, atomic replace on reorder/retime, stale
+revision refusal, lock refusal without partial changes, mismatched/missing baked files, the
+`make_motion_sequence` browser bake and rendering a project frame from the export plan.
 
 A Windows study-machine run on an AMD Ryzen 9 5900HS / 16 GB laptop passed the real-browser
 checks and exported the 1080x1920 fixture. It reported SwiftShader (`software: true`), a 1080x1920

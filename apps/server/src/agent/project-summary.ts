@@ -1,7 +1,10 @@
 import type { ProjectMetadata, RationalTime } from '@kator/contracts';
 import {
   GROUP_NAME_ATTR,
+  MOTION_ATTR,
   clipBlend,
+  parseClipMotionSequence,
+  planMotionSequence,
   clipDuckOthers,
   clipFades,
   clipFraming,
@@ -47,6 +50,16 @@ function clipKind(clip: ParsedClip): string {
     return template === 'shape' ? 'shape' : template ? 'title' : 'html';
   }
   return clip.tag === 'img' ? 'image' : clip.tag;
+}
+
+function motionSequenceIdOf(clip: ParsedClip): string | undefined {
+  const raw = clip.attrs[MOTION_ATTR];
+  if (typeof raw !== 'string') return undefined;
+  try {
+    return parseClipMotionSequence(raw).sequenceId;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseCursor(cursor: unknown, clipCount: number): number {
@@ -111,12 +124,14 @@ export function buildProjectSummary(input: {
     const volume = clipVolume(clip);
     const duckOthers = clipDuckOthers(clip);
     const name = isGroupClip(clip) ? clip.attrs[GROUP_NAME_ATTR] : undefined;
+    const motionSequenceId = motionSequenceIdOf(clip);
     const transition = transitionAt(scope.film, clip.id)?.transition;
     return {
       id: clip.id,
       trackId,
       ...(scope.groupId ? { groupId: scope.groupId } : {}),
       kind: clipKind(clip),
+      ...(motionSequenceId ? { motionSequenceId } : {}),
       ...(typeof name === 'string' ? { name } : {}),
       startSeconds: seconds(clip.at),
       durationSeconds: seconds(duration),
@@ -150,12 +165,82 @@ export function buildProjectSummary(input: {
   };
 
   const offset = parseCursor(input.cursor, ordered.length);
+  const allMotionSequences: Record<string, unknown>[] = [];
+  if (offset === 0) {
+    for (const scope of scopes) {
+      for (const track of scope.tracks) {
+        for (const clip of track.clips) {
+          const raw = clip.attrs[MOTION_ATTR];
+          if (typeof raw !== 'string') continue;
+          const motion = parseClipMotionSequence(raw);
+          const plan = planMotionSequence(motion.sequence, metadata.defaultTimebase);
+          allMotionSequences.push({
+            sequenceId: motion.sequenceId,
+            clipId: clip.id,
+            trackId: track.id,
+            packId: motion.sequence.packId,
+            background: motion.sequence.background,
+            moves: motion.sequence.moves,
+            frameCount: plan.frameCount,
+            durationSeconds: seconds({
+              ticks: String(plan.frameCount),
+              rateNumerator: metadata.defaultTimebase.rateNumerator,
+              rateDenominator: metadata.defaultTimebase.rateDenominator,
+            }),
+            steps: plan.steps.map((step) => ({
+              index: step.index,
+              moveId: step.moveId,
+              label: step.label,
+              startFrame: step.startFrame,
+              endFrame: step.endFrame,
+              cueFrame: step.cueFrame,
+              cueSeconds: seconds({
+                ticks: String(step.cueFrame),
+                rateNumerator: metadata.defaultTimebase.rateNumerator,
+                rateDenominator: metadata.defaultTimebase.rateDenominator,
+              }),
+              startSeconds: seconds({
+                ticks: String(step.startFrame),
+                rateNumerator: metadata.defaultTimebase.rateNumerator,
+                rateDenominator: metadata.defaultTimebase.rateDenominator,
+              }),
+              endSeconds: seconds({
+                ticks: String(step.endFrame),
+                rateNumerator: metadata.defaultTimebase.rateNumerator,
+                rateDenominator: metadata.defaultTimebase.rateDenominator,
+              }),
+              speed: step.speed,
+              pauseAfterMs: motion.sequence.moves[step.index]?.pauseAfterMs ?? 0,
+            })),
+            cues: plan.cues.map((cue) => ({
+              stepIndex: cue.stepIndex,
+              moveId: cue.moveId,
+              label: cue.label,
+              soundId: cue.soundId,
+              frame: cue.frame,
+              seconds: seconds(cue.time),
+            })),
+          });
+        }
+      }
+    }
+  }
+  const MAX_MOTION_SUMMARY_BYTES = 12 * 1024;
+  const motionSequences: Record<string, unknown>[] = [];
+  let motionBytes = 0;
+  for (const sequence of allMotionSequences) {
+    const size = Buffer.byteLength(JSON.stringify(sequence)) + 1;
+    if (motionSequences.length > 0 && motionBytes + size > MAX_MOTION_SUMMARY_BYTES) break;
+    motionSequences.push(sequence);
+    motionBytes += size;
+  }
   const clips: ReturnType<typeof describe>[] = [];
   let bytes = 0;
+  const clipBudget = Math.max(2 * 1024, MAX_CLIP_BYTES_PER_PAGE - motionBytes);
   for (const entry of ordered.slice(offset)) {
     const described = describe(entry);
     bytes += Buffer.byteLength(JSON.stringify(described)) + 1;
-    if (clips.length > 0 && bytes > MAX_CLIP_BYTES_PER_PAGE) break;
+    if (clips.length > 0 && bytes > clipBudget) break;
     clips.push(described);
   }
   const next = offset + clips.length;
@@ -188,6 +273,10 @@ export function buildProjectSummary(input: {
     ...(offset === 0 && document.markers ? { markers: document.markers.slice(0, 50) } : {}),
     ...(offset === 0 && (document.markers?.length ?? 0) > 50
       ? { markerCount: document.markers?.length }
+      : {}),
+    ...(offset === 0 && motionSequences.length ? { motionSequences } : {}),
+    ...(offset === 0 && allMotionSequences.length > motionSequences.length
+      ? { motionSequenceCount: allMotionSequences.length }
       : {}),
     clips,
     ...(next < ordered.length ? { nextCursor: String(next) } : {}),

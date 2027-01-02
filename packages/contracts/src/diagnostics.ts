@@ -124,6 +124,7 @@ export const DIAGNOSTIC_ALLOWED_TOOL_NAMES = [
   'list_sound_effects',
   'list_music_tracks',
   'make_clip',
+  'make_motion_sequence',
   'install_local_model',
   'make_speech',
   'dub_clip',

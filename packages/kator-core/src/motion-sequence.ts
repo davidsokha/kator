@@ -12,6 +12,10 @@ export const MANNEQUIN_PACK_VERSION = 1;
 export const MOTION_BACKGROUNDS = ['studio_dark'] as const;
 export type MotionBackground = (typeof MOTION_BACKGROUNDS)[number];
 export const DEFAULT_MOTION_BACKGROUND: MotionBackground = 'studio_dark';
+/** Attribute on the baked picture clip in film.html that keeps its declarative sequence. */
+export const MOTION_ATTR = 'data-kator-motion';
+export const MOTION_SEQUENCE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/;
+export const MAX_MOTION_SEQUENCES = 16;
 
 export const MOTION_SEQUENCE_LIMITS = {
   // The progression HUD draws one free-text line per move, and free-text titles cap at 10 lines.
@@ -349,6 +353,60 @@ export function validateMotionSequence(input: unknown): NormalizedMotionSequence
     };
   });
   return { packId: pack.id, background, moves };
+}
+
+export interface ValidatedClipMotionSequence {
+  readonly sequenceId: string;
+  readonly sequence: NormalizedMotionSequence;
+}
+
+export function validateMotionSequenceId(value: unknown): string {
+  if (typeof value !== 'string' || !MOTION_SEQUENCE_ID_RE.test(value)) {
+    invalid(`motion sequenceId must match ${MOTION_SEQUENCE_ID_RE.source}`);
+  }
+  return value;
+}
+
+/** Validates the sequence record stored on a baked picture clip. */
+export function validateClipMotionSequence(input: unknown): ValidatedClipMotionSequence {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    invalid('clip motion must be an object with sequenceId and sequence');
+  }
+  const record = input as Record<string, unknown>;
+  const allowed = new Set(['sequenceId', 'sequence']);
+  for (const key of Object.keys(record)) {
+    if (!allowed.has(key)) invalid(`clip motion has unknown field "${key}"`);
+  }
+  return {
+    sequenceId: validateMotionSequenceId(record['sequenceId']),
+    sequence: validateMotionSequence(record['sequence']),
+  };
+}
+
+export function serializeClipMotionSequence(input: ValidatedClipMotionSequence): string {
+  return JSON.stringify({
+    sequenceId: input.sequenceId,
+    sequence: {
+      packId: input.sequence.packId,
+      background: input.sequence.background,
+      moves: input.sequence.moves.map((move) => ({
+        moveId: move.moveId,
+        speed: move.speed,
+        pauseAfterMs: move.pauseAfterMs,
+      })),
+    },
+  });
+}
+
+export function parseClipMotionSequence(raw: string | true): ValidatedClipMotionSequence {
+  if (typeof raw !== 'string') invalid('clip motion attribute is unreadable');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    invalid('clip motion attribute is unreadable');
+  }
+  return validateClipMotionSequence(parsed);
 }
 
 function validateTimebase(timebase: MotionTimebase): MotionTimebase {
