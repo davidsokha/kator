@@ -6,7 +6,7 @@ Krama runs locally on CPU in the native `kator-krama-worker` (Rust, [tools/bench
 
 Krama appears in Settings → Local AI → Khmer transcription whenever the worker binary and the pinned ONNX Runtime library are present: `workers/` in a packaged runtime, or `tools/benchmarks/khmer-asr/krama-rs/target/release` plus `ORT_DYLIB_PATH` (or `build/runtime/workers`) in a source checkout. Download from Hugging Face and GitHub verifies 353,206,260 bytes across five pinned files: the Krama encoder, log-mel parameters, config and vocabulary, and Silero VAD. The decoder and the Python helper are no longer downloaded. The worker re-verifies every digest before loading. Runtime packaging builds the crate from `scripts/runtime-pins.mjs` (`kramaWorker`) and stages it in `workers/`.
 
-The pipeline is unchanged except for decoding: the supervisor extracts mono 16 kHz PCM, Silero picks speech spans, and Krama transcribes them at [normal speed](#normal-speed-2026-12-24) with greedy CTC. Exit codes: 0 ok, 1 failure (fixed category on stderr, no paths or text), 2 usage, 130 cancelled. The output file is created exclusively and never overwritten. Transcripts record `engine: krama-worker`, `engineVersion: krama-babc41ec-greedy-v3` (v2 added text times; v3 reads normal-speed audio).
+The pipeline is unchanged except for decoding: the supervisor extracts mono 16 kHz PCM, Silero picks speech spans, and Krama transcribes them at [normal speed](#normal-speed-2026-12-24), weighing [how Khmer is spelled](#spelling-2027-01-02). Exit codes: 0 ok, 1 failure (fixed category on stderr, no paths or text), 2 usage, 130 cancelled. The output file is created exclusively and never overwritten. Transcripts record `engine: krama-worker`, `engineVersion: krama-babc41ec-spelling-v5` (v2 added text times; v3 reads normal-speed audio; v4 keeps [quiet words](#quiet-words-at-the-edges-of-speech-2027-01-02); v5 weighs [spelling](#spelling-2027-01-02)).
 
 ### Normal speed (2026-12-24)
 
@@ -27,6 +27,52 @@ Three local recordings without a verified transcript were compared with the outp
 Known cost: very fast speech, from about 20 characters per second, is transcribed less accurately than before. Choosing the speed per recording from a measured speaking rate worked in testing, but the owner judged such recordings rare and chose normal speed for all.
 
 Text comes out later at normal speed: the same text in both runs was a median 58–73 ms apart on eight recordings, so 285 ms is subtracted instead of 220 ms.
+
+### Quiet words at the edges of speech (2027-01-02)
+
+Transcripts lost whole words where speech starts or ends softly: Silero scores them under 0.5 and the kept margin was 160 ms. The native worker and the Python preview (`krama-babc41ec-beam12-v3`) now
+
+- continue speech while the score stays above 0.35 (it still has to start above 0.5);
+- keep up to 600 ms before and 500 ms after it, at most halfway to the next speech;
+- cut speech in two only above 12.5 s (11 s before), so the margins cause no extra cuts;
+- raise quiet speech to a peak of 0.7, by at most 20 times, before recognition.
+
+Native worker, FLEURS `km_kh`, sentences without digits or Latin text joined into recordings. "Lost" counts characters missing in runs of four or more. The settings were chosen on the dev sentences; the test sentences were used once, afterwards.
+
+| Set | CER before | CER now | Lost before | Lost now |
+|---|---:|---:|---:|---:|
+| dev, 96 sentences, 11,650 characters | 5.75% | 5.17% | 83 | 25 |
+| test, 72 sentences, 8,397 characters | 4.62% | 4.26% | 22 | 11 |
+
+Ninety seconds of chords, beats and noise without speech still gave no text. Speech in pink noise, tried with similar settings but without the raised level, did not improve (26.1% before, 26.6%). Real recordings, such as films with music under the voices, were not tested. The Python preview was changed to match and not run.
+
+Regions can now touch across a pause, so `refineKhmerSubtitleCues` rejoins them only when less than 600 ms lies between their sounds.
+
+### Spelling (2027-01-02)
+
+Krama picks the closest-sounding syllable on its own, which often spells a word that does not exist. The native worker now also knows how likely a syllable is after the three before it, and a beam search ([spelling.rs](../../../tools/benchmarks/khmer-asr/krama-rs/src/spelling.rs)) uses that to choose between syllables that sound alike. It happens during transcription, on the computer, without a second step. The Python preview does not have it.
+
+- **Counts.** `krama-rs/data/khmer-clusters.klm` (4.2 MB, SHA-256 `5241462f5a1f68a0301a680c0e189e3e702805d84aa18e30d62b12e8d92eddc5`) is built into the worker. It holds statistics of 22.3 million syllables of Khmer Wikipedia and no text. [build_spelling.py](../../../tools/benchmarks/khmer-asr/build_spelling.py) makes the same bytes again from `kmwiki-latest-pages-articles.xml.bz2` of 2027-01-01 (35,195,561 bytes, SHA-256 `75c99ba00024f263ec01191d3c4cdbb37021502f8054514ddc871bda3e4ba4a9`).
+- **Clear sounds stay.** Only a syllable that sounds at least a twentieth as likely as the best one can replace it, and the penalty for a rare spelling is limited. Without this, slang and names were "corrected" into encyclopedia words.
+- **Numbers.** Figures are read as words while counting, longer ones also figure by figure. Before that the worker swallowed figures of telephone numbers, which nobody spells out in an encyclopedia: errors in sentences with numbers rose from 2.17% to 4.95%.
+
+Character errors with the same speech regions, before and after; spelling variants such as ឲ្យ and ឱ្យ count as equal. The settings were chosen on the first three rows. Rows four to seven had also been scored with an earlier setting, before figures and clear sounds were handled; the last two were scored once, at the end. Transcribing a minute of speech takes as long as before.
+
+| Recordings | Characters | Before | Now |
+|---|---:|---:|---:|
+| FLEURS dev sentences (chosen on) | 11,650 | 4.93% | 3.79% |
+| numbers, dates, prices, telephone numbers (chosen on) | 2,446 | 2.17% | 1.55% |
+| conversation (chosen on) | 1,578 | 4.56% | 4.50% |
+| FLEURS test sentences | 8,397 | 3.99% | 2.99% |
+| formal sentences | 2,691 | 3.79% | 3.38% |
+| everyday topics | 4,497 | 1.16% | 0.67% |
+| long talks | 15,936 | 10.08% | 9.96% |
+| people reading sentences with numbers (FLEURS) | 5,433 | 5.58% | 4.25% |
+| more everyday topics | 5,593 | 1.75% | 1.63% |
+
+Speech in pink noise went from 26.4% to 25.2%; ninety seconds of music and noise without speech still gave no text. Formal sentences, numbers, conversation and talks come from a public test set whose voices are probably synthetic, and some of its long talks leave out sentences of their transcripts, which count as errors here. Krama may have been trained on the recordings of everyday topics. Names, slang, English words in Khmer speech and noisy recordings remain the weak points.
+
+An AI proofreading pass over the finished transcript was built, tried with one provider on public sentences and dropped: it took one to four minutes for 12 to 40 lines, sometimes replaced right words with synonyms, changed the number of errors little (102 to 94 or 102, 62 to 65), and would have sent the transcript out.
 
 ### Greedy versus decoder rescoring (2026-12-22)
 
@@ -80,7 +126,7 @@ Krama text has no spaces. `refineKhmerSubtitleCues` now breaks lines and cues on
 
 The worker now reports when each piece of text is spoken: `marks`, a list of `[UTF-16 offset, milliseconds]` per segment, taken from the CTC frame that emitted it (about 26 ms resolution). Emissions trail the sound, so 220 ms was subtracted (285 ms since the change to [normal speed](#normal-speed-2026-12-24)); the median distance from detected speech onset to the first emission was 229 ms on the second recording and 203 ms on 20 concatenated FLEURS clips. The server rejects marks that do not ascend or leave their segment.
 
-`refineKhmerSubtitleCues` uses the marks to choose breaks at pauses, start and end each cue with its own words, and rejoin speech regions that were cut without a pause. A region over 11 seconds is still recognized in two parts, so sounds at that cut can be misheard, but the text is no longer forced to break there. Without marks (the Python preview) times stay proportional to text length.
+`refineKhmerSubtitleCues` uses the marks to choose breaks at pauses, start and end each cue with its own words, and rejoin speech regions that were cut without a pause. A region over 12.5 seconds (11 until 2027-01-02) is still recognized in two parts, so sounds at that cut can be misheard, but the text is no longer forced to break there. Without marks (the Python preview) times stay proportional to text length.
 
 Check: the audio was cut at each cue's times, each cut was transcribed alone, and the result compared with the cue's text. Mismatch includes recognition differences caused by the cutting itself, so only the comparison is meaningful. The correction was chosen on the first 110 seconds of the FLEURS audio and onset distances; the second recording was not used to tune the break rules, but its onset distance informed the 220 ms value.
 

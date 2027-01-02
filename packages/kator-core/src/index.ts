@@ -396,6 +396,7 @@ export {
 export {
   hasBrokenKhmerGrapheme,
   normalizeKhmerText,
+  captionPieces,
   refineKhmerSubtitleCues,
   segmentKhmerGraphemes,
   wrapKhmerSubtitle,

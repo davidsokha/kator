@@ -442,7 +442,7 @@ export async function readLocalTasks(input: {
 export function describeMediaJobError(code: string): string {
   switch (code) {
     case 'ASR_MODEL_NOT_INSTALLED':
-      return 'Required speech model is not installed. Ask the user to download Cohere Transcribe 2 Nano Q8_0 (fast) or Whisper Large v3 Turbo (accurate) in Settings -> Local AI.';
+      return 'Required speech model is not installed. Ask the user to download Cohere Transcribe 2 Nano Q8_0 (fast), Whisper Large v3 Turbo (accurate) or, for Khmer speech, Krama in Settings -> Local AI.';
     case 'ASR_WORKER_UNAVAILABLE':
       return 'The local speech transcription worker is unavailable in this build.';
     case 'OCR_MODEL_NOT_INSTALLED':
@@ -456,7 +456,7 @@ export function describeMediaJobError(code: string): string {
     case 'OCR_NO_CUES':
       return 'Processing completed but detected no dialogue or text cues.';
     case 'ASR_OUTPUT_UNRELIABLE':
-      return 'The speech model produced repeated garbage, so nothing was saved. Retry with the spoken language set; use accurate mode with language km for Khmer.';
+      return 'The speech model produced repeated garbage, so nothing was saved. Retry with the spoken language set; language km for Khmer.';
     case 'ASR_QUEUE_FULL':
     case 'OCR_QUEUE_FULL':
       return 'Another local AI task is already running. Try again after it completes.';

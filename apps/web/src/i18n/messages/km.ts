@@ -2462,7 +2462,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.speechModel': 'ម៉ូដែល · {model}',
   'transcript.krama.fallback':
     'Krama ត្រូវការកម្មវិធី Kator សម្រាប់ Windows។ Whisper ត្រូវបានប្រើជំនួស ហើយអាចរំលងសំដីខ្មែរ។',
-  'transcript.chooseKhmer': 'ជ្រើសភាសាខ្មែរដើម្បីប្រើ Krama។',
+  'transcript.chooseKhmer': 'សម្រាប់សំដីខ្មែរ សូមជ្រើសភាសាខ្មែរ។ ការស្គាល់ស្វ័យប្រវត្តិមិនអាចអានបានទេ។',
   'transcript.krama.ready': 'រួចរាល់ · សាកល្បងភាសាខ្មែរ (CPU)',
   'transcript.krama.install': 'ដំឡើង Krama INT8 ក្នុងការកំណត់ → AI ក្នុងម៉ាស៊ីន ឬពិនិត្យកម្មវិធីដំណើរការ។',
   'transcript.installSpeech': 'ដំឡើង {model} ក្នុងការកំណត់ → AI ក្នុងម៉ាស៊ីន។',

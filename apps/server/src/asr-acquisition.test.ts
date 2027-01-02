@@ -132,6 +132,12 @@ describe('ASR acquisition', () => {
       await expect(acquireAsrTranscript({ ...request, language: 'km' })).rejects.toMatchObject({
         code: 'ASR_MODEL_NOT_INSTALLED',
       });
+      // Khmer never falls to the fast model, whatever speed or spelling is asked for.
+      for (const language of ['km', 'KM', 'km-KH', 'khm', 'Khmer']) {
+        await expect(
+          acquireAsrTranscript({ ...request, mode: 'fast', language }),
+        ).rejects.toMatchObject({ code: 'ASR_MODEL_NOT_INSTALLED' });
+      }
       expect(list).not.toHaveBeenCalled();
       await expect(acquireAsrTranscript({ ...request, language: 'en' })).rejects.toMatchObject({
         code: 'ASR_MODEL_NOT_INSTALLED',

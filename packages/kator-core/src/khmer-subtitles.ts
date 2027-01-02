@@ -1,4 +1,5 @@
 import { MAX_CAPTION_CHARS, MAX_CAPTION_LINES, MIN_CAPTION_MS } from './captions.js';
+import { breakPieces, isKhmerCodePoint } from './text-runs.js';
 
 export interface RawSubtitleCue {
   readonly startMs: number;
@@ -207,6 +208,29 @@ function khmerWords(run: string): string[] {
   return words;
 }
 
+/**
+ * Pieces a drawn caption line may break between: `breakPieces`, except that a Khmer consonant the
+ * dictionary left on its own (កោរព is read as កោរ and ព) stays with both neighbours, so that a word
+ * is never divided over two lines.
+ */
+export function captionPieces(line: string): string[] {
+  const pieces: string[] = [];
+  let previousBare = false;
+  for (const piece of breakPieces(line)) {
+    const word = piece.replace(/[\s\u200B-\u200D]+$/, '');
+    const previous = pieces[pieces.length - 1];
+    const joined =
+      previous !== undefined &&
+      !/[\s\u200B-\u200D]$/.test(previous) &&
+      isKhmerCodePoint(cpOf(piece)) &&
+      (previousBare || BARE_CLUSTER.test(word) || cpOf(piece) === 0x17d7);
+    if (joined) pieces[pieces.length - 1] = previous + piece;
+    else pieces.push(piece);
+    previousBare = BARE_CLUSTER.test(piece);
+  }
+  return pieces;
+}
+
 function tokenizeForWrap(text: string): WrapToken[] {
   const tokens: WrapToken[] = [];
   const push = (value: string, graphemes: number, pause: boolean, startsWord: boolean) =>
@@ -352,12 +376,20 @@ const CUE_BRIDGE_MS = 500;
 /** Below this a cue is hard to read. */
 const SHORT_CUE_MS = 1200;
 
+/** Regions that touch with a longer silence between their sounds were divided at a pause. */
+const PAUSE_BETWEEN_REGIONS_MS = 600;
+
 /** Joins speech regions that were cut without a pause, so a cut inside a word is undone. */
 function joinContinuousSpeech(cues: readonly TimedSubtitleCue[]): TimedSubtitleCue[] {
   const out: TimedSubtitleCue[] = [];
   for (const cue of cues) {
     const previous = out[out.length - 1];
-    if (previous?.marks?.length && cue.marks?.length && cue.startMs === previous.endMs) {
+    if (
+      previous?.marks?.length &&
+      cue.marks?.length &&
+      cue.startMs === previous.endMs &&
+      cue.marks[0]![1] - previous.marks[previous.marks.length - 1]![1] < PAUSE_BETWEEN_REGIONS_MS
+    ) {
       const shift = previous.text.length;
       out[out.length - 1] = {
         startMs: previous.startMs,

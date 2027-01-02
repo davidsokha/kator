@@ -383,6 +383,10 @@ function estimateTargetSpokenChars(durationMs: number): number {
   return Math.max(4, Math.floor((durationMs / 1000) * 7.5));
 }
 
+/** Source lines mostly come from speech recognition. */
+const MISHEARD_SOURCE =
+  'A source word that makes no sense there was probably misheard by a speech recognizer: translate what was most likely said.';
+
 /**
  * Builds a compact, context-aware translation prompt requesting strict JSON with separate
  * readable subtitles (`captionText`) and natural spoken dialogue (`spokenText`).
@@ -451,6 +455,7 @@ export function buildDubbingTranslationPrompt(request: TranslationProviderReques
     'For each cue, produce:',
     '- "captionText": concise, readable Khmer subtitle text (use "|" for an optional line break when helpful).',
     '- "spokenText": concise, natural conversational spoken Khmer sized to fit within durationMs (aim for around targetSpokenChars non-space characters or fewer; avoid wordy literal expansion or formal filler so the voice does not rush or overflow).',
+    MISHEARD_SOURCE,
     'Preserve character names, tone, and speaker relationships. Do not call any tools.',
     ...(ctxLines.length > 0 ? ['Context:', ...ctxLines] : []),
     'Return ONLY valid JSON matching this exact schema:',
@@ -458,6 +463,14 @@ export function buildDubbingTranslationPrompt(request: TranslationProviderReques
     'Input cues:',
     JSON.stringify(payload),
   ].join('\n');
+}
+
+/**
+ * Most characters a translated subtitle should have: what is read in its time, and no more than
+ * three lines of a vertical video at full size.
+ */
+function readableCaptionChars(durationMs: number): number {
+  return Math.round(Math.min(75, Math.max(18, (durationMs / 1000) * 16)));
 }
 
 export function buildCaptionTranslationPrompt(input: {
@@ -468,21 +481,37 @@ export function buildCaptionTranslationPrompt(input: {
     readonly durationMs: number;
     readonly text: string;
   }[];
+  /** The lines just before these, already translated. */
+  readonly previous?: readonly { readonly source: string; readonly translation: string }[];
 }): string {
   const targetName = input.targetLanguage === 'km' ? 'Khmer' : 'English';
   const payload = input.cues.map((c) => ({
     id: c.id,
     durationMs: c.durationMs,
+    maxChars: readableCaptionChars(c.durationMs),
     sourceText: c.text,
   }));
   return [
     `Translate the following timed video subtitles from ${input.sourceLanguage} to ${targetName}.`,
     'Return every input id exactly once, unchanged. Never combine, omit, or renumber cues.',
-    'Keep each subtitle concise, natural, and easy to read within durationMs.',
+    'The cues follow each other and a sentence often runs over several of them. Understand the whole sentence first, then give each cue the part that is said in it, ending between phrases and never inside a word. Keep names, terms and forms of address the same throughout.',
+    MISHEARD_SOURCE,
+    'Keep each subtitle natural and within maxChars characters, so that it can be read in durationMs. Shorten the wording when needed, but never stop in the middle of a thought that the next cue does not continue.',
+    ...(input.targetLanguage === 'km'
+      ? [
+          'Write everyday spoken Khmer in standard spelling, not a word-for-word translation. Put a space only between phrases, not between words.',
+        ]
+      : []),
     `Use "|" for an optional line break inside "captionText". Do not use curly braces or backslashes.`,
     `Put the translated subtitle in both "captionText" and "spokenText". Do not call any tools.`,
     'Return ONLY valid JSON matching this exact schema:',
     '{"cues":[{"id":"...","captionText":"...","spokenText":"..."}]}',
+    ...(input.previous?.length
+      ? [
+          'Lines just before these, for context only. Do not return them:',
+          JSON.stringify(input.previous),
+        ]
+      : []),
     'Input cues:',
     JSON.stringify(payload),
   ].join('\n');
@@ -522,6 +551,10 @@ export async function translateTimedCaptions(input: {
       sourceLanguage,
       targetLanguage: input.targetLanguage,
       cues: batch,
+      previous: input.cues.slice(Math.max(0, i - 4), i).map((cue, index, lines) => ({
+        source: cue.text,
+        translation: translated[translated.length - lines.length + index]!.text,
+      })),
     });
     const turn = await input.sessionManager.runTextTranslationTurn({
       prompt,

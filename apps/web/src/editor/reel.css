@@ -1994,7 +1994,8 @@
   font-family: var(--kator-font-caption);
   font-weight: 700;
   font-size: calc(var(--kator-caption-size, 4) * min(1cqw, 1cqh));
-  line-height: 1.25;
+  /* As the renderer spaces Khmer lines. */
+  line-height: 1.52;
   text-align: center;
   white-space: pre-wrap;
   overflow-wrap: break-word;
@@ -2695,8 +2696,11 @@
   width: 100%;
   min-height: 28px;
   resize: vertical;
+  /* Grow with wrapped text: a one-row box hides the rest of a long line. */
+  field-sizing: content;
   font-size: var(--kator-size-base);
-  line-height: 1.5;
+  /* Khmer subscripts and vowel signs need the height. */
+  line-height: 1.6;
 }
 
 /* ---- Khmer dubbing workspace ---- */
