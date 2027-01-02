@@ -11,14 +11,16 @@ export const MIN_STILL_SECONDS = 3;
 /** Something should happen within this time. */
 const WITHIN_SECONDS = 2;
 /**
- * How much the strongest changed spot differs, of 255, when something happens. In the real shots
- * this was set on, those that only drifted stayed at 78 or less and all others reached 98.
+ * Something happens when a small spot changes strongly (a figure that walks) or a larger part
+ * clearly (lines that grow, light that spreads): the `share` of the picture that differs by at
+ * least `change`, of 255. Set on the shots of three real films and the examples of the guide, so
+ * that shots that only drift are named and growing lines are not: an agent that gets false alarms
+ * stops reading them.
  */
-const MIN_CHANGE = 90;
-/** A preview is cheap to correct, so it is judged more strictly. */
-const MIN_PREVIEW_CHANGE = 105;
-/** The share of the picture such a spot covers at least: a small figure that walks counts. */
-const SPOT = 0.002;
+const HAPPENS = [
+  { share: 0.002, change: 90 },
+  { share: 0.01, change: 67 },
+] as const;
 /** How far a camera may go between two pictures: zoom, and shift in pixels of the small picture. */
 const MAX_ZOOM = 0.12;
 const MAX_SHIFT = 6;
@@ -64,7 +66,10 @@ function differences(
   return found;
 }
 
-/** How much changed between two pictures that a camera which moves or zooms does not explain. */
+/**
+ * How much changed between two pictures that a camera which moves or zooms does not explain. From
+ * 1 on, something happens.
+ */
 export function changeBeyondCamera(from: SmallPicture, to: SmallPicture): number {
   let best: readonly [number, number, number] = [1, 0, 0];
   let least = Infinity;
@@ -90,7 +95,11 @@ export function changeBeyondCamera(from: SmallPicture, to: SmallPicture): number
     }
   }
   const sorted = differences(from, to, best, 1).sort((a, b) => b - a);
-  return sorted[Math.floor(sorted.length * SPOT)] ?? 0;
+  return Math.max(
+    ...HAPPENS.map(
+      ({ share, change }) => (sorted[Math.floor(sorted.length * share)] ?? 0) / change,
+    ),
+  );
 }
 
 /** Small copies of numbered PNG files (`%02d.png`) of one size. */
@@ -125,20 +134,18 @@ export async function smallPictures(
 export async function isStillShot(
   pictures: readonly SmallPicture[],
   times: readonly number[],
-  preview = false,
 ): Promise<boolean> {
-  const enough = preview ? MIN_PREVIEW_CHANGE : MIN_CHANGE;
   if (pictures.length !== times.length || pictures.length < 2) return false;
   const last = times.length - 1;
   if (times[last]! - times[0]! < WITHIN_SECONDS) return false;
   for (let index = 0; index < last; index += 1) {
     const later = times.findIndex((time) => time >= times[index]! + WITHIN_SECONDS - 0.05);
     if (later < 0) break;
-    if (changeBeyondCamera(pictures[index]!, pictures[later]!) >= enough) return false;
+    if (changeBeyondCamera(pictures[index]!, pictures[later]!) >= 1) return false;
     // Other work of Kator goes on in between.
     await pause();
   }
-  return changeBeyondCamera(pictures[0]!, pictures[last]!) < enough;
+  return changeBeyondCamera(pictures[0]!, pictures[last]!) < 1;
 }
 
 export const STILL_SHOT_NOTE =

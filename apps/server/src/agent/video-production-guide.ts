@@ -29,7 +29,7 @@ export type ProductionGuideTopic = (typeof PRODUCTION_GUIDE_TOPICS)[number];
  * on an empty timeline. Kept short so it guides execution without bloating context.
  */
 export const COMPACT_CREATION_PLAYBOOK = `[Kator Video Production Playbook]
-Work as a director first: a short prompt is a topic, not a brief. What the user asked for always wins over this playbook.
+Direct first: a short prompt is a topic, not a brief. What the user asked for always wins.
 1. Setup: call get_project_summary and get_capabilities. Install a missing Local AI package you need with install_local_model first, in chat (clip-browser for make_clip, kokoro-82m for English voice, voxpocket-v6.3 for Khmer). setStage unless the user chose a shape.
 2. Story, before any tool draws or speaks: read get_production_guide topic "story" and write the one-sentence story, then the script; edit it by its checklist. Then read "storyboard" and sketch every shot on one board with make_clip previewAt; fix the order and the weakest shot there, where it costs seconds.
 3. Look: read "look", "svg_scene" (the kit) and "ink" ("sculpt" instead of "ink" for 3D). One palette with its light source, whose ground changes colour at the turn; one type pairing.
@@ -37,10 +37,10 @@ Work as a director first: a short prompt is a topic, not a brief. What the user 
 5. Style: 2D illustration drawn with kit.ink (topic "ink") unless the user asks for 3D, in words such as "3D", "CGI", "Pixar style", "clay" or "realistic render". Only then sculpt subjects with kit.sculpt (topic "sculpt"). Never switch to 3D on your own or mix the two in one film; you may offer 3D in your closing reply. Use the user's own media when there is some.
 6. Shots, not clip art: crop in, light from one side, layer foreground, subject and background, and move a camera through them with the built-in kit (kit.scene, kit.camera, kit.bake). Never a whole mascot centred on a gradient, bobbing. Check every scene with make_clip previewAt (~2s, nothing saved); if a frame could pass for a template or an icon, redo it before rendering.
 7. Two layers: mark the subject of each shot with layer "subject" (topic "svg_scene"). make_clip then returns mediaId (background) and subjectMediaId (the subject alone, see-through): insert both at the same time, the background on v1 and the subject on a video track above, so that the user can change either one alone. Leave a shot whole only when its subject fills the frame, such as a macro.
-   Time: default to 20–25s in 5–6 shots of uneven length. A frame takes up to ~0.7s in two layers, ~0.5s whole, ~1s or more when sculpted, of a 30-minute turn: sculpt at most 8s in all, preview freely and re-render at most 1 clip.
+   Time: default to 20–25s in 5–6 shots of uneven length. A frame takes up to ~0.7s in two layers, ~0.5s whole, ~1s or more when sculpted: sculpt at most 8s in all, preview freely and re-render at most 1 clip. Order a clip once its preview is right, write the next shot while it draws, collect all by jobId last.
 8. Transition-tail rule: most cuts are hard cuts. For a transition of T seconds render the outgoing clip (beat + T) seconds long, still moving, and insert it with sourceOut = beat.
 9. Assembly: as soon as the last clip is made, stage footage and narration (setClipAudio duckOthers: 25) with propose_revision, mode: "replace", so that a turn cut short still leaves a film; then sounds, titles, setCaptions (always with narration) and transitions (mode: "add"). Titles are native free_text in the chosen pairing, on 2–4 key shots only, placed where that shot leaves room, never in the same spot every time and never repeating the caption.
-10. QA: get_edit_frames on the hook, each shot and each transition; fix lint and anything weak. The picture has no holes: each scene lasts until the next one starts (TIMELINE_GAP). Pauses between narration lines, titles or sounds are normal; leave them. Call listen_to_edit if available, otherwise say you did not listen. Call export_sequence last only if the user asked for an MP4.
+10. QA: get_edit_frames on the hook, each shot and each transition; fix lint and anything weak. The picture has no holes: each scene lasts until the next one starts (TIMELINE_GAP). Pauses in narration, titles or sounds are normal. Call listen_to_edit if available, otherwise say you did not listen. Call export_sequence last only if the user asked for an MP4.
 More: get_production_guide({ topic }) also has voice timing, QA and preset recipes.`;
 
 /** Compact preset-specific overrides appended automatically when a preset is detected. */
@@ -243,7 +243,7 @@ const GUIDE_SECTIONS: Record<ProductionGuideTopic, string> = {
 3. **Voice, then shots**
    - Generate all narration lines together in one \`make_speech\` call. Treat returned \`sourceOutTicks\` as the exact timing spine.
    - Default to **20–35s in 5–7 shots**. Drawing a layered 1080p scene takes up to ~0.4s per frame, so 30s is about 6 minutes of a 30-minute turn. For a longer film, make some beats plain type or simple layers, which draw several times faster.
-   - Preview every scene with \`previewAt\` first (~2s, no video saved). Re-render at most 2 finished clips.
+   - Preview every scene with \`previewAt\` first (~2s, no video saved). Order its clip as soon as the preview is right: Kator draws in the background and answers with a \`jobId\`. Write the next shot meanwhile, never wait between shots, and collect every clip with its \`jobId\` after the last one is ordered. Re-render at most 2 finished clips.
    - Paste the same palette variables and \`kit.scene\` look into every page, so the shots belong to one film.
 
 4. **Two-Pass Assembly**

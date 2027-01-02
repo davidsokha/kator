@@ -193,9 +193,7 @@ async function stillShotNotes(
   if (request.only || request.seconds < MIN_STILL_SECONDS || times.length < 2) return [];
   try {
     const pictures = await smallPictures(path.join(dir, '%02d.png'), size, signal);
-    return (await isStillShot(pictures, times, request.previewAt !== undefined))
-      ? [STILL_SHOT_NOTE]
-      : [];
+    return (await isStillShot(pictures, times)) ? [STILL_SHOT_NOTE] : [];
   } catch {
     return [];
   }
@@ -353,7 +351,21 @@ function clipFailure(error: unknown): unknown {
   );
 }
 
-/** Makes clips from pages, one at a time. A page asked for twice is drawn once. */
+/**
+ * How long the call that orders a clip waits: enough for a short clip and for most errors of a
+ * page. The agent writes its next shot while a longer one is drawn.
+ */
+export const CLIP_FIRST_WAIT_MS = 4_000;
+
+/**
+ * How many clips are drawn at once. Each can need three browsers. On 12 threads two took 39 seconds
+ * for what one after another took 69, and three were no faster.
+ */
+export function clipsAtOnce(threads = os.availableParallelism(), memory = os.totalmem()): number {
+  return threads >= 8 && memory >= 14e9 ? 2 : 1;
+}
+
+/** Makes clips from pages, a few at a time. A page asked for twice is drawn once. */
 export class GeneratedClipMaker {
   private readonly jobs: WaitingJobs<MadeClip>;
 
@@ -361,10 +373,12 @@ export class GeneratedClipMaker {
     private readonly models: LocalModelManager | undefined,
     waitMs?: number,
     private readonly onDiagnostic?: (event: DiagnosticEventInput) => void,
+    private readonly firstWaitMs?: number,
   ) {
     this.jobs = new WaitingJobs(
-      'Still drawing. Call make_clip again with only this jobId to wait for it.',
+      'Kator goes on drawing by itself. Do not wait now: preview and order the next shot, or do other work. Once every shot is ordered, call make_clip with only this jobId to get the mediaId and notes.',
       waitMs,
+      clipsAtOnce(),
     );
   }
 
@@ -466,6 +480,7 @@ export class GeneratedClipMaker {
           progress,
         ),
       input.signal,
+      this.firstWaitMs,
     );
   }
 

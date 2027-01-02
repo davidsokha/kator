@@ -23,10 +23,10 @@ function picture(zoom = 1, shift = 0, walker = 20, lamp = 200): SmallPicture {
 
 describe('a shot in which nothing happens', () => {
   it('takes the camera out of what changed', () => {
-    expect(changeBeyondCamera(picture(), picture(1.06, 2))).toBeLessThan(60);
+    expect(changeBeyondCamera(picture(), picture(1.06, 2))).toBeLessThan(0.7);
     // A small figure that walks, also while the camera moves, and a light that goes out.
-    expect(changeBeyondCamera(picture(), picture(1.06, 2, 30))).toBeGreaterThan(90);
-    expect(changeBeyondCamera(picture(), picture(1, 0, 20, 0))).toBeGreaterThan(90);
+    expect(changeBeyondCamera(picture(), picture(1.06, 2, 30))).toBeGreaterThan(1);
+    expect(changeBeyondCamera(picture(), picture(1, 0, 20, 0))).toBeGreaterThan(1);
   });
 
   it('is still when only the camera moves, all the time', async () => {
@@ -35,12 +35,19 @@ describe('a shot in which nothing happens', () => {
     expect(await isStillShot(drift, times)).toBe(true);
     const walks = drift.map((still, n) => (n < 3 ? still : picture(1 + n * 0.02, n * 0.5, 32)));
     expect(await isStillShot(walks, times)).toBe(false);
-    // A faint change is enough for a finished clip, but not in a preview.
-    const faint = drift.map((_, n) => picture(1, 0, 20, 200 - n * 26));
-    expect(changeBeyondCamera(faint[0]!, faint[4]!)).toBeGreaterThan(90);
-    expect(changeBeyondCamera(faint[0]!, faint[4]!)).toBeLessThan(105);
-    expect(await isStillShot(faint, times)).toBe(false);
-    expect(await isStillShot(faint, times, true)).toBe(true);
+    // Light that spreads over a larger part counts, though no spot changes strongly.
+    const spread = (size: number) => {
+      const shown = picture();
+      const rgb = Uint8Array.from(shown.rgb);
+      for (let y = 40; y < 40 + size; y += 1) {
+        for (let x = 20; x < 20 + size; x += 1) {
+          for (let c = 0; c < 3; c += 1) rgb[(y * width + x) * 3 + c]! += 80;
+        }
+      }
+      return { ...shown, rgb };
+    };
+    expect(changeBeyondCamera(picture(), spread(5))).toBeLessThan(1);
+    expect(changeBeyondCamera(picture(), spread(12))).toBeGreaterThan(1);
   });
 
   it('is not judged by pictures that are close together', async () => {

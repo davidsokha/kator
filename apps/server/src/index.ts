@@ -56,7 +56,7 @@ import {
   resolvePlaybackAudio,
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
-import { GeneratedClipMaker } from './clips/generated-clips.js';
+import { CLIP_FIRST_WAIT_MS, GeneratedClipMaker } from './clips/generated-clips.js';
 import { getSeparationReadiness, separateBackgroundAudio } from './audio-separation.js';
 import { localSpeech, localVoice, type AgentSpeechMaker } from './agent/agent-speech.js';
 import { AgentDubber } from './agent/agent-dub.js';
@@ -4968,6 +4968,7 @@ export async function startLocalServer(
     localModels,
     undefined,
     appDiagnostics ? (event) => appDiagnostics.record(event) : undefined,
+    CLIP_FIRST_WAIT_MS,
   );
   const voiceHere = { stateDir: resolveStateDir(), models: localModels, tasks: localTasks };
   const speech = localSpeech(voiceHere);
