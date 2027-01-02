@@ -63,6 +63,8 @@ For a missing engine, use **Repair Whisper** in Transcript or **Repair voice eng
 
 Dub supports Fast, Balanced, Quality and Studio settings depending on installed models. The optional Drama voice pack stays local. Its recordings are excluded from the installer.
 
+Basic usage stats are on by default after disclosure on the welcome screen. You can change the level under **Settings → Maintenance → Privacy and diagnostics**.
+
 ## Run from source
 
 Requires Node.js 22.18+ (22.x), pnpm 11.20.0, Git, FFmpeg with libass (and librsvg for SVG logos), and ffprobe.

@@ -3675,38 +3675,9 @@ export function handleLocalRequest(
     return;
   }
 
-  if (telemetry && url.pathname === '/api/telemetry/notice') {
-    if (req.method !== 'GET' && req.method !== 'POST') {
-      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
-      return;
-    }
-    if (req.method === 'POST') {
-      void readJsonBody(req)
-        .then((body) => {
-          if (body['locale'] !== undefined) {
-            if (!isTelemetryLocale(body['locale'])) {
-              throw new ServerOperationError(
-                'UNSUPPORTED_MUTATION',
-                'telemetry notice locale must be en or km',
-                400,
-              );
-            }
-            telemetry.setLocale(body['locale']);
-          }
-          telemetry.markNoticeShown();
-          writeJson(res, 200, { pending: telemetry.isNoticePending() });
-        })
-        .catch((err: unknown) => {
-          if (err instanceof ServerOperationError) {
-            writeJson(res, err.statusCode, { error: err.code, message: err.message });
-            return;
-          }
-          const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
-          writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
-        });
-      return;
-    }
-    writeJson(res, 200, { pending: telemetry.isNoticePending() });
+  if (telemetry && url.pathname === '/api/telemetry/disclosure' && req.method === 'POST') {
+    const persisted = telemetry.markDisclosureSeen();
+    writeJson(res, persisted ? 200 : 500, { persisted });
     return;
   }
 
@@ -4613,7 +4584,7 @@ export interface LibraryOptions {
   readonly providerAccounts?: ProviderAccountManager | undefined;
   /** App-profile diagnostic store; defaults to `<stateDir>/diagnostics` when library mode is enabled. */
   readonly diagnostics?: DiagnosticsStore | undefined;
-  /** Remote telemetry client (`basic` by default, after the first-run notice); defaults to app-profile store when library mode is enabled. */
+  /** Remote telemetry client (Basic after disclosure by default); defaults to app-profile store when library mode is enabled. */
   readonly telemetry?: TelemetryClient | undefined;
 }
 

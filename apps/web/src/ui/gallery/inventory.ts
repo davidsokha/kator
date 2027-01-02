@@ -892,13 +892,6 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
       'First-time welcome and setup screen for language, AI agents, local AI models and diagnostics.',
   },
   {
-    name: 'TelemetryNotice',
-    displayName: 'TelemetryNotice',
-    source: 'apps/web/src/editor/TelemetryNotice.tsx',
-    group: 'dialogs',
-    summary: 'First-run notice that basic usage stats are on, with a way to turn them off.',
-  },
-  {
     name: 'PreviewStorageSettings',
     displayName: 'PreviewStorageSettings',
     source: 'apps/web/src/editor/PreviewStorageSettings.tsx',
