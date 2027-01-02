@@ -60,6 +60,15 @@ for (const packageName of manifest.workspacePackages) {
   }
   requireInside(path.join('node_modules', packageName, 'dist', 'index.js'));
 }
+for (const file of [
+  'package.json',
+  'LICENSE',
+  'build/three.cjs',
+  'build/three.core.js',
+  'build/three.module.js',
+]) {
+  requireInside(path.join('node_modules', 'three', file));
+}
 if (fs.existsSync(path.join(runtimeRoot, 'node_modules', 'vite'))) {
   throw new Error('The runtime unexpectedly includes Vite');
 }
