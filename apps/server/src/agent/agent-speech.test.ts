@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,7 @@ import {
   AGENT_VOICES,
   AgentSpeechMaker,
   localSpeech,
+  levelSpeech,
   localVoice,
   surroundWithQuiet,
   trimQuiet,
@@ -345,6 +346,45 @@ describe('make_speech', () => {
     const { durationMs } = validateWavBuffer(fs.readFileSync(trimmed));
     expect(durationMs).toBeGreaterThan(1600);
     expect(durationMs).toBeLessThan(1850);
+  });
+
+  it('makes quiet and loud speech equally loud, without clipping or moving it', async () => {
+    const directory = temp();
+    const made = async (volume: string, seconds: number) => {
+      const [file, copy] = [path.join(directory, 'in.wav'), path.join(directory, 'out.wav')];
+      // Loud and soft in turn, as syllables are.
+      execFileSync('ffmpeg', [
+        ...['-v', 'error', '-y', '-f', 'lavfi', '-i', `sine=f=300:r=24000:d=${String(seconds)}`],
+        ...['-af', `volume='${volume}*(0.2+0.8*lt(mod(t,0.2),0.03))':eval=frame`, file],
+      ]);
+      await levelSpeech(file, copy);
+      const [before, after] = [file, copy].map((name) => validateWavBuffer(fs.readFileSync(name)));
+      expect(after!.durationMs).toBe(before!.durationMs);
+      const { stderr } = spawnSync(
+        'ffmpeg',
+        [
+          ...['-hide_banner', '-nostats', '-stream_loop', '3', '-i', copy],
+          ...['-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-'],
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(
+        Number(/Peak:\s*(\S+) dBFS/.exec(stderr)?.[1]?.replace('inf', 'Infinity') ?? 0),
+      ).toBeLessThan(-0.5);
+      return Number(/\bI:\s*(\S+) LUFS/.exec(stderr)?.[1]);
+    };
+    for (const [volume, seconds] of [
+      ['1', 2],
+      ['6', 2],
+      // One short word.
+      ['1', 0.3],
+    ] as const) {
+      const loudness = await made(volume, seconds);
+      expect(loudness, `${volume} ${String(seconds)}`).toBeGreaterThan(-18.5);
+      expect(loudness, `${volume} ${String(seconds)}`).toBeLessThan(-15);
+    }
+    // Silence stays silence.
+    expect(await made('0', 1)).toBeLessThan(-60);
   });
 
   it('speaks with the English voice that is asked for, once it is installed', async () => {

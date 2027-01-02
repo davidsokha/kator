@@ -18,6 +18,7 @@ import { resolveContainedPath } from '../security.js';
 import { CLIP_BROWSER_ID, clipBrowserBinary, clipBrowserPackage } from './clip-browser.js';
 import { pageFontScript } from './clip-fonts.js';
 import { ClipPageError, withClipPage, type ClipPage } from './clip-page.js';
+import { hardGlowNotes } from './hard-glow.js';
 import { inkKitScript } from './ink-kit.js';
 import { sceneKitScript } from './scene-kit.js';
 import { isStillShot, MIN_STILL_SECONDS, smallPictures, STILL_SHOT_NOTE } from './still-shot.js';
@@ -460,7 +461,7 @@ export class GeneratedClipMaker {
               seconds,
             });
           }
-          notes = page.messages();
+          notes = [...(await hardGlowNotes(page)), ...page.messages()];
         },
       );
       const image = await joinFrames(work, grid, signal);
@@ -596,7 +597,7 @@ export class GeneratedClipMaker {
           progress(fraction);
           observer?.onProgress(request.name, fraction);
         }
-        notes = film.messages();
+        notes = [...(await hardGlowNotes(film)), ...film.messages()];
       };
       let first: Buffer | undefined;
       try {

@@ -39,6 +39,7 @@ import {
   MAX_CLIP_PAGE_BYTES,
   type ClipPreviewObserver,
 } from './generated-clips.js';
+import { HARD_GLOW_NOTE } from './hard-glow.js';
 
 /**
  * These need a Chrome that the system lets use its sandbox: one named by KATOR_CLIP_BROWSER, or
@@ -583,6 +584,31 @@ describe.skipIf(!BROWSER && !DOWNLOAD)('make_clip in the sandboxed browser', () 
     expect(made['notes']).toEqual(['Nothing moves: every frame is the same']);
     expect(await run('get_clip_page', { mediaId: made['mediaId'] })).toMatchObject({ html });
   }, 30_000);
+
+  it('tells of a light that shows as a disc', async () => {
+    const { run } = project(new GeneratedClipMaker(undefined));
+    const notes = async (shape: string) => {
+      const html = `<style>body{margin:0;background:#024}svg{position:fixed;inset:0;width:100%;height:100%}</style>
+        <svg viewBox="0 0 1080 1920"><defs><filter id="b"><feGaussianBlur stdDeviation="36"/></filter>
+        <radialGradient id="g"><stop stop-color="#3da" stop-opacity=".5"/><stop offset="1" stop-color="#3da" stop-opacity="0"/></radialGradient></defs>${shape}</svg>`;
+      const made = await run('make_clip', { html, name: 'Light', seconds: 0.1 });
+      return (made['notes'] ?? []) as string[];
+    };
+    const disc = 'cx="500" cy="900" rx="400" ry="500"';
+    expect(await notes(`<ellipse ${disc} fill="#3da" opacity=".4" filter="url(#b)"/>`)).toContain(
+      HARD_GLOW_NOTE,
+    );
+    for (const fine of [
+      `<ellipse ${disc} fill="url(#g)" filter="url(#b)"/>`,
+      // A thing, a small light, a rim and a shape with a wide blur.
+      `<ellipse ${disc} fill="#3da" filter="url(#b)"/>`,
+      `<circle cx="500" cy="900" r="90" fill="#3da" opacity=".4" filter="url(#b)"/>`,
+      `<ellipse ${disc} fill="none" stroke="#3da" opacity=".4" filter="url(#b)"/>`,
+      `<ellipse ${disc} fill="#3da" opacity=".4" style="filter:blur(140px)"/>`,
+    ]) {
+      expect(await notes(fine), fine).not.toContain(HARD_GLOW_NOTE);
+    }
+  }, 60_000);
 
   it('makes the subject a clip of its own that goes back over the background unchanged', async () => {
     const maker = new GeneratedClipMaker(undefined);

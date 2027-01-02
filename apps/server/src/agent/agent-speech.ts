@@ -151,6 +151,43 @@ export async function trimQuiet(file: string, copy: string, signal?: AbortSignal
   );
 }
 
+/** As loud as the music Kator comes with, and near what phones and social sites play films at. */
+const SPEECH_LUFS = -16;
+/** More than this would mostly lift noise. */
+const MAX_SPEECH_GAIN_DB = 20;
+
+/**
+ * Copies a recording at the loudness of a finished film. The voice engines speak at about -26 LUFS,
+ * which made every film quiet. One gain for the whole line keeps its expression; only the highest
+ * peaks are held down.
+ */
+export async function levelSpeech(file: string, copy: string, signal?: AbortSignal): Promise<void> {
+  const ffmpeg = resolveRuntimeTool('ffmpeg');
+  const options = { timeout: TEMPO_TIMEOUT_MS, signal };
+  // Heard four times over: loudness is not measured below 0.4 s, and a line can be one word.
+  const { stderr } = await run(
+    ffmpeg,
+    [
+      ...['-hide_banner', '-nostats', '-nostdin', '-stream_loop', '3', '-i', file],
+      ...['-af', 'ebur128=framelog=quiet', '-f', 'null', '-'],
+    ],
+    options,
+  );
+  const loudness = Number(/\bI:\s*(-?[\d.]+) LUFS/.exec(stderr)?.[1]);
+  // Silence reads as -70.
+  const gain =
+    loudness > -69 ? Math.min(MAX_SPEECH_GAIN_DB, Math.max(-20, SPEECH_LUFS - loudness)) : 0;
+  const level = `volume=${gain.toFixed(2)}dB:precision=double,alimiter=limit=0.75:attack=5:release=60:level=disabled:latency=1`;
+  await run(
+    ffmpeg,
+    [
+      ...['-v', 'error', '-nostdin', '-y', '-i', file, '-af', level, '-map_metadata', '-1'],
+      ...['-fflags', '+bitexact', '-c:a', 'pcm_s16le', copy],
+    ],
+    options,
+  );
+}
+
 const refuse = (message: string) => new ServerOperationError('UNSUPPORTED_MUTATION', message, 400);
 
 export function parseSpeechLines(value: unknown): readonly SpeechLine[] {
@@ -343,7 +380,9 @@ export class AgentSpeechMaker {
         );
         file = faster;
       }
-      const asset = await keep(file, text);
+      const levelled = path.join(work, 'levelled.wav');
+      await levelSpeech(file, levelled, signal);
+      const asset = await keep(levelled, text);
       signal.throwIfAborted();
       const seconds = rationalTimeToSeconds(asset.duration);
       const fps = timebase.rateNumerator / timebase.rateDenominator;
