@@ -224,7 +224,7 @@ function pageScripts(html: string): string[] {
   ].filter((script) => script !== null);
 }
 
-interface MadeClip {
+export interface MadeClip {
   /** The whole scene, or all of it but the subject when the page marks one. */
   readonly mediaId?: string;
   /** The subject alone, on nothing, for a track above. */
