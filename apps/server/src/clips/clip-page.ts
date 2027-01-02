@@ -187,6 +187,8 @@ export interface ClipPage {
   show(layer: 'background' | 'subject'): Promise<Buffer | null>;
   /** Whether the page marks a subject, as it is at the last frame. */
   hasSubject(): Promise<boolean>;
+  /** Evaluates a JSON-returning expression in the page and returns its value. */
+  evaluate<T = unknown>(expression: string): Promise<T>;
   /** Errors the page reported, for whoever wrote it. */
   messages(): readonly string[];
 }
@@ -338,7 +340,7 @@ export async function withClipPage<T>(
     } finally {
       clearTimeout(timer);
     }
-    const evaluate = async (expression: string) => {
+    const evaluate = async <T = unknown>(expression: string): Promise<T> => {
       const reply = await send(
         'Runtime.evaluate',
         { expression, awaitPromise: true, returnByValue: true },
@@ -350,7 +352,7 @@ export async function withClipPage<T>(
         const text = thrown.exception?.description ?? thrown.text ?? 'unknown error';
         throw new ClipPageError('page', `The page failed: ${text.slice(0, 400)}`);
       }
-      return (reply['result'] as { value?: unknown } | undefined)?.value;
+      return (reply['result'] as { value?: unknown } | undefined)?.value as T;
     };
     const shoot = async () => {
       const shot = await send(
@@ -385,6 +387,7 @@ export async function withClipPage<T>(
         }
         return shoot();
       },
+      evaluate: <T = unknown>(expression: string) => evaluate<T>(expression),
       messages: () => messages,
     });
   } catch (error) {

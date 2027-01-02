@@ -46,6 +46,26 @@ export type SessionContinuityMode = 'event_replay' | 'provider_resumed';
  */
 export type TemplateId = 'editorial_title' | 'lower_third' | 'callout' | 'free_text' | 'shape';
 
+/** One step of a declarative mannequin motion sequence. */
+export interface MotionSequenceMoveSpec {
+  readonly moveId: string;
+  readonly speed?: number | undefined;
+  readonly pauseAfterMs?: number | undefined;
+}
+
+/** A declarative motion sequence before Core validates and normalizes it. */
+export interface MotionSequenceSpec {
+  readonly packId: string;
+  readonly background?: string | undefined;
+  readonly moves: readonly MotionSequenceMoveSpec[];
+}
+
+/** The sequence data stored on its baked picture clip in `film.html`. */
+export interface ClipMotionSequence {
+  readonly sequenceId: string;
+  readonly sequence: MotionSequenceSpec;
+}
+
 export type SafeScalar = string | number | boolean;
 
 /** Tracks a person or agent can add. `captions` holds timed caption cues and nothing else. */
@@ -257,6 +277,8 @@ export type EditCommand =
       readonly linkId?: string;
       /** `false` inserts a video without its own sound, which a linked audio clip plays. */
       readonly embeddedAudio?: false;
+      /** Declarative motion sequence that this baked picture clip represents. */
+      readonly motion?: ClipMotionSequence | undefined;
     }
   | { readonly kind: 'removeClip'; readonly clipId: string }
   | {
@@ -622,6 +644,22 @@ export interface AgentUsageMetrics {
   readonly outputTokens: number | null;
   readonly estimatedCostUsd: number | null;
   readonly latencyMs: number | null;
+}
+
+export interface AgentSceneStill {
+  readonly name: string;
+  readonly pngBase64: string;
+}
+
+export interface AgentRenderedClip {
+  readonly mediaId: string;
+  readonly name: string;
+  readonly seconds: number;
+}
+
+export interface AgentSceneProgress {
+  readonly name: string;
+  readonly fraction: number;
 }
 
 export interface AgentSessionRecord {

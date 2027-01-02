@@ -7,6 +7,9 @@ import {
   UI_CLIENT_ID_RE,
   type AgentEventRecord,
   type AgentEventType,
+  type AgentRenderedClip,
+  type AgentSceneProgress,
+  type AgentSceneStill,
   type AgentSessionRecord,
   type ChatHandoff,
   type DiagnosticAllowedToolName,
@@ -20,6 +23,7 @@ import {
 } from '@kator/contracts';
 import { getLiveProviderDescriptor } from './provider-descriptors.js';
 import { buildCreationPlaybook } from './video-production-guide.js';
+import type { ClipPreviewObserver } from '../clips/generated-clips.js';
 import { DiagnosticsStore } from '../diagnostics/diagnostics-store.js';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
 import { redactSensitiveText } from '../security.js';
@@ -40,11 +44,19 @@ import type { AgentMediaToolsHost } from './agent-media-tools.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
 import { UiClientHub, type UiCommandTarget } from './ui-client-hub.js';
 
+interface RenderedClipPreview {
+  readonly clip: AgentRenderedClip;
+  readonly grantScope: string;
+}
+
 interface RunningTurnHandle {
   readonly controller: AbortController;
   readonly pids: Set<number>;
   readonly promise: Promise<void>;
 }
+
+const MAX_RENDERED_CLIPS_PER_TURN = 64;
+const MAX_SCENE_STILL_BYTES = 4 * 1024 * 1024;
 
 const SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const REASONING_EFFORT_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
@@ -133,6 +145,9 @@ export class SessionManager {
   private readonly uiBindings = new Map<string, UiCommandTarget>();
   /** Authorized pending proposal ID that a turn's first staged edit replaces across turns. */
   private readonly refiningProposals = new Map<string, string>();
+  private readonly firstSceneStills = new Map<string, AgentSceneStill>();
+  private readonly renderedClips = new Map<string, Map<string, RenderedClipPreview>>();
+  private readonly sceneProgress = new Map<string, AgentSceneProgress>();
   private readonly activeTurns = new Map<string, RunningTurnHandle>();
   private readonly pendingPermissions = new Map<
     string,
@@ -709,6 +724,9 @@ export class SessionManager {
   close(): void {
     this.uiClients.close();
     this.uiBindings.clear();
+    this.firstSceneStills.clear();
+    this.renderedClips.clear();
+    this.sceneProgress.clear();
   }
 
   private sanitizePayload(payload: Record<string, unknown>): Record<string, unknown> {
@@ -782,6 +800,68 @@ export class SessionManager {
     return undefined;
   }
 
+  private observeClip(
+    sessionId: string,
+    signal: AbortSignal | undefined,
+  ): ClipPreviewObserver | undefined {
+    const target = this.uiBindings.get(sessionId);
+    if (!target || !signal) return undefined;
+    const isCurrent = () =>
+      !signal.aborted &&
+      this.activeTurns.get(sessionId)?.controller.signal === signal &&
+      this.uiBindings.get(sessionId) === target;
+    return {
+      onStill: (name, png) => {
+        if (
+          !isCurrent() ||
+          this.firstSceneStills.has(sessionId) ||
+          png.length > MAX_SCENE_STILL_BYTES
+        )
+          return;
+        this.firstSceneStills.set(sessionId, { name, pngBase64: png.toString('base64') });
+      },
+      onReady: ({ mediaId, name, seconds }) => {
+        // A subject made alone is see-through and no scene to show.
+        if (!isCurrent() || !mediaId) return;
+        const clips = this.renderedClips.get(sessionId) ?? new Map<string, RenderedClipPreview>();
+        if (clips.size >= MAX_RENDERED_CLIPS_PER_TURN || clips.has(mediaId)) return;
+        clips.set(mediaId, { clip: { mediaId, name, seconds }, grantScope: randomUUID() });
+        this.renderedClips.set(sessionId, clips);
+      },
+      onProgress: (name, fraction) => {
+        if (!isCurrent()) return;
+        // Two clips can be drawn at once: show the first until it is done.
+        const shown = this.sceneProgress.get(sessionId);
+        if (shown && shown.name !== name) return;
+        if (fraction === null) this.sceneProgress.delete(sessionId);
+        else this.sceneProgress.set(sessionId, { name, fraction });
+      },
+    };
+  }
+
+  getRenderedClipPreview(
+    sessionId: string,
+    mediaId: string,
+    clientId: string | null,
+  ): RenderedClipPreview | undefined {
+    const turn = this.activeTurns.get(sessionId);
+    if (
+      !turn ||
+      turn.controller.signal.aborted ||
+      !clientId ||
+      this.uiBindings.get(sessionId)?.clientId !== clientId
+    ) {
+      return undefined;
+    }
+    return this.renderedClips.get(sessionId)?.get(mediaId);
+  }
+
+  getSceneStill(sessionId: string, clientId: string | null): AgentSceneStill | null {
+    return clientId && this.uiBindings.get(sessionId)?.clientId === clientId
+      ? (this.firstSceneStills.get(sessionId) ?? null)
+      : null;
+  }
+
   /** Runs one tool through the router, and records its events and diagnostics. */
   private async runTool(
     caller: ToolCaller,
@@ -827,6 +907,8 @@ export class SessionManager {
         exportSource: caller.provider ? 'chat' : 'outside',
         permissionApproved: permissionApproved,
         allowCrossSessionReplace,
+        clipPreviewObserver:
+          toolName === 'make_clip' ? this.observeClip(caller.sessionId, signal) : undefined,
         signal,
       });
       if (allowCrossSessionReplace && out.stagedProposal) {
@@ -1302,6 +1384,9 @@ export class SessionManager {
       }
     } finally {
       this.refiningProposals.delete(session.sessionId);
+      this.firstSceneStills.delete(session.sessionId);
+      this.renderedClips.delete(session.sessionId);
+      this.sceneProgress.delete(session.sessionId);
       this.activeTurns.delete(session.sessionId);
     }
   }
@@ -1400,8 +1485,12 @@ export class SessionManager {
   getSessionSnapshot(
     sessionId: string,
     sinceSeq = 0,
+    clientId?: string | null,
   ): {
     readonly session: AgentSessionRecord;
+    readonly sceneStillReady?: true;
+    readonly renderedClips?: readonly AgentRenderedClip[];
+    readonly sceneProgress?: AgentSceneProgress;
     readonly events: readonly AgentEventRecord[];
     readonly proposals: readonly ProposalRecord[];
     readonly continuity: SessionContinuitySnapshot;
@@ -1414,10 +1503,18 @@ export class SessionManager {
     const proposals = this.projectManager.store
       .listProposals(session.projectId)
       .filter((p) => p.sessionId === sessionId);
+    const showScene = clientId && this.uiBindings.get(sessionId)?.clientId === clientId;
+    const sceneProgress = showScene ? this.sceneProgress.get(sessionId) : undefined;
+    const renderedClips = showScene ? this.renderedClips.get(sessionId) : undefined;
     return {
       session,
       events,
       proposals,
+      ...(showScene && this.firstSceneStills.has(sessionId) ? { sceneStillReady: true } : {}),
+      ...(sceneProgress ? { sceneProgress } : {}),
+      ...(renderedClips
+        ? { renderedClips: [...renderedClips.values()].map(({ clip }) => clip) }
+        : {}),
       continuity: {
         mode: 'event_replay',
         replayedAfterSeq: sinceSeq,

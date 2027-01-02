@@ -43,37 +43,26 @@ function makeTempDir(prefix: string): string {
 }
 
 describe('TelemetryClient (ADR-T01 PR 2)', () => {
-  it('defaults to basic but sends nothing before the notice was shown', async () => {
-    const dir = makeTempDir('kator-telemetry-off-');
+  it('defaults to Basic and starts sending after disclosure', async () => {
+    const dir = makeTempDir('kator-telemetry-disclosure-');
     const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir });
-    diagnostics.record({ type: 'export.completed', outcome: 'success', durationMs: 1200 });
-    await diagnostics.flush();
-
     const fetchSpy = vi.fn<TelemetryFetch>(async () => ({ ok: true, status: 202 }));
-    const client = new TelemetryClient({
-      diagnosticsDir: dir,
-      diagnostics,
-      env: {},
-      fetchImpl: fetchSpy,
-    });
-
-    expect(client.getEffectiveLevel()).toBe('basic');
-    expect(client.isNoticePending()).toBe(true);
+    const options = { diagnosticsDir: dir, diagnostics, env: {}, fetchImpl: fetchSpy };
+    const client = new TelemetryClient(options);
+    expect(client.getLevel()).toBe('basic');
     expect(await client.flushIfDue()).toBe(false);
+    expect(await client.flushBeforeClose()).toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(fs.existsSync(path.join(dir, 'telemetry.json'))).toBe(false);
 
-    client.markNoticeShown();
-    expect(await client.flushIfDue()).toBe(true);
+    expect(client.markDisclosureSeen()).toBe(true);
+    const restarted = new TelemetryClient(options);
+    expect(await restarted.flushIfDue()).toBe(true);
     expect(JSON.parse(String(fetchSpy.mock.calls[0]![1]?.body))).toMatchObject({ level: 'basic' });
-    // The notice stays until it is answered, also after a restart.
-    const restarted = new TelemetryClient({ diagnosticsDir: dir, diagnostics, env: {} });
-    expect(restarted.isNoticePending()).toBe(true);
-    client.setLevel('off');
-    expect(restarted.isNoticePending()).toBe(false);
-    restarted.markNoticeShown();
-    expect(restarted.getLevel()).toBe('off');
-    expect(await client.flushIfDue()).toBe(false);
+
+    restarted.setLevel('off');
+    expect(client.markDisclosureSeen()).toBe(true);
+    expect(client.getLevel()).toBe('off');
+    expect(await client.flushBeforeClose()).toBe(false);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -90,24 +79,10 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
         fetchImpl: fetchSpy,
       });
       expect(client.getLevel()).toBe('off');
-      expect(client.isNoticePending()).toBe(false);
-      client.markNoticeShown();
       expect(await client.flushIfDue()).toBe(false);
       expect(fetchSpy).not.toHaveBeenCalled();
     },
   );
-
-  it('shows no notice when the environment turns telemetry off', () => {
-    const dir = makeTempDir('kator-telemetry-locked-');
-    const client = new TelemetryClient({
-      diagnosticsDir: dir,
-      diagnostics: new DiagnosticsStore({ diagnosticsDir: dir }),
-      env: { DO_NOT_TRACK: '1' },
-    });
-    expect(client.isNoticePending()).toBe(false);
-    client.markNoticeShown();
-    expect(fs.existsSync(path.join(dir, 'telemetry.json'))).toBe(false);
-  });
 
   it('enforces DO_NOT_TRACK=1 and KATOR_TELEMETRY_ENABLED=false even when persisted as full', async () => {
     const dir = makeTempDir('kator-telemetry-env-');
@@ -525,11 +500,11 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
       expect(status.effectiveLevel).toBe('basic');
       expect(status.preview.schemaVersion).toBe(TELEMETRY_SCHEMA_VERSION);
 
-      expect((await fetch(`${server.url}/api/telemetry/notice`)).status).toBe(401);
-      for (const method of ['GET', 'POST']) {
-        const notice = await fetch(`${server.url}/api/telemetry/notice`, { method, headers });
-        expect(await notice.json()).toEqual({ pending: true });
-      }
+      const disclosureUrl = `${server.url}/api/telemetry/disclosure`;
+      expect((await fetch(disclosureUrl, { method: 'POST' })).status).toBe(401);
+      const disclosure = await fetch(disclosureUrl, { method: 'POST', headers });
+      expect(disclosure.status).toBe(200);
+      expect(await disclosure.json()).toEqual({ persisted: true });
 
       const badRes = await fetch(`${server.url}/api/telemetry/settings`, {
         method: 'POST',
@@ -550,8 +525,6 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
         lockedByEnv: false,
         persisted: true,
       });
-      const answered = await fetch(`${server.url}/api/telemetry/notice`, { headers });
-      expect(await answered.json()).toEqual({ pending: false });
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       await server.close();
@@ -764,7 +737,7 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     expect((await client.buildBatch('full')).fullOnly?.crashes).toEqual([]);
   });
 
-  it('serves /api/telemetry/locale, notice locale, and /api/diagnostics/crash fail-closed', async () => {
+  it('serves /api/telemetry/locale and /api/diagnostics/crash fail-closed', async () => {
     const stateDir = makeTempDir('kator-telemetry-routes-');
     const diagnosticsDir = path.join(stateDir, 'diagnostics');
     const diagnostics = new DiagnosticsStore({ diagnosticsDir });
@@ -832,7 +805,7 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
         ).status,
       ).toBe(400);
 
-      // Valid locale update + notice locale update.
+      // Valid locale update.
       const localeRes = await fetch(`${server.url}/api/telemetry/locale`, {
         method: 'POST',
         headers,
@@ -841,14 +814,6 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
       expect(localeRes.status).toBe(200);
       expect(await localeRes.json()).toEqual({ locale: 'km', persisted: true });
       expect((await telemetry.getStatus()).preview.env.locale).toBe('km');
-
-      const noticeRes = await fetch(`${server.url}/api/telemetry/notice`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ locale: 'en' }),
-      });
-      expect(noticeRes.status).toBe(200);
-      expect((await telemetry.getStatus()).preview.env.locale).toBe('en');
 
       // Valid crash report respects diagnostics.isEnabled().
       const crashOk = await fetch(`${server.url}/api/diagnostics/crash`, {
@@ -913,7 +878,7 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     const dir = makeTempDir('kator-telemetry-shutdown-');
     const diagnostics = new DiagnosticsStore({ diagnosticsDir: dir });
 
-    // Off or notice pending returns false immediately with zero requests.
+    // The undisclosed default returns false immediately with zero requests.
     const pendingFetch = vi.fn<TelemetryFetch>(async () => ({ ok: true, status: 202 }));
     const pendingClient = new TelemetryClient({
       diagnosticsDir: dir,
@@ -975,42 +940,45 @@ describe('TelemetryClient (ADR-T01 PR 2)', () => {
     expect(Date.now() - start).toBeLessThan(1_000);
   });
 
-  it('sends nothing on shutdown while a new choice or unanswered notice has its first delay', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-    try {
-      const open = (dir: string) => {
-        const fetchSpy = vi.fn<TelemetryFetch>(async () => ({ ok: true, status: 202 }));
-        const client = new TelemetryClient({
-          diagnosticsDir: dir,
-          diagnostics: new DiagnosticsStore({ diagnosticsDir: dir }),
-          env: {},
-          fetchImpl: fetchSpy,
-        });
-        client.startPeriodicFlush();
-        return { client, fetchSpy };
-      };
-      const dir = makeTempDir('kator-telemetry-quick-quit-');
-      const first = open(dir);
-      first.client.markNoticeShown();
-      expect(await first.client.flushBeforeClose()).toBe(false);
-      first.client.close();
-      // Still unanswered at the next start, which is as short.
-      const second = open(dir);
-      expect(await second.client.flushBeforeClose()).toBe(false);
-      second.client.setLevel('basic');
-      expect(await second.client.flushBeforeClose()).toBe(false);
-      second.client.close();
-      expect(first.fetchSpy).not.toHaveBeenCalled();
-      expect(second.fetchSpy).not.toHaveBeenCalled();
-      // The choice is settled, so a short session counts.
-      const third = open(dir);
-      expect(await third.client.flushBeforeClose()).toBe(true);
-      expect(third.fetchSpy).toHaveBeenCalledTimes(1);
-      third.client.close();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it.each(['explicit choice', 'welcome disclosure'])(
+    'sends nothing during the first-send delay after %s',
+    async (enablement) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      try {
+        const open = (dir: string) => {
+          const fetchSpy = vi.fn<TelemetryFetch>(async () => ({ ok: true, status: 202 }));
+          const client = new TelemetryClient({
+            diagnosticsDir: dir,
+            diagnostics: new DiagnosticsStore({ diagnosticsDir: dir }),
+            env: {},
+            fetchImpl: fetchSpy,
+          });
+          client.startPeriodicFlush();
+          return { client, fetchSpy };
+        };
+        const dir = makeTempDir('kator-telemetry-quick-quit-');
+        const first = open(dir);
+        expect(await first.client.flushBeforeClose()).toBe(false);
+        first.client.close();
+        const second = open(dir);
+        expect(await second.client.flushBeforeClose()).toBe(false);
+        if (enablement === 'welcome disclosure') second.client.markDisclosureSeen();
+        else second.client.setLevel('basic');
+        expect(await second.client.flushIfDue()).toBe(false);
+        expect(await second.client.flushBeforeClose()).toBe(false);
+        second.client.close();
+        expect(first.fetchSpy).not.toHaveBeenCalled();
+        expect(second.fetchSpy).not.toHaveBeenCalled();
+        // The choice is settled, so a short session counts.
+        const third = open(dir);
+        expect(await third.client.flushBeforeClose()).toBe(true);
+        expect(third.fetchSpy).toHaveBeenCalledTimes(1);
+        third.client.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('keeps an Off saved by another Kator when the locale changes', () => {
     const dir = makeTempDir('kator-telemetry-locale-off-');

@@ -152,8 +152,8 @@ describe.skipIf(!hasFfmpeg())('creating and reopening a project from real media'
       const clips = film.tracks.flatMap((track) => track.clips);
       // Two videos and the still; audio is registered but not placed yet.
       expect(clips.map((clip) => clip.id)).toEqual(['clip-01', 'clip-02', 'clip-03']);
-      // 2 s at 29.97 is 59 whole frames (59.94 floored); 1 s at 24 fps is 29 frames at 29.97.
-      expect(clips.map((clip) => clip.at.ticks)).toEqual(['0', '59', '88']);
+      // FFmpeg writes 60 frames for 2 s at 29.97; 1 s at 24 fps is 29 frames at 29.97.
+      expect(clips.map((clip) => clip.at.ticks)).toEqual(['0', '60', '89']);
 
       // No media was copied into the project folder, and originals are untouched.
       const projectFiles = execFileSync('git', ['ls-files'], { cwd: projectDir, encoding: 'utf8' });

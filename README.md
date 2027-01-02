@@ -37,7 +37,9 @@ To treat several pieces as one, such as a card with words and a button on it, se
 
 Import an SVG logo like any other picture. Kator leaves the file alone and draws it once as a sharp, see-through PNG in the project, so an animated SVG stands still, and a logo you change later has to be imported again. It does not import an SVG that contains a script or needs other files, and says why. If a logo has words that are still text, turn them into outlines first, or check how they look: they are drawn with this computer's fonts.
 
-Ask an agent for footage you do not have, such as an animated background or chart. It writes the picture as a page, and Kator draws it into a clip on your computer. Download the browser this needs once under **Settings → Local AI → Generated clips** (Windows and Linux; see [Generated clips](docs/generated-clips.md)).
+Ask an agent for footage you do not have, such as an animated background or chart. It writes the picture as a page, and Kator draws it into a clip on your computer. Download the browser this needs once under **Settings → Local AI → Generated clips** (Windows and Linux; see [Generated clips](docs/generated-clips.md)). An empty project shows the first available scene still while the agent works. Finished clips appear in a temporary timeline lane in render order. Click one to play it while the agent works. The preview and timeline show the draft once an edit is staged.
+
+Ask an agent for a mannequin combo or form guide, such as "jab, cross, slip, cross, with a 0.5× cross and red HUD highlight". Kator builds the sequence from Kator's own mannequin moves, bakes the picture, and stages editable progress titles and sound effects as one reviewable edit. The sequence is saved on its picture clip in `film.html`; changing the order, speed or pause later replaces the picture, HUD and sounds together without changing the originals. This uses the same sandboxed clip browser as generated clips.
 
 Ask an agent for Khmer or English narration, and it writes the lines, speaks them with one of Kator's own voices on your computer and fits them to the pictures in the same edit. This needs a voice model for that language from **Settings → Local AI** (Windows); the English one is Kokoro-82M, which comes with the voice Heart; **Kokoro English voices** adds the other 27 American and British ones. The British voices keep their own sound but use American pronunciation. Listen before you accept it. In a Codex chat with a model that can hear, such as GPT-6.3-Astra, the agent can listen to its edit too and correct what sounds wrong. Kator asks you once in each chat before it sends sound. Voices you saved are only for you to choose.
 
@@ -60,6 +62,8 @@ Speech processing and rendering run locally. Translation sends subtitle text to 
 For a missing engine, use **Repair Whisper** in Transcript or **Repair voice engine** in Speak. If repair fails, update or reinstall Kator.
 
 Dub supports Fast, Balanced, Quality and Studio settings depending on installed models. The optional Drama voice pack stays local. Its recordings are excluded from the installer.
+
+Basic usage stats are on by default after disclosure on the welcome screen. You can change the level under **Settings → Maintenance → Privacy and diagnostics**.
 
 ## Run from source
 

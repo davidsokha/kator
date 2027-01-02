@@ -10,6 +10,7 @@ import {
   openPermissionId,
 } from './editor/auto-edit.js';
 import type { SoundLibraryApi } from './editor/SoundLibrary.js';
+import type { MusicLibraryApi } from './editor/MusicLibrary.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   EditCommand,
@@ -119,7 +120,6 @@ import type {
   UploadsApi,
   SettingsSectionId,
 } from './editor/SettingsDialog.js';
-import { TelemetryNotice, type TelemetryNoticeApi } from './editor/TelemetryNotice.js';
 import { setCrashReporter } from './ErrorSurface.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
 import {
@@ -802,8 +802,6 @@ export function App() {
     [client],
   );
 
-  /** A choice made in Settings answers the notice too. */
-  const [telemetryChosen, setTelemetryChosen] = useState(false);
   const diagnosticsApi = useMemo<DiagnosticsApi | undefined>(
     () =>
       client
@@ -812,22 +810,8 @@ export function App() {
             setEnabled: (enabled) => client.setDiagnosticsEnabled(enabled),
             clear: () => client.clearDiagnostics(),
             readTelemetry: () => client.getTelemetry(),
-            setTelemetryLevel: async (level) => {
-              const updated = await client.setTelemetryLevel(level);
-              setTelemetryChosen(true);
-              return updated;
-            },
-          }
-        : undefined,
-    [client],
-  );
-  const telemetryNoticeApi = useMemo<TelemetryNoticeApi | undefined>(
-    () =>
-      client
-        ? {
-            read: () => client.getTelemetryNotice(),
-            markShown: () => client.markTelemetryNoticeShown(),
-            setLevel: (level) => client.setTelemetryLevel(level),
+            markTelemetryDisclosureSeen: () => client.markTelemetryDisclosureSeen(),
+            setTelemetryLevel: (level) => client.setTelemetryLevel(level),
           }
         : undefined,
     [client],
@@ -1113,21 +1097,31 @@ export function App() {
   }
 
   useEffect(() => {
-    if (!client || !projectSnap || !sessionSnap || sessionSnap.session.status !== 'running') {
+    if (!client || !uiProjectId || !sessionSnap || sessionSnap.session.status !== 'running') {
       return undefined;
     }
-    let cancelled = false;
-    const activeProjectId = projectSnap.metadata.projectId;
+    const controller = new AbortController();
+    let poll: AbortController | undefined;
+    const activeProjectId = uiProjectId;
     const activeSessionId = sessionSnap.session.sessionId;
     const interval = window.setInterval(() => {
+      if (poll) return;
+      const request = new AbortController();
+      poll = request;
+      const timeout = window.setTimeout(() => request.abort(), 5000);
       void client
-        .getSessionSnapshot(activeProjectId, activeSessionId, 0)
+        .getSessionSnapshot(activeProjectId, activeSessionId, 0, uiClientId, request.signal)
         .then(async (detail) => {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           const { shown } = pollFailure.current;
           pollFailure.current = { count: 0, shown: null };
           if (shown !== null) setRpcError((error) => (error === shown ? null : error));
-          setSessionSnap(detail);
+          setSessionSnap((current) =>
+            current?.session.sessionId === activeSessionId &&
+            current.session.lastSeq <= detail.session.lastSeq
+              ? detail
+              : current,
+          );
           if (detail.session.status !== 'running') {
             appendSettledTurnMessage(detail);
             // Not tied to this effect: setting the settled session above re-runs the effect and
@@ -1136,21 +1130,32 @@ export function App() {
           }
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           // One missed check says nothing; the next one usually gets through.
           const count = pollFailure.current.count + 1;
           const shown =
             count < POLL_FAILURES_SHOWN ? null : err instanceof Error ? err.message : String(err);
           pollFailure.current = { count, shown };
           if (shown !== null) setRpcError(shown);
+        })
+        .finally(() => {
+          window.clearTimeout(timeout);
+          poll = undefined;
         });
     }, 180);
 
     return () => {
-      cancelled = true;
+      controller.abort();
+      poll?.abort();
       window.clearInterval(interval);
     };
-  }, [client, projectSnap, sessionSnap?.session.sessionId, sessionSnap?.session.status]);
+  }, [
+    client,
+    uiProjectId,
+    sessionSnap?.session.sessionId,
+    sessionSnap?.session.status,
+    uiClientId,
+  ]);
 
   /** `background` leaves the shown error alone, for a refresh the person did not ask for. */
   // A `kator` command in a terminal can add media while this window is in the background.
@@ -1726,6 +1731,21 @@ export function App() {
     const { view, mediaId } = await addKatorMedia(
       ({ projectId, activeRevision }) => client!.addSoundEffect(projectId, activeRevision, soundId),
       'That sound could not be added.',
+    );
+    const { waitForCommit, ...placeOptions } = options ?? {};
+    const plan = planPlaceSound(view, mediaId, frame, options ? placeOptions : undefined);
+    if (!plan.ok) throw new Error(plan.reason);
+    if (waitForCommit) await enqueueEditAndWait(plan.commands);
+    else enqueueEdit(plan.commands, 'edit');
+  }
+
+  /** Adds a music track to the project's media, then places it at `frame` as one undoable edit. */
+  async function handleAddMusic(
+    ...[trackId, frame, options]: Parameters<MusicLibraryApi['add']>
+  ): Promise<void> {
+    const { view, mediaId } = await addKatorMedia(
+      ({ projectId, activeRevision }) => client!.addMusicTrack(projectId, activeRevision, trackId),
+      'That track could not be added.',
     );
     const { waitForCommit, ...placeOptions } = options ?? {};
     const plan = planPlaceSound(view, mediaId, frame, options ? placeOptions : undefined);
@@ -2601,6 +2621,18 @@ export function App() {
         : undefined,
     [client, projectSnapId],
   );
+  const addMusicRef = useRef(handleAddMusic);
+  addMusicRef.current = handleAddMusic;
+  const musicLibrary = useMemo<MusicLibraryApi | undefined>(
+    () =>
+      client && projectSnapId
+        ? {
+            load: (trackId) => client.fetchMusicTrack(projectSnapId, trackId),
+            add: (...track) => addMusicRef.current(...track).catch(ignoreStaleProjectOperation),
+          }
+        : undefined,
+    [client, projectSnapId],
+  );
   const stableUndo = useCallback(() => latestHandlersRef.current.handleUndo(), []);
   const stableRedo = useCallback(() => latestHandlersRef.current.handleRedo(), []);
 
@@ -2894,6 +2926,7 @@ export function App() {
         projectId.trim(),
         sessionSnap.session.sessionId,
         0,
+        uiClientId,
       );
       setSessionSnap(detail);
       if (detail.session.status !== 'running' && detail.session.status !== 'awaiting_permission') {
@@ -2925,6 +2958,56 @@ export function App() {
     turnStartedAtMs !== null ||
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
+  const sceneSessionId =
+    agentRunning &&
+    !readingChat &&
+    sessionSnap?.session.projectId === projectSnap?.metadata.projectId
+      ? sessionSnap?.session.sessionId
+      : undefined;
+  const sceneStillReady = sessionSnap?.sceneStillReady === true;
+  const sceneReviewReady =
+    canPreviewDisplay &&
+    activeProposal?.sessionId === sceneSessionId &&
+    previewReview?.proposalId === activeProposalId &&
+    activeProposalId !== turnBaselineProposalId;
+  const sceneProjectId = projectSnap?.metadata.projectId;
+  const resolveAgentRenderedClip = useCallback(
+    (mediaId: string, signal: AbortSignal) =>
+      client && sceneProjectId && sceneSessionId
+        ? client.getRenderedClipPreview(sceneProjectId, sceneSessionId, mediaId, uiClientId, signal)
+        : Promise.reject(new Error('No active scene session')),
+    [client, sceneProjectId, sceneSessionId, uiClientId],
+  );
+  const [sceneStill, setSceneStill] = useState<{
+    sessionId: string;
+    turn: number;
+    still: Awaited<ReturnType<KatorAgentRpcClient['getAgentSceneStill']>>;
+  } | null>(null);
+  useEffect(() => {
+    if (!client || !sceneProjectId || !sceneSessionId || !sceneStillReady) return;
+    const controller = new AbortController();
+    let retry: number | undefined;
+    const loadStill = (retriesLeft: number) => {
+      void client
+        .getAgentSceneStill(sceneProjectId, sceneSessionId, uiClientId, controller.signal)
+        .then((still) => {
+          if (!controller.signal.aborted)
+            setSceneStill({ sessionId: sceneSessionId, turn: turnSeekKey, still });
+        })
+        .catch(() => {
+          if (!controller.signal.aborted && retriesLeft > 0) {
+            retry = window.setTimeout(() => loadStill(retriesLeft - 1), 400);
+          }
+        });
+    };
+    loadStill(2);
+    return () => {
+      controller.abort();
+      window.clearTimeout(retry);
+      setSceneStill(null);
+    };
+  }, [client, sceneProjectId, sceneSessionId, sceneStillReady, turnSeekKey, uiClientId]);
+
   // Only one chat sends at a time: two agents would make each other's proposals out of date.
   const chatBusy =
     agentRunning || queuedMessage !== null || automatic !== null || deciding !== null;
@@ -3692,6 +3775,23 @@ export function App() {
         }
         agentSlot={agentSlot}
         agentBusy={agentRunning}
+        agentScene={
+          agentRunning && !readingChat && !(canPreviewDisplay && reviewPreviewMode === 'before')
+            ? {
+                progress: sceneSessionId ? sessionSnap?.sceneProgress : undefined,
+                still:
+                  sceneSessionId &&
+                  sceneStill?.sessionId === sceneSessionId &&
+                  sceneStill.turn === turnSeekKey
+                    ? sceneStill.still
+                    : undefined,
+              }
+            : undefined
+        }
+        resolveAgentRenderedClip={resolveAgentRenderedClip}
+        agentRenderedClips={
+          sceneSessionId && !sceneReviewReady ? sessionSnap?.renderedClips : undefined
+        }
         reviewSlot={reviewSlot}
         onAddSpeech={addStagedSpeech}
         onAudioStaged={(id) => {
@@ -3718,6 +3818,7 @@ export function App() {
         onSubmitEdit={stableSubmitEdit}
         onFreezeFrame={client ? stableFreezeFrame : undefined}
         soundLibrary={soundLibrary}
+        musicLibrary={musicLibrary}
         editingDisabled={!client || !projectSnap || hasUnreconciled}
         editError={editError ?? (hasUnreconciled ? t('shell.editingPausedRecovery') : null)}
         serverStatusLabel={
@@ -3842,7 +3943,6 @@ export function App() {
         outsideAgents={outsideAgents}
         requestedSettings={requestedSettings}
       />
-      {telemetryNoticeApi && !telemetryChosen ? <TelemetryNotice api={telemetryNoticeApi} /> : null}
     </>
   );
 }

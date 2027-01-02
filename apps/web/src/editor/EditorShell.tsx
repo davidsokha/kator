@@ -1,3 +1,4 @@
+import type { AgentRenderedClip } from '@kator/contracts';
 import { useTranslationModel } from './use-translation-model.js';
 import {
   memo,
@@ -20,6 +21,7 @@ import {
   type RationalTime,
   type TranslationProviderKind,
   type CaptionPreset,
+  type MusicTrackId,
   type SoundEffectId,
 } from '@kator/contracts';
 import {
@@ -114,7 +116,7 @@ import type { ClipEditHandlers } from './PreviewTransform.js';
 import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
 import { useKeepPanelWidths } from './panel-widths.js';
 import { ProjectsSidebar } from './ProjectsSidebar.js';
-import { PreviewMonitor } from './PreviewMonitor.js';
+import { PreviewMonitor, type AgentScenePreview } from './PreviewMonitor.js';
 import { SourceMonitor, type SourceControls } from './SourceMonitor.js';
 import type { KeyframeTools } from './KeyframeControls.js';
 import { keyframedPlan, planShape, projectAtTime } from './keyframe-view.js';
@@ -184,6 +186,7 @@ import {
 } from './edit-planning.js';
 import { defaultTitleInput, planCaptionPresetApply } from './asset-browser.js';
 import type { SoundLibraryApi } from './SoundLibrary.js';
+import type { MusicLibraryApi } from './MusicLibrary.js';
 import { planAddShape } from './drawn-shape-planning.js';
 import type { TemplateComposerProps } from './TemplateComposer.js';
 import { BeatMarkersDialog } from './BeatMarkersDialog.js';
@@ -208,6 +211,7 @@ import {
   type FreezeFrameRequest,
   type TimelineClipView,
   type WorkspaceProjectView,
+  type MediaItemView,
   clipCoversTime,
 } from './workspace-store.js';
 import { playheadContext, selectionReference } from './selection-reference.js';
@@ -219,6 +223,10 @@ export interface EditorShellProps {
   readonly agentSlot?: ReactNode | undefined;
   /** A turn is running; shown on the Agent button, as the panel may be closed. */
   readonly agentBusy?: boolean | undefined;
+  readonly agentScene?: AgentScenePreview | undefined;
+  readonly agentRenderedClips?: readonly AgentRenderedClip[] | undefined;
+  readonly resolveAgentRenderedClip?:
+    ((mediaId: string, signal: AbortSignal) => Promise<string>) | undefined;
   /** Adds a take the person asked for; false when it has to be reviewed instead. */
   readonly onAddSpeech?: (proposalId: string) => Promise<boolean>;
   readonly onAudioStaged?: (id: string) => void;
@@ -247,6 +255,7 @@ export interface EditorShellProps {
   /** Makes a picture of a video frame and holds it on the timeline. Rejects with the reason. */
   readonly onFreezeFrame?: ((request: FreezeFrameRequest) => Promise<void>) | undefined;
   readonly soundLibrary?: SoundLibraryApi | undefined;
+  readonly musicLibrary?: MusicLibraryApi | undefined;
   /** True while edits cannot be sent (no connection, an edit pending, recovery needed). */
   readonly editingDisabled?: boolean | undefined;
   /** The server's answer to the last refused edit, shown on the timeline. */
@@ -959,6 +968,9 @@ export function EditorShell({
   clientId = 'client-local-1',
   agentSlot,
   agentBusy,
+  agentScene,
+  agentRenderedClips,
+  resolveAgentRenderedClip,
   onAddSpeech,
   onAudioStaged,
   reviewSlot,
@@ -976,6 +988,7 @@ export function EditorShell({
   onSubmitEdit,
   onFreezeFrame,
   soundLibrary,
+  musicLibrary,
   editingDisabled = false,
   editError = null,
   exportState,
@@ -1205,8 +1218,49 @@ export function EditorShell({
   // The media item open in the preview panel. Playing, seeking or selecting on the timeline shows
   // the timeline again.
   const [sourceMediaId, setSourceMediaId] = useState<string | null>(null);
-  const sourceMedia =
-    (!previewProject && project?.media.find((item) => item.id === sourceMediaId)) || null;
+  const renderedClip = agentRenderedClips?.find(
+    ({ mediaId }) => `rendered:${mediaId}` === sourceMediaId,
+  );
+  const renderedMediaId = renderedClip?.mediaId;
+  const [renderPreviewAttempt, retryRenderedPreview] = useState(0);
+  const [renderedFile, setRenderedFile] = useState<{ mediaId: string; url: string | null } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!renderedMediaId || !resolveAgentRenderedClip) return;
+    const controller = new AbortController();
+    void resolveAgentRenderedClip(renderedMediaId, controller.signal).then(
+      (url) => {
+        if (!controller.signal.aborted) setRenderedFile({ mediaId: renderedMediaId, url });
+      },
+      () => {
+        if (!controller.signal.aborted) setRenderedFile({ mediaId: renderedMediaId, url: null });
+      },
+    );
+    return () => {
+      controller.abort();
+      setRenderedFile(null);
+    };
+  }, [renderedMediaId, resolveAgentRenderedClip, renderPreviewAttempt]);
+  useEffect(() => {
+    if (sourceMediaId?.startsWith('rendered:') && !renderedMediaId) setSourceMediaId(null);
+  }, [renderedMediaId, sourceMediaId]);
+  const renderedFileUrl =
+    renderedFile && renderedFile.mediaId === renderedMediaId ? renderedFile.url : undefined;
+  const sourceMedia: MediaItemView | null =
+    renderedClip && project && sourceMediaId
+      ? {
+          id: sourceMediaId,
+          name: renderedClip.name,
+          kind: 'video',
+          durationSeconds: renderedClip.seconds,
+          timebaseNumerator: project.fpsNumerator,
+          timebaseDenominator: project.fpsDenominator,
+          status: 'ready',
+          hasAudio: false,
+          previewUrl: renderedFileUrl ?? undefined,
+        }
+      : (!previewProject && project?.media.find((item) => item.id === sourceMediaId)) || null;
   const sourceControlsRef = useRef<SourceControls | null>(null);
   const sourceOpenRef = useRef(false);
   sourceOpenRef.current = sourceMedia !== null;
@@ -1214,6 +1268,21 @@ export function EditorShell({
     dispatch({ type: 'toggle_playing', playing: false });
     setSourceMediaId(mediaId);
   }, []);
+  const handlePlayRenderedClip = resolveAgentRenderedClip
+    ? (mediaId: string) => {
+        const id = `rendered:${mediaId}`;
+        if (id === sourceMediaId) {
+          if (renderedFileUrl === null) {
+            retryRenderedPreview((attempt) => attempt + 1);
+            return;
+          }
+          sourceControlsRef.current?.seek('start');
+          sourceControlsRef.current?.play(true);
+          return;
+        }
+        handlePreviewMedia(id);
+      }
+    : undefined;
   const handleCloseSource = useCallback(() => setSourceMediaId(null), []);
   // Marked parts of sources, for this session and project. Never saved with the project.
   const [sourceRanges, setSourceRanges] = useState<Readonly<Record<string, SourceRange | null>>>(
@@ -2113,6 +2182,20 @@ export function EditorShell({
     },
     [project, soundLibrary],
   );
+  const handleAddMusic = useCallback(
+    async (trackId: MusicTrackId) => {
+      if (!project || !musicLibrary) return;
+      setEditNotice(null);
+      try {
+        await musicLibrary.add(trackId, toFrames(playheadRef.current, project), {
+          groupId: openGroupIdRef.current,
+        });
+      } catch (error) {
+        setEditNotice(describeEditError(error instanceof Error ? error.message : String(error)));
+      }
+    },
+    [project, musicLibrary],
+  );
   // What to select, or where to put the playhead, once an edit shows in the project.
   const afterEditRef = useRef<{
     readonly arrived: (project: WorkspaceProjectView) => boolean;
@@ -2911,7 +2994,7 @@ export function EditorShell({
       const target = event.target as HTMLElement | null;
       if (
         target?.closest?.(
-          '[role="menu"], [role="dialog"], [role="listbox"], .kator-sidebar-trigger, .kator-sidebar-tabs',
+          '[role="menu"], [role="dialog"], [role="listbox"], .kator-sidebar-trigger, .kator-sidebar-tabs, .kator-timeline-rendered__play',
         )
       )
         return;
@@ -2927,7 +3010,7 @@ export function EditorShell({
       const target = event.target as HTMLElement | null;
       if (
         target?.closest?.(
-          '[role="menu"], [role="dialog"], [role="listbox"], .kator-sidebar-trigger, .kator-sidebar-tabs',
+          '[role="menu"], [role="dialog"], [role="listbox"], .kator-sidebar-trigger, .kator-sidebar-tabs, .kator-timeline-rendered__play',
         )
       )
         return;
@@ -3384,6 +3467,8 @@ export function EditorShell({
                       onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
                       soundLibrary={soundLibrary}
                       onAddSound={canSubmitEdits && soundLibrary ? handleAddSound : undefined}
+                      musicLibrary={musicLibrary}
+                      onAddMusic={canSubmitEdits && musicLibrary ? handleAddMusic : undefined}
                       onAddShape={canSubmitEdits ? handleAddShape : undefined}
                       onAddTitle={canSubmitEdits ? handleAddTitle : undefined}
                       onApplyCaptionPreset={canSubmitEdits ? handleApplyCaptionPreset : undefined}
@@ -3441,12 +3526,31 @@ export function EditorShell({
                       >
                         {sourceMedia && project ? (
                           <SourceMonitor
-                            key={sourceMedia.id}
+                            key={
+                              renderedClip
+                                ? `${sourceMedia.id}:${renderPreviewAttempt}`
+                                : sourceMedia.id
+                            }
                             media={sourceMedia}
                             fpsNumerator={project.fpsNumerator}
                             fpsDenominator={project.fpsDenominator}
-                            lowSpecProfile={previewProxyMode === 'proxy'}
-                            proxyPreparation={proxyPreparation}
+                            lowSpecProfile={!renderedClip && previewProxyMode === 'proxy'}
+                            proxyPreparation={renderedClip ? undefined : proxyPreparation}
+                            autoPlay={Boolean(renderedClip)}
+                            loading={Boolean(renderedClip && renderedFileUrl === undefined)}
+                            readOnly={Boolean(renderedClip)}
+                            onPlaybackError={
+                              renderedMediaId
+                                ? () => {
+                                    setRenderedFile((file) =>
+                                      file?.mediaId === renderedMediaId
+                                        ? { ...file, url: null }
+                                        : file,
+                                    );
+                                  }
+                                : undefined
+                            }
+                            sceneProgress={renderedClip ? agentScene?.progress : undefined}
                             controlsRef={sourceControlsRef}
                             panelButtons={panelButtons}
                             onClose={handleCloseSource}
@@ -3454,7 +3558,9 @@ export function EditorShell({
                             onRangeChange={(range) =>
                               setSourceRanges((prev) => ({ ...prev, [sourceMedia.id]: range }))
                             }
-                            onInsert={canSubmitEdits ? handleInsertMediaById : undefined}
+                            onInsert={
+                              canSubmitEdits && !renderedClip ? handleInsertMediaById : undefined
+                            }
                           />
                         ) : null}
                         <div className="kator-timeline-monitor" hidden={sourceMedia !== null}>
@@ -3464,6 +3570,7 @@ export function EditorShell({
                               previewStorageApi ? openGeneralSettings : undefined
                             }
                             agentBusy={agentBusy}
+                            agentScene={agentScene}
                             lowSpecProfile={previewProxyMode === 'proxy'}
                             project={draftedPreview}
                             panelButtons={sourceMedia ? undefined : panelButtons}
@@ -3791,6 +3898,9 @@ export function EditorShell({
                       <div className="kator-timeline-row">
                         <TimelinePanel
                           project={activePreviewProject}
+                          agentRenderedClips={agentRenderedClips}
+                          playingRenderedClipId={renderedMediaId}
+                          onPlayRenderedClip={handlePlayRenderedClip}
                           zoomPxPerSecond={state.timelineZoom}
                           playhead={previewPlayhead}
                           playbackClock={playbackClock}

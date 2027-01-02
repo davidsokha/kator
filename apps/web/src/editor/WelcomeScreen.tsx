@@ -169,7 +169,13 @@ export function WelcomeScreen({
     }
   }
 
+  const confirmDisclosure =
+    telemetry?.effectiveLevel === 'basic' && diagnosticsApi?.setTelemetryLevel
+      ? diagnosticsApi.markTelemetryDisclosureSeen
+      : undefined;
+
   function finish() {
+    void confirmDisclosure?.().catch(() => undefined);
     markWelcomeCompleted();
     onComplete();
   }
@@ -404,10 +410,22 @@ export function WelcomeScreen({
         <footer className="kator-welcome__footer">
           <span className="kator-muted">{t('welcome.footerHint')}</span>
           <div className="kator-welcome__footer-actions">
-            <Button size="md" variant="ghost" onClick={finish}>
+            <Button
+              size="md"
+              variant="ghost"
+              disabled={telemetryBusy}
+              data-agent-confirm={confirmDisclosure ? t('welcome.telemetryDesc') : undefined}
+              onClick={finish}
+            >
               {t('welcome.skip')}
             </Button>
-            <Button size="md" variant="primary" onClick={finish}>
+            <Button
+              size="md"
+              variant="primary"
+              disabled={telemetryBusy}
+              data-agent-confirm={confirmDisclosure ? t('welcome.telemetryDesc') : undefined}
+              onClick={finish}
+            >
               {t('welcome.start')}
             </Button>
           </div>

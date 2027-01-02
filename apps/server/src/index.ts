@@ -56,7 +56,12 @@ import {
   resolvePlaybackAudio,
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
-import { CLIP_FIRST_WAIT_MS, GeneratedClipMaker } from './clips/generated-clips.js';
+import {
+  CLIP_FIRST_WAIT_MS,
+  clipPreviewFile,
+  GeneratedClipMaker,
+  generatedClipHash,
+} from './clips/generated-clips.js';
 import { getSeparationReadiness, separateBackgroundAudio } from './audio-separation.js';
 import { localSpeech, localVoice, type AgentSpeechMaker } from './agent/agent-speech.js';
 import { AgentDubber } from './agent/agent-dub.js';
@@ -128,7 +133,8 @@ import { probeFileForImport, projectRateFor, type ProbedFile } from './media-imp
 import type { SvgRefusal } from './svg-file.js';
 import { drawSvgPicture } from './svg-picture.js';
 import { receiveUpload } from './media-upload.js';
-import { isSoundEffectId } from '@kator/contracts';
+import { isMusicTrackId, isSoundEffectId } from '@kator/contracts';
+import { keepMusicTrack, musicTrackFile } from './music-tracks.js';
 import { keepSoundEffect, soundEffectFile } from './sound-effects.js';
 import { saveStillFrame } from './still-frame.js';
 import { listUploads, recordUploadUse, removeUploads } from './upload-usage.js';
@@ -1776,6 +1782,26 @@ async function handleSoundEffect(
   await importFiles(res, projectManager, [file], requestId, [`${soundId}.wav`], true);
 }
 
+async function handleMusicTrack(
+  req: IncomingMessage,
+  res: ServerResponse,
+  projectManager: ProjectManager,
+): Promise<void> {
+  const body = await readJsonBody(req);
+  const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+  const trackId = body['trackId'];
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(requestId) || !isMusicTrackId(trackId)) {
+    throw new ServerOperationError(
+      'UNSUPPORTED_MUTATION',
+      'Choose a music track from the library',
+      400,
+    );
+  }
+  assertReadyToImport(projectManager, body['baseRevision']);
+  const file = await keepMusicTrack(trackId, projectManager.madeMediaDir);
+  await importFiles(res, projectManager, [file], requestId, [`${trackId}.wav`], true);
+}
+
 function assertReadyToImport(projectManager: ProjectManager, baseRevision: unknown): void {
   if (baseRevision !== projectManager.readState().metadata.activeRevision) {
     throw new ServerOperationError('STALE_REVISION', 'The project changed; try again', 409);
@@ -2007,6 +2033,26 @@ async function handleProjectApiRequest(
       throw new ServerOperationError('MISSING_ASSET', 'Unknown sound', 404);
     }
     const bytes = fs.readFileSync(soundEffectFile(soundId));
+    res.writeHead(200, {
+      'content-type': 'audio/ogg',
+      'content-length': bytes.length,
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(bytes);
+    return;
+  }
+
+  if (subPath === '/music-track' && req.method === 'POST') {
+    await handleMusicTrack(req, res, projectManager);
+    return;
+  }
+
+  if (subPath === '/music-track' && req.method === 'GET') {
+    const trackId = url.searchParams.get('id');
+    if (!isMusicTrackId(trackId)) {
+      throw new ServerOperationError('MISSING_ASSET', 'Unknown music track', 404);
+    }
+    const bytes = fs.readFileSync(musicTrackFile(trackId));
     res.writeHead(200, {
       'content-type': 'audio/ogg',
       'content-length': bytes.length,
@@ -2561,13 +2607,45 @@ async function handleProjectApiRequest(
     return;
   }
 
+  const renderedGrantMatch = /^\/sessions\/([^/]+)\/rendered-clips\/([^/]+)\/grant$/.exec(subPath);
+  if (renderedGrantMatch?.[1] && renderedGrantMatch[2] && req.method === 'GET') {
+    const sessionId = decodeRouteSegment(renderedGrantMatch[1]);
+    const mediaId = decodeRouteSegment(renderedGrantMatch[2]);
+    const clientId = url.searchParams.get('clientId');
+    const preview = sessionManager.getRenderedClipPreview(sessionId, mediaId, clientId);
+    if (!preview || !clientId || !generatedClipHash(mediaId)) {
+      throw new ServerOperationError('MISSING_ASSET', 'No rendered clip is available', 404);
+    }
+    const { grant } = mediaSignerFor(runtime).issue(metadata.projectId, preview.grantScope);
+    const query = new URLSearchParams({ grant, clientId });
+    writeJson(res, 200, {
+      path: `${encodedPrefix}/sessions/${encodeURIComponent(sessionId)}/rendered-clips/${encodeURIComponent(mediaId)}?${query.toString()}`,
+    });
+    return;
+  }
+
+  const sceneMatch = /^\/sessions\/([^/]+)\/scene-still$/.exec(subPath);
+  if (sceneMatch?.[1] && req.method === 'GET') {
+    const scene = sessionManager.getSceneStill(
+      decodeRouteSegment(sceneMatch[1]),
+      url.searchParams.get('clientId'),
+    );
+    if (!scene) throw new ServerOperationError('MISSING_ASSET', 'No scene still is available', 404);
+    writeJson(res, 200, scene);
+    return;
+  }
+
   const sessionMatch = /^\/sessions\/([^/]+)$/.exec(subPath);
   if (sessionMatch?.[1] && req.method === 'GET') {
     const sinceSeq = Number(url.searchParams.get('sinceSeq') ?? '0') || 0;
     writeJson(
       res,
       200,
-      sessionManager.getSessionSnapshot(decodeRouteSegment(sessionMatch[1]), sinceSeq),
+      sessionManager.getSessionSnapshot(
+        decodeRouteSegment(sessionMatch[1]),
+        sinceSeq,
+        url.searchParams.get('clientId'),
+      ),
     );
     return;
   }
@@ -3315,6 +3393,50 @@ export function handleLocalRequest(
     return;
   }
 
+  const renderedFileMatch = runtime
+    ? /^\/api\/projects\/([A-Za-z0-9._-]{1,128})\/sessions\/([A-Za-z0-9_-]{1,80})\/rendered-clips\/(made-[a-f0-9]{64})$/.exec(
+        req.url?.split('?')[0] ?? '',
+      )
+    : null;
+  if (runtime && renderedFileMatch?.[1] && renderedFileMatch[2] && renderedFileMatch[3]) {
+    const projectId = renderedFileMatch[1];
+    const sessionId = renderedFileMatch[2];
+    const mediaId = renderedFileMatch[3];
+    const url = new URL(req.url ?? '/', 'http://kator.invalid');
+    const signer = mediaSignerFor(runtime);
+    const metadata = runtime.projectManager.readState().metadata;
+    const preview = runtime.sessionManager.getRenderedClipPreview(
+      sessionId,
+      mediaId,
+      url.searchParams.get('clientId'),
+    );
+    if (
+      projectId !== metadata.projectId ||
+      !preview ||
+      !signer.verify(url.searchParams.get('grant'), projectId, preview.grantScope)
+    ) {
+      writeJson(res, 401, { error: 'UNAUTHORIZED' });
+      return;
+    }
+    try {
+      const hash = generatedClipHash(mediaId);
+      const clip = hash && clipPreviewFile(runtime.projectManager.madeMediaDir, hash);
+      serveDerivedFile(req, res, {
+        url,
+        metadata,
+        projectId,
+        assetId: preview.grantScope,
+        signer,
+        filePath: clip || '',
+        contentType: 'video/mp4',
+      });
+    } catch {
+      if (!res.headersSent) writeJson(res, 404, { error: 'MISSING_ASSET' });
+      else res.destroy();
+    }
+    return;
+  }
+
   // Media elements cannot send the bearer token; this route checks a per-asset grant instead.
   const mediaMatch = runtime ? MEDIA_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && mediaMatch?.[1] && mediaMatch[2]) {
@@ -3554,38 +3676,9 @@ export function handleLocalRequest(
     return;
   }
 
-  if (telemetry && url.pathname === '/api/telemetry/notice') {
-    if (req.method !== 'GET' && req.method !== 'POST') {
-      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
-      return;
-    }
-    if (req.method === 'POST') {
-      void readJsonBody(req)
-        .then((body) => {
-          if (body['locale'] !== undefined) {
-            if (!isTelemetryLocale(body['locale'])) {
-              throw new ServerOperationError(
-                'UNSUPPORTED_MUTATION',
-                'telemetry notice locale must be en or km',
-                400,
-              );
-            }
-            telemetry.setLocale(body['locale']);
-          }
-          telemetry.markNoticeShown();
-          writeJson(res, 200, { pending: telemetry.isNoticePending() });
-        })
-        .catch((err: unknown) => {
-          if (err instanceof ServerOperationError) {
-            writeJson(res, err.statusCode, { error: err.code, message: err.message });
-            return;
-          }
-          const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
-          writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
-        });
-      return;
-    }
-    writeJson(res, 200, { pending: telemetry.isNoticePending() });
+  if (telemetry && url.pathname === '/api/telemetry/disclosure' && req.method === 'POST') {
+    const persisted = telemetry.markDisclosureSeen();
+    writeJson(res, persisted ? 200 : 500, { persisted });
     return;
   }
 
@@ -4492,7 +4585,7 @@ export interface LibraryOptions {
   readonly providerAccounts?: ProviderAccountManager | undefined;
   /** App-profile diagnostic store; defaults to `<stateDir>/diagnostics` when library mode is enabled. */
   readonly diagnostics?: DiagnosticsStore | undefined;
-  /** Remote telemetry client (`basic` by default, after the first-run notice); defaults to app-profile store when library mode is enabled. */
+  /** Remote telemetry client (Basic after disclosure by default); defaults to app-profile store when library mode is enabled. */
   readonly telemetry?: TelemetryClient | undefined;
 }
 

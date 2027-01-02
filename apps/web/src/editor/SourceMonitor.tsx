@@ -1,5 +1,7 @@
+import type { AgentSceneProgress } from '@kator/contracts';
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -23,7 +25,7 @@ import {
 } from '../ui/icons.js';
 import { Button, DropdownMenu, EmptyState, IconButton } from '../ui/primitives.js';
 import { canInsertPart, type MediaParts, type SourceRange } from './edit-planning.js';
-import { resolveClipPreviewUrl } from './PreviewMonitor.js';
+import { resolveClipPreviewUrl, SceneRenderProgress } from './PreviewMonitor.js';
 import {
   ProxyPreparationPanel,
   useProxyPreparation,
@@ -47,6 +49,11 @@ export interface SourceMonitorProps {
   readonly fpsNumerator: number;
   readonly fpsDenominator: number;
   readonly lowSpecProfile: boolean;
+  readonly autoPlay?: boolean | undefined;
+  readonly loading?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly sceneProgress?: AgentSceneProgress | undefined;
+  readonly onPlaybackError?: (() => void) | undefined;
   readonly proxyPreparation?: ProxyPreparationApi | undefined;
   readonly controlsRef: RefObject<SourceControls | null>;
   readonly onClose: () => void;
@@ -68,6 +75,11 @@ export function SourceMonitor({
   fpsNumerator,
   fpsDenominator,
   lowSpecProfile,
+  autoPlay = false,
+  loading = false,
+  readOnly = false,
+  sceneProgress,
+  onPlaybackError,
   proxyPreparation,
   controlsRef,
   onClose,
@@ -146,7 +158,7 @@ export function SourceMonitor({
       if (!disabled) seekTo(edge === 'start' ? 0 : duration);
     },
     mark(edge) {
-      if (disabled || totalFrames < 1) return;
+      if (readOnly || disabled || totalFrames < 1) return;
       const frame = Math.min(frameAt(element.currentTime), totalFrames - 1);
       const current = range ?? { start: 0, end: totalFrames };
       // A mark on the wrong side of the other one replaces it.
@@ -171,8 +183,8 @@ export function SourceMonitor({
     [controlsRef],
   );
 
-  // The list keeps Space for selecting, so playback keys need the focus to be here.
-  useEffect(() => {
+  // Restore focus before the focused monitor is removed from the DOM.
+  useLayoutEffect(() => {
     const before = document.activeElement;
     const region = regionRef.current;
     region?.focus({ preventScroll: true });
@@ -209,6 +221,7 @@ export function SourceMonitor({
       return;
     }
     setFailed(true);
+    onPlaybackError?.();
   };
   const mediaProps = {
     src: previewUrl,
@@ -231,12 +244,16 @@ export function SourceMonitor({
     <section
       ref={regionRef}
       className="kator-preview-region kator-source-monitor"
+      data-rendered-preview={readOnly ? 'true' : undefined}
       aria-label={t('source.regionAria', { name: media.name })}
       tabIndex={-1}
     >
       <header className="kator-source-monitor__header">
         <span className="kator-source-monitor__title" title={media.name}>
-          <span className="kator-muted">{t('source.title')}</span> {media.name}
+          <span className="kator-muted">
+            {t(readOnly ? 'source.renderedClip' : 'source.title')}
+          </span>{' '}
+          {media.name}
         </span>
         {onInsert && !missing ? (
           <span className="kator-source-monitor__insert">
@@ -290,7 +307,11 @@ export function SourceMonitor({
       </header>
 
       <div className="kator-source-monitor__picture">
-        {pendingProxyUrl ? (
+        {loading ? (
+          <span role="status" className="kator-muted">
+            {t('preview.preparingPreview')}
+          </span>
+        ) : pendingProxyUrl ? (
           <ProxyPreparationPanel
             status={proxies.statusOf(pendingProxyUrl)}
             label={media.name}
@@ -307,7 +328,14 @@ export function SourceMonitor({
             <audio key={previewUrl} ref={setElement} {...mediaProps} />
           </>
         ) : (
-          <video key={previewUrl} ref={setElement} playsInline {...mediaProps} />
+          <video
+            key={previewUrl}
+            ref={setElement}
+            playsInline
+            autoPlay={autoPlay}
+            muted={autoPlay}
+            {...mediaProps}
+          />
         )}
       </div>
 
@@ -400,48 +428,54 @@ export function SourceMonitor({
                 <SkipForwardIcon size={16} />
               </IconButton>
             </div>
-            <div
-              className="kator-preview-transport__side kator-preview-transport__side--right"
-              role="group"
-              aria-label={t('source.rangeAria')}
-            >
-              {range ? (
-                <>
-                  <span className="kator-num" title={t('source.rangeLengthTitle')}>
-                    {timecode((range.end - range.start) * frameSeconds)}
-                  </span>
-                  <IconButton
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t('source.clearRange')}
-                    title={t('source.clearRange')}
-                    onClick={() => onRangeChange(null)}
-                  >
-                    <CloseIcon size={16} />
-                  </IconButton>
-                </>
-              ) : null}
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={disabled}
-                aria-label={t('source.markInAria')}
-                title={t('source.markInTitle')}
-                onClick={() => controls.mark('start')}
+            {readOnly ? (
+              <div className="kator-preview-transport__side kator-preview-transport__side--right">
+                {sceneProgress ? <SceneRenderProgress progress={sceneProgress} /> : null}
+              </div>
+            ) : (
+              <div
+                className="kator-preview-transport__side kator-preview-transport__side--right"
+                role="group"
+                aria-label={t('source.rangeAria')}
               >
-                {t('source.markIn')}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={disabled}
-                aria-label={t('source.markOutAria')}
-                title={t('source.markOutTitle')}
-                onClick={() => controls.mark('end')}
-              >
-                {t('source.markOut')}
-              </Button>
-            </div>
+                {range ? (
+                  <>
+                    <span className="kator-num" title={t('source.rangeLengthTitle')}>
+                      {timecode((range.end - range.start) * frameSeconds)}
+                    </span>
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      aria-label={t('source.clearRange')}
+                      title={t('source.clearRange')}
+                      onClick={() => onRangeChange(null)}
+                    >
+                      <CloseIcon size={16} />
+                    </IconButton>
+                  </>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={disabled}
+                  aria-label={t('source.markInAria')}
+                  title={t('source.markInTitle')}
+                  onClick={() => controls.mark('start')}
+                >
+                  {t('source.markIn')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={disabled}
+                  aria-label={t('source.markOutAria')}
+                  title={t('source.markOutTitle')}
+                  onClick={() => controls.mark('end')}
+                >
+                  {t('source.markOut')}
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       ) : null}

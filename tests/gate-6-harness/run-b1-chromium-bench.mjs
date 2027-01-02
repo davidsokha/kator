@@ -4,7 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-// Automated runs must not send usage stats, and the first-run notice would cover the page.
+// Automated runs must not send usage stats.
 process.env['KATOR_TELEMETRY_ENABLED'] = 'false';
 
 /**

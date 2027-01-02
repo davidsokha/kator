@@ -11,7 +11,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import type { ClipFades, RationalTime } from '@kator/contracts';
+import type { AgentRenderedClip, ClipFades, RationalTime } from '@kator/contracts';
 import { FADE_MAX_MS, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import { usePlaybackTicks, type PlaybackClock } from './playback-clock.js';
@@ -31,6 +31,7 @@ import {
   LockIcon,
   MagnetIcon,
   PlusIcon,
+  PlayIcon,
   CloseIcon,
   MarkerIcon,
   ScissorsIcon,
@@ -129,7 +130,12 @@ export interface TimelineProposalPreview {
   readonly onStepChange?: ((delta: -1 | 1) => void) | undefined;
 }
 
+const NO_RENDERED_CLIPS: readonly AgentRenderedClip[] = [];
+
 export interface TimelinePanelProps {
+  readonly agentRenderedClips?: readonly AgentRenderedClip[] | undefined;
+  readonly playingRenderedClipId?: string | undefined;
+  readonly onPlayRenderedClip?: ((mediaId: string) => void) | undefined;
   readonly project: WorkspaceProjectView | null;
   readonly height?: number | undefined;
   readonly zoomPxPerSecond: number;
@@ -2146,6 +2152,9 @@ const RippleTrimToggle = memo(function RippleTrimToggle({
 /** Full-width frame-aware timeline delegating rational time math to @kator/core. */
 export const TimelinePanel = memo(function TimelinePanel({
   project,
+  agentRenderedClips = NO_RENDERED_CLIPS,
+  playingRenderedClipId,
+  onPlayRenderedClip,
   height,
   zoomPxPerSecond,
   playhead,
@@ -2246,7 +2255,12 @@ export const TimelinePanel = memo(function TimelinePanel({
     observer.observe(body);
     return () => observer.disconnect();
   }, []);
-  const rulerSeconds = computeRulerSeconds(durationSeconds, zoomPxPerSecond, bodyWidth);
+  const renderedSeconds = agentRenderedClips.reduce((total, clip) => total + clip.seconds, 0);
+  const rulerSeconds = computeRulerSeconds(
+    Math.max(durationSeconds, renderedSeconds),
+    zoomPxPerSecond,
+    bodyWidth,
+  );
   // Rows stretch to the ruler. Their own size does not depend on the panel's, so that resizing
   // it does not draw every clip again.
   const tracksSeconds = durationSeconds > 0 ? durationSeconds : 1;
@@ -2917,6 +2931,38 @@ export const TimelinePanel = memo(function TimelinePanel({
                 />
               </div>
             </div>
+
+            {agentRenderedClips.length > 0 ? (
+              <div className="kator-timeline-rendered">
+                <div className="kator-timeline-track-header">{t('timeline.renderedClips')}</div>
+                <ol
+                  className="kator-timeline-rendered__clips"
+                  aria-label={t('timeline.renderedClipsOrder')}
+                  aria-live="polite"
+                  style={{ paddingInline: LANE_LEAD_PX }}
+                >
+                  {agentRenderedClips.map((clip) => (
+                    <li key={clip.mediaId} style={{ width: clip.seconds * zoomPxPerSecond }}>
+                      {onPlayRenderedClip ? (
+                        <Button
+                          className="kator-timeline-rendered__play"
+                          variant="ghost"
+                          aria-label={t('timeline.playRenderedClip', { name: clip.name })}
+                          aria-pressed={clip.mediaId === playingRenderedClipId}
+                          title={t('timeline.playRenderedClip', { name: clip.name })}
+                          onClick={() => onPlayRenderedClip(clip.mediaId)}
+                        >
+                          <PlayIcon size={12} aria-hidden="true" />
+                          <span>{clip.name}</span>
+                        </Button>
+                      ) : (
+                        <span>{clip.name}</span>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
 
             <TimelineTracks
               onNotice={setDropNotice}

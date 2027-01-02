@@ -1,3 +1,4 @@
+import type { AgentSceneProgress, AgentSceneStill } from '@kator/contracts';
 import type { ProxyPreparationStatus } from '../agent-client.js';
 import {
   SmoothMediaTime,
@@ -51,6 +52,7 @@ import {
   ContextMenuTrigger,
   IconButton,
   Popover,
+  Progress,
   Select,
   StatusBadge,
   ToggleButton,
@@ -149,6 +151,22 @@ function isStageSurface({ classList }: HTMLElement): boolean {
   ].some((name) => classList.contains(name));
 }
 
+export interface AgentScenePreview {
+  readonly progress?: AgentSceneProgress | undefined;
+  readonly still?: AgentSceneStill | undefined;
+}
+
+export function SceneRenderProgress({ progress }: { readonly progress: AgentSceneProgress }) {
+  const { t } = useI18n();
+  return (
+    <Progress
+      className="kator-preview-scene-progress"
+      ariaLabel={t('preview.agentRendering', { name: progress.name })}
+      value={Math.floor(progress.fraction * 100)}
+    />
+  );
+}
+
 export interface PreviewMonitorProps {
   /** Builds and reports preview proxies. Absent in fixtures and tests, where proxies count as ready. */
   readonly proxyPreparation?: ProxyPreparationApi | undefined;
@@ -211,6 +229,7 @@ export interface PreviewMonitorProps {
   readonly onOcrRegionChange?: ((region: OcrRegion) => void) | undefined;
   /** True while an agent turn is actively running. */
   readonly agentBusy?: boolean | undefined;
+  readonly agentScene?: AgentScenePreview | undefined;
 }
 
 const COORDINATED_START_TIMEOUT_MS = 500;
@@ -655,6 +674,7 @@ export function PreviewMonitor({
   proxyPreparation,
   onOpenPreviewStorage,
   agentBusy = false,
+  agentScene,
   project: savedProject,
   playhead: committedPlayhead,
   playbackClock,
@@ -2514,6 +2534,8 @@ export function PreviewMonitor({
     ];
   });
 
+  const sceneStatus = project?.clips.length === 0 ? agentScene : undefined;
+
   return (
     <section
       className="kator-preview-region"
@@ -2886,6 +2908,14 @@ export function PreviewMonitor({
                       {timecode} · {fpsLabel}
                     </span>
                   </>
+                ) : sceneStatus ? (
+                  sceneStatus.still ? (
+                    <img
+                      className="kator-preview-agent-still"
+                      src={`data:image/png;base64,${sceneStatus.still.pngBase64}`}
+                      alt={t('preview.agentSceneStill', { name: sceneStatus.still.name })}
+                    />
+                  ) : null
                 ) : project.clips.length === 0 ? (
                   <div className="kator-preview-onboarding">
                     <strong className="kator-preview-onboarding__title">
@@ -3150,41 +3180,70 @@ export function PreviewMonitor({
 
         <div
           className="kator-preview-transport"
+          data-agent-scene={sceneStatus ? 'true' : undefined}
           role="toolbar"
           aria-label={t('preview.transportAria')}
         >
-          <div className="kator-preview-transport__side">
-            <span
-              className="kator-num kator-preview-timecode"
-              aria-label={t('preview.playheadTimecodeAria')}
-            >
-              {timecode}
-            </span>
-            <span className="kator-muted" aria-hidden="true">
-              /
-            </span>
-            <span className="kator-num kator-muted" aria-label={t('preview.sequenceDurationAria')}>
-              {durationTimecode}
-            </span>
-            {shuttleRate !== 1 ? (
-              <span
-                className="kator-num kator-preview-rate"
-                aria-label={
-                  shuttleRate < 0
-                    ? t('preview.reverseRateAria', { rate: -shuttleRate })
-                    : t('preview.rateAria', { rate: shuttleRate })
-                }
-              >
-                {`${shuttleRate < 0 ? '−' : ''}${String(Math.abs(shuttleRate))}×`}
-              </span>
-            ) : null}
-          </div>
+          {sceneStatus ? (
+            <>
+              <div className="kator-preview-scene-summary" role="status">
+                <span className="kator-preview-scene-summary__icon" aria-hidden="true">
+                  <FilmIcon size={16} />
+                </span>
+                <span className="kator-preview-scene-summary__text">
+                  {sceneStatus.still ? (
+                    <>
+                      <span className="kator-muted">{t('preview.agentStillLabel')}</span>
+                      <strong title={sceneStatus.still.name}>{sceneStatus.still.name}</strong>
+                    </>
+                  ) : (
+                    <strong>{t('preview.agentPreparing')}</strong>
+                  )}
+                </span>
+              </div>
+              {sceneStatus.progress ? (
+                <SceneRenderProgress progress={sceneStatus.progress} />
+              ) : null}
+            </>
+          ) : (
+            <>
+              <div className="kator-preview-transport__side">
+                <span
+                  className="kator-num kator-preview-timecode"
+                  aria-label={t('preview.playheadTimecodeAria')}
+                >
+                  {timecode}
+                </span>
+                <span className="kator-muted" aria-hidden="true">
+                  /
+                </span>
+                <span
+                  className="kator-num kator-muted"
+                  aria-label={t('preview.sequenceDurationAria')}
+                >
+                  {durationTimecode}
+                </span>
+                {shuttleRate !== 1 ? (
+                  <span
+                    className="kator-num kator-preview-rate"
+                    aria-label={
+                      shuttleRate < 0
+                        ? t('preview.reverseRateAria', { rate: -shuttleRate })
+                        : t('preview.rateAria', { rate: shuttleRate })
+                    }
+                  >
+                    {`${shuttleRate < 0 ? '−' : ''}${String(Math.abs(shuttleRate))}×`}
+                  </span>
+                ) : null}
+              </div>
 
-          <TransportButtons
-            disabled={transportDisabled}
-            isPlaying={isPlaying || shuttleRate < 0}
-            actions={transportActions}
-          />
+              <TransportButtons
+                disabled={transportDisabled}
+                isPlaying={isPlaying || shuttleRate < 0}
+                actions={transportActions}
+              />
+            </>
+          )}
 
           <div className="kator-preview-transport__side kator-preview-transport__side--right">
             {project ? (
@@ -3203,13 +3262,15 @@ export function PreviewMonitor({
               options={zoomOptions}
               onChange={onZoomChange}
             />
-            <MuteButton
-              muted={muted}
-              volume={monitorVolume}
-              disabled={transportDisabled}
-              onMutedChange={setMuted}
-              onVolumeChange={setMonitorVolume}
-            />
+            {sceneStatus ? null : (
+              <MuteButton
+                muted={muted}
+                volume={monitorVolume}
+                disabled={transportDisabled}
+                onMutedChange={setMuted}
+                onVolumeChange={setMonitorVolume}
+              />
+            )}
           </div>
         </div>
       </div>

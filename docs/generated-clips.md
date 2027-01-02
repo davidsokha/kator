@@ -36,7 +36,7 @@ A page can mark its subject with `data-layer="subject"` (or `layer: 'subject'` i
 
 ## Files
 
-`media/kator/generated-clips` in the project folder holds, under the SHA-256 of the video, the clip (`.mp4`, or `.webm` for a subject), its page (`.html`) and its name (`.txt`). They move with the project. A clip the user rejects stays there; Kator does not clean the project folder on its own.
+`media/kator/generated-clips` in the project folder holds, under the SHA-256 of the video, the clip (`.mp4`, or `.webm` for a subject), its page (`.html`) and its name (`.txt`). A scene of two clips also has a small video of the whole (`.whole.mp4`), which the editor shows while the agent works. They move with the project. A clip the user rejects stays there; Kator does not clean the project folder on its own.
 
 ## Isolation
 

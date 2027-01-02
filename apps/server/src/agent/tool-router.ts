@@ -15,6 +15,7 @@ import {
   ASSET_REGISTRY,
   ASSET_REGISTRY_CATEGORIES,
   CoreValidationError,
+  MANNEQUIN_PACK_ID,
   assertHalfOpenInterval,
   assertWithinSourceBounds,
   captionTrackCues,
@@ -24,13 +25,20 @@ import {
   filterAssets,
   findCaptionTrack,
   isAssetRegistryCategory,
+  planMotionSequence,
+  rationalTimeToSeconds,
   validateEditRequest,
+  validateMotionSequence,
   type AssembleRoughCutPlan,
   type RoughCutMode,
   type RoughCutOverlayPlan,
   type RoughCutSegmentPlan,
 } from '@kator/core';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
+import { MotionSequenceBaker } from '../motion/motion-sequence-bake.js';
+import { planMotionSequenceEdit } from '../motion/motion-sequence-edit.js';
+import { motionOutputSize, motionSequenceBakeKey } from '../motion/motion-sequence-key.js';
+import { motionMediaId } from '../motion/motion-sequence-media.js';
 import { projectMediaManager } from '../media-proxy.js';
 import { resolveContainedPath } from '../security.js';
 import { SubtitleAcquisitionError } from '../subtitle-acquisition.js';
@@ -52,7 +60,12 @@ import {
 } from './media-context.js';
 import { getEditFrames, type EditToShow } from './edit-frames.js';
 import { getEditSound } from './edit-sound.js';
-import { parseClipRequest, readClipPage } from '../clips/generated-clips.js';
+import {
+  parseClipRequest,
+  readClipPage,
+  type ClipPreviewObserver,
+} from '../clips/generated-clips.js';
+import { listMusicTracks } from '../music-tracks.js';
 import { listSoundEffects } from '../sound-effects.js';
 import { parseSpeechLines } from './agent-speech.js';
 import { buildProjectSummary } from './project-summary.js';
@@ -82,7 +95,9 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'find_beats',
   'list_assets',
   'list_sound_effects',
+  'list_music_tracks',
   'make_clip',
+  'make_motion_sequence',
   'install_local_model',
   'make_speech',
   'dub_clip',
@@ -174,6 +189,7 @@ const ROUGH_CUT_SEGMENT_KEYS = new Set([
 ]);
 const ROUGH_CUT_OVERLAY_KEYS = new Set(['templateId', 'props', 'atSeconds', 'durationSeconds']);
 const NO_KEYS: ReadonlySet<string> = new Set();
+const MOTION_SEQUENCE_KEYS = new Set(['sequenceId', 'moves', 'background', 'atSeconds', 'trackId']);
 const INSTALL_LOCAL_MODEL_KEYS = new Set(['modelId']);
 const LIST_ASSETS_KEYS = new Set(['category', 'query', 'khmerSupport']);
 
@@ -311,6 +327,7 @@ export class ScopedProjectToolRouter {
     readonly exportSource?: 'chat' | 'outside';
     readonly permissionApproved?: boolean;
     readonly allowCrossSessionReplace?: boolean | undefined;
+    readonly clipPreviewObserver?: ClipPreviewObserver | undefined;
     /** Ends a wait for a local job when the turn stops or the agent disconnects. */
     readonly signal?: AbortSignal | undefined;
   }): Promise<{ readonly result: unknown; readonly stagedProposal?: ProposalRecord }> {
@@ -580,13 +597,17 @@ export class ScopedProjectToolRouter {
           total: ASSET_REGISTRY.length,
           matched: assets.length,
           assets,
-          note: 'Use list_sound_effects for sound mediaId and project-grid sourceOutTicks, list_voices for installed local voice packs, and propose_revision to apply editable assets.',
+          note: 'Use list_sound_effects for sound mediaId and project-grid sourceOutTicks, list_music_tracks for CC0 background music, list_voices for installed local voice packs, and propose_revision to apply editable assets.',
         },
       };
     }
 
     if (normalizedTool === 'list_sound_effects') {
       return { result: listSoundEffects(metadata.defaultTimebase) };
+    }
+
+    if (normalizedTool === 'list_music_tracks') {
+      return { result: listMusicTracks(metadata.defaultTimebase) };
     }
 
     if (normalizedTool === 'get_clip_page') {
@@ -610,12 +631,15 @@ export class ScopedProjectToolRouter {
         );
       }
       if (args['jobId'] !== undefined) {
-        return { result: await maker.resume(args['jobId'], signal) };
+        const result = await maker.resume(args['jobId'], signal);
+        if (result.status === 'completed') input.clipPreviewObserver?.onReady(result);
+        return { result };
       }
       const request = parseClipRequest(args);
       if (request.previewAt?.length) {
         return {
           result: await maker.preview({
+            observer: input.clipPreviewObserver,
             request,
             metadata,
             stage: document,
@@ -623,14 +647,144 @@ export class ScopedProjectToolRouter {
           }),
         };
       }
+      const result = await maker.make({
+        observer: input.clipPreviewObserver,
+        request,
+        metadata,
+        stage: document,
+        mediaDir: this.projectManager.madeMediaDir,
+        signal,
+      });
+      if (result.status === 'completed') input.clipPreviewObserver?.onReady(result);
+      return { result };
+    }
+
+    if (normalizedTool === 'make_motion_sequence') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "make_motion_sequence" requires explicit session permission grant',
+          403,
+        );
+      }
+      assertAllowedKeys(
+        args as Record<string, unknown>,
+        MOTION_SEQUENCE_KEYS,
+        'make_motion_sequence',
+      );
+      const maker = this.requireMediaToolsHost().generatedClips;
+      if (!maker) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Motion sequences are unavailable in this runtime',
+          503,
+        );
+      }
+      const executable = await maker.browser();
+      if (!executable) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          "Motion sequences need the sandboxed clip browser. In Settings -> Local AI -> Generated clips, install it, or call install_local_model with modelId 'clip-browser'.",
+          503,
+        );
+      }
+      const rawSequence = {
+        packId: MANNEQUIN_PACK_ID,
+        ...(args['background'] === undefined ? {} : { background: args['background'] }),
+        moves: args['moves'],
+      };
+      let spec;
+      let plan;
+      let output;
+      let cacheKey;
+      let edit;
+      try {
+        spec = validateMotionSequence(rawSequence);
+        plan = planMotionSequence(spec, metadata.defaultTimebase);
+        output = motionOutputSize(document.width, document.height);
+        cacheKey = motionSequenceBakeKey({
+          spec,
+          timebase: metadata.defaultTimebase,
+          width: output.width,
+          height: output.height,
+        });
+        edit = planMotionSequenceEdit({
+          sequenceId: args['sequenceId'],
+          sequence: spec,
+          atSeconds: args['atSeconds'],
+          trackId: args['trackId'],
+          mediaId: motionMediaId(cacheKey),
+          document,
+          timebase: metadata.defaultTimebase,
+        });
+      } catch (error) {
+        if (error instanceof ServerOperationError) throw error;
+        if (error instanceof CoreValidationError) {
+          throw new ServerOperationError(error.code, error.message, 400);
+        }
+        throw error;
+      }
+      const mediaId = motionMediaId(cacheKey);
+      const baker = new MotionSequenceBaker(async () => executable);
+      const baked = await baker.bake({
+        sequence: spec,
+        timebase: metadata.defaultTimebase,
+        stage: { width: document.width, height: document.height },
+        mediaDir: this.projectManager.madeMediaDir,
+        ...(signal ? { signal } : {}),
+      });
+      if (baked.cacheKey !== cacheKey) {
+        throw new ServerOperationError(
+          'STALE_REVISION',
+          'The motion bake does not match the planned sequence revision',
+          409,
+        );
+      }
+      const seconds = (frame: number) =>
+        Number(
+          (
+            (frame * metadata.defaultTimebase.rateDenominator) /
+            metadata.defaultTimebase.rateNumerator
+          ).toFixed(3),
+        );
       return {
-        result: await maker.make({
-          request,
-          metadata,
-          stage: document,
-          mediaDir: this.projectManager.madeMediaDir,
-          signal,
-        }),
+        result: {
+          sequenceId: edit.sequenceId,
+          mediaId,
+          frameCount: plan.frameCount,
+          durationSeconds: edit.durationSeconds,
+          width: output.width,
+          height: output.height,
+          renderer: baked.renderer,
+          plan: {
+            frameCount: plan.frameCount,
+            steps: plan.steps.map((step) => ({
+              index: step.index,
+              moveId: step.moveId,
+              label: step.label,
+              startFrame: step.startFrame,
+              endFrame: step.endFrame,
+              cueFrame: step.cueFrame,
+              startSeconds: seconds(step.startFrame),
+              endSeconds: seconds(step.endFrame),
+              cueSeconds: seconds(step.cueFrame),
+              speed: step.speed,
+              pauseAfterMs: spec.moves[step.index]?.pauseAfterMs ?? 0,
+            })),
+            cues: plan.cues.map((cue) => ({
+              stepIndex: cue.stepIndex,
+              moveId: cue.moveId,
+              label: cue.label,
+              soundId: cue.soundId,
+              frame: cue.frame,
+              seconds: rationalTimeToSeconds(cue.time),
+              sample: cue.sample,
+            })),
+          },
+          clipIds: edit.clipIds,
+          commands: edit.commands,
+          note: 'Pass commands unchanged to propose_revision to stage this motion sequence. Reuse the same sequenceId with new moves to replace its picture, HUD and sound; propose_revision replaces any earlier edit from this turn.',
+        },
       };
     }
 

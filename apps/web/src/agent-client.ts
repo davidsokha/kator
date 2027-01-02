@@ -3,6 +3,9 @@ import { KatorRpcError, readServerJson, serverFetch } from './server-fetch.js';
 import type {
   AgentEventRecord,
   AgentSessionRecord,
+  AgentSceneProgress,
+  AgentSceneStill,
+  AgentRenderedClip,
   ChatHandoff,
   AgentUsageMetrics,
   BackgroundAgent,
@@ -20,7 +23,6 @@ import type {
   TelemetryCrashCode,
   TelemetryLevel,
   TelemetryLocale,
-  TelemetryNoticeResponse,
   TelemetrySettingsResponse,
   TelemetryStatusResponse,
   UploadsResponse,
@@ -51,6 +53,7 @@ import type {
   UiCommandEnvelope,
   UiCommandResult,
   TranslationProviderKind,
+  MusicTrackId,
   SoundEffectId,
 } from '@kator/contracts';
 import {
@@ -81,6 +84,9 @@ export interface SessionSnapshotResponse {
   readonly session: AgentSessionRecord;
   readonly events: readonly AgentEventRecord[];
   readonly proposals: readonly ProposalRecord[];
+  readonly sceneStillReady?: true;
+  readonly renderedClips?: readonly AgentRenderedClip[];
+  readonly sceneProgress?: AgentSceneProgress;
   readonly continuity?: {
     readonly mode: 'event_replay' | 'provider_resumed';
     readonly replayedAfterSeq: number;
@@ -597,10 +603,46 @@ export class KatorAgentRpcClient {
     projectId: string,
     sessionId: string,
     sinceSeq = 0,
+    clientId?: string,
+    signal?: AbortSignal,
   ): Promise<SessionSnapshotResponse> {
+    const query = new URLSearchParams({ sinceSeq: String(sinceSeq) });
+    if (clientId) query.set('clientId', clientId);
     return this.request(
       'GET',
-      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}?sinceSeq=${String(sinceSeq)}`,
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}?${query.toString()}`,
+      undefined,
+      signal ? { signal } : undefined,
+    );
+  }
+
+  async getRenderedClipPreview(
+    projectId: string,
+    sessionId: string,
+    mediaId: string,
+    clientId: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const { path } = await this.request<{ path: string }>(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/rendered-clips/${encodeURIComponent(mediaId)}/grant?clientId=${encodeURIComponent(clientId)}`,
+      undefined,
+      { signal },
+    );
+    return this.signedUrl(path);
+  }
+
+  getAgentSceneStill(
+    projectId: string,
+    sessionId: string,
+    clientId: string,
+    signal: AbortSignal,
+  ): Promise<AgentSceneStill> {
+    return this.request(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/scene-still?clientId=${encodeURIComponent(clientId)}`,
+      undefined,
+      { signal },
     );
   }
 
@@ -830,12 +872,8 @@ export class KatorAgentRpcClient {
     return this.request('GET', '/api/telemetry');
   }
 
-  getTelemetryNotice(): Promise<TelemetryNoticeResponse> {
-    return this.request('GET', '/api/telemetry/notice');
-  }
-
-  markTelemetryNoticeShown(): Promise<TelemetryNoticeResponse> {
-    return this.request('POST', '/api/telemetry/notice');
+  markTelemetryDisclosureSeen(): Promise<{ readonly persisted: boolean }> {
+    return this.request('POST', '/api/telemetry/disclosure');
   }
 
   setTelemetryLevel(level: TelemetryLevel): Promise<TelemetrySettingsResponse> {
@@ -1077,6 +1115,29 @@ export class KatorAgentRpcClient {
   async fetchSoundEffect(projectId: string, soundId: SoundEffectId): Promise<Blob> {
     const res = await serverFetch(
       `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/sound-effect?id=${soundId}`,
+      { headers: { authorization: `Bearer ${this.conn.capabilityToken}` } },
+    );
+    if (!res.ok) throw new KatorRpcError('MISSING_ASSET', res.status, res.statusText);
+    return res.blob();
+  }
+
+  /** Adds one of Kator's own music tracks to the project's media. */
+  addMusicTrack(
+    projectId: string,
+    baseRevision: string,
+    trackId: MusicTrackId,
+  ): Promise<MediaImportResponse> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/music-track`, {
+      requestId: `music-${crypto.randomUUID()}`,
+      baseRevision,
+      trackId,
+    });
+  }
+
+  /** A music track to listen to; `<audio src>` cannot send the token the route needs. */
+  async fetchMusicTrack(projectId: string, trackId: MusicTrackId): Promise<Blob> {
+    const res = await serverFetch(
+      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/music-track?id=${trackId}`,
       { headers: { authorization: `Bearer ${this.conn.capabilityToken}` } },
     );
     if (!res.ok) throw new KatorRpcError('MISSING_ASSET', res.status, res.statusText);

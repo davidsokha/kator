@@ -131,6 +131,11 @@ describe('proxy scrub sheet: layout and timing checks', () => {
     });
     expect(scrubSheetLayout(45)).toMatchObject({ intervalSeconds: 1, frameCount: 45, rows: 5 });
     expect(scrubSheetLayout(12)).toMatchObject({ intervalSeconds: 0.5, frameCount: 24 });
+    // No frame starts at or after 35 s in 840 frames at 23.976 fps; one does in 841.
+    const ntsc = 24000 / 1001;
+    expect(scrubSheetLayout(840 / ntsc, ntsc)).toMatchObject({ frameCount: 35 });
+    expect(scrubSheetLayout(841 / ntsc, ntsc)).toMatchObject({ frameCount: 36 });
+    expect(scrubSheetLayout(45, 30)).toMatchObject({ frameCount: 45 });
   });
 
   it('accepts only the first frame at or after the target, within one frame period', () => {

@@ -8,7 +8,9 @@ interface Job<T> {
   readonly result: Promise<T>;
   readonly controller: AbortController;
   done: number;
-  waiting: number;
+  readonly owners: Set<AbortSignal>;
+  readonly ownership: AbortController;
+  unowned: boolean;
   state: 'open' | 'made' | 'failed';
 }
 
@@ -38,16 +40,10 @@ export class WaitingJobs<T extends object> {
     /** How long this first call waits. Shorter lets the agent go on with other work meanwhile. */
     firstWaitMs = this.waitMs,
   ) {
+    if (signal?.aborted) return Promise.reject(this.stopped());
     let job = this.jobs.get(jobId);
     if (!job || job.state === 'failed') job = this.start(jobId, work);
-    const wanted = job;
-    // Nobody may be waiting when the turn is stopped.
-    const stop = () => this.stopUnwanted(jobId, wanted);
-    signal?.addEventListener('abort', stop, { once: true });
-    void wanted.result
-      .catch(() => undefined)
-      .then(() => signal?.removeEventListener('abort', stop));
-    return this.wait(jobId, wanted, signal, firstWaitMs);
+    return this.wait(jobId, job, signal, firstWaitMs);
   }
 
   /** Waits for a job that an earlier call left running. */
@@ -59,7 +55,10 @@ export class WaitingJobs<T extends object> {
 
   /** Stops everything, when Kator closes. */
   close(): void {
-    for (const job of this.jobs.values()) job.controller.abort();
+    for (const job of this.jobs.values()) {
+      job.ownership.abort();
+      job.controller.abort();
+    }
     this.jobs.clear();
   }
 
@@ -75,13 +74,30 @@ export class WaitingJobs<T extends object> {
       }
       return work(controller.signal, (fraction) => (job.done = fraction));
     });
-    const job: Job<T> = { result, controller, done: 0, waiting: 0, state: 'open' };
-    const end = (state: 'made' | 'failed') => () => {
-      job.state = state;
-      this.running -= 1;
-      this.startNext();
+    const job: Job<T> = {
+      result,
+      controller,
+      done: 0,
+      owners: new Set(),
+      ownership: new AbortController(),
+      unowned: false,
+      state: 'open',
     };
-    result.then(end('made'), end('failed'));
+    void result
+      .then(
+        () => {
+          job.state = 'made';
+        },
+        () => {
+          job.state = 'failed';
+        },
+      )
+      .finally(() => {
+        job.ownership.abort();
+        job.owners.clear();
+        this.running -= 1;
+        this.startNext();
+      });
     this.jobs.delete(jobId);
     this.jobs.set(jobId, job);
     for (const [id, old] of this.jobs) {
@@ -99,24 +115,43 @@ export class WaitingJobs<T extends object> {
     }
   }
 
-  /** Ends work that no call waits for. */
-  private stopUnwanted(jobId: string, job: Job<T>): void {
-    if (job.waiting > 0 || job.state !== 'open') return;
-    job.controller.abort();
-    if (this.jobs.get(jobId) === job) this.jobs.delete(jobId);
+  private stopped(): ServerOperationError {
+    return new ServerOperationError('PROVIDER_UNAVAILABLE', 'The turn was stopped', 409);
+  }
+
+  private trackOwner(jobId: string, job: Job<T>, signal?: AbortSignal): void {
+    if (job.state !== 'open') return;
+    if (!signal) {
+      job.unowned = true;
+      return;
+    }
+    if (job.owners.has(signal)) return;
+    job.owners.add(signal);
+    // The turn owns the render even when no tool call is currently waiting for it.
+    signal.addEventListener(
+      'abort',
+      () => {
+        job.owners.delete(signal);
+        if (!job.unowned && job.owners.size === 0 && job.state === 'open') {
+          job.controller.abort();
+          if (this.jobs.get(jobId) === job) this.jobs.delete(jobId);
+        }
+      },
+      { once: true, signal: job.ownership.signal },
+    );
   }
 
   private async wait(jobId: string, job: Job<T>, signal?: AbortSignal, waitMs = this.waitMs) {
     const done = new AbortController();
     let timer: NodeJS.Timeout | undefined;
-    job.waiting += 1;
+    if (signal?.aborted) throw this.stopped();
+    this.trackOwner(jobId, job, signal);
     try {
       const made = await Promise.race([
         job.result,
         new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), waitMs))),
         new Promise<never>((_resolve, reject) => {
-          const stop = () =>
-            reject(new ServerOperationError('PROVIDER_UNAVAILABLE', 'The turn was stopped', 409));
+          const stop = () => reject(this.stopped());
           if (signal?.aborted) stop();
           signal?.addEventListener('abort', stop, { once: true, signal: done.signal });
         }),
@@ -127,9 +162,6 @@ export class WaitingJobs<T extends object> {
     } finally {
       clearTimeout(timer);
       done.abort();
-      job.waiting -= 1;
-      // A stopped turn stops its work, unless another call wants the same.
-      if (signal?.aborted) this.stopUnwanted(jobId, job);
     }
   }
 }

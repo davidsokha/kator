@@ -31,7 +31,7 @@ const RUN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-audit-run-'));
 const CONN_FILE = path.join(RUN_DIR, 'connection.json');
 const WEB_PORT = Number(process.env['KATOR_AUDIT_WEB_PORT'] ?? '47274');
 const SERVER_PORT = Number(process.env['KATOR_AUDIT_SERVER_PORT'] ?? '47273');
-// Automated runs must not send usage stats, and the first-run notice would cover the page.
+// Automated runs must not send usage stats.
 process.env['KATOR_TELEMETRY_ENABLED'] = 'false';
 
 const SRT = `1

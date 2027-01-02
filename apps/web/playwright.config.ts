@@ -18,7 +18,7 @@ process.env['KATOR_E2E_RUN_DIR'] = RUN_DIR;
 const WEB_PORT = Number(process.env['KATOR_E2E_WEB_PORT'] ?? '47174');
 process.env['KATOR_E2E_WEB_PORT'] = String(WEB_PORT);
 process.env['KATOR_E2E_SERVER_PORT'] ??= '47173';
-// Automated runs must not send usage stats, and the first-run notice would cover the page.
+// Automated runs must not send usage stats.
 process.env['KATOR_TELEMETRY_ENABLED'] = 'false';
 
 export default defineConfig({
