@@ -15,7 +15,6 @@ import {
   ASSET_REGISTRY,
   ASSET_REGISTRY_CATEGORIES,
   CoreValidationError,
-  MANNEQUIN_PACK_ID,
   assertHalfOpenInterval,
   assertWithinSourceBounds,
   captionTrackCues,
@@ -25,20 +24,15 @@ import {
   filterAssets,
   findCaptionTrack,
   isAssetRegistryCategory,
-  planMotionSequence,
   rationalTimeToSeconds,
   validateEditRequest,
-  validateMotionSequence,
   type AssembleRoughCutPlan,
   type RoughCutMode,
   type RoughCutOverlayPlan,
   type RoughCutSegmentPlan,
 } from '@kator/core';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
-import { MotionSequenceBaker } from '../motion/motion-sequence-bake.js';
-import { planMotionSequenceEdit } from '../motion/motion-sequence-edit.js';
-import { motionOutputSize, motionSequenceBakeKey } from '../motion/motion-sequence-key.js';
-import { motionMediaId } from '../motion/motion-sequence-media.js';
+import { prepareMotionSequence } from '../motion/motion-sequence-prepare.js';
 import { projectMediaManager } from '../media-proxy.js';
 import { resolveContainedPath } from '../security.js';
 import { SubtitleAcquisitionError } from '../subtitle-acquisition.js';
@@ -189,7 +183,6 @@ const ROUGH_CUT_SEGMENT_KEYS = new Set([
 ]);
 const ROUGH_CUT_OVERLAY_KEYS = new Set(['templateId', 'props', 'atSeconds', 'durationSeconds']);
 const NO_KEYS: ReadonlySet<string> = new Set();
-const MOTION_SEQUENCE_KEYS = new Set(['sequenceId', 'moves', 'background', 'atSeconds', 'trackId']);
 const INSTALL_LOCAL_MODEL_KEYS = new Set(['modelId']);
 const LIST_ASSETS_KEYS = new Set(['category', 'query', 'khmerSupport']);
 
@@ -667,11 +660,6 @@ export class ScopedProjectToolRouter {
           403,
         );
       }
-      assertAllowedKeys(
-        args as Record<string, unknown>,
-        MOTION_SEQUENCE_KEYS,
-        'make_motion_sequence',
-      );
       const maker = this.requireMediaToolsHost().generatedClips;
       if (!maker) {
         throw new ServerOperationError(
@@ -680,109 +668,20 @@ export class ScopedProjectToolRouter {
           503,
         );
       }
-      const executable = await maker.browser();
-      if (!executable) {
-        throw new ServerOperationError(
-          'PROVIDER_UNAVAILABLE',
-          "Motion sequences need the sandboxed clip browser. In Settings -> Local AI -> Generated clips, install it, or call install_local_model with modelId 'clip-browser'.",
-          503,
-        );
-      }
-      const rawSequence = {
-        packId: MANNEQUIN_PACK_ID,
-        ...(args['background'] === undefined ? {} : { background: args['background'] }),
-        moves: args['moves'],
-      };
-      let spec;
-      let plan;
-      let output;
-      let cacheKey;
-      let edit;
-      try {
-        spec = validateMotionSequence(rawSequence);
-        plan = planMotionSequence(spec, metadata.defaultTimebase);
-        output = motionOutputSize(document.width, document.height);
-        cacheKey = motionSequenceBakeKey({
-          spec,
-          timebase: metadata.defaultTimebase,
-          width: output.width,
-          height: output.height,
-        });
-        edit = planMotionSequenceEdit({
-          sequenceId: args['sequenceId'],
-          sequence: spec,
-          atSeconds: args['atSeconds'],
-          trackId: args['trackId'],
-          mediaId: motionMediaId(cacheKey),
-          document,
-          timebase: metadata.defaultTimebase,
-        });
-      } catch (error) {
-        if (error instanceof ServerOperationError) throw error;
-        if (error instanceof CoreValidationError) {
-          throw new ServerOperationError(error.code, error.message, 400);
-        }
-        throw error;
-      }
-      const mediaId = motionMediaId(cacheKey);
-      const baker = new MotionSequenceBaker(async () => executable);
-      const baked = await baker.bake({
-        sequence: spec,
-        timebase: metadata.defaultTimebase,
-        stage: { width: document.width, height: document.height },
-        mediaDir: this.projectManager.madeMediaDir,
+      const prepared = await prepareMotionSequence({
+        metadata,
+        document,
+        host: {
+          madeMediaDir: this.projectManager.madeMediaDir,
+          browser: () => maker.browser(),
+        },
+        args: args as Record<string, unknown>,
+        label: 'make_motion_sequence',
         ...(signal ? { signal } : {}),
       });
-      if (baked.cacheKey !== cacheKey) {
-        throw new ServerOperationError(
-          'STALE_REVISION',
-          'The motion bake does not match the planned sequence revision',
-          409,
-        );
-      }
-      const seconds = (frame: number) =>
-        Number(
-          (
-            (frame * metadata.defaultTimebase.rateDenominator) /
-            metadata.defaultTimebase.rateNumerator
-          ).toFixed(3),
-        );
       return {
         result: {
-          sequenceId: edit.sequenceId,
-          mediaId,
-          frameCount: plan.frameCount,
-          durationSeconds: edit.durationSeconds,
-          width: output.width,
-          height: output.height,
-          renderer: baked.renderer,
-          plan: {
-            frameCount: plan.frameCount,
-            steps: plan.steps.map((step) => ({
-              index: step.index,
-              moveId: step.moveId,
-              label: step.label,
-              startFrame: step.startFrame,
-              endFrame: step.endFrame,
-              cueFrame: step.cueFrame,
-              startSeconds: seconds(step.startFrame),
-              endSeconds: seconds(step.endFrame),
-              cueSeconds: seconds(step.cueFrame),
-              speed: step.speed,
-              pauseAfterMs: spec.moves[step.index]?.pauseAfterMs ?? 0,
-            })),
-            cues: plan.cues.map((cue) => ({
-              stepIndex: cue.stepIndex,
-              moveId: cue.moveId,
-              label: cue.label,
-              soundId: cue.soundId,
-              frame: cue.frame,
-              seconds: rationalTimeToSeconds(cue.time),
-              sample: cue.sample,
-            })),
-          },
-          clipIds: edit.clipIds,
-          commands: edit.commands,
+          ...prepared,
           note: 'Pass commands unchanged to propose_revision to stage this motion sequence. Reuse the same sequenceId with new moves to replace its picture, HUD and sound; propose_revision replaces any earlier edit from this turn.',
         },
       };

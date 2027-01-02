@@ -11,6 +11,10 @@ import {
 } from './editor/auto-edit.js';
 import type { SoundLibraryApi } from './editor/SoundLibrary.js';
 import type { MusicLibraryApi } from './editor/MusicLibrary.js';
+import type {
+  MotionSequenceRequest,
+  PreparedMotionSequence,
+} from './editor/motion-sequence-planning.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   EditCommand,
@@ -1755,6 +1759,57 @@ export function App() {
   }
 
   /**
+   * Bakes a manual motion sequence and registers the motion picture and sounds it references.
+   * The timeline stays unchanged here; the caller submits the returned commands as one edit.
+   */
+  async function handlePrepareMotionSequence(
+    request: MotionSequenceRequest,
+  ): Promise<PreparedMotionSequence> {
+    if (!client || !projectSnap) throw new Error('Open a project first.');
+    const epoch = activeQueueEpochRef.current;
+    let metadata: ProjectMetadata;
+    try {
+      ({ metadata } = await settledProject(projectSnap.metadata.projectId));
+    } catch (err) {
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
+      throw err;
+    }
+    if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
+    const op = {};
+    katorMediaOwnerRef.current = op;
+    mutationInFlightRef.current = true;
+    try {
+      const prepared = await client.prepareMotionSequence(
+        metadata.projectId,
+        metadata.activeRevision,
+        request,
+      );
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
+      if (prepared.media.result) {
+        // The timeline is unchanged, so steps that undo by restoring still apply to it.
+        const stateId = historyStateId(metadata.activeRevision);
+        acceptedHistoryState.current = {
+          revision: prepared.media.result.metadata.activeRevision,
+          stateId,
+        };
+        showProjectState(prepared.media.result.metadata, prepared.media.result.document);
+      }
+      return prepared;
+    } catch (err) {
+      if (activeQueueEpochRef.current !== epoch) throw new StaleProjectOperationError();
+      throw err;
+    } finally {
+      if (katorMediaOwnerRef.current === op) {
+        katorMediaOwnerRef.current = null;
+        if (processingQueueEpochRef.current === null) {
+          if (activeQueueEpochRef.current === epoch) endMutation();
+          else mutationInFlightRef.current = false;
+        }
+      }
+    }
+  }
+
+  /**
    * Browser upload: sends each file's bytes (the page cannot see paths), one at a time, on the same
    * revision-checked import path. Unsupported types are reported without uploading them.
    */
@@ -2631,6 +2686,15 @@ export function App() {
             add: (...track) => addMusicRef.current(...track).catch(ignoreStaleProjectOperation),
           }
         : undefined,
+    [client, projectSnapId],
+  );
+  const prepareMotionSequenceRef = useRef(handlePrepareMotionSequence);
+  prepareMotionSequenceRef.current = handlePrepareMotionSequence;
+  const prepareMotionSequence = useMemo<
+    ((request: MotionSequenceRequest) => Promise<PreparedMotionSequence>) | undefined
+  >(
+    () =>
+      client && projectSnapId ? (request) => prepareMotionSequenceRef.current(request) : undefined,
     [client, projectSnapId],
   );
   const stableUndo = useCallback(() => latestHandlersRef.current.handleUndo(), []);
@@ -3816,6 +3880,7 @@ export function App() {
         onUndo={stableUndo}
         onRedo={stableRedo}
         onSubmitEdit={stableSubmitEdit}
+        onPrepareMotionSequence={prepareMotionSequence}
         onFreezeFrame={client ? stableFreezeFrame : undefined}
         soundLibrary={soundLibrary}
         musicLibrary={musicLibrary}

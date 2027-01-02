@@ -1,4 +1,8 @@
 import type { ShapeTextInput } from './editor/ShapeMasks.js';
+import type {
+  MotionSequenceRequest,
+  PreparedMotionSequence,
+} from './editor/motion-sequence-planning.js';
 import { KatorRpcError, readServerJson, serverFetch } from './server-fetch.js';
 import type {
   AgentEventRecord,
@@ -1096,6 +1100,27 @@ export class KatorAgentRpcClient {
       assetId,
       atSeconds,
     });
+  }
+
+  /** Bakes and plans one manual motion sequence, registering the media it needs first. */
+  prepareMotionSequence(
+    projectId: string,
+    baseRevision: string,
+    request: MotionSequenceRequest,
+  ): Promise<PreparedMotionSequence> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/motion-sequence/prepare`,
+      {
+        requestId: `motion-${crypto.randomUUID()}`,
+        baseRevision,
+        sequenceId: request.sequenceId,
+        moves: request.moves,
+        atSeconds: request.atSeconds,
+        ...(request.background ? { background: request.background } : {}),
+        ...(request.trackId ? { trackId: request.trackId } : {}),
+      },
+    );
   }
 
   /** Adds one of Kator's own sound effects to the project's media. */

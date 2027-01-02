@@ -33,7 +33,10 @@ import {
   isCaptionClip,
   isCaptionTrack,
   isGroupClip,
+  MOTION_ATTR,
+  parseClipMotionSequence,
   type DuckSpan,
+  type NormalizedMotionSequence,
   inferTrackKind,
   inferMediaKind,
   addRationalTime,
@@ -148,6 +151,13 @@ export interface TimelineClipView {
         readonly props?: Readonly<Record<string, SafeScalar>> | undefined;
         /** How long the design itself lasts, of which the clip can show a part. */
         readonly durationSeconds?: number | undefined;
+      }
+    | undefined;
+  /** Set for a baked motion picture clip: its sequence lives in `data-kator-motion`. */
+  readonly motion?:
+    | {
+        readonly sequenceId: string;
+        readonly sequence: NormalizedMotionSequence;
       }
     | undefined;
   /** Set for a group, whose pieces are in `WorkspaceProjectView.groups`. Stage pixels. */
@@ -447,6 +457,16 @@ export function projectSnapshotToWorkspaceView(input: {
       const matchedAsset = assetFor(clip.sourcePath);
       const rawLabel = clip.attrs['data-label'];
       const caption = isCaptionClip(clip) ? clipToCaptionCue(clip) : null;
+      let motion: TimelineClipView['motion'];
+      const rawMotion = clip.attrs[MOTION_ATTR];
+      if (typeof rawMotion === 'string') {
+        try {
+          const parsed = parseClipMotionSequence(rawMotion);
+          motion = { sequenceId: parsed.sequenceId, sequence: parsed.sequence };
+        } catch {
+          motion = undefined;
+        }
+      }
       const template = templateView(
         clip,
         templateProps?.[clip.id] ?? propsBySource.get(clip.sourcePath),
@@ -488,6 +508,7 @@ export function projectSnapshotToWorkspaceView(input: {
           clip.tag !== 'iframe' &&
           matchedAsset === undefined &&
           !clip.sourcePath.startsWith('template:'),
+        ...(motion ? { motion } : {}),
         ...(template ? { template } : {}),
         ...(caption
           ? {

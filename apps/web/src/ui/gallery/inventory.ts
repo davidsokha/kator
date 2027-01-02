@@ -709,6 +709,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Title template picker with text, placement and duration controls.',
   },
   {
+    name: 'MotionComposer',
+    displayName: 'MotionComposer',
+    source: 'apps/web/src/editor/MotionComposer.tsx',
+    group: 'timeline',
+    summary: 'Mannequin motion sequence move order, type, speed and pause controls.',
+  },
+  {
     name: 'FreeTitleFields',
     displayName: 'FreeTitleFields',
     source: 'apps/web/src/editor/FreeTitleFields.tsx',
