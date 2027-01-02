@@ -287,7 +287,7 @@ A topic ("octopuses") is not a story. List five true things about it, then pick 
 - Concrete beats large: "as heavy as a car", not "enormous". Show feelings through what someone does.
 - Say what the picture cannot; never describe what is on screen.
 - Put the strong word last: "so, with a whole ocean to cross, it walks."
-- Not allowed: "Did you know", "Think you know", "Let's dive in", "Meet the", "In a world", "secret", "amazing", "nature's", "It's not just X, it's Y", three adjectives in a row, a moral at the end, "Follow for more".
+- Not allowed: "Did you know", "Think you know", "Let's dive in", "Meet the", "In a world", "secret", "amazing", "nature's", "It's not just X, it's Y", "X is not really Y. It is Z", three adjectives in a row, a moral at the end, "Follow for more".
 - Write in the user's language from the start; do not translate an English script. Khmer: short spoken sentences, and take the timing from make_speech.
 
 ## 5. Edit before recording
@@ -323,7 +323,7 @@ For each line write three ideas, then drop the first:
 ## 2. One row per shot
 | s | voice | size and angle | start → end | room for type | cut to next | sound |
 | --- | --- | --- | --- | --- | --- | --- |
-- **start → end:** something must be different at the end of every shot: a light goes out, a door opens, the small thing turns out large. A shot in which nothing changes is a slide: cut it or join it to another. In a shot over 3s something new happens about every 2s (a part arrives, turns, opens or breaks); a slow camera or a blink alone does not count.
+- **start → end:** something must be different at the end of every shot: a light goes out, a door opens, the small thing turns out large. A shot in which nothing changes is a slide: cut it or join it to another. In a shot over 3s something new happens about every 2s (a part arrives, turns, opens or breaks); a slow camera or a blink alone does not count. Kator compares the frames of each preview and clip and says so in \`notes\`: fix it in the preview, before you render.
 - **size:** neighbours never share one. Macro, close, medium, wide, very wide, type only. Go close for a feeling, wide for loneliness or scale.
 - **composition:** subject left, right, low, high or cut by the frame; centred once at most, where it is meant to feel still or formal. Leave empty space on the side it looks or moves towards.
 - **length:** uneven. Quick while it tightens (1.5–2.5s), long on the turn (4–6s). The last picture ends at most 2s after the last word, unless something still happens in it.
@@ -507,7 +507,7 @@ Look at the frames side by side. Do two neighbours share a layout? Is a subject 
 ## 2. Resolve Deterministic Lint Warnings
 - \`TITLE_CAPTION_OVERLAP\`: move \`free_text\` \`y\` higher (e.g. 16–24%) or adjust caption \`bottom\`.
 - \`TITLE_OVER_SUBJECT\`: the edge of a moving subject passes behind the letters. Move the title to the \`y\` it names, show it before or after that moment, or redraw the shot with room for it.
-- \`TITLES_IN_ONE_PLACE\`: three or more shots have their headline in the same spot. Move some to another corner, low or beside the subject, where that shot is empty; keep clear of the captions.
+- \`TITLES_IN_ONE_PLACE\`: three or more shots have their headline in the same spot. It also names two headlines and the labels of a short film when all share one corner. Move some to another corner, low or beside the subject, where that shot is empty; keep clear of the captions.
 - \`TEXT_OUTSIDE_SAFE_ZONE\`: keep 9:16 text inside \`x: 6–88%\`, \`y: 8–88%\`; 16:9 inside \`x: 5–95%\`, \`y: 5–93%\`.
 - \`TITLE_TOO_BRIEF\`: keep multi-word titles on screen for at least 0.8s (ideally 1.5s+).
 - \`MIXED_FONT_FAMILIES\`: keep one text font (\`sans\` or \`serif\`) and at most one headline font (\`display\` or \`editorial\`) across titles unless asked otherwise.

@@ -357,6 +357,13 @@ describe('title and caption quality checks', () => {
     // Labels may keep their place, and so may words that follow each other over one shot.
     expect(named(all, at([8, 82, 6], [8, 82, 6], [8, 82, 6], [8, 82, 6]))).toEqual([]);
     expect(named(put(0, 1, 2, 3), corner)).toEqual([]);
+    // Two headlines and the only label of a real film, all top left.
+    const three = put(1, 6, 11);
+    expect(named(three, at([8, 21, 13.5], [8, 14, 4.6], [8, 21, 14]))).toEqual([
+      ['TITLES_IN_ONE_PLACE', 't0'],
+    ]);
+    expect(named(three, at([8, 21, 13.5], [8, 82, 4.6], [8, 21, 14]))).toEqual([]);
+    expect(named(three, at([8, 21, 13.5], [8, 14, 4.6], [60, 21, 14]))).toEqual([]);
   });
 
   it('warns when text is placed outside vertical 9:16 or horizontal 16:9 safe zones', () => {

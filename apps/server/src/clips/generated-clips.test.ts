@@ -586,6 +586,24 @@ describe.skipIf(!BROWSER && !DOWNLOAD)('make_clip in the sandboxed browser', () 
     30_000,
   );
 
+  it('tells of a shot in which only the camera moves, in the preview and the clip', async () => {
+    const { run } = project(new GeneratedClipMaker(undefined));
+    const page = (walks: boolean) => `<body style="margin:0;background:#123"><div id="all">
+      <div style="position:absolute;left:40px;top:30px;width:90px;height:70px;background:#c84"></div>
+      <div id="one" style="position:absolute;left:200px;top:90px;width:20px;height:40px;background:#fff"></div>
+      </div><script>window.seek=(t)=>{
+        document.getElementById('all').style.transform='scale('+(1+t*.02)+')';
+        if(${String(walks)})document.getElementById('one').style.left=200+t*20+'px'}</script>`;
+    const told = expect.arrayContaining([expect.stringContaining('Nothing happens in this shot')]);
+    const clip = { name: 'Shot', seconds: 3 };
+    expect(await run('make_clip', { ...clip, html: page(false) })).toMatchObject({ notes: told });
+    expect(await run('make_clip', { ...clip, html: page(true) })).not.toHaveProperty('notes');
+    const preview = async (walks: boolean) =>
+      JSON.stringify(await run('make_clip', { ...clip, html: page(walks), previewAt: [0.2, 2.8] }));
+    expect(await preview(false)).toContain('Nothing happens in this shot');
+    expect(await preview(true)).not.toContain('Nothing happens in this shot');
+  }, 40_000);
+
   it('shades a ball from the side of the light, and refuses a place that is not a number', async () => {
     const html = `<body style="margin:0;background:#000"><script>
       const s = kit.sculpt({ light: [-1, 0, 0.2], rimPower: 0, scale: 1 });

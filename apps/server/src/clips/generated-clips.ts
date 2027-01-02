@@ -23,6 +23,7 @@ import { pageFontScript } from './clip-fonts.js';
 import { ClipPageError, withClipPage, type ClipPage } from './clip-page.js';
 import { inkKitScript } from './ink-kit.js';
 import { sceneKitScript } from './scene-kit.js';
+import { isStillShot, MIN_STILL_SECONDS, smallPictures, STILL_SHOT_NOTE } from './still-shot.js';
 import { sculptKitScript } from './sculpt-kit.js';
 
 /** Folder in the project's own media with each generated clip and the page it was made from. */
@@ -178,6 +179,24 @@ function withProjectImages(html: string, assets: readonly MediaAssetRecord[]): s
     images.set(assetId, url);
     return url;
   });
+}
+
+/** Tells an agent of a shot in which nothing happens. Only a hint, so it never fails a clip. */
+async function stillShotNotes(
+  dir: string,
+  times: readonly number[],
+  request: ClipRequest,
+  size: { readonly width: number; readonly height: number },
+  signal: AbortSignal,
+): Promise<string[]> {
+  // A layer made alone may well stand still.
+  if (request.only || request.seconds < MIN_STILL_SECONDS || times.length < 2) return [];
+  try {
+    const pictures = await smallPictures(path.join(dir, '%02d.png'), size, signal);
+    return (await isStillShot(pictures, times)) ? [STILL_SHOT_NOTE] : [];
+  } catch {
+    return [];
+  }
 }
 
 /** What Kator adds to a page that names it. The page is kept without it. */
@@ -512,7 +531,7 @@ export class GeneratedClipMaker {
       const still =
         previewAt.length > 1 && pictures.size === 1
           ? ['Nothing moves: every previewed frame is the same']
-          : [];
+          : await stillShotNotes(work, previewAt, request, { width, height }, signal);
       const allNotes = [...still, ...notes];
       return {
         preview: true,
@@ -578,6 +597,11 @@ export class GeneratedClipMaker {
       const scenePath = path.join(work, 'clip.mp4');
       const subjectPath = path.join(work, 'subject.webm');
       const pictures = new Set<string>();
+      // One picture a second and the last one, to see afterwards whether anything happens.
+      const looks = path.join(work, 'looks');
+      fs.mkdirSync(looks);
+      const lookTimes: number[] = [];
+      const lookCount = Math.ceil(request.seconds) + 1;
       let notes: readonly string[] = [];
       let scene: Encoder | undefined;
       let subject: Encoder | undefined;
@@ -611,6 +635,12 @@ export class GeneratedClipMaker {
           ]);
           const seen = whole ?? under!;
           if (pictures.size < 2) pictures.add(createHash('sha1').update(seen).digest('hex'));
+          const due = Math.round((lookTimes.length * frames) / (lookCount - 1));
+          if (index >= Math.min(due, frames - 1) && lookTimes.length < lookCount) {
+            const name = `${String(lookTimes.length).padStart(2, '0')}.png`;
+            await fs.promises.writeFile(path.join(looks, name), seen);
+            lookTimes.push(ms / 1000);
+          }
           await scene?.write(under ?? seen);
           if (subject && whole && under && alone) {
             for (const png of [whole, under, alone]) await subject.write(png);
@@ -656,7 +686,9 @@ export class GeneratedClipMaker {
         ...(subject ? { subjectMediaId: await keep(subjectPath, '.webm', label('subject')) } : {}),
       };
       const still =
-        frames > 1 && pictures.size === 1 ? ['Nothing moves: every frame is the same'] : [];
+        frames > 1 && pictures.size === 1
+          ? ['Nothing moves: every frame is the same']
+          : await stillShotNotes(looks, lookTimes, request, { width, height }, signal);
       this.onDiagnostic?.({
         type: 'local_ai.task.completed',
         taskKind: 'generated_clip',

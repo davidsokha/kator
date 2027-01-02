@@ -37,6 +37,8 @@ const MIN_TEXT_SIZE = 3;
 const MIN_HEADLINE_SIZE = 9;
 /** Headlines this near each other, in % of the stage, are in the same place. */
 const SAME_PLACE = 5;
+/** Labels are in the corner of a headline up to this far above or below it, in % of the stage. */
+const SAME_CORNER = 10;
 /** As many shots with their headline in one place look like a template. */
 const MAX_IN_ONE_PLACE = 2;
 /** Picture sizes are rounded to even pixels. */
@@ -505,8 +507,9 @@ function mixedFonts(shown: readonly Shown[], propsOf: PropsOf): string | null {
 }
 
 /**
- * Headlines over different shots that all but always sit in one place. Words that follow each other
- * over one shot belong together, and so do labels.
+ * Titles over different shots that all but always sit in one place: three headlines or more, or two
+ * and every label of the film. Words that follow each other over one shot belong together, and
+ * labels alone may keep their place.
  */
 function headlinesInOnePlace(
   document: ParsedFilmDocument,
@@ -518,22 +521,26 @@ function headlinesInOnePlace(
       group.tracks.flatMap((track) => track.clips.map((clip) => clip.id)),
     ),
   );
-  const shots = new Map<
-    string,
-    { readonly title: Shown; readonly x: number; readonly y: number }
-  >();
+  interface Placed {
+    readonly title: Shown;
+    readonly x: number;
+    readonly y: number;
+  }
+  const shots = new Map<string, Placed>();
+  const labelled = new Map<string, Placed>();
   for (const title of shown) {
     const { clip, start, end } = title;
     if (clip.attrs['data-kator-template'] !== 'free_text') continue;
     if (grouped.has(clip.id) || hasMotion(clipKeyframes(clip))) continue;
     const { size, x, y } = propsOf(clip) ?? {};
-    if (typeof size !== 'number' || size < MIN_HEADLINE_SIZE) continue;
+    if (typeof size !== 'number') continue;
+    const found = size < MIN_HEADLINE_SIZE ? labelled : shots;
     const middle = (start + end) / 2;
     const shot = shown.findLast(
       (item) => isFootage(item) && item.start <= middle && item.end > middle,
     );
-    if (!shot || shots.has(shot.clip.id)) continue;
-    shots.set(shot.clip.id, {
+    if (!shot || found.has(shot.clip.id)) continue;
+    found.set(shot.clip.id, {
       title,
       x: typeof x === 'number' ? x : 50,
       y: typeof y === 'number' ? y : 50,
@@ -547,6 +554,18 @@ function headlinesInOnePlace(
       ),
     )
     .reduce<typeof headlines>((most, some) => (some.length > most.length ? some : most), []);
+  const labels = [...labelled].flatMap(([shot, label]) => (shots.has(shot) ? [] : [label]));
+  const [first] = together;
+  const sharesCorner =
+    together.length === MAX_IN_ONE_PLACE &&
+    headlines.length === together.length &&
+    labels.length > 0 &&
+    labels.every(
+      ({ x, y }) => Math.abs(x - first!.x) <= SAME_PLACE && Math.abs(y - first!.y) <= SAME_CORNER,
+    );
+  if (sharesCorner) {
+    return [...together, ...labels].map(({ title }) => title).sort((a, b) => a.start - b.start);
+  }
   return together.length > MAX_IN_ONE_PLACE && together.length >= headlines.length * 0.75
     ? together.map(({ title }) => title)
     : [];
@@ -707,7 +726,7 @@ export function lintEdit(
       warnings.push({
         code: 'TITLES_IN_ONE_PLACE',
         clipId: alike[0].clip.id,
-        message: `The headlines of ${String(alike.length)} shots, at ${alike.map(({ start }) => `${start.toFixed(2)}s`).join(', ')}, sit in the same place; move some to where their own shot leaves room, unless the user asked for one place`,
+        message: `The titles of ${String(alike.length)} shots, at ${alike.map(({ start }) => `${start.toFixed(2)}s`).join(', ')}, sit in the same place; move some to where their own shot leaves room, unless the user asked for one place`,
         severity: 'warning',
       });
     }
