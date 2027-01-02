@@ -201,7 +201,10 @@ async function open(
   return onSubmitEdit;
 }
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
 
 describe('TranscriptPanel', () => {
   it('offers explicit Whisper repair and rechecks without starting transcription', async () => {
@@ -245,7 +248,7 @@ describe('TranscriptPanel', () => {
     );
     expect(api.acquire).not.toHaveBeenCalled();
   });
-  it('enables the named Krama action only for Accurate Khmer without Whisper', async () => {
+  it('selects Krama as soon as Khmer is chosen, at either speed and without Whisper', async () => {
     Element.prototype.getAnimations ??= () => [];
     const missing = { workerAvailable: false, modelInstalled: false, workerProblem: null };
     const api = {
@@ -259,18 +262,14 @@ describe('TranscriptPanel', () => {
     })) as HTMLButtonElement;
     expect(action.disabled).toBe(true);
     await screen.findByText('Model · Cohere Transcribe 2 Nano Q8_0');
-    for (const [name, label] of [
-      ['Transcription mode', 'Accurate'],
-      ['Speech language', 'Khmer'],
-    ] as const) {
-      fireEvent.click(screen.getByRole('combobox', { name }));
-      fireEvent.click(await screen.findByRole('option', { name: label, hidden: true }));
-      if (label === 'Accurate') {
-        await screen.findByText('Model · Whisper Large v3 Turbo Q5_0');
-        expect(screen.getByText('Choose Khmer to use Krama.')).toBeTruthy();
-      }
-    }
+    expect(screen.getByText(/For Khmer speech, choose Khmer/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('combobox', { name: 'Speech language' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Khmer', hidden: true }));
     await screen.findByText('Model · Krama INT8');
+    expect(screen.queryByText(/For Khmer speech, choose Khmer/)).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Transcription mode' }).textContent).toContain(
+      'Accurate',
+    );
     expect(action.hasAttribute('data-agent-confirm')).toBe(true);
     expect(action.disabled).toBe(false);
     fireEvent.click(action);
@@ -279,6 +278,10 @@ describe('TranscriptPanel', () => {
       mode: 'accurate',
       language: 'km',
     });
+    // The next video starts with the same language.
+    cleanup();
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    await screen.findByText('Model · Krama INT8');
   });
   it('shows an empty state and no review before anything is read', async () => {
     const api = fakeApi();

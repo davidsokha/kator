@@ -12,7 +12,7 @@ Download the [Windows x64 alpha installer](https://github.com/davidsokha/kator/r
 
 1. Describe a video on the home page (with or without attached media) and click **Create video**, or drop videos, photos or audio — or click **Add videos or photos** — to start a project without changing your original files. You can also start directly with **Add subtitles** or **Add a voiceover**, or pick a blank shape under **Start empty**. Rename, duplicate or remove a project from the list by right-clicking it; no files are deleted. **Delete project** there permanently deletes what Kator made for it, and keeps your original media and any other files in its folder.
 2. In **Settings → Local AI**, install Krama for Khmer transcription or VoxPocket or VoxCPM2 for speech synthesis.
-3. Above the preview, use **Transcript** for captions, or **Voice** to **Speak** Khmer or English narration or **Dub** a Khmer audio track. Listen to, add and delete your own voices in **Assets → Voices**.
+3. Above the preview, use **Transcript** for captions (for Khmer speech, choose **Khmer** as the language), or **Voice** to **Speak** Khmer or English narration or **Dub** a Khmer audio track. Listen to, add and delete your own voices in **Assets → Voices**.
 4. Choose **Export** to save an MP4. **Split into parts** saves a long video as numbered files of 1, 5 or 10 minutes, or a length you choose.
 
 Double-click media to preview it. Videos are added with linked picture and sound; right-click media to add only one of them. Press **Shift+L** to link or unlink clips and **Shift+Delete** to delete and close the gap. Set when a clip starts, which part of the source it plays, and its speed and length under **Timing** in the Inspector.

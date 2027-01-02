@@ -246,15 +246,40 @@ const FAST_ASR_LANGUAGES: readonly { value: string; label: string }[] = [
   { value: 'vi', label: 'Vietnamese' },
 ];
 
+const KHMER_ASR_LANGUAGE = { value: 'km', label: 'Khmer' };
+
 const ACCURATE_ASR_LANGUAGES: readonly { value: string; label: string }[] = [
   ...FAST_ASR_LANGUAGES,
-  { value: 'km', label: 'Khmer' },
+  KHMER_ASR_LANGUAGE,
   { value: 'th', label: 'Thai' },
 ];
 
-/** Languages each speed's model can be told to expect; anything else stays on auto-detect. */
+/**
+ * Languages each speed's model can be told to expect; anything else stays on auto-detect. Khmer is
+ * offered for both, because choosing it selects its own model.
+ */
 function asrLanguageOptions(mode: AsrMode): readonly { value: string; label: string }[] {
-  return mode === 'fast' ? FAST_ASR_LANGUAGES : ACCURATE_ASR_LANGUAGES;
+  return mode === 'fast' ? [...FAST_ASR_LANGUAGES, KHMER_ASR_LANGUAGE] : ACCURATE_ASR_LANGUAGES;
+}
+
+const SPEECH_LANGUAGE_KEY = 'kator.transcribe.language';
+
+/** The language chosen last, kept on this computer so that it is chosen once. */
+function readSpeechLanguage(): string {
+  try {
+    const saved = window.localStorage.getItem(SPEECH_LANGUAGE_KEY);
+    return ACCURATE_ASR_LANGUAGES.some((option) => option.value === saved) ? saved! : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+function saveSpeechLanguage(language: string): void {
+  try {
+    window.localStorage.setItem(SPEECH_LANGUAGE_KEY, language);
+  } catch {
+    // Storage unavailable: the choice lasts until the panel closes.
+  }
 }
 
 /** How a transcript is captured: from speech, from text on screen, or from a subtitle file. */
@@ -349,10 +374,16 @@ function ReadSubtitles({
   );
   const [tracksFailed, setTracksFailed] = useState(false);
   const [asrCheckFailed, setAsrCheckFailed] = useState(false);
-  const [asrMode, setAsrMode] = useState<AsrMode>('fast');
-  const [asrLanguage, setAsrLanguage] = useState('auto');
-  const kramaReady =
-    asrMode === 'accurate' && asrLanguage === 'km' ? asrReadiness?.kramaAvailable : undefined;
+  const [chosenAsrMode, setAsrMode] = useState<AsrMode>('fast');
+  const [asrLanguage, setAsrLanguage] = useState(readSpeechLanguage);
+  const chooseAsrLanguage = (next: string) => {
+    setAsrLanguage(next);
+    saveSpeechLanguage(next);
+  };
+  // The fast model does not know Khmer.
+  const khmerSpeech = asrLanguage === 'km';
+  const asrMode: AsrMode = khmerSpeech ? 'accurate' : chosenAsrMode;
+  const kramaReady = khmerSpeech ? asrReadiness?.kramaAvailable : undefined;
   const speechModel =
     speechModels[
       asrMode === 'fast'
@@ -673,7 +704,7 @@ function ReadSubtitles({
                     size="sm"
                     className="kator-transcript__select"
                     value={asrMode}
-                    disabled={disabled || busy !== null}
+                    disabled={disabled || busy !== null || khmerSpeech}
                     options={[
                       { value: 'fast', label: 'Fast (CPU)' },
                       { value: 'accurate', label: 'Accurate' },
@@ -693,23 +724,17 @@ function ReadSubtitles({
                     }
                     disabled={disabled || busy !== null}
                     options={asrLanguageOptions(asrMode)}
-                    onChange={setAsrLanguage}
+                    onChange={chooseAsrLanguage}
                   />
                 </Field>
               </div>
               {asrReadiness && (
                 <div className="kator-inspector-hint" role="status">
                   <strong>{t('transcript.speechModel', { model: speechModel })}</strong>
-                  {asrMode === 'accurate' &&
-                    asrLanguage === 'auto' &&
-                    asrReadiness.kramaAvailable !== undefined && (
-                      <div>{t('transcript.chooseKhmer')}</div>
-                    )}
-                  {asrMode === 'accurate' &&
-                    asrLanguage === 'km' &&
-                    asrReadiness.kramaAvailable === undefined && (
-                      <div>{t('transcript.krama.fallback')}</div>
-                    )}
+                  {asrLanguage === 'auto' && <div>{t('transcript.chooseKhmer')}</div>}
+                  {khmerSpeech && asrReadiness.kramaAvailable === undefined && (
+                    <div>{t('transcript.krama.fallback')}</div>
+                  )}
                 </div>
               )}
               <Button

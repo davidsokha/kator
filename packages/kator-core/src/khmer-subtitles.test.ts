@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  captionPieces,
   hasBrokenKhmerGrapheme,
   normalizeKhmerText,
   refineKhmerSubtitleCues,
@@ -112,6 +113,15 @@ describe('khmer subtitle refinement', () => {
       expect(lines(0).join('')).toBe(text);
       expect(lines(0).some((line) => line.includes('អាជីវកម្ម'))).toBe(true);
       expect(lines(900).some((line) => line.includes('អាជីវកម្ម'))).toBe(false);
+      // Regions keep quiet sound up to their neighbour, so they also touch across a pause.
+      const [before, after] = regions(900);
+      const touching = [
+        { ...before!, endMs: 2750 },
+        { ...after!, startMs: 2750 },
+      ];
+      const { cues } = refineKhmerSubtitleCues(touching, options);
+      expect(cues.some((cue) => cue.text.includes('អាជីវកម្ម'))).toBe(false);
+      expect(cues[0]!.endMs).toBeLessThanOrEqual(cues[1]!.startMs);
     });
 
     it('stays ordered, keeps the text, and tolerates spaces and one mark for several words', () => {
@@ -197,5 +207,13 @@ describe('khmer subtitle refinement', () => {
         expect(cue.startMs).toBeGreaterThanOrEqual(result.cues[i - 1]!.endMs);
       }
     }
+  });
+
+  it('keeps a consonant the dictionary leaves alone with its word when a line is broken', () => {
+    const line = 'ខាងក្រៅកោរពគោលដៅ';
+    const pieces = captionPieces(line);
+    expect(pieces.join('')).toBe(line);
+    expect(pieces.some((piece) => piece.includes('កោរព'))).toBe(true);
+    expect(captionPieces('ខ្ញុំស្រឡាញ់ Kator ណាស់')).toEqual(['ខ្ញុំ', 'ស្រឡាញ់ ', 'Kator ', 'ណាស់']);
   });
 });

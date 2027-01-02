@@ -2528,7 +2528,7 @@ export const EN_MESSAGES = {
   'transcript.speechModel': 'Model · {model}',
   'transcript.krama.fallback':
     'Krama needs the Kator app for Windows. Whisper is used instead and may miss Khmer speech.',
-  'transcript.chooseKhmer': 'Choose Khmer to use Krama.',
+  'transcript.chooseKhmer': 'For Khmer speech, choose Khmer. Auto-detect cannot read it.',
   'transcript.krama.ready': 'Ready · Khmer preview (CPU)',
   'transcript.krama.install':
     'Install Krama INT8 in Settings → Local AI or check the preview runtime.',

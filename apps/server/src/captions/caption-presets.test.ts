@@ -15,6 +15,7 @@ import {
   captionRasterArgs,
   captionRasterAss,
   captionRasterFingerprint,
+  layoutCaption,
   writeCaptionScratch,
 } from './caption-render.js';
 
@@ -336,6 +337,81 @@ describe('caption presets rendering', () => {
       expect(cb - ib).toBeGreaterThanOrEqual(10);
     }
   }, 60_000);
+
+  it('breaks a vertical transcript cue into three even lines instead of shrinking it', () => {
+    // As refined from speech: two lines made for a wide stage.
+    const cue = 'ខ្ញុំចង់និយាយថាប្រទេសកម្ពុជាមាន\nវប្បធម៌ដ៏សម្បូរបែបនៅខាងក្រៅកោរពគោលដៅ';
+    const style = { preset: 'outline' as const, size: 6.5, bottom: 24, color: 'FFFFFF' };
+    const wide = layoutCaption(cue, style, { width: 1920, height: 1080 });
+    expect(wide).toEqual({ lines: cue.split('\n'), sizePx: 70 });
+    const tall = layoutCaption(cue, style, { width: 1080, height: 1920 });
+    expect(tall.sizePx).toBe(70);
+    expect(tall.lines).toHaveLength(3);
+    expect(tall.lines.join('').replaceAll('\u200B', '')).toBe(cue.replace('\n', ''));
+    expect(tall.lines.some((line) => line.includes('កោរព'))).toBe(true);
+    const lengths = tall.lines.map((line) => line.length);
+    expect(Math.min(...lengths) / Math.max(...lengths)).toBeGreaterThan(0.5);
+  });
+
+  it('keeps every character of any caption, on lines that fit', () => {
+    const stage = { width: 1080, height: 1920 };
+    const style = { preset: 'outline' as const, size: 15, bottom: 24, color: 'FFFFFF' };
+    const long = 'ក្នុងសម័យអង្គរព្រះមហាក្សត្រខ្មែរបានកសាងប្រាសាទជាច្រើនដែលមានសារៈសំខាន់'.repeat(3);
+    for (const text of [long, 'W'.repeat(120), '- សួស្តី\n- សួស្តីអ្នកទាំងអស់គ្នានៅប្រទេសកម្ពុជា']) {
+      const layout = layoutCaption(text, style, stage);
+      expect(layout.lines.join('').replaceAll(/[\s\u200B]/g, '')).toBe(text.replaceAll(/\s/g, ''));
+      // Roughly: no line may hold more letters than the widest stage line at this size.
+      for (const line of layout.lines) {
+        expect(layoutCaption(line, { ...style, size: layout.sizePx / 10.8 }, stage).lines).toEqual([
+          line,
+        ]);
+      }
+    }
+    expect(layoutCaption('- ក\n- ខ', style, stage).lines).toEqual(['- ក', '- ខ']);
+  });
+
+  it('draws Khmer lines clear of each other and inside the box panel', async (ctx) => {
+    try {
+      await assertCaptionFilterAvailable();
+    } catch {
+      ctx.skip();
+      return;
+    }
+    const draw = async (preset: 'outline' | 'box', text: string) => {
+      const input = {
+        text,
+        style: { preset, size: 12, bottom: 24, color: 'FFFFFF' },
+        width: 600,
+        height: 600,
+      };
+      const dir = makeTempDir();
+      writeCaptionScratch(dir, captionRasterAss(input), preset);
+      const png = path.join(dir, 'out.png');
+      await execFileAsync(resolveRuntimeTool('ffmpeg'), captionRasterArgs(input, png), {
+        cwd: dir,
+      });
+      const { stdout } = await execFileAsync(
+        resolveRuntimeTool('ffmpeg'),
+        ['-v', 'error', '-i', png, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'],
+        { encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 },
+      );
+      const rows = (test: (r: number, a: number) => boolean) =>
+        Array.from({ length: 600 }, (_, y) =>
+          Array.from({ length: 600 }, (_, x) => (y * 600 + x) * 4).some((i) =>
+            test(stdout[i]!, stdout[i + 3]!),
+          ),
+        );
+      return { ink: rows((r, a) => r > 200 && a > 200), any: rows((_r, a) => a > 60) };
+    };
+    // The deepest subscript above the tallest mark: an empty row must remain between the lines.
+    const outline = await draw('outline', 'ក្នុង\nខ្ញុំ');
+    const first = outline.ink.indexOf(true);
+    const last = outline.ink.lastIndexOf(true);
+    expect(outline.ink.slice(first, last).includes(false)).toBe(true);
+
+    const box = await draw('box', 'អង្គុយ');
+    expect(box.any.lastIndexOf(true) - box.ink.lastIndexOf(true)).toBeGreaterThanOrEqual(8);
+  }, 30_000);
 
   it('keeps outline and box ASS style lines identical to the original format', () => {
     const cues = [{ clipId: 'c1', startMs: 0, endMs: 1000, text: 'សួស្តី EP' }];

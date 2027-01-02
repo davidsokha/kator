@@ -61,16 +61,17 @@ def spans(audio, vad, cancel):
                                       state=state, sr=np.array(16000, dtype="int64")))
         i = len(probs)
         probs.append(float(y.item()))
-        if probs[i] > .5:
+        continues = groups and groups[-1][-1] == i - 1
+        if probs[i] > .5 or continues and probs[i] > .35:
             if not groups or i - groups[-1][-1] > 13:
                 groups.append([])
             groups[-1].append(i)
-    for group in groups:
-        if len(group) < 8:
-            continue
-        start = max(0, group[0] * 512 - 2560)
-        end = min(len(audio), group[-1] * 512 + 3520)
-        while end - start > 16000 * 11:
+    # Keep 600 ms before and 500 ms after speech, at most halfway to the next, for quiet words.
+    edges = [(g[0] * 512, min(len(audio), g[-1] * 512 + 512)) for g in groups if len(g) >= 8]
+    for k, (first, last) in enumerate(edges):
+        start = max(0, first - 9600, (edges[k-1][1] + first) // 2 if k else 0)
+        end = min(last + 8000, (last + edges[k+1][0]) // 2 if k + 1 < len(edges) else len(audio))
+        while end - start > 16000 * 12.5:
             cut = min(range(start + 80000, start + 144000, 512),
                       key=lambda i: probs[i // 512] + np.std(audio[i-1024:i+1024]))
             yield start, cut
@@ -89,7 +90,10 @@ def main(root, source, output, cancel):
     for start, end in spans(audio, vad, cancel):
         if cancel.exists():
             raise SystemExit(130)
-        text = k.transcribe(model, tokens, audio[start:end], sr=16000, use_decoder=True, beam_size=12)
+        # Quiet speech is raised to a peak of 0.7, by at most 20 times.
+        speech = audio[start:end]
+        speech = speech * min(20, max(1, .7 / max(1e-4, np.abs(speech).max())))
+        text = k.transcribe(model, tokens, speech, sr=16000, use_decoder=True, beam_size=12)
         if len(text) > 2000 or len(segments) >= 20000:
             raise ValueError
         if text.strip():

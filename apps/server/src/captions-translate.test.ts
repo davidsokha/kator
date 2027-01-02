@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ProjectMetadata } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
-import { buildCaptionTranslationPrompt } from './dubbing-translation.js';
+import { buildCaptionTranslationPrompt, translateTimedCaptions } from './dubbing-translation.js';
 import {
   MockProviderAdapter,
   ProjectManager,
@@ -44,6 +44,37 @@ async function startFixture() {
 }
 
 describe('caption translation endpoint', () => {
+  it('shows each batch the lines before it, with their translation', async () => {
+    const prompts: string[] = [];
+    const cues = Array.from({ length: 27 }, (_, i) => ({
+      id: `c${String(i)}`,
+      durationMs: 2000,
+      text: `Line ${String(i)}.`,
+    }));
+    const result = await translateTimedCaptions({
+      targetLanguage: 'km',
+      cues,
+      sessionManager: {
+        runTextTranslationTurn: async ({ prompt }) => {
+          prompts.push(prompt);
+          const input = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)) as { id: string }[];
+          return {
+            provider: 'codex',
+            model: 'test',
+            message: JSON.stringify({
+              cues: input.map(({ id }) => ({ id, captionText: `km-${id}`, spokenText: 'x' })),
+            }),
+          } as Awaited<ReturnType<SessionManager['runTextTranslationTurn']>>;
+        },
+      },
+    });
+    expect(result.cues.map((cue) => cue.text)).toEqual(cues.map((cue) => `km-${cue.id}`));
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('{"source":"Line 21.","translation":"km-c21"}');
+    expect(prompts[1]).toContain('{"source":"Line 24.","translation":"km-c24"}');
+    expect(prompts[1]).not.toContain('Line 20.');
+  });
+
   it('builds accurate prompts for Khmer and English targets', () => {
     const km = buildCaptionTranslationPrompt({
       sourceLanguage: 'en',
@@ -53,6 +84,9 @@ describe('caption translation endpoint', () => {
     expect(km).toContain('from en to Khmer');
     expect(km).toContain('"id":"c1"');
     expect(km).toContain('curly braces or backslashes');
+    expect(km).toContain('"maxChars":32');
+    expect(km).toContain('a sentence often runs over several');
+    expect(km).not.toContain('Lines just before these');
 
     const en = buildCaptionTranslationPrompt({
       sourceLanguage: 'km',

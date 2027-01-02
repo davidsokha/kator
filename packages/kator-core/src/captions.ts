@@ -15,7 +15,7 @@ export const CAPTION_TEXT_ATTR = 'data-kator-caption';
 export const CAPTION_STYLE_ATTR = 'data-kator-caption-style';
 export const CAPTION_SPEAKER_ATTR = 'data-kator-speaker';
 export const CAPTION_SOURCE = 'kator:caption';
-export const CAPTION_RENDERER_VERSION = 'kator-captions-v1';
+export const CAPTION_RENDERER_VERSION = 'kator-captions-v2';
 
 export const MAX_CAPTION_CUES = 1000;
 export const MAX_CAPTION_CHARS = 240;

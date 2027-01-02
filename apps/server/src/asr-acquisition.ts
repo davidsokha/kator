@@ -52,6 +52,10 @@ function taskErrorCode(code: LocalTaskErrorCode): SubtitleAcquisitionError['code
 }
 
 function userLanguage(raw: unknown): TranscriptLanguage {
+  // Agents name Khmer in several ways; only `km` reaches the Khmer model.
+  if (typeof raw === 'string' && /^(?:km|khm|kh|khmer)(?:[-_]\w+)?$/i.test(raw.trim())) {
+    return { tag: 'km', basis: 'user' };
+  }
   return typeof raw === 'string' && LANGUAGE_PATTERN.test(raw)
     ? { tag: raw, basis: 'user' }
     : { tag: null, basis: 'unknown' };
@@ -161,10 +165,13 @@ export async function acquireAsrTranscript(input: {
     transcript: SourceTranscript,
   ) => SourceTranscript | void | Promise<SourceTranscript | void>;
 }): Promise<{ readonly transcript: SourceTranscript; readonly output: AsrWorkerOutput }> {
-  const mode = parseAsrMode(input.mode);
+  const requestedMode = parseAsrMode(input.mode);
   const range = parseAsrRange(input.range, input.durationSeconds);
   const language = userLanguage(input.language);
-  const useKrama = mode === 'accurate' && language.tag?.toLowerCase() === 'km' && kramaConfigured();
+  const khmer = language.tag === 'km';
+  // The fast model does not know Khmer and answers with words of other languages.
+  const mode = khmer ? 'accurate' : requestedMode;
+  const useKrama = khmer && kramaConfigured();
   const preview = useKrama ? await resolveKrama(input.models) : null;
   if (useKrama && !preview) throw new SubtitleAcquisitionError('ASR_MODEL_NOT_INSTALLED');
   const model: AsrWorkerRequest['model'] = preview
@@ -227,7 +234,8 @@ export async function acquireAsrTranscript(input: {
         const cues = preview
           ? refineKhmerSubtitleCues(output.segments, {
               maxDurationMs: 4000,
-              maxGraphemesPerLine: 26,
+              // Two lines on a wide stage; three on a vertical one, still at full size.
+              maxGraphemesPerLine: 20,
               maxLines: 2,
               repeatDropThreshold: Number.MAX_SAFE_INTEGER,
             }).cues
@@ -244,8 +252,8 @@ export async function acquireAsrTranscript(input: {
               : 'kator-speech-worker',
             engineVersion: preview
               ? preview.kind === 'native'
-                ? 'krama-babc41ec-greedy-v3'
-                : 'krama-babc41ec-beam12-v2'
+                ? 'krama-babc41ec-spelling-v5'
+                : 'krama-babc41ec-beam12-v3'
               : ASR_ENGINE_VERSION,
             parserVersion: ASR_PARSER_VERSION,
             mode,

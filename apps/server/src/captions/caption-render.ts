@@ -9,11 +9,13 @@ import {
   CAPTION_RENDERER_VERSION,
   TITLE_FONTS,
   areaOutline,
-  breakPieces,
   canonicalJson,
   captionEffectiveInk,
+  captionPieces,
   fontRuns,
+  isKhmerCodePoint,
   measureText,
+  splitLetters,
   type TitleFont,
   type TitleFontKey,
 } from '@kator/core';
@@ -100,21 +102,12 @@ export function captionFonts(preset: CaptionPreset): CaptionFonts {
   };
 }
 
-/** Width of text at 1 px per em, in the caption fonts. */
-function measure(text: string, fonts: CaptionFonts): number {
-  return measureText(text, (code, khmer) => {
-    const metrics = khmer ? fonts.khmer.metrics : fonts.latin.metrics;
-    return (metrics.advances.get(code) ?? metrics.unitsPerEm) / metrics.unitsPerEm;
-  });
-}
-
 /**
- * Width in ems for `amber_pill` left-aligned card sizing only (leaves shared `measureText`,
- * `free-title.ts`, and all other presets untouched). Khmer two-part vowels (`ើ`, `ឿ`, `ៀ`, `ោ`,
- * `ៅ`) carry unsplit dotted-circle widths in `NotoSansKhmer-Bold`'s `hmtx`, so decompose them into
- * their shaped `េ` (`U+17C1`) and `ា` (`U+17B6`) components to match HarfBuzz shaping.
+ * Width of text at 1 px per em, in the caption fonts. The Khmer two-part vowels (`ើ`, `ឿ`, `ៀ`, `ោ`,
+ * `ៅ`) carry dotted-circle widths in the fonts' `hmtx`, up to four times what is drawn, so they are
+ * measured as the parts HarfBuzz draws: `េ` (U+17C1) and `ា` (U+17B6).
  */
-function measureCardLine(text: string, fonts: CaptionFonts): number {
+function measure(text: string, fonts: CaptionFonts): number {
   const advance = (code: number, khmer: boolean) => {
     const metrics = khmer ? fonts.khmer.metrics : fonts.latin.metrics;
     return (metrics.advances.get(code) ?? metrics.unitsPerEm) / metrics.unitsPerEm;
@@ -128,25 +121,84 @@ function measureCardLine(text: string, fonts: CaptionFonts): number {
   });
 }
 
-function wrapLine(
-  line: string,
-  maxEm: number,
-  fonts: CaptionFonts,
-  measureFn: (text: string, fonts: CaptionFonts) => number = measure,
-): string[] {
-  if (measureFn(line, fonts) <= maxEm) return [line];
+/** Breaks a piece that is wider than a line between letters; only used when nothing else fits. */
+function splitWidePiece(piece: string, maxEm: number, fonts: CaptionFonts): string[] {
+  if (measure(piece.trimEnd(), fonts) <= maxEm) return [piece];
   const out: string[] = [];
-  let current = '';
-  for (const piece of breakPieces(line)) {
-    if (current && measureFn((current + piece).trimEnd(), fonts) > maxEm) {
-      out.push(current.trimEnd());
-      current = piece;
-    } else {
-      current += piece;
+  for (const letter of splitLetters(piece)) {
+    const last = out.at(-1);
+    if (last !== undefined && measure((last + letter).trimEnd(), fonts) <= maxEm) {
+      out[out.length - 1] = last + letter;
+    } else out.push(letter);
+  }
+  return out;
+}
+
+/**
+ * Breaks a line between words into as few lines as fit, of similar length, so that no word is left
+ * alone on the last one. In Khmer a space ends a phrase, which makes it the better place to break.
+ */
+function wrapLine(line: string, maxEm: number, fonts: CaptionFonts, divideWords = false): string[] {
+  if (measure(line, fonts) <= maxEm) return [line];
+  const pieces = captionPieces(line).flatMap((piece) =>
+    divideWords ? splitWidePiece(piece, maxEm, fonts) : [piece],
+  );
+  const count = pieces.length;
+  const widths: number[][] = pieces.map(() => []);
+  for (let start = 0; start < count; start += 1) {
+    let text = '';
+    for (let end = start; end < count; end += 1) {
+      text += pieces[end]!;
+      const width = measure(text.trimEnd(), fonts);
+      // A piece that is too wide on its own still gets a line.
+      if (width > maxEm && end > start) break;
+      widths[start]![end] = width;
     }
   }
-  if (current.trim()) out.push(current.trimEnd());
-  return out;
+  let needed = 0;
+  for (let start = 0; start < count; needed += 1) start += widths[start]!.length - start;
+
+  const even = measure(line, fonts) / needed;
+  const khmer = fontRuns(line).some((run) => run.khmer);
+  // best[n][end]: the cheapest way to put the first `end` pieces on `n` lines.
+  let best = new Array<number>(count + 1).fill(Number.POSITIVE_INFINITY);
+  best[0] = 0;
+  const from: number[][] = [];
+  for (let n = 0; n < needed; n += 1) {
+    const next = new Array<number>(count + 1).fill(Number.POSITIVE_INFINITY);
+    const origin: number[] = [];
+    for (let start = 0; start < count; start += 1) {
+      if (best[start] === Number.POSITIVE_INFINITY) continue;
+      for (let end = start; end < widths[start]!.length; end += 1) {
+        const phrase = khmer && end < count - 1 && /[ \u200B]$/.test(pieces[end]!);
+        const price =
+          best[start]! + ((widths[start]![end]! - even) / even) ** 2 - (phrase ? 0.06 : 0);
+        if (price < next[end + 1]!) {
+          next[end + 1] = price;
+          origin[end + 1] = start;
+        }
+      }
+    }
+    from.push(origin);
+    best = next;
+  }
+  const out: string[] = [];
+  for (let n = needed - 1, end = count; n >= 0; n -= 1) {
+    const start = from[n]![end]!;
+    out.unshift(pieces.slice(start, end).join('').trimEnd());
+    end = start;
+  }
+  return out.filter(Boolean);
+}
+
+/** Typed lines as one, so they can be broken again where they fit. Khmer needs no space there. */
+function joinTypedLines(lines: readonly string[]): string {
+  return lines.reduce((text, line) => {
+    const khmer =
+      isKhmerCodePoint(text.codePointAt(text.length - 1) ?? 0) &&
+      isKhmerCodePoint(line.codePointAt(0) ?? 0);
+    return text + (khmer ? '\u200B' : ' ') + line;
+  });
 }
 
 export interface CaptionLayout {
@@ -154,7 +206,11 @@ export interface CaptionLayout {
   readonly sizePx: number;
 }
 
-/** Wraps a caption, shrinking long text (never below 60 %) until it fits the safe width. */
+/**
+ * Lays a caption out in the safe width. Typed line breaks are kept while every line fits; otherwise
+ * the whole text is broken again into even lines, at full size where three are enough. Longer text
+ * shrinks, never below 60 %. Lines of a dialogue (`- …`) always stay apart.
+ */
 export function layoutCaption(
   text: string,
   style: CaptionStyle,
@@ -162,9 +218,10 @@ export function layoutCaption(
 ): CaptionLayout {
   const fonts = captionFonts(style.preset);
   const spec = CAPTION_PRESET_SPECS[style.preset];
-  const measureFn = style.preset === 'amber_pill' ? measureCardLine : measure;
   const base = (style.size / 100) * Math.min(stage.width, stage.height);
   const typed = text.split('\n');
+  const dialogue = typed.length > 1 && typed.some((line) => /^[-–—]/.test(line));
+  const blocks = dialogue ? typed : [joinTypedLines(typed)];
   const maxLines = Math.max(MAX_WRAPPED_LINES, typed.length);
   const maxCardW = spec.card ? Math.floor(stage.width * MAX_CARD_WIDTH) : undefined;
   for (let scale = 1; ; scale -= 0.05) {
@@ -174,9 +231,11 @@ export function layoutCaption(
         ? Math.max(40, maxCardW - Math.round(sizePx * spec.card.padXEm) * 2)
         : stage.width * MAX_LINE_WIDTH;
     const maxEm = maxTextW / sizePx;
-    const lines = typed.flatMap((line) => wrapLine(line, maxEm, fonts, measureFn));
-    const fits = lines.length <= maxLines && lines.every((l) => measureFn(l, fonts) <= maxEm);
-    if (fits || scale <= MIN_SHRINK) return { lines, sizePx };
+    const inWidth = (line: string) => measure(line, fonts) <= maxEm;
+    if (typed.every(inWidth)) return { lines: typed, sizePx };
+    const smallest = scale <= MIN_SHRINK;
+    const lines = blocks.flatMap((line) => wrapLine(line, maxEm, fonts, smallest));
+    if (smallest || (lines.length <= maxLines && lines.every(inWidth))) return { lines, sizePx };
   }
 }
 
@@ -189,17 +248,34 @@ function assFontTag(loaded: LoadedFont, sizePx: number): string {
   return `{\\b${loaded.font.bold ? '1' : '0'}\\fn${loaded.font.family}\\fs${String(assFontSize(sizePx, loaded.metrics))}}`;
 }
 
-function assText(layout: CaptionLayout, fonts: CaptionFonts): string {
-  const khmer = assFontTag(fonts.khmer, layout.sizePx);
-  const latin = assFontTag(fonts.latin, layout.sizePx);
-  return layout.lines
-    .map((line) =>
-      fontRuns(line)
-        // The zero-width space has done its work once lines are broken.
-        .map((run) => `${run.khmer ? khmer : latin}${run.text.replaceAll('​', '')}`)
-        .join(''),
-    )
-    .join('\\N');
+/** Distance between Khmer lines in ems: subscripts below one line must clear the marks of the next. */
+const KHMER_LINE_GAP = { sans: 1.52, serif: 1.58 } as const;
+
+/** Extra room in ems below Khmer on a libass panel. */
+const PANEL_FOOT = 0.14;
+
+function khmerLineGap(preset: CaptionPreset): number {
+  const serif = CAPTION_PRESET_SPECS[preset].khmerFont.includes('serif');
+  return serif ? KHMER_LINE_GAP.serif : KHMER_LINE_GAP.sans;
+}
+
+/** Lines of one event. libass spaces them by the tallest character in each. */
+function assText(layout: CaptionLayout, fonts: CaptionFonts, preset: CaptionPreset): string {
+  const lines = layout.lines.map((line) => assLineRuns(line, fonts, layout.sizePx));
+  const khmer = layout.lines.some((line) => fontRuns(line).some((run) => run.khmer));
+  if (!khmer) return lines.join('\\N');
+  // A panel drawn by libass ends at the font's descent, which the deepest subscripts reach.
+  const foot =
+    CAPTION_PRESET_SPECS[preset].borderStyle === 4
+      ? `\\N{\\fs${String(Math.max(1, Math.round(PANEL_FOOT * layout.sizePx)))}}\u00A0`
+      : '';
+  if (lines.length < 2) return lines[0]! + foot;
+  // The font's own height lets Khmer lines touch, so every line starts with an invisible, almost
+  // zero-width space that is as tall as the distance wanted.
+  const { family, bold } = fonts.khmer.font;
+  const height = Math.round(khmerLineGap(preset) * layout.sizePx);
+  const strut = `{\\b${bold ? '1' : '0'}\\fn${family}\\fs${String(height)}\\fscx1}\u00A0{\\fscx100}`;
+  return lines.map((line) => strut + line).join('\\N') + foot;
 }
 
 function assTime(centiseconds: number): string {
@@ -281,14 +357,13 @@ export function buildCaptionAss(input: CaptionScript): string {
 
   for (const cue of input.cues) {
     const layout = layoutCaption(cue.text, style, input);
-    const text = assText(layout, fonts);
+    const text = assText(layout, fonts, style.preset);
     const start = assTime(boundary(cue.startMs));
     const end = assTime(boundary(cue.endMs));
     const sizePx = layout.sizePx;
 
     if (spec.card) {
       const card = spec.card;
-      const isSerif = spec.khmerFont.includes('serif');
       const leftAligned = card.align === 'left';
       const padX = Math.round(sizePx * card.padXEm);
       const padY = Math.round(sizePx * card.padYEm);
@@ -297,9 +372,7 @@ export function buildCaptionAss(input: CaptionScript): string {
       const hasKhmerText = (value: string) => /[\u1780-\u17FF\u19E0-\u19FF]/.test(value);
       const rawSpeaker = card.showSpeaker ? cue.speaker?.trim() : undefined;
       const speakerLabel = rawSpeaker && !/[{}\\]/.test(rawSpeaker) ? rawSpeaker : null;
-      const cardMeasure = style.preset === 'amber_pill' ? measureCardLine : measure;
-      const textWidth = (line: string, px: number) =>
-        cardMeasure(line.replaceAll('​', ''), fonts) * px;
+      const textWidth = (line: string, px: number) => measure(line, fonts) * px;
       // Fit long speaker IDs inside safe margins without truncating or inventing text.
       let speakerSize = speakerLabel ? Math.max(10, Math.round(sizePx * 0.68)) : 0;
       let speakerLines: string[] = [];
@@ -308,12 +381,7 @@ export function buildCaptionAss(input: CaptionScript): string {
         while (speakerSize > minSpeakerPx && textWidth(speakerLabel, speakerSize) > maxInnerW) {
           speakerSize -= 1;
         }
-        speakerLines = wrapLine(
-          speakerLabel,
-          maxInnerW / Math.max(1, speakerSize),
-          fonts,
-          cardMeasure,
-        );
+        speakerLines = wrapLine(speakerLabel, maxInnerW / Math.max(1, speakerSize), fonts);
       }
       const speakerLineGap = Math.round(speakerSize * 1.42);
       const speakerBlockH = speakerLines.length
@@ -321,7 +389,7 @@ export function buildCaptionAss(input: CaptionScript): string {
         : 0;
       const anyKhmer = layout.lines.some(hasKhmerText);
       const firstLineH = Math.round(sizePx * (hasKhmerText(layout.lines[0]!) ? 1.4 : 1.06));
-      const lineGap = Math.round(sizePx * (anyKhmer ? (isSerif ? 1.58 : 1.52) : 1.34));
+      const lineGap = Math.round(sizePx * (anyKhmer ? khmerLineGap(style.preset) : 1.34));
       const maxLineW = Math.min(
         maxInnerW,
         Math.max(
@@ -425,7 +493,6 @@ export function buildCaptionAss(input: CaptionScript): string {
       continue;
     }
 
-    // Legacy `outline` and `box`: byte-for-byte unchanged output.
     events.push(
       `Dialogue: 0,${start},${end},C,,0,0,0,,{\\pos(${String(cx)},${String(bottomY)})}${text}`,
     );

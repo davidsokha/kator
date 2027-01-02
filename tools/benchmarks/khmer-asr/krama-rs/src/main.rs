@@ -1,14 +1,16 @@
 //! Native Krama Khmer ASR worker (no Python).
 //!
 //! Usage:
-//!   kator-krama-worker --ort-dylib <onnxruntime> [--decoder greedy] [--threads N]
+//!   kator-krama-worker --ort-dylib <onnxruntime> [--threads N]
 //!                      <model-root> <audio.wav> <output.json> <cancel-file>
 //!
 //! Mirrors `tools/benchmarks/khmer-asr/worker.py`: Silero VAD over the 16 kHz PCM picks speech
-//! spans, and Krama INT8 (Nukthean/krama-asr-khmer-onnx @ babc41ec) transcribes each one with
-//! greedy CTC decoding.
+//! spans, and Krama INT8 (Nukthean/krama-asr-khmer-onnx @ babc41ec) hears the syllables in each
+//! one. `spelling.rs` then chooses the likeliest Khmer spelling of them.
 //! Inputs are supervised PCM derivatives in the task's private folder, never original media.
 //! Exit codes: 0 ok, 1 failure, 2 usage, 130 cancelled.
+
+mod spelling;
 
 use ort::execution_providers::CPUExecutionProvider;
 use ort::session::builder::GraphOptimizationLevel;
@@ -34,6 +36,16 @@ const VOCAB_SIZE: usize = 3072;
 /// Krama emits a piece of text this long after its sound begins; see
 /// docs/research/khmer-asr/krama-preview.md for the measurement.
 const EMISSION_DELAY: usize = SAMPLE_RATE * 285 / 1000;
+/// Shorter speech is a click or a breath (8 frames of 32 ms).
+const MIN_SPEECH_FRAMES: usize = 8;
+/// Audio kept before and after detected speech, so that quiet first and last words are heard.
+const SPEECH_LEAD: usize = SAMPLE_RATE * 600 / 1000;
+const SPEECH_TAIL: usize = SAMPLE_RATE * 500 / 1000;
+/// Longer speech is cut at a quiet point, which can fall inside a word.
+const MAX_SPAN: usize = SAMPLE_RATE * 25 / 2;
+/// Quiet speech is raised to this peak, by at most this much, before it is recognized.
+const SPEECH_PEAK: f32 = 0.7;
+const MAX_GAIN: f32 = 20.0;
 const MAX_SECONDS: usize = 3600;
 const MAX_TEXT_CHARS: usize = 2000;
 const MAX_SEGMENTS: usize = 20_000;
@@ -245,7 +257,9 @@ fn std_dev(x: &[f32]) -> f64 {
     (x.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / n).sqrt()
 }
 
-/// Silero VAD spans over the original audio; same thresholds and cuts as worker.py.
+/// Silero VAD spans over the original audio; same thresholds and cuts as worker.py. Speech starts
+/// above 0.5 and lasts while the score stays above 0.35. Quiet first and last words score lower than
+/// that, so each span is widened, at most halfway to its neighbour.
 fn speech_spans(audio: &[f32], vad: &mut Session, cancel: &Cancel) -> R<Vec<(usize, usize)>> {
     let mut padded = vec![0f32; 64];
     padded.extend_from_slice(audio);
@@ -271,7 +285,8 @@ fn speech_spans(audio: &[f32], vad: &mut Session, cancel: &Cancel) -> R<Vec<(usi
         state.copy_from_slice(&s[..256]);
         let i = probs.len();
         probs.push(y[0]);
-        if y[0] > 0.5 {
+        let continues = groups.last().map_or(false, |g| i - g[g.len() - 1] == 1);
+        if y[0] > 0.5 || (continues && y[0] > 0.35) {
             if groups.last().map_or(true, |g| i - g[g.len() - 1] > 13) {
                 groups.push(Vec::new());
             }
@@ -279,14 +294,25 @@ fn speech_spans(audio: &[f32], vad: &mut Session, cancel: &Cancel) -> R<Vec<(usi
         }
         offset += 512;
     }
+    groups.retain(|g| g.len() >= MIN_SPEECH_FRAMES);
+    // First and last sample of each group.
+    let edges: Vec<(usize, usize)> = groups
+        .iter()
+        .map(|g| (g[0] * 512, (g[g.len() - 1] * 512 + 512).min(audio.len())))
+        .collect();
     let mut spans = Vec::new();
-    for group in groups {
-        if group.len() < 8 {
-            continue;
-        }
-        let mut start = (group[0] * 512).saturating_sub(2560);
-        let end = (group[group.len() - 1] * 512 + 3520).min(audio.len());
-        while end > start && end - start > SAMPLE_RATE * 11 {
+    for (k, &(first, last)) in edges.iter().enumerate() {
+        let floor = if k > 0 {
+            (edges[k - 1].1 + first) / 2
+        } else {
+            0
+        };
+        let ceiling = edges
+            .get(k + 1)
+            .map_or(audio.len(), |next| (last + next.0) / 2);
+        let mut start = first.saturating_sub(SPEECH_LEAD).max(floor);
+        let end = (last + SPEECH_TAIL).min(ceiling);
+        while end > start && end - start > MAX_SPAN {
             // Quietest point 5–9 s into the span (first minimum wins, as in Python's min()).
             let mut best = start + 80_000;
             let mut best_score = f64::INFINITY;
@@ -310,12 +336,19 @@ fn speech_spans(audio: &[f32], vad: &mut Session, cancel: &Cancel) -> R<Vec<(usi
     Ok(spans)
 }
 
+fn leveled(speech: &[f32]) -> Vec<f32> {
+    let peak = speech.iter().fold(1e-4f32, |max, v| max.max(v.abs()));
+    let gain = (SPEECH_PEAK / peak).clamp(1.0, MAX_GAIN);
+    speech.iter().map(|v| v * gain).collect()
+}
+
 struct Krama {
     encoder: Session,
     window: Vec<f32>,
     mel: Vec<f32>, // [N_FREQ][N_MELS]
     tokens: Vec<String>,
     planner: FftPlanner<f64>,
+    spelling: spelling::Spelling,
 }
 
 impl Krama {
@@ -393,25 +426,16 @@ impl Krama {
         let mut text = String::new();
         let mut marks = Vec::new();
         let mut offset = 0usize;
-        let mut prev = usize::MAX;
-        for t in 0..t_len {
-            let row = &logits[t * VOCAB_SIZE..(t + 1) * VOCAB_SIZE];
-            let mut best = 0usize;
-            for (k, &v) in row.iter().enumerate() {
-                if v > row[best] {
-                    best = k;
-                }
-            }
-            if best != prev
-                && best >= FIRST_CLUSTER_ID
-                && best != BLANK_ID
-                && best < self.tokens.len()
-            {
-                marks.push((offset, t as f64 / t_len as f64));
-                offset += self.tokens[best].encode_utf16().count();
-                text.push_str(&self.tokens[best]);
-            }
-            prev = best;
+        for (token, t) in spelling::decode(
+            &logits[..t_len * VOCAB_SIZE],
+            VOCAB_SIZE,
+            BLANK_ID,
+            FIRST_CLUSTER_ID,
+            &self.spelling,
+        ) {
+            marks.push((offset, t as f64 / t_len as f64));
+            offset += self.tokens[token].encode_utf16().count();
+            text.push_str(&self.tokens[token]);
         }
         Ok((text, marks))
     }
@@ -448,6 +472,7 @@ fn run(args: &Args) -> R<()> {
         mel,
         tokens,
         planner: FftPlanner::new(),
+        spelling: spelling::Spelling::load().ok_or_else(|| Fail::Error("spelling model".into()))?,
     };
 
     let audio = read_pcm(&args.audio)?;
@@ -458,7 +483,7 @@ fn run(args: &Args) -> R<()> {
     for (start, end) in spans {
         cancel.check()?;
         report_progress(PROGRESS_SCANNED, PROGRESS_END, transcribed, speech);
-        let (text, marks) = krama.transcribe(&audio[start..end])?;
+        let (text, marks) = krama.transcribe(&leveled(&audio[start..end]))?;
         transcribed += end - start;
         if text.chars().count() > MAX_TEXT_CHARS || segments.len() >= MAX_SEGMENTS {
             return err("output limit");
@@ -515,11 +540,6 @@ fn parse_args() -> Option<Args> {
             "--ort-dylib" => ort_dylib = Some(PathBuf::from(it.next()?)),
             "--threads" => {
                 threads = it.next()?.parse().ok().filter(|n| (1..=64).contains(n))?;
-            }
-            "--decoder" => {
-                if it.next()? != "greedy" {
-                    return None;
-                }
             }
             _ if a.starts_with("--") => return None,
             _ => positional.push(PathBuf::from(a)),

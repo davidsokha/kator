@@ -4,3 +4,4 @@ tests/gate-3-harness/*.sh text eol=lf
 /tests/gate-3-harness/*.mjs text eol=lf
 /packages/kator-core/src/template-font.ts text eol=lf
 /packages/kator-core/src/title-font-data.ts text eol=lf
+/tools/benchmarks/khmer-asr/krama-rs/data/*.klm binary
