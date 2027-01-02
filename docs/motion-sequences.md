@@ -1,7 +1,7 @@
 # Baked mannequin motion sequences
 
 The decision and its limits are in [ADR-P1-MOTION](adr-p1-motion-sequence.md). This page records the
-isolated slice, its study evidence and the first editor integration.
+isolated slice, its study evidence and the editor integrations.
 
 ## Current slice
 
@@ -48,16 +48,16 @@ The fixture exercises the existing overlay/audio export paths directly.
 
 ## Editor integration
 
-The first editor slice is the agent tool `make_motion_sequence` in
-`apps/server/src/agent/tool-router.ts` plus the planner in
-`apps/server/src/motion/motion-sequence-edit.ts`.
+The editor integrations share `apps/server/src/motion/motion-sequence-prepare.ts` (closed input
+validation, planning and baking) and `apps/server/src/motion/motion-sequence-edit.ts` (the atomic
+command batch).
 
 - The agent calls `make_motion_sequence` with a `sequenceId`, ordered `moves` (1 to 10, with
   optional speed and pause), an optional background, timeline `atSeconds` and an optional video
   track. The tool validates the sequence, lays out the HUD, bakes the mannequin picture into the
   project's `motion-sequences/` derived-media folder and returns one atomic batch of existing edit
   commands.
-- The tool returns commands for the baked picture `insertClip` (carrying the declarative
+- The command batch adds the baked picture `insertClip` (carrying the declarative
   `data-kator-motion` record on the clip), `applyTemplate` free-text HUD clips (a base list on one
   overlay track and the active row above it on another, with solid keyframes so the highlight does
   not fade), and library SFX `insertClip` commands. Passing the commands to `propose_revision`
@@ -74,11 +74,30 @@ The first editor slice is the agent tool `make_motion_sequence` in
   renderer version, project timebase and output dimensions. A failed bake publishes no partial
   file and returns no commands; a superseded proposal cannot apply its output.
 
-## Not yet wired
+### Manual timeline and Inspector UI
 
-There is no manual timeline/Inspector UI for editing a motion sequence yet; it is driven through
-the agent tool and normal proposal review. The post-wiring startup/idle check on a project without
-a motion clip is recorded in the study evidence above.
+- The cube button in the timeline toolbar opens the motion composer and adds a sequence at the
+  playhead with the next free `motion-N` ID. Selecting a generated motion picture clip opens the
+  same composer in the Inspector, bound to that clip's sequence ID, start time and track.
+- The composer edits the ordered moves (Jab, Cross or Slip), each move's speed (0.25× to 2×) and
+  pause after (0 to 5000 ms), with buttons to reorder, add up to 10 moves, or remove moves. It
+  shows the planned duration before submitting. Background remains the fixed `studio_dark` look
+  until the pack offers another.
+- Submission calls `POST /api/projects/:id/motion-sequence/prepare` with the project revision the
+  editor saw. The server runs the shared prepare path, plans the command batch for the current
+  film, and registers any missing baked picture or library SFX assets as a metadata-only revision
+  so the editor can predict and show the edit immediately. The timeline does not change during
+  preparation. The returned commands then go through the same revision-aware human edit queue,
+  validation, undo and recovery as every other manual edit; stale revisions, locked tracks or
+  clips, and missing or mismatched bake files reject the edit without partial changes.
+- The editor parses `data-kator-motion` from `film.html` into its read-only clip view. Re-submitting
+  an edited sequence replaces its picture, HUD and sounds atomically, just like the agent tool.
+  The manual UI does not edit the HUD text or sound assignments separately; those native clips
+  remain ordinary editable timeline clips.
+
+The post-wiring startup/idle check on a project without a motion clip is recorded in the study
+evidence above. Remaining limits are the fixed background set, button-based move ordering, and the
+shared 30-second / 7200-frame sequence cap.
 
 ## Checks
 
@@ -88,7 +107,12 @@ allows to use its sandbox (the same requirement as generated clips). They check 
 cache reuse, and that random seeks match sequential playback. Editor integration tests cover the
 saved `data-kator-motion` record, native HUD/SFX clips, atomic replace on reorder/retime, stale
 revision refusal, lock refusal without partial changes, mismatched/missing baked files, the
-`make_motion_sequence` browser bake and rendering a project frame from the export plan.
+`make_motion_sequence` browser bake and rendering a project frame from the export plan. The manual
+UI checks cover the shared prepare route (validation, fail-closed browser lookup, registered media
+without a timeline change, and applying the returned commands), direct human-edit resolution of
+motion and library sounds, parsing the motion attribute into the editor view, the composer's
+move/edit/conflict/error behavior, and an App-level add-then-Inspector-update flow through the
+human edit queue.
 
 A Windows study-machine run on an AMD Ryzen 9 5900HS / 16 GB laptop passed the real-browser
 checks and exported the 1080x1920 fixture. It reported SwiftShader (`software: true`), a 1080x1920

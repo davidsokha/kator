@@ -63,6 +63,10 @@ import {
   generatedClipHash,
 } from './clips/generated-clips.js';
 import { getSeparationReadiness, separateBackgroundAudio } from './audio-separation.js';
+import {
+  MOTION_SEQUENCE_ARG_KEYS,
+  prepareMotionSequence,
+} from './motion/motion-sequence-prepare.js';
 import { localSpeech, localVoice, type AgentSpeechMaker } from './agent/agent-speech.js';
 import { AgentDubber } from './agent/agent-dub.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
@@ -1919,6 +1923,7 @@ async function handleProjectApiRequest(
   fromCommand = false,
   isClosing?: () => boolean,
   shutdownSignal?: AbortSignal,
+  generatedClips?: GeneratedClipMaker,
 ): Promise<void> {
   const { projectManager, sessionManager } = runtime;
   const { metadata } = projectManager.readState();
@@ -2496,6 +2501,92 @@ async function handleProjectApiRequest(
     return;
   }
 
+  if (subPath === '/motion-sequence/prepare' && req.method === 'POST') {
+    const body = await readJsonBody(req, shutdownSignal);
+    const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+    const baseRevision = typeof body['baseRevision'] === 'string' ? body['baseRevision'] : '';
+    const args: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(body)) {
+      if (key === 'requestId' || key === 'baseRevision') continue;
+      if (
+        !(MOTION_SEQUENCE_ARG_KEYS as readonly string[]).includes(key) ||
+        key === '__proto__' ||
+        key === 'constructor' ||
+        key === 'prototype'
+      ) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          `Unexpected property "${key}" in motion sequence`,
+          400,
+        );
+      }
+      args[key] = value;
+    }
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(requestId)) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'A motion edit needs a valid requestId',
+        400,
+      );
+    }
+    if (!baseRevision) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'A motion edit needs the revision it was planned from',
+        400,
+      );
+    }
+    if (!generatedClips) {
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        'Motion sequences are unavailable in this runtime',
+        503,
+      );
+    }
+    const state = projectManager.readState();
+    if (baseRevision !== state.metadata.activeRevision) {
+      throw new ServerOperationError('STALE_REVISION', 'The project changed; try again', 409);
+    }
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) controller.abort();
+    };
+    res.once('close', onClose);
+    try {
+      const prepared = await prepareMotionSequence({
+        metadata: state.metadata,
+        document: state.document,
+        host: {
+          madeMediaDir: projectManager.madeMediaDir,
+          browser: () => generatedClips.browser(),
+        },
+        args,
+        signal: shutdownSignal
+          ? AbortSignal.any([controller.signal, shutdownSignal])
+          : controller.signal,
+        label: 'motion sequence',
+      });
+      const registration = await projectManager.registerMotionSequenceMedia({
+        requestId,
+        baseRevision,
+        commands: prepared.commands,
+      });
+      writeJson(res, 200, {
+        ...prepared,
+        commands: registration.commands,
+        media: {
+          result: registration.result,
+          importedIds: registration.importedIds,
+          existingIds: registration.existingIds,
+          relinkedIds: registration.relinkedIds,
+        },
+      });
+    } finally {
+      res.off('close', onClose);
+    }
+    return;
+  }
+
   // Template PNG for the preview, drawn by the same renderer and cache as export. The editor
   // names the revision it shows; a different active revision is refused rather than served.
   const templateMatch = /^\/templates\/([A-Za-z0-9._-]{1,128})$/.exec(subPath);
@@ -2861,6 +2952,7 @@ export function handleLocalRequest(
   telemetry?: TelemetryClient,
   isClosing?: () => boolean,
   shutdownSignal?: AbortSignal,
+  generatedClips?: GeneratedClipMaker,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -4109,6 +4201,7 @@ export function handleLocalRequest(
             fromCommand,
             isClosing,
             shutdownSignal,
+            generatedClips,
           )
     ).catch((err: unknown) => {
       if (err instanceof ServerOperationError) {
@@ -5219,6 +5312,7 @@ export async function startLocalServer(
         appTelemetry,
         () => closing,
         shutdownAbort.signal,
+        generatedClips,
       );
     } catch (err) {
       // One request that throws must not stop the server for the rest of the editor.

@@ -17,6 +17,12 @@ import {
 } from '@kator/core';
 import { buildProposalComparison } from '@kator/core';
 import { GeneratedClipMaker } from '../clips/generated-clips.js';
+import {
+  MockProviderAdapter,
+  SessionManager,
+  createDefaultServerConfig,
+  startLocalServer,
+} from '../index.js';
 import { ProjectManager } from '../project/project-manager.js';
 import { ScopedProjectToolRouter } from '../agent/tool-router.js';
 import type { AgentMediaToolsHost } from '../agent/agent-media-tools.js';
@@ -157,6 +163,46 @@ async function propose(
 }
 
 describe('motion sequence editor integration', () => {
+  it('applies prepared motion commands directly through the human edit path', async () => {
+    const pm = createProject();
+    const baked = prepareBaked(pm, [
+      { moveId: 'jab', speed: 1, pauseAfterMs: 0 },
+      { moveId: 'cross', speed: 1, pauseAfterMs: 100 },
+    ]);
+    const edit = planMotionSequenceEdit({
+      sequenceId: 'direct',
+      sequence: baked.sequence,
+      atSeconds: 0,
+      mediaId: baked.mediaId,
+      document: pm.readState().document,
+      timebase,
+    });
+    const baseRevision = pm.readState().metadata.activeRevision;
+    const result = await pm.applyHumanEdit({
+      projectId: pm.readState().metadata.projectId,
+      baseRevision,
+      requestId: 'human-motion-direct',
+      actor: 'human',
+      commands: edit.commands,
+    });
+    expect(result.metadata.activeRevision).not.toBe(baseRevision);
+    expect(result.filmHtml).toContain(MOTION_ATTR);
+    expect(result.metadata.assets.map((asset) => asset.assetId)).toEqual(
+      expect.arrayContaining([baked.mediaId, 'sound-whoosh-quick', 'sound-impact-drum']),
+    );
+    expect(result.metadata.assets.every((asset) => fs.existsSync(asset.locator))).toBe(true);
+    const picture = result.document.tracks
+      .flatMap((track) => track.clips)
+      .find((clip) => clip.id === edit.clipIds.picture)!;
+    expect(parseClipMotionSequence(picture.attrs[MOTION_ATTR] as string)).toEqual({
+      sequenceId: 'direct',
+      sequence: baked.sequence,
+    });
+    expect(edit.commands.some((command) => command.kind === 'insertClip' && command.motion)).toBe(
+      true,
+    );
+  });
+
   it('updates one sequence without touching another whose ID starts with the same prefix', async () => {
     const pm = createProject();
     const router = routerFor(pm);
@@ -428,6 +474,151 @@ describe('motion sequence editor integration', () => {
     expect(lockedProposal.diff.diagnostics[0]?.code).toBe('LOCKED_PROPERTY');
     expect(pm.readState().metadata.activeRevision).toBe(lockedRevision);
     expect(pm.readState().filmHtml).toBe(lockedHtml);
+  }, 120_000);
+});
+
+describe('manual motion sequence prepare route', () => {
+  it('registers prepared media without changing the film, then applies the returned commands atomically', async () => {
+    const pm = createProject();
+    const sessions = new SessionManager(pm, { adapters: [new MockProviderAdapter()] });
+    const config = createDefaultServerConfig(0);
+    const previousBrowser = process.env['KATOR_CLIP_BROWSER'];
+    process.env['KATOR_CLIP_BROWSER'] = path.join(pm.projectDir, 'missing-browser.exe');
+    const server = await startLocalServer(config, {
+      projectManager: pm,
+      sessionManager: sessions,
+    });
+    const route = `${server.url}/api/projects/${pm.readState().metadata.projectId}/motion-sequence/prepare`;
+    const headers = {
+      authorization: `Bearer ${config.capabilityToken}`,
+      'content-type': 'application/json',
+    };
+    const prepare = (body: Record<string, unknown>) =>
+      fetch(route, { method: 'POST', headers, body: JSON.stringify(body) });
+    try {
+      const baseRevision = pm.readState().metadata.activeRevision;
+      expect(
+        (
+          await prepare({
+            requestId: 'motion-unknown-key',
+            baseRevision,
+            sequenceId: 'ui-combo',
+            moves: [{ moveId: 'jab' }],
+            extra: true,
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await prepare({
+            requestId: 'motion-stale',
+            baseRevision: 'rev-0000',
+            sequenceId: 'ui-combo',
+            moves: [{ moveId: 'jab' }],
+          })
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await prepare({
+            requestId: 'motion-no-browser',
+            baseRevision,
+            sequenceId: 'ui-combo',
+            moves: [{ moveId: 'jab' }],
+          })
+        ).status,
+      ).toBe(503);
+      expect(fs.existsSync(path.join(pm.madeMediaDir, 'motion-sequences'))).toBe(false);
+      expect(pm.readState().metadata.assets).toHaveLength(0);
+
+      const moves = [
+        { moveId: 'jab', speed: 1, pauseAfterMs: 0 },
+        { moveId: 'cross', speed: 1, pauseAfterMs: 100 },
+      ];
+      const sequence = validateMotionSequence({ packId: MANNEQUIN_PACK_ID, moves });
+      const plan = planMotionSequence(sequence, timebase);
+      const cacheKey = motionSequenceBakeKey({
+        spec: sequence,
+        timebase,
+        width: stage.width,
+        height: stage.height,
+      });
+      const mediaId = motionMediaId(cacheKey);
+      fs.mkdirSync(pm.madeMediaDir, { recursive: true });
+      const cachedFile = keptMotionClip(pm.madeMediaDir, cacheKey);
+      writeSyntheticVideo(cachedFile, plan.frameCount);
+      process.env['KATOR_CLIP_BROWSER'] = process.execPath;
+
+      const preparedResponse = await prepare({
+        requestId: 'motion-ok',
+        baseRevision,
+        sequenceId: 'ui-combo',
+        moves,
+        atSeconds: 0.5,
+      });
+      expect(preparedResponse.status).toBe(200);
+      const prepared = (await preparedResponse.json()) as {
+        mediaId: string;
+        clipIds: {
+          picture: string;
+          hudBase: string;
+          hudActive: string[];
+          sfx: string[];
+        };
+        commands: EditRequest['commands'];
+        media: {
+          result: {
+            metadata: ProjectMetadata;
+            document: ReturnType<ProjectManager['readState']>['document'];
+          };
+        };
+      };
+      expect(prepared.mediaId).toBe(mediaId);
+      expect(prepared.media.result.metadata.activeRevision).not.toBe(baseRevision);
+      expect(prepared.media.result.metadata.assets.map((asset) => asset.assetId)).toEqual(
+        expect.arrayContaining([mediaId, 'sound-whoosh-quick', 'sound-impact-drum']),
+      );
+      const registered = pm.readState();
+      expect(registered.filmHtml).not.toContain(MOTION_ATTR);
+      expect(registered.metadata.activeRevision).toBe(
+        prepared.media.result.metadata.activeRevision,
+      );
+
+      const applyResponse = await fetch(
+        `${server.url}/api/projects/${pm.readState().metadata.projectId}/commands`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            projectId: pm.readState().metadata.projectId,
+            baseRevision: prepared.media.result.metadata.activeRevision,
+            requestId: 'human-motion-ui',
+            actor: 'human',
+            commands: prepared.commands,
+          }),
+        },
+      );
+      expect(applyResponse.status).toBe(200);
+      const applied = (await applyResponse.json()) as {
+        filmHtml: string;
+        document: ReturnType<ProjectManager['readState']>['document'];
+      };
+      expect(applied.filmHtml).toContain(MOTION_ATTR);
+      const picture = applied.document.tracks
+        .flatMap((track) => track.clips)
+        .find((clip) => clip.id === prepared.clipIds.picture)!;
+      expect(parseClipMotionSequence(picture.attrs[MOTION_ATTR] as string)).toEqual({
+        sequenceId: 'ui-combo',
+        sequence,
+      });
+      expect(parseClipMotionSequence(picture.attrs[MOTION_ATTR] as string).sequenceId).toBe(
+        'ui-combo',
+      );
+    } finally {
+      await server.close();
+      if (previousBrowser === undefined) delete process.env['KATOR_CLIP_BROWSER'];
+      else process.env['KATOR_CLIP_BROWSER'] = previousBrowser;
+    }
   }, 120_000);
 });
 

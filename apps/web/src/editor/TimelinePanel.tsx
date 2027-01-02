@@ -23,6 +23,7 @@ import {
   CloseGapIcon,
   FitWidthIcon,
   CopyIcon,
+  CubeIcon,
   PasteIcon,
   RippleTrimIcon,
   EyeIcon,
@@ -94,6 +95,7 @@ import { TimelineMarkers } from './TimelineMarkers.js';
 import { planRippleTrim } from './ripple-planning.js';
 import { isDrawnShape } from './drawn-shape-planning.js';
 import { TemplateComposer, type TemplateComposerProps } from './TemplateComposer.js';
+import { MotionComposer, type MotionComposerProps } from './MotionComposer.js';
 import type { SubmitEditOptions } from './optimistic-edit.js';
 import { speakerColors } from './script-lines.js';
 import { planFades } from './look-planning.js';
@@ -165,6 +167,8 @@ export interface TimelinePanelProps {
     ((plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>) | undefined;
   /** Adds a title with a soft whoosh as one edit; the choice is hidden without it. */
   readonly onSubmitTitleWithWhoosh?: TemplateComposerProps['onSubmitWithWhoosh'];
+  /** Plans and bakes a new motion sequence at the playhead. */
+  readonly onSubmitMotionSequence?: MotionComposerProps['onSubmitMotionSequence'] | undefined;
   /** True while edits cannot be sent (no connection, another edit pending, recovery needed). */
   readonly editingDisabled?: boolean | undefined;
   /** Requests a toolbar edit (split at the playhead). */
@@ -2171,6 +2175,7 @@ export const TimelinePanel = memo(function TimelinePanel({
   onClearSelection,
   onSubmitEdit,
   onSubmitTitleWithWhoosh,
+  onSubmitMotionSequence,
   editingDisabled = false,
   onEditIntent,
   onOpenGroup,
@@ -2186,8 +2191,10 @@ export const TimelinePanel = memo(function TimelinePanel({
   const { t, tPlural } = useI18n();
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [titleComposerOpen, setTitleComposerOpen] = useState(false);
+  const [motionComposerOpen, setMotionComposerOpen] = useState(false);
   useEffect(() => {
     setTitleComposerOpen(false);
+    setMotionComposerOpen(false);
     setDropNotice(null);
   }, [project?.projectId]);
   const [snapping, setSnapping] = useState(true);
@@ -2634,6 +2641,37 @@ export const TimelinePanel = memo(function TimelinePanel({
                   onSubmitEdit={onSubmitEdit}
                   onSubmitWithWhoosh={onSubmitTitleWithWhoosh}
                   onCancel={() => setTitleComposerOpen(false)}
+                  disabled={editingDisabled}
+                />
+              ) : null}
+            </Popover>
+          ) : null}
+          {onSubmitMotionSequence ? (
+            <Popover
+              id="kator-timeline-motion-popover"
+              open={motionComposerOpen && Boolean(project)}
+              onOpenChange={setMotionComposerOpen}
+              triggerLabel={<CubeIcon size={16} />}
+              triggerClassName="kator-btn--icon"
+              triggerAriaLabel={t('timeline.addMotionAria')}
+              triggerTitle={t('timeline.addMotionTitle')}
+              triggerDisabled={!project || editingDisabled}
+              ariaLabel={t('timeline.addMotionAria')}
+              width={320}
+              side="top"
+            >
+              {project ? (
+                <MotionComposer
+                  key={project.projectId}
+                  project={project}
+                  startSeconds={
+                    project.fpsNumerator > 0
+                      ? (playheadFrameRef.current * project.fpsDenominator) / project.fpsNumerator
+                      : 0
+                  }
+                  submitLabel={t('motion.addAtPlayhead')}
+                  onSubmitMotionSequence={onSubmitMotionSequence}
+                  onCancel={() => setMotionComposerOpen(false)}
                   disabled={editingDisabled}
                 />
               ) : null}

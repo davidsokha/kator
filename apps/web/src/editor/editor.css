@@ -4451,6 +4451,100 @@
   background-color: var(--kator-surface-menu);
 }
 
+.kator-motion-composer {
+  --kator-input-bg: var(--kator-surface-elevated);
+  --kator-input-border: var(--kator-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-3);
+  min-width: 0;
+}
+
+.kator-motion-composer__note {
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-small);
+  line-height: 1.45;
+}
+
+.kator-motion-composer__moves {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-3);
+}
+
+.kator-motion-move {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding-bottom: var(--kator-space-3);
+  border-bottom: 1px solid var(--kator-border-subtle);
+  min-width: 0;
+}
+
+.kator-motion-move:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.kator-motion-move__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+}
+
+.kator-motion-move__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+}
+
+.kator-motion-move__fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  min-width: 0;
+}
+
+.kator-motion-move__fields > .kator-template-composer__field > .kator-select-root {
+  display: flex;
+  width: 100%;
+}
+
+.kator-motion-move__numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--kator-space-2);
+  min-width: 0;
+}
+
+.kator-motion-move__numbers .kator-number-input-root {
+  display: flex;
+  width: 100%;
+}
+
+.kator-motion-move__numbers .kator-number-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kator-motion-move__numbers .kator-number-input__control {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.kator-motion-composer__add {
+  align-self: flex-start;
+}
+
+.kator-motion-composer__summary {
+  min-height: 1.2em;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-small);
+}
+
 .kator-chat-context-pill {
   align-self: flex-start;
   max-width: calc(100% - 2 * var(--kator-space-3));

@@ -567,7 +567,7 @@ export class ProjectManager {
     faultInjection?: CrashFaultStage,
   ): Promise<AppliedMutationResult> {
     return this.runSerialized(async () => {
-      const { metadata: baseMetadata, filmHtml, document } = this.readState();
+      const { metadata: baseMetadata, filmHtml } = this.readState();
       this.assertReconciled(baseMetadata.projectId);
 
       let validatedRequest: EditRequest;
@@ -597,12 +597,15 @@ export class ProjectManager {
         return { ...cached, deduplicated: true };
       }
 
-      const metadata = await this.withMotionClips(
+      const commands = this.reuseLibraryMusic(
         baseMetadata,
-        validatedRequest.commands,
-        document,
+        this.reuseLibrarySounds(baseMetadata, validatedRequest.commands),
       );
-      const compiled = this.compileWithServerErrors(filmHtml, metadata, validatedRequest);
+      const metadata = await this.proposalMetadata(baseMetadata, { commands });
+      const compiled = this.compileWithServerErrors(filmHtml, metadata, {
+        ...validatedRequest,
+        commands,
+      });
       return this.commitRevision({
         metadata,
         nextFilmHtml: compiled.nextHtml,
@@ -915,6 +918,79 @@ export class ProjectManager {
       assetId: 'generated-' + hash,
       aliasPath: 'assets/originals/generated-' + hash + '.wav',
     };
+  }
+
+  /**
+   * Registers the baked picture and library sounds a prepared motion edit references, without
+   * touching the composition, so the editor can show the edit at once before submitting it as one
+   * revision-checked command batch. Nothing is written when every asset is already registered.
+   */
+  async registerMotionSequenceMedia(input: {
+    readonly requestId: string;
+    readonly baseRevision: string;
+    readonly commands: readonly EditCommand[];
+  }): Promise<{
+    readonly result: AppliedMutationResult | null;
+    readonly commands: readonly EditCommand[];
+    readonly importedIds: readonly string[];
+    readonly existingIds: readonly string[];
+    readonly relinkedIds: readonly string[];
+  }> {
+    return this.runSerialized(async () => {
+      const { metadata: baseMetadata, filmHtml } = this.readState();
+      this.assertReconciled(baseMetadata.projectId);
+      if (input.baseRevision !== baseMetadata.activeRevision) {
+        throw new ServerOperationError(
+          'STALE_REVISION',
+          `The project is at ${baseMetadata.activeRevision}, not ${input.baseRevision}`,
+          409,
+        );
+      }
+      const commands = this.reuseLibraryMusic(
+        baseMetadata,
+        this.reuseLibrarySounds(baseMetadata, input.commands),
+      );
+      const mediaIds = [
+        ...new Set(
+          commands.flatMap((command) => (command.kind === 'insertClip' ? [command.mediaId] : [])),
+        ),
+      ];
+      const existingIds = mediaIds.filter((mediaId) =>
+        baseMetadata.assets.some((asset) => asset.assetId === mediaId),
+      );
+      const metadata = await this.proposalMetadata(baseMetadata, { commands });
+      const added = metadata.assets
+        .slice(baseMetadata.assets.length)
+        .map((asset) => asset.assetId)
+        .filter((assetId) => mediaIds.includes(assetId));
+      if (added.length === 0) {
+        return {
+          result: null,
+          commands,
+          importedIds: [],
+          existingIds,
+          relinkedIds: [],
+        };
+      }
+      const result = this.commitRevision({
+        metadata,
+        nextFilmHtml: filmHtml,
+        shotFiles: {},
+        operationType: 'media_import',
+        authorKind: 'human',
+        sourceId: input.requestId,
+        requestId: input.requestId,
+        payloadHash: sha256Hex(canonicalJson(['motion-media', baseMetadata.activeRevision, added])),
+        summary: `Registered ${String(added.length)} motion media asset(s)`,
+      });
+      return {
+        result,
+        commands,
+        importedIds: added,
+        existingIds,
+        relinkedIds: [],
+      };
+    });
   }
 
   /**

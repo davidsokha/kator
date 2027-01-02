@@ -60,6 +60,7 @@ import { Rectangle } from '@phosphor-icons/react/dist/ssr/Rectangle';
 import { Shapes } from '@phosphor-icons/react/dist/ssr/Shapes';
 import { Stack } from '@phosphor-icons/react/dist/ssr/Stack';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
+import { ArrowDown } from '@phosphor-icons/react/dist/ssr/ArrowDown';
 import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
 import { ArrowUUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUUpRight';
 import { ArrowCounterClockwise } from '@phosphor-icons/react/dist/ssr/ArrowCounterClockwise';
@@ -957,6 +958,18 @@ export function ResetIcon({ size = 16, className, style }: IconProps) {
 export function ArrowUpIcon({ size = 16, className, style }: IconProps) {
   return (
     <ArrowUp
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function ArrowDownIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowDown
       size={size}
       weight={ICON_WEIGHT}
       className={className}
