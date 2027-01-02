@@ -33,6 +33,12 @@ const ROUNDING_SECONDS = 0.002;
 const MAX_SLIP_FRAMES = 2;
 /** Letters below this, in % of the stage's short side, cannot be read on a phone. */
 const MIN_TEXT_SIZE = 3;
+/** Headlines are at least this large; labels and chapter names may keep one place. */
+const MIN_HEADLINE_SIZE = 9;
+/** Headlines this near each other, in % of the stage, are in the same place. */
+const SAME_PLACE = 5;
+/** As many shots with their headline in one place look like a template. */
+const MAX_IN_ONE_PLACE = 2;
 /** Picture sizes are rounded to even pixels. */
 const EDGE_TOLERANCE_PIXELS = 2;
 
@@ -481,6 +487,54 @@ function mixedFonts(shown: readonly Shown[], propsOf: PropsOf): string | null {
 }
 
 /**
+ * Headlines over different shots that all but always sit in one place. Words that follow each other
+ * over one shot belong together, and so do labels.
+ */
+function headlinesInOnePlace(
+  document: ParsedFilmDocument,
+  shown: readonly Shown[],
+  propsOf: PropsOf,
+): readonly Shown[] {
+  const grouped = new Set(
+    [...filmGroups(document).values()].flatMap((group) =>
+      group.tracks.flatMap((track) => track.clips.map((clip) => clip.id)),
+    ),
+  );
+  const shots = new Map<
+    string,
+    { readonly title: Shown; readonly x: number; readonly y: number }
+  >();
+  for (const title of shown) {
+    const { clip, start, end } = title;
+    if (clip.attrs['data-kator-template'] !== 'free_text') continue;
+    if (grouped.has(clip.id) || hasMotion(clipKeyframes(clip))) continue;
+    const { size, x, y } = propsOf(clip) ?? {};
+    if (typeof size !== 'number' || size < MIN_HEADLINE_SIZE) continue;
+    const middle = (start + end) / 2;
+    const shot = shown.findLast(
+      (item) => isFootage(item) && item.start <= middle && item.end > middle,
+    );
+    if (!shot || shots.has(shot.clip.id)) continue;
+    shots.set(shot.clip.id, {
+      title,
+      x: typeof x === 'number' ? x : 50,
+      y: typeof y === 'number' ? y : 50,
+    });
+  }
+  const headlines = [...shots.values()];
+  const together = headlines
+    .map((a) =>
+      headlines.filter(
+        (b) => Math.abs(a.x - b.x) <= SAME_PLACE && Math.abs(a.y - b.y) <= SAME_PLACE,
+      ),
+    )
+    .reduce<typeof headlines>((most, some) => (some.length > most.length ? some : most), []);
+  return together.length > MAX_IN_ONE_PLACE && together.length >= headlines.length * 0.75
+    ? together.map(({ title }) => title)
+    : [];
+}
+
+/**
  * What an edit made worse in a way its author may not have meant. Never blocks the edit: the agent
  * is told, and Auto edit leaves it for the user. What was already so before the edit is not named.
  */
@@ -614,6 +668,19 @@ export function lintEdit(
           severity: 'warning',
         });
       }
+    }
+
+    const alike = headlinesInOnePlace(after, shownAfter, propsOf.after);
+    if (
+      alike[0] &&
+      alike.length > headlinesInOnePlace(before, shownBefore, propsOf.before).length
+    ) {
+      warnings.push({
+        code: 'TITLES_IN_ONE_PLACE',
+        clipId: alike[0].clip.id,
+        message: `The headlines of ${String(alike.length)} shots, at ${alike.map(({ start }) => `${start.toFixed(2)}s`).join(', ')}, sit in the same place; move some to where their own shot leaves room, unless the user asked for one place`,
+        severity: 'warning',
+      });
     }
 
     const unsafeBefore = new Set(

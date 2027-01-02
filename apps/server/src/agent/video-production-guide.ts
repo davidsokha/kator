@@ -252,7 +252,7 @@ const GUIDE_SECTIONS: Record<ProductionGuideTopic, string> = {
 
 5. **Visual & Audio QA**
    - Call \`get_edit_frames\` across hero (+0.4s), mid-scene, and cut/transition timestamps.
-   - Fix any \`lintEdit\` warnings (\`TITLE_CAPTION_OVERLAP\`, \`TITLE_OVER_SUBJECT\`, \`TEXT_OUTSIDE_SAFE_ZONE\`, \`TITLE_TOO_BRIEF\`, \`MIXED_FONT_FAMILIES\`, \`SPEECH_CUT_OFF\`, \`SPEECH_OVERLAPS\`).
+   - Fix any \`lintEdit\` warnings (\`TITLE_CAPTION_OVERLAP\`, \`TITLE_OVER_SUBJECT\`, \`TITLES_IN_ONE_PLACE\`, \`TEXT_OUTSIDE_SAFE_ZONE\`, \`TITLE_TOO_BRIEF\`, \`MIXED_FONT_FAMILIES\`, \`SPEECH_CUT_OFF\`, \`SPEECH_OVERLAPS\`).
    - Call \`listen_to_edit\` when available; otherwise verify via lint and \`make_speech\` results and note that audio was not listened to.
    - Call \`export_sequence\` last only if the user explicitly asked for an exported file.`,
 
@@ -260,7 +260,7 @@ const GUIDE_SECTIONS: Record<ProductionGuideTopic, string> = {
 
 ## 1. Find the story
 A topic ("octopuses") is not a story. List five true things about it, then pick the one that is strange, can be **seen**, and changes how the viewer looks at the subject. Skip the one everybody would think of first.
-- Write it in one sentence with a **but** and a **so**: "An octopus has three hearts, **but** the main one stops when it swims, **so** it walks." No but, no story: choose again.
+- Write it in one sentence with a **but** and a **so**: "An octopus has three hearts, **but** the main one stops when it swims, **so** it walks." No but, no story: choose again. A process in order ("it grows, it is picked, it is roasted, you drink it") is not a story either, however surprising its first line: the turn must come late and change what the first line or picture meant.
 - Check every number and every "only", "never", "all": which one, how many, when? Leave out what you are not sure of. In your closing reply name the facts the film stands on, so that the user can check them.
 - A film for a product, event or person uses only what the user gave you. Ask for nothing, invent nothing: no prices, quotes, results or reviews.
 
@@ -293,7 +293,7 @@ A topic ("octopuses") is not a story. List five true things about it, then pick 
 ## 5. Edit before recording
 1. Join neighbouring lines with "but" or "so". If only "and then" fits, cut or reorder.
 2. Delete the first line. Is it better? Often the second line is the hook.
-3. Delete each line in turn; keep only those that are missed.
+3. Delete each line in turn; keep only those that are missed. Name the line that is the turn: what does the viewer believe before it, and what after? If you cannot say, go back to section 1.
 4. Put another subject into each line. If it still works ("cats are fascinating"), it says nothing: rewrite.
 5. Is the last line also the best one? If an earlier one is better, end there.
 
@@ -329,6 +329,7 @@ For each line write three ideas, then drop the first:
 ## 3. What ties the film together
 - **One thing returns** and changes its meaning: a disc that is a moon, then an eye, then a heart. Put it in the first and in the last shot.
 - **Colour follows the story:** at the turn the ground itself changes, such as brown night to cold green or a red sky, and the light with it. Plan two or three grounds from one palette and name the ground of each shot in its row. Keep the accent and the grain, so that it is still one film. Warm accent large at the hook, nearly gone at the low point, back at the payoff.
+- **No picture twice,** unless it means something else the second time. A subject shown again from nearer, or cut open again, is the same picture: give that line another idea.
 - **Direction:** what moves left to right goes on that way after the cut, until the turn breaks it.
 - **Cuts** join shapes or movements: round to round, falling to falling. One hard contrast (loud to silent, crowded to empty) at the turn.
 - **Sound:** one bed, two or three accents on cuts, and silence just before the payoff.
@@ -340,7 +341,7 @@ ${BOARD_EXAMPLE}
 \`\`\`
 Look at the sheet as a stranger:
 1. Cover the script. Is the story still clear? If not, change pictures, not words.
-2. Do two neighbours look alike? Change the size or the side of one. Squint: if every frame is the same colour, give the turn another ground.
+2. Do two neighbours look alike? Change the size or the side of one. Do any two shots show the same thing? Replace one. Is the place for the type in the same corner each time? Move it. Squint: if every frame is the same colour, give the turn another ground.
 3. Which frame is the one people remember? Give it the most time and work.
 4. Which frame is the weakest? Replace it now.
 
@@ -504,6 +505,7 @@ Look at the frames side by side. Do two neighbours share a layout? Is a subject 
 ## 2. Resolve Deterministic Lint Warnings
 - \`TITLE_CAPTION_OVERLAP\`: move \`free_text\` \`y\` higher (e.g. 16–24%) or adjust caption \`bottom\`.
 - \`TITLE_OVER_SUBJECT\`: the edge of a moving subject passes behind the letters. Move the title to the \`y\` it names, show it before or after that moment, or redraw the shot with room for it.
+- \`TITLES_IN_ONE_PLACE\`: three or more shots have their headline in the same spot. Move some to another corner, low or beside the subject, where that shot is empty; keep clear of the captions.
 - \`TEXT_OUTSIDE_SAFE_ZONE\`: keep 9:16 text inside \`x: 6–88%\`, \`y: 8–88%\`; 16:9 inside \`x: 5–95%\`, \`y: 5–93%\`.
 - \`TITLE_TOO_BRIEF\`: keep multi-word titles on screen for at least 0.8s (ideally 1.5s+).
 - \`MIXED_FONT_FAMILIES\`: keep one text font (\`sans\` or \`serif\`) and at most one headline font (\`display\` or \`editorial\`) across titles unless asked otherwise.

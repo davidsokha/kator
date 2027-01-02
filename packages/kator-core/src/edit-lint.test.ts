@@ -304,6 +304,41 @@ describe('title and caption quality checks', () => {
     ).not.toContainEqual(['TITLE_CAPTION_OVERLAP', 't1']);
   });
 
+  it('warns when the headlines of three shots or more sit in one place', () => {
+    const shots = [0, 5, 10, 15].map((at) => clip(`v${String(at)}`, at, 5, '', 'tall')).join('');
+    const footage = `<section id="v1">${shots}</section>`;
+    const before = stageFilm(1080, 1920, footage);
+    const put = (...starts: number[]) =>
+      stageFilm(
+        1080,
+        1920,
+        `${footage}<section id="t1">${starts.map((at, n) => titleClip(`t${String(n)}`, at, 1)).join('')}</section>`,
+      );
+    const at = (...places: [x: number, y: number, size?: number][]) =>
+      Object.fromEntries(
+        places.map(([x, y, size = 15], n) => [
+          `t${String(n)}`,
+          { text: 'Words', x, y, size, font: 'sans' },
+        ]),
+      );
+    const named = (
+      after: ReturnType<typeof stageFilm>,
+      props: ReturnType<typeof at>,
+      old = before,
+    ) => codes(old, after, props, props).filter(([code]) => code === 'TITLES_IN_ONE_PLACE');
+    const all = put(1, 6, 11, 16);
+    // The places of a real film, whose guide had asked for different ones.
+    const corner = at([8, 15.8], [8, 16], [7.5, 15.2], [8, 16.3]);
+    expect(named(all, corner)).toEqual([['TITLES_IN_ONE_PLACE', 't0']]);
+    expect(named(all, corner, all)).toEqual([]);
+
+    expect(named(all, at([8, 16], [8, 70], [8, 16], [50, 40]))).toEqual([]);
+    expect(named(put(1, 6), at([8, 16], [8, 16]))).toEqual([]);
+    // Labels may keep their place, and so may words that follow each other over one shot.
+    expect(named(all, at([8, 82, 6], [8, 82, 6], [8, 82, 6], [8, 82, 6]))).toEqual([]);
+    expect(named(put(0, 1, 2, 3), corner)).toEqual([]);
+  });
+
   it('warns when text is placed outside vertical 9:16 or horizontal 16:9 safe zones', () => {
     const beforeTall = stageFilm(
       1080,
