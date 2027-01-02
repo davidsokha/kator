@@ -39,7 +39,7 @@ Direct first: a short prompt is a topic, not a brief. What the user asked for al
 7. Two layers: mark the subject of each shot with layer "subject" (topic "svg_scene"). make_clip then returns mediaId (background) and subjectMediaId (the subject alone, see-through): insert both at the same time, the background on v1 and the subject on a video track above, so that the user can change either one alone. Leave a shot whole only when its subject fills the frame, such as a macro.
    Time: default to 20–25s in 5–6 shots of uneven length. A frame takes up to ~0.7s in two layers, ~0.5s whole, ~1s or more when sculpted: sculpt at most 8s in all, preview freely and re-render at most 1 clip. Order a clip once its preview is right, write the next shot while it draws, collect all by jobId last.
 8. Transition-tail rule: most cuts are hard cuts. For a transition of T seconds render the outgoing clip (beat + T) seconds long, still moving, and insert it with sourceOut = beat.
-9. Assembly: as soon as the last clip is made, stage footage and narration (setClipAudio duckOthers: 25) with propose_revision, mode: "replace", so that a turn cut short still leaves a film; then sounds, titles, setCaptions (always with narration) and transitions (mode: "add"). Titles are native free_text in the chosen pairing, on 2–4 key shots only, placed where that shot leaves room, never in the same spot every time and never repeating the caption.
+9. Assembly: as soon as the last clip is made, stage footage and narration (setClipAudio duckOthers: 50) with propose_revision, mode: "replace", so that a turn cut short still leaves a film; then sounds, titles, setCaptions (always with narration) and transitions (mode: "add"). Titles are native free_text in the chosen pairing, on 2–4 key shots only, placed where that shot leaves room, never in the same spot every time and never repeating the caption.
 10. QA: get_edit_frames on the hook, each shot and each transition; fix lint and anything weak. The picture has no holes: each scene lasts until the next one starts (TIMELINE_GAP). Pauses in narration, titles or sounds are normal. Call listen_to_edit if available, otherwise say you did not listen. Call export_sequence last only if the user asked for an MP4.
 More: get_production_guide({ topic }) also has voice timing, QA and preset recipes.`;
 
@@ -247,7 +247,7 @@ const GUIDE_SECTIONS: Record<ProductionGuideTopic, string> = {
    - Paste the same palette variables and \`kit.scene\` look into every page, so the shots belong to one film.
 
 4. **Two-Pass Assembly**
-   - **Pass 1 (\`propose_revision\`, \`mode: "replace"\`):** stage \`setStage\`, visual tracks (\`V1\`/\`V2\`), and narration track (\`A1\`, each clip with \`setClipAudio\`: \`volume: 100, duckOthers: 25\`). Do it as soon as the last clip is made, so that a turn cut short still leaves a film.
+   - **Pass 1 (\`propose_revision\`, \`mode: "replace"\`):** stage \`setStage\`, visual tracks (\`V1\`/\`V2\`), and narration track (\`A1\`, each clip with \`setClipAudio\`: \`volume: 100, duckOthers: 50\`). Do it as soon as the last clip is made, so that a turn cut short still leaves a film.
    - **Pass 2 (\`propose_revision\`, \`mode: "add"\`):** add subtle SFX/ambient bed (\`A2\`), native \`free_text\` titles (one pairing, high contrast, non-redundant with captions), \`setCaptions\` with every narrated line (many people watch without sound; leave them out only when the user or the preset wants none), and \`setTransition\`.
 
 5. **Visual & Audio QA**
@@ -357,6 +357,7 @@ Then draw each shot properly, keeping its composition.`,
 ## 1. What makes a frame look expensive
 - **Crop.** Let the subject break the frame. A part, large, beats the whole, small. Whole animals, people and objects drawn in simple shapes read as clip art: use a silhouette against light, a macro detail or a texture instead.
 - **One light.** Decide where it comes from. Most of the frame is dark or quiet; one area is bright. Rim light on edges, falloff on forms, glow behind.
+- **Soft light.** Light, mist, smoke and aurora have no outline. A glow is a radialGradient that fades in steps (opacity .5, .28 at .25, .11 at .5, .03 at .75, 0 at 1), never a flat ellipse with a small blur: that shows as a disc. A curtain of light fades out at its top, its foot and both ends.
 - **Depth.** At least three layers: blurred foreground, sharp subject, soft background.
 - **Texture.** feTurbulence with feDiffuseLighting makes skin, rock, paper, cloth or water; kit.finish adds grain and vignette. No flat fills, no outlines around everything.
 - **Restraint.** Empty space on purpose. Remove anything that is only decoration: rings, sparkles, random dots, badges, glow on everything.
@@ -482,7 +483,7 @@ Layers are larger than the stage, so that the camera never shows their edge.
 - Call \`make_speech\` first with all narration lines in one batch.
 - Each line returns \`mediaId\`, \`seconds\`, and \`sourceOutTicks\`.
 - Place all narration on one dedicated speech track (e.g. \`a1\`) with **at least 0.25s** breathing room between lines.
-- Set \`duckOthers: 25\` on speech clips via \`setClipAudio\`: while they play, music and effects go down to 25% of their level. It is a number from 0 to 100, or null for none; \`true\` is refused.
+- Set \`duckOthers: 50\` on speech clips via \`setClipAudio\`: while they play, music and effects go down to half their level. It is a number from 0 to 100, or null for none; \`true\` is refused.
 
 ## 2. Transition-Tail Rule (Prevents Narration Drift)
 When \`setTransition\` adds a transition of length \`T\` seconds (e.g. \`0.5s\`) at a cut, Kator borrows spare footage from the outgoing clip's tail and incoming clip's head. If there is no spare handle, Kator shifts everything after the cut earlier—which can cause later narration clips to collide or get trimmed.
@@ -491,6 +492,7 @@ When \`setTransition\` adds a transition of length \`T\` seconds (e.g. \`0.5s\`)
 - Keep background and subject animation moving during the extra \`T\` seconds so the dissolve stays fluid and the timeline never shifts.
 
 ## 3. Sound Bed & SFX Discipline
+- Speech and the music of \`list_music_tracks\` are equally loud as they come. Keep speech at \`volume: 100\` and music at 30–40 under it.
 - Use \`list_sound_effects\` for subtle transitions (soft whoosh, chime, ambient room tone) on a separate audio track (\`a2\`) at low volume (\`setClipAudio\` \`volume: 15–30\`; it is a percentage).
 - Never stack multiple speech clips overlapping on two tracks (\`SPEECH_OVERLAPS\`) or trim more than 0.15s of spoken audio (\`SPEECH_CUT_OFF\`).`,
 
