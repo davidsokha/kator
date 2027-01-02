@@ -5,8 +5,6 @@ import { isSoundEffectId } from '@kator/contracts';
 import {
   createRationalTime,
   formatMediaFragmentSeconds,
-  layoutTemplate,
-  normalizeTemplateProps,
   parseTemplateShot,
   planMotionSequence,
   rationalTimeToSeconds,
@@ -22,21 +20,9 @@ import { probeFileForImport } from '../media-import.js';
 import { MediaProxyManager } from '../media-proxy.js';
 import { keepSoundEffect } from '../sound-effects.js';
 import { MotionSequenceBaker, type MotionRendererInfo } from './motion-sequence-bake.js';
+import { HUD_ACTIVE_COLOR, layoutMotionHud } from './motion-sequence-hud.js';
 
-/** HUD styling used by the isolated reel fixture. Kept here so the visual clearance box is known. */
-const HUD_RAW_PROPS = {
-  size: 4.8,
-  x: 5.5,
-  y: 31,
-  align: 'left',
-  font: 'sans',
-  weight: 'bold',
-  letterSpacing: 0,
-  lineHeight: 185,
-  shadow: false,
-} as const;
-const HUD_BASE_COLOR = '7F8A99';
-export const HUD_ACTIVE_COLOR = '00E5A0';
+export { HUD_ACTIVE_COLOR };
 const HUD_SOLID_KEYFRAMES = JSON.stringify([{ atMs: 0, opacity: 100 }]);
 
 function escapeAttr(value: string): string {
@@ -53,31 +39,6 @@ function attribute(name: string, value: string): string {
 
 function secondsText(time: ReturnType<typeof createRationalTime>): string {
   return formatMediaFragmentSeconds(time);
-}
-
-function hudProps(text: string, color: string, y: number): TemplateProps {
-  return normalizeTemplateProps('free_text', 1, {
-    ...HUD_RAW_PROPS,
-    text,
-    color,
-    y,
-  });
-}
-
-function activeYForBaseline(
-  label: string,
-  targetBaseline: number,
-  fontSize: number,
-  stage: { readonly width: number; readonly height: number },
-): number {
-  const guess = ((targetBaseline - fontSize * 0.36) / stage.height) * 100;
-  for (let step = -400; step <= 400; step += 1) {
-    const y = guess + step * 0.01;
-    const props = hudProps(label, HUD_ACTIVE_COLOR, y);
-    const layout = layoutTemplate('free_text', props, stage);
-    if (layout.free?.lines[0]?.baseline === targetBaseline) return y;
-  }
-  return guess;
 }
 
 export interface MotionReelFixtureInput {
@@ -123,16 +84,8 @@ export async function exportMotionReelFixture(
     timebase.rateDenominator,
   );
   const durationSec = rationalTimeToSeconds(duration);
-  const hudTexts = plan.steps.map(
-    (step, index) => `${String(index + 1)} ${step.label.toUpperCase()}`,
-  );
-  const baseProps = hudProps(hudTexts.join('\n'), HUD_BASE_COLOR, HUD_RAW_PROPS.y);
-  const baseLayout = layoutTemplate('free_text', baseProps, stage).free;
-  if (!baseLayout || baseLayout.lines.length !== plan.steps.length) {
-    throw new Error('The HUD fixture text did not lay out one line per move');
-  }
-  const hudBaselines = baseLayout.lines.map((line) => line.baseline);
-  const hudBox = baseLayout.box;
+  const hud = layoutMotionHud(plan, stage);
+  const { baseProps, hudBaselines, hudBox } = hud;
 
   fs.mkdirSync(mediaDir, { recursive: true });
   const baker = new MotionSequenceBaker(browser);
@@ -185,9 +138,7 @@ export async function exportMotionReelFixture(
 
   const activeClips: string[] = [];
   for (const span of plan.hud) {
-    const label = hudTexts[span.stepIndex]!;
-    const y = activeYForBaseline(label, hudBaselines[span.stepIndex]!, baseLayout.size, stage);
-    const props = hudProps(label, HUD_ACTIVE_COLOR, y);
+    const props = hud.activeProps[span.stepIndex]!;
     const shotPath = `shots/hud-active-${String(span.stepIndex)}.html`;
     addShot(shotPath, props);
     const at = createRationalTime(

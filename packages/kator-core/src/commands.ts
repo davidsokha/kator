@@ -57,6 +57,12 @@ import {
 } from './groups.js';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
+  MOTION_ATTR,
+  planMotionSequence,
+  serializeClipMotionSequence,
+  validateClipMotionSequence,
+} from './motion-sequence.js';
+import {
   DEFAULT_LOOK,
   DUCK_ATTR,
   BLEND_ATTR,
@@ -304,7 +310,7 @@ export function validateEditCommand(raw: unknown): EditCommand {
       raw,
       ['kind', 'clipId', 'mediaId', 'trackId', 'at', 'sourceIn', 'sourceOut'],
       'insertClip command',
-      ['linkId', 'embeddedAudio'],
+      ['linkId', 'embeddedAudio', 'motion'],
     );
     const clipId = assertSafeIdentifier(raw['clipId'], 'insertClip.clipId');
     const mediaId = assertBoundedToken(raw['mediaId'], 'insertClip.mediaId');
@@ -337,6 +343,7 @@ export function validateEditCommand(raw: unknown): EditCommand {
         ? {}
         : { linkId: assertSafeIdentifier(raw['linkId'], 'insertClip.linkId') }),
       ...(embeddedAudio === false ? { embeddedAudio } : {}),
+      ...(raw['motion'] === undefined ? {} : { motion: validateClipMotionSequence(raw['motion']) }),
     };
   }
   if (kind === 'trim') {
@@ -1488,6 +1495,12 @@ function applySingleCommand(
     const trackKind = inferTrackKind(track.id, track.clips[0]?.tag);
     // A video on an audio track plays only its sound.
     const soundOnly = kind === 'video' && trackKind === 'audio';
+    if (cmd.motion && (kind !== 'video' || trackKind !== 'video')) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'A motion sequence picture must be a video clip on a video track',
+      );
+    }
     if (!soundOnly && (kind === 'audio' ? 'audio' : 'video') !== trackKind)
       throw new CoreValidationError(
         'UNSUPPORTED_MUTATION',
@@ -1499,6 +1512,8 @@ function applySingleCommand(
         'UNSUPPORTED_MUTATION',
         'Only a video clip has its own sound to turn off',
       );
+    const motion = cmd.motion ? validateClipMotionSequence(cmd.motion) : null;
+    if (motion) planMotionSequence(motion.sequence, metadata.defaultTimebase);
     track.clips.push({
       id: cmd.clipId,
       tag,
@@ -1511,6 +1526,7 @@ function applySingleCommand(
       attrs: {
         ...(cmd.linkId ? { [LINK_ATTR]: cmd.linkId } : {}),
         ...(cmd.embeddedAudio === false ? { [EMBEDDED_AUDIO_ATTR]: 'off' } : {}),
+        ...(motion ? { [MOTION_ATTR]: serializeClipMotionSequence(motion) } : {}),
       },
     });
     affected.add(cmd.clipId);

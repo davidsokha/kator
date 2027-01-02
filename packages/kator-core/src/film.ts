@@ -1,5 +1,6 @@
 import type { RationalTime, TimelineMarker } from '@kator/contracts';
 import { MARKERS_ATTR, parseMarkers, serializeMarkers } from './markers.js';
+import { MAX_MOTION_SEQUENCES, MOTION_ATTR, parseClipMotionSequence } from './motion-sequence.js';
 import {
   CoreValidationError,
   addRationalTime,
@@ -226,6 +227,7 @@ export function parseFilmComposition(
   const tracks: ParsedTrack[] = [];
   const seenTrackIds = new Set<string>();
   const seenClipIds = new Set<string>();
+  const seenMotionIds = new Set<string>();
   const groups = new Map<string, ParsedTrack[]>();
 
   SECTION_OPEN_RE.lastIndex = 0;
@@ -290,6 +292,23 @@ export function parseFilmComposition(
 
       const atRaw = typeof clipAttrs['at'] === 'string' ? clipAttrs['at'] : '0';
       const at = reconstructRationalSeconds(atRaw, timebase, `${clipId}.at`);
+      const motionRaw = clipAttrs[MOTION_ATTR];
+      if (motionRaw !== undefined) {
+        const motion = parseClipMotionSequence(motionRaw);
+        if (seenMotionIds.has(motion.sequenceId)) {
+          throw new CoreValidationError(
+            'UNSUPPORTED_MUTATION',
+            `Duplicate motion sequence id "${motion.sequenceId}" in film.html`,
+          );
+        }
+        seenMotionIds.add(motion.sequenceId);
+        if (seenMotionIds.size > MAX_MOTION_SEQUENCES) {
+          throw new CoreValidationError(
+            'UNSUPPORTED_MUTATION',
+            `film.html holds more than ${String(MAX_MOTION_SEQUENCES)} motion sequences`,
+          );
+        }
+      }
       const speed = clipSpeed({ attrs: clipAttrs });
       const savedDuration = clipAttrs[SPEED_DURATION_ATTR];
       let timelineDuration: RationalTime | undefined;

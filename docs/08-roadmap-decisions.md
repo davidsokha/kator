@@ -28,11 +28,11 @@ Owner-selected flagship launch workflows: Short-Drama → Khmer Reel and Informa
 
 Advanced color grading, native NLE, native playback/compositing engines, mobile editor, marketplace, cloud sync and AI footage generation are not committed roadmap items. Evaluate individually. Do not add features simply for parity with upstream or a conventional NLE.
 
-**Depth presets (proposed, post-Phase 0).** Start with perspective tilt using shared preview and export geometry. Card entrances and title flips follow parity evidence. In parallel, build one isolated [baked mannequin motion sequence](adr-p1-motion-sequence.md) to verify shared timing for motion, HUD and sound. Gate 6 closure is independent of this work. User model import is deferred and a full 3D editor is outside the roadmap. See [ADR-P1-3D](adr-p1-3d-presets.md).
+**Depth presets (proposed, post-Phase 0).** Start with perspective tilt using shared preview and export geometry. Card entrances and title flips follow parity evidence. In parallel, build one isolated [baked mannequin motion sequence](adr-p1-motion-sequence.md) to verify shared timing for motion, HUD and sound; its study evidence is recorded and its first agent-tool editor integration is implemented. Gate 6 closure is independent of this work. User model import is deferred and a full 3D editor is outside the roadmap. See [ADR-P1-3D](adr-p1-3d-presets.md).
 
 ## Decision register
 
-[ADR-P1-MOTION — Baked mannequin motion sequences](adr-p1-motion-sequence.md) authorizes an isolated implementation in parallel with Gate 6. Editor integration depends on the study evidence.
+[ADR-P1-MOTION - Baked mannequin motion sequences](adr-p1-motion-sequence.md) authorizes the isolated implementation in parallel with Gate 6. Study evidence is recorded; the first editor integration uses the `make_motion_sequence` agent tool, canonical `data-kator-motion` records in `film.html`, native HUD/sound clips and staged review. Manual timeline editing remains pending.
 
 [ADR-P1-3D — Declarative depth presets](adr-p1-3d-presets.md) is proposed. Revisit when parity checks identify a renderer limitation or a validated editing workflow requires actual 3D.
 
