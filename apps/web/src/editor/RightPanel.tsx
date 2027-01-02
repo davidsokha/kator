@@ -42,6 +42,7 @@ import type { WorkspaceDraft } from './clip-draft.js';
 import { StageSettings } from './StageSettings.js';
 import { TransitionSection } from './TransitionSection.js';
 import { TemplateComposer } from './TemplateComposer.js';
+import { MotionComposer, type MotionComposerProps } from './MotionComposer.js';
 import type { SubmitEditOptions } from './optimistic-edit.js';
 import { DrawnShapeSection } from './DrawnShapeSection.js';
 import { isDrawnShape } from './drawn-shape-planning.js';
@@ -77,6 +78,8 @@ export interface RightPanelProps {
   /** Saves a project-level edit, such as the stage size, through the timeline's edit path. */
   readonly onSubmitEdit?:
     ((plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>) | undefined;
+  /** Plans and bakes an edited motion sequence through the same revision-checked path. */
+  readonly onSubmitMotionSequence?: MotionComposerProps['onSubmitMotionSequence'] | undefined;
   /** Requests an edit of the selection as a whole, such as grouping it. */
   readonly onEditIntent?: ((intent: EditIntent) => void) | undefined;
   readonly onOpenGroup?: ((groupId: string) => void) | undefined;
@@ -123,6 +126,7 @@ const InspectorBody = memo(function InspectorBody({
   mediaSelection,
   timelineSelection,
   onSubmitEdit,
+  onSubmitMotionSequence,
   onDraft,
   onEditIntent,
   onOpenGroup,
@@ -136,6 +140,7 @@ const InspectorBody = memo(function InspectorBody({
   | 'mediaSelection'
   | 'timelineSelection'
   | 'onSubmitEdit'
+  | 'onSubmitMotionSequence'
   | 'onDraft'
   | 'onEditIntent'
   | 'onOpenGroup'
@@ -280,6 +285,22 @@ const InspectorBody = memo(function InspectorBody({
             ) : null}
           </div>
         </div>
+
+        {clip.motion && onSubmitMotionSequence ? (
+          <InspectorSection title={t('right.motionSection')}>
+            <MotionComposer
+              key={`motion-${project.projectId}:${clip.id}`}
+              project={project}
+              initialSequenceId={clip.motion.sequenceId}
+              initialMoves={clip.motion.sequence.moves}
+              startSeconds={clipStartSec}
+              trackId={clip.trackId}
+              submitLabel={t('right.updateMotion')}
+              onSubmitMotionSequence={onSubmitMotionSequence}
+              disabled={Boolean(editingDisabled) || clip.locked}
+            />
+          </InspectorSection>
+        ) : null}
 
         {editable ? (
           <ClipInspector
@@ -502,6 +523,7 @@ export const RightPanel = memo(function RightPanel({
   scriptTable,
   onScriptTableChange,
   onSubmitEdit,
+  onSubmitMotionSequence,
   onDraft,
   onEditIntent,
   onOpenGroup,
@@ -557,6 +579,7 @@ export const RightPanel = memo(function RightPanel({
           mediaSelection={mediaSelection}
           timelineSelection={timelineSelection}
           onSubmitEdit={onSubmitEdit}
+          onSubmitMotionSequence={onSubmitMotionSequence}
           onDraft={onDraft}
           onEditIntent={onEditIntent}
           onOpenGroup={onOpenGroup}

@@ -1,6 +1,6 @@
 # ADR-P1-MOTION — Baked mannequin motion sequences
 
-**Status:** Owner approved implementation in parallel with Gate 6 on 2027-01-01. Initial scope was one isolated vertical slice; the first agent-tool editor integration is implemented. Manual timeline editing remains pending.
+**Status:** Owner approved implementation in parallel with Gate 6 on 2027-01-01. Initial scope was one isolated vertical slice; the agent-tool and manual timeline/Inspector editor integrations are implemented.
 
 ## Decision
 
@@ -33,4 +33,4 @@ Provisional study limits for a 1080x1920, 30 fps bake of up to 150 frames on thi
 - sampled process-tree working set at most 2 GB;
 - cached playback meets the existing playback target, with no added idle or startup cost when a project has no motion clip.
 
-The initial diagnostic predates these limits and is a baseline, not a pass/fail result. Repeat bakes met the limits, and the [study evidence](evidence/motion-sequence-windows-amd-diagnostic-2027-01-02.md) records the Kator WebView2 results: the 9:16 fixture played in preview at real time, startup was within run-to-run noise of an empty same-stage project, and the loaded clip added about 144 MiB to idle process-tree working set (ordinary video-preview cost). Editor integration is implemented through the `make_motion_sequence` agent tool, canonical `data-kator-motion` records in `film.html`, native HUD/sound clips and staged review; the post-wiring empty-project check showed no measurable startup or idle cost. Manual timeline editing remains pending. No Gate 6 threshold, release requirement or public performance claim is relaxed.
+The initial diagnostic predates these limits and is a baseline, not a pass/fail result. Repeat bakes met the limits, and the [study evidence](evidence/motion-sequence-windows-amd-diagnostic-2027-01-02.md) records the Kator WebView2 results: the 9:16 fixture played in preview at real time, startup was within run-to-run noise of an empty same-stage project, and the loaded clip added about 144 MiB to idle process-tree working set (ordinary video-preview cost). Editor integration is implemented through the `make_motion_sequence` agent tool and the manual timeline/Inspector UI, canonical `data-kator-motion` records in `film.html`, native HUD/sound clips and staged review; the post-wiring empty-project check showed no measurable startup or idle cost. Manual edits pass through the shared revision-aware human edit path after the shared prepare/bake step. No Gate 6 threshold, release requirement or public performance claim is relaxed.

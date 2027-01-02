@@ -189,6 +189,11 @@ import type { SoundLibraryApi } from './SoundLibrary.js';
 import type { MusicLibraryApi } from './MusicLibrary.js';
 import { planAddShape } from './drawn-shape-planning.js';
 import type { TemplateComposerProps } from './TemplateComposer.js';
+import {
+  planPreparedMotionEdit,
+  type MotionSequenceRequest,
+  type PreparedMotionSequence,
+} from './motion-sequence-planning.js';
 import { BeatMarkersDialog } from './BeatMarkersDialog.js';
 import { markerAt, nextMarkerFrame, planAddMarker } from './marker-planning.js';
 import { chooseFreezeFrame } from './ripple-planning.js';
@@ -252,6 +257,9 @@ export interface EditorShellProps {
   /** Sends a manual edit through the server's command path; waits for commit only when requested. */
   readonly onSubmitEdit?:
     ((plan: PlannedEdit, options?: SubmitEditOptions) => Promise<unknown>) | undefined;
+  /** Bakes and registers a manual motion sequence before its edit is queued. */
+  readonly onPrepareMotionSequence?:
+    ((request: MotionSequenceRequest) => Promise<PreparedMotionSequence>) | undefined;
   /** Makes a picture of a video frame and holds it on the timeline. Rejects with the reason. */
   readonly onFreezeFrame?: ((request: FreezeFrameRequest) => Promise<void>) | undefined;
   readonly soundLibrary?: SoundLibraryApi | undefined;
@@ -986,6 +994,7 @@ export function EditorShell({
   onUndo,
   onRedo,
   onSubmitEdit,
+  onPrepareMotionSequence,
   onFreezeFrame,
   soundLibrary,
   musicLibrary,
@@ -2281,6 +2290,30 @@ export function EditorShell({
       });
     },
     [soundLibrary],
+  );
+  const handleMotionSequence = useCallback(
+    async (request: MotionSequenceRequest) => {
+      if (!onPrepareMotionSequence) {
+        throw new Error('Motion sequences are unavailable in this editor.');
+      }
+      if (!project) throw new Error('Open a project first.');
+      setEditNotice(null);
+      const prepared = await onPrepareMotionSequence(request);
+      const plan = planPreparedMotionEdit(prepared, request, project);
+      const pictureId = prepared.clipIds.picture;
+      afterEditRef.current = {
+        arrived: (next) => next.clips.some((clip) => clip.id === pictureId),
+        select: [pictureId],
+      };
+      try {
+        await submitFilmEdit(plan, { waitForCommit: true });
+      } catch (error) {
+        if (afterEditRef.current?.select?.[0] === pictureId) afterEditRef.current = null;
+        throw error;
+      }
+      return prepared;
+    },
+    [onPrepareMotionSequence, project, submitFilmEdit],
   );
   const handleInsertMediaById = useCallback(
     (mediaId: string, parts: MediaParts = 'both', range?: SourceRange) => {
@@ -3873,6 +3906,9 @@ export function EditorShell({
                             }
                             onDraft={setDraft}
                             onSubmitEdit={onSubmitEdit ? submitInspectorEdit : undefined}
+                            onSubmitMotionSequence={
+                              onPrepareMotionSequence ? handleMotionSequence : undefined
+                            }
                             onEditIntent={handleEditIntent}
                             onOpenGroup={handleOpenGroup}
                             editingDisabled={!canSubmitEdits}
@@ -3916,6 +3952,9 @@ export function EditorShell({
                           onClearSelection={handleClearSelection}
                           onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
                           onSubmitTitleWithWhoosh={soundLibrary ? handleTitleWithWhoosh : undefined}
+                          onSubmitMotionSequence={
+                            onPrepareMotionSequence ? handleMotionSequence : undefined
+                          }
                           editingDisabled={!canSubmitEdits}
                           onEditIntent={handleEditIntent}
                           onOpenGroup={handleOpenGroup}
