@@ -143,7 +143,7 @@ export interface ClipShape {
   /** How much of what the shape hides shows after all, 0-100. At 100 the whole picture is seen. */
   readonly open?: number | undefined;
   readonly text?: string | undefined;
-  readonly font?: 'sans' | 'serif' | undefined;
+  readonly font?: 'sans' | 'serif' | 'display' | 'editorial' | undefined;
   readonly weight?: 'regular' | 'bold' | 'heavy' | undefined;
 }
 
@@ -548,6 +548,11 @@ export interface MediaAssetRecord {
   readonly readOnly: true;
   /** Whether probing found sound in a video. Absent when unknown (assets registered earlier). */
   readonly hasAudio?: boolean;
+  /**
+   * Set for a VP8 or VP9 video with see-through parts. What is below it shows through, so it is
+   * previewed from the original: the H.264 proxy has no transparency.
+   */
+  readonly transparent?: true;
   /** What to call a recording Kator made, whose file name is only a hash. Absent otherwise. */
   readonly displayName?: string;
   /**

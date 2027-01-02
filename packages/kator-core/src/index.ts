@@ -149,6 +149,8 @@ export {
   MAX_FREE_TITLE_CHARS,
   TITLE_TEXT_MOTIONS,
   freeTitleTextProblem,
+  freeTitleWeights,
+  nearestFreeTitleWeight,
   isTitleTextMotion,
   titleEntrance,
   titleEntranceSheet,
@@ -441,6 +443,12 @@ export {
   type TransitionFilm,
   type TransitionPlan,
 } from './transitions.js';
+export {
+  titlesOverSubjects,
+  type FootageOf,
+  type SampledFootage,
+  type TitleOverSubject,
+} from './title-over-subject.js';
 
 export {
   MANNEQUIN_JOINTS,

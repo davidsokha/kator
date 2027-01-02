@@ -20,7 +20,12 @@ export interface TitleFont {
 export const TITLE_FONTS = Object.fromEntries(
   Object.entries(TITLE_FONT_DATA).map(([key, data]): [string, TitleFont] => {
     const codes = data.khmer ? TITLE_KHMER_CODES : TITLE_LATIN_CODES;
-    const advances = new Map(codes.map((code, i) => [code, data.advances[i]! / data.unitsPerEm]));
+    // In a Latin font a width of 0 marks a character it does not have. Khmer marks have no width.
+    const advances = new Map(
+      codes.flatMap((code, i): [number, number][] =>
+        data.khmer || data.advances[i]! > 0 ? [[code, data.advances[i]! / data.unitsPerEm]] : [],
+      ),
+    );
     return [
       key,
       {

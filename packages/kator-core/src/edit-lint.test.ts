@@ -213,7 +213,7 @@ describe('speech an agent cannot hear', () => {
     ...META,
     assets: [
       ...META.assets,
-      ...['a', 'b'].map((letter) => ({
+      ...['a', 'b', 'c'].map((letter) => ({
         ...asset(`speech-${letter}`, 0, 0),
         aliasPath: source(letter),
         duration: createRationalTime('60', 30, 1),
@@ -253,6 +253,26 @@ describe('speech an agent cannot hear', () => {
     expect(problems(voice(say('s', 'a', 1), say('t', 'b', 2, 0, 2, silent)))).toEqual([]);
     // The dub of a clip is one recording with the pauses of the film.
     expect(problems(voice(say('s', 'a', 1), say('t', 'b', 2), '', 'audio-dub-km'))).toEqual([]);
+  });
+
+  it('is named when a narration has no captions', () => {
+    const lines = say('s', 'a', 0) + say('t', 'b', 3) + say('u', 'c', 6);
+    const told = (sub = '', track = lines) =>
+      film(clip('v', 0, 9), `<section id="voice">${track}</section>${sub}`);
+    const captions = (attrs = '', cue = true) =>
+      `<section id="sub" data-kator-caption-style="${JSON.stringify(DEFAULT_CAPTION_STYLE).replaceAll('"', '&quot;')}"${attrs}>${cue ? '<iframe id="c" src="kator:caption#t=0,2" at="0" data-kator-caption="Hello"></iframe>' : ''}</section>`;
+    const named = (after: ReturnType<typeof film>, before?: ReturnType<typeof film>) =>
+      problems(after, before).map(([code, clipId]) => [code, clipId]);
+    const missing = [['NARRATION_WITHOUT_CAPTIONS', 's']];
+    expect(named(told())).toEqual(missing);
+    expect(named(told(captions(' hidden')))).toEqual(missing);
+    expect(named(told(captions()))).toEqual([]);
+    // Known before the edit, and only now because the captions went.
+    expect(named(told(), told())).toEqual([]);
+    expect(named(told(), told(captions()))).toEqual(missing);
+    // Two lines, one of them in two pieces, are not a narration.
+    const few = say('s', 'a', 0, 0, 1) + say('s2', 'a', 2, 1, 2) + say('t', 'b', 4);
+    expect(named(told('', few))).toEqual([]);
   });
 });
 
@@ -302,6 +322,48 @@ describe('title and caption quality checks', () => {
     expect(
       codes(before, after, { t1: { text: 'Big headline', x: 50, y: 25, size: 6, font: 'sans' } }),
     ).not.toContainEqual(['TITLE_CAPTION_OVERLAP', 't1']);
+  });
+
+  it('warns when the headlines of three shots or more sit in one place', () => {
+    const shots = [0, 5, 10, 15].map((at) => clip(`v${String(at)}`, at, 5, '', 'tall')).join('');
+    const footage = `<section id="v1">${shots}</section>`;
+    const before = stageFilm(1080, 1920, footage);
+    const put = (...starts: number[]) =>
+      stageFilm(
+        1080,
+        1920,
+        `${footage}<section id="t1">${starts.map((at, n) => titleClip(`t${String(n)}`, at, 1)).join('')}</section>`,
+      );
+    const at = (...places: [x: number, y: number, size?: number][]) =>
+      Object.fromEntries(
+        places.map(([x, y, size = 15], n) => [
+          `t${String(n)}`,
+          { text: 'Words', x, y, size, font: 'sans' },
+        ]),
+      );
+    const named = (
+      after: ReturnType<typeof stageFilm>,
+      props: ReturnType<typeof at>,
+      old = before,
+    ) => codes(old, after, props, props).filter(([code]) => code === 'TITLES_IN_ONE_PLACE');
+    const all = put(1, 6, 11, 16);
+    // The places of a real film, whose guide had asked for different ones.
+    const corner = at([8, 15.8], [8, 16], [7.5, 15.2], [8, 16.3]);
+    expect(named(all, corner)).toEqual([['TITLES_IN_ONE_PLACE', 't0']]);
+    expect(named(all, corner, all)).toEqual([]);
+
+    expect(named(all, at([8, 16], [8, 70], [8, 16], [50, 40]))).toEqual([]);
+    expect(named(put(1, 6), at([8, 16], [8, 16]))).toEqual([]);
+    // Labels may keep their place, and so may words that follow each other over one shot.
+    expect(named(all, at([8, 82, 6], [8, 82, 6], [8, 82, 6], [8, 82, 6]))).toEqual([]);
+    expect(named(put(0, 1, 2, 3), corner)).toEqual([]);
+    // Two headlines and the only label of a real film, all top left.
+    const three = put(1, 6, 11);
+    expect(named(three, at([8, 21, 13.5], [8, 14, 4.6], [8, 21, 14]))).toEqual([
+      ['TITLES_IN_ONE_PLACE', 't0'],
+    ]);
+    expect(named(three, at([8, 21, 13.5], [8, 82, 4.6], [8, 21, 14]))).toEqual([]);
+    expect(named(three, at([8, 21, 13.5], [8, 14, 4.6], [60, 21, 14]))).toEqual([]);
   });
 
   it('warns when text is placed outside vertical 9:16 or horizontal 16:9 safe zones', () => {
@@ -396,5 +458,15 @@ describe('title and caption quality checks', () => {
         t2: { text: 'Two', x: 50, y: 50, size: 6, font: 'sans' },
       }),
     ).not.toContainEqual(['MIXED_FONT_FAMILIES', 't2']);
+
+    const mixed = (one: string, two: string) =>
+      codes(before, after, {
+        t1: { text: 'One', x: 50, y: 50, size: 6, font: one },
+        t2: { text: 'Two', x: 50, y: 50, size: 6, font: two },
+      }).some(([code]) => code === 'MIXED_FONT_FAMILIES');
+    // A headline font goes with a text font, but not with the other headline font.
+    expect(mixed('editorial', 'sans')).toBe(false);
+    expect(mixed('sans', 'display')).toBe(false);
+    expect(mixed('display', 'editorial')).toBe(true);
   });
 });

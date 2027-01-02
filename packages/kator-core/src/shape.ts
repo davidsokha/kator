@@ -5,6 +5,7 @@ import {
   FREE_TITLE_WEIGHTS,
   freeTitleTextProblem,
   layoutFreeText,
+  nearestFreeTitleWeight,
   normalizeFreeTitleText,
   type FreeTitleLayout,
 } from './free-title.js';
@@ -91,21 +92,20 @@ function shapeText(value: Readonly<Record<string, unknown>>) {
   if ([...raw].length > MAX_SHAPE_TEXT_CHARS) {
     reject(`shape.text is longer than ${String(MAX_SHAPE_TEXT_CHARS)} characters`);
   }
-  const problem = freeTitleTextProblem(raw.replace(/\s/g, ' '));
+  const knownFont = FREE_TITLE_FONTS.find((item) => item === font);
+  if (!knownFont) reject(`shape.font must be one of ${FREE_TITLE_FONTS.join(', ')}`);
+  const problem = freeTitleTextProblem(raw.replace(/\s/g, ' '), knownFont);
   if (problem) reject(problem);
-  const text = normalizeFreeTitleText(raw);
+  const text = normalizeFreeTitleText(raw, knownFont);
   if (text.split('\n').length > MAX_SHAPE_LINES) {
     reject(`shape.text can have at most ${String(MAX_SHAPE_LINES)} lines`);
   }
-  const knownFont = FREE_TITLE_FONTS.find((item) => item === font);
-  if (!knownFont) reject(`shape.font must be one of ${FREE_TITLE_FONTS.join(', ')}`);
   const knownWeight = FREE_TITLE_WEIGHTS.find((item) => item === weight);
   if (!knownWeight) reject(`shape.weight must be one of ${FREE_TITLE_WEIGHTS.join(', ')}`);
   return {
     text,
     font: knownFont,
-    // The serif font has no heavy weight.
-    weight: knownFont === 'serif' && knownWeight === 'heavy' ? ('bold' as const) : knownWeight,
+    weight: nearestFreeTitleWeight(knownFont, knownWeight),
   };
 }
 

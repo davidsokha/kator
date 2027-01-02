@@ -3,6 +3,10 @@ import { parseClipRequest } from '../clips/generated-clips.js';
 import {
   COMPACT_CREATION_PLAYBOOK,
   PRODUCTION_GUIDE_TOPICS,
+  BOARD_EXAMPLE,
+  INK_EXAMPLE,
+  SCENE_EXAMPLE,
+  SCULPT_EXAMPLE,
   VIDEO_PRESET_IDS,
   buildCreationPlaybook,
   detectPresetFromPrompt,
@@ -56,10 +60,27 @@ describe('video production guide & preset workflows', () => {
   });
 
   it('keeps the base creation playbook compact and actionable', () => {
-    expect(COMPACT_CREATION_PLAYBOOK.length).toBeLessThan(2600);
+    expect(COMPACT_CREATION_PLAYBOOK.length).toBeLessThan(3600);
     expect(COMPACT_CREATION_PLAYBOOK).toContain('previewAt');
     expect(COMPACT_CREATION_PLAYBOOK).toContain('get_production_guide');
+    for (const topic of ['story', 'storyboard', 'look', 'ink', 'sculpt', 'svg_scene']) {
+      expect(COMPACT_CREATION_PLAYBOOK).toContain(`"${topic}"`);
+    }
+    expect(getProductionGuide('svg_scene').guide).toContain(SCENE_EXAMPLE);
+    expect(getProductionGuide('sculpt').guide).toContain(SCULPT_EXAMPLE);
+    expect(getProductionGuide('ink').guide).toContain(INK_EXAMPLE);
+    expect(getProductionGuide('storyboard').guide).toContain(BOARD_EXAMPLE);
     expect(COMPACT_CREATION_PLAYBOOK).toContain('beat + T');
+    expect(getProductionGuide('story').guide).toContain('Never use this story');
+    // setClipAudio takes a level, and refuses true.
+    for (const topic of PRODUCTION_GUIDE_TOPICS) {
+      expect(getProductionGuide(topic).guide).not.toContain('duckOthers: true');
+    }
+    expect(COMPACT_CREATION_PLAYBOOK).not.toContain('duckOthers: true');
+    expect(COMPACT_CREATION_PLAYBOOK).toContain(
+      '2D illustration drawn with kit.ink (topic "ink") unless the user asks for 3D',
+    );
+    expect(getProductionGuide('sculpt').guide).toContain('Only when the user asked for 3D');
   });
 
   it('detects each Home preset prompt and appends its tailored workflow', () => {
@@ -94,7 +115,7 @@ describe('video production guide & preset workflows', () => {
       expect(detectPresetFromPrompt(prompt)).toBe(expected);
       const playbook = buildCreationPlaybook(prompt);
       expect(playbook).toContain('[Preset Workflow:');
-      expect(playbook.length).toBeLessThan(3400);
+      expect(playbook.length).toBeLessThan(4500);
     }
 
     expect(detectPresetFromPrompt('Make a 30-second reel about cats')).toBeNull();

@@ -2108,7 +2108,8 @@
   pointer-events: none;
 }
 
-.kator-preview-video--image {
+.kator-preview-video--image,
+.kator-preview-video[data-transparent='true'] {
   background-color: transparent;
 }
 
@@ -6558,7 +6559,8 @@
   background-color: var(--kator-stage-canvas);
 }
 
-.kator-preview-layer--image {
+.kator-preview-layer--image,
+.kator-preview-layer[data-transparent='true'] {
   background-color: transparent;
 }
 

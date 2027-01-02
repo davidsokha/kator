@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SUPPORTED_MEDIA } from '@kator/core';
-import { probeFileForImport, scanMediaFolder } from './media-import.js';
+import { probeFileForImport, probeMedia, scanMediaFolder } from './media-import.js';
 import { resolveRuntimeTool, SELF_CONTAINED_FORMATS } from './runtime-tools.js';
 
 const ENCODERS: Record<Exclude<keyof typeof SUPPORTED_MEDIA, '.svg'>, readonly string[]> = {
@@ -51,6 +51,17 @@ describe('media import formats', () => {
       expect(await probeFileForImport(file), extension).toMatchObject({ kind });
     }
   }, 60_000);
+
+  it('counts every frame of a clip whose length is not a round decimal', () => {
+    for (const frames of [103, 123]) {
+      const file = path.join(dir, `frames-${frames}.mp4`);
+      execFileSync(resolveRuntimeTool('ffmpeg'), [
+        ...['-v', 'error', '-nostdin', '-y', '-f', 'lavfi', '-i', 'color=s=64x64:r=30'],
+        ...['-frames:v', String(frames), '-pix_fmt', 'yuv420p', file],
+      ]);
+      expect(probeMedia(file, 'video')?.duration.ticks).toBe(String(frames));
+    }
+  });
 
   it('refuses playlists that are named like media', async () => {
     const folder = path.join(dir, 'playlists');

@@ -370,7 +370,7 @@ function findClipsOnTrackKind(
 
 const PREPARING_NOTICE_DELAY_MS = 800;
 
-function resolveRawClipPreviewUrl(
+export function resolveRawClipPreviewUrl(
   media: MediaItemView | undefined,
   missing: boolean | undefined,
   lowSpecProfile: boolean,
@@ -385,7 +385,10 @@ function resolveRawClipPreviewUrl(
   // A Matroska preview URL already is the proxy and there is nothing to fall back to: the file
   // itself is never played (ADR-M1-02), so a failure is shown instead of retried with it.
   const candidateProxyUrl =
-    lowSpecProfile && media?.kind === 'video' && media.container !== 'matroska'
+    lowSpecProfile &&
+    media?.kind === 'video' &&
+    media.container !== 'matroska' &&
+    !media.transparent
       ? deriveProxyUrl(originalUrl)
       : undefined;
   const usingProxy = Boolean(candidateProxyUrl && !failedProxyUrls.has(candidateProxyUrl));
@@ -2769,6 +2772,7 @@ export function PreviewMonitor({
                               aria-hidden="true"
                               data-preview-standby={standbyInfo?.clipId}
                               data-hidden={shown?.trackHidden ? 'true' : undefined}
+                              data-transparent={shown?.media?.transparent ? 'true' : undefined}
                               className={
                                 shown
                                   ? 'kator-preview-video'
@@ -2810,6 +2814,7 @@ export function PreviewMonitor({
                             // of the frame at the playhead.
                             muted={videoMuted}
                             data-hidden={pictureHidden ? 'true' : undefined}
+                            data-transparent={active?.media?.transparent ? 'true' : undefined}
                             playsInline
                             preload={lowSpecProfile ? 'metadata' : 'auto'}
                             className="kator-preview-video"

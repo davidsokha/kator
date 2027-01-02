@@ -113,6 +113,8 @@ export interface MediaItemView {
   readonly audioStreamIndex?: number | undefined;
   /** Video only: whether the file has sound. Absent when unknown, which counts as yes. */
   readonly hasAudio?: boolean | undefined;
+  /** Video only: it has see-through parts, which its proxy would lose. */
+  readonly transparent?: boolean | undefined;
 }
 
 export interface TimelineTrackView {
@@ -414,6 +416,7 @@ export function projectSnapshotToWorkspaceView(input: {
       ...(asset.width > 0 && asset.height > 0 ? { width: asset.width, height: asset.height } : {}),
       ...(asset.container ? { container: asset.container } : {}),
       ...(asset.hasAudio === undefined ? {} : { hasAudio: asset.hasAudio }),
+      ...(asset.transparent ? { transparent: true } : {}),
       ...(asset.selectedAudioStream
         ? { audioStreamIndex: asset.selectedAudioStream.streamIndex }
         : {}),

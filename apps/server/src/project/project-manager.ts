@@ -35,6 +35,7 @@ import {
   type ParsedFilmDocument,
   type RoughCutRepairSummary,
 } from '@kator/core';
+import { sampleSubjects } from '../clips/footage-samples.js';
 import { resolveContainedPath } from '../security.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
@@ -1221,7 +1222,7 @@ export class ProjectManager {
         ...video.record,
         ...(kept?.name ? { displayName: kept.name } : {}),
         assetId: mediaId,
-        aliasPath: `assets/originals/${mediaId}.mp4`,
+        aliasPath: `assets/originals/${mediaId}${path.extname(video.record.locator)}`,
       });
     }
     return assets.length === metadata.assets.length ? metadata : { ...metadata, assets };
@@ -1286,6 +1287,7 @@ export class ProjectManager {
                   before: propsFrom(readShot),
                   after: propsFrom((path) => compiled.shotFiles[path] ?? readShot(path)),
                 },
+                await sampleSubjects(metadata.assets, compiled.document),
               );
         return this.saveReviewableProposal({
           proposalId,

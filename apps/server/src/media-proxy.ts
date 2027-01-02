@@ -85,8 +85,15 @@ export const PROXY_SCRUB_SHEET_MIN_DURATION_SECONDS = 30;
 export const PROXY_SCRUB_TILE_TIMEOUT_MS = 5_000;
 export const PROXY_SCRUB_SHEET_TIMEOUT_MS = 60_000;
 
-/** Tile layout of the editor's scrub sheet: at most 60 tiles, 10 per row, every `intervalSeconds`. */
-export function scrubSheetLayout(durationSeconds: number): {
+/**
+ * Tile layout of the editor's scrub sheet: at most 60 tiles, 10 per row, every `intervalSeconds`.
+ * With a `frameRate`, a tile is planned only where a frame starts at or after its time: 840 frames
+ * at 23.976 fps last 35.035 s, but the last one starts at 34.993 s, so there is no tile at 35 s.
+ */
+export function scrubSheetLayout(
+  durationSeconds: number,
+  frameRate?: number,
+): {
   readonly durationSeconds: number;
   readonly intervalSeconds: number;
   readonly frameCount: number;
@@ -98,7 +105,12 @@ export function scrubSheetLayout(durationSeconds: number): {
   const duration = Math.max(0.5, durationSeconds);
   const maxFrames = 60;
   const intervalSeconds = Math.max(0.5, Math.ceil((duration / maxFrames) * 2) / 2);
-  const frameCount = Math.min(maxFrames, Math.max(1, Math.ceil(duration / intervalSeconds)));
+  const lastFrameStart = frameRate && frameRate > 0 ? duration - 1 / frameRate : duration;
+  const frameCount = Math.min(
+    maxFrames,
+    Math.max(1, Math.ceil(duration / intervalSeconds)),
+    Math.max(1, Math.floor(lastFrameStart / intervalSeconds + 1e-6) + 1),
+  );
   const cols = Math.min(10, frameCount);
   return {
     durationSeconds: duration,
@@ -2076,7 +2088,7 @@ export class MediaProxyManager {
     readonly tileTimeoutMs?: number | undefined;
     readonly sheetTimeoutMs?: number | undefined;
   }): Promise<ContactSheetMetadata> {
-    const layout = scrubSheetLayout(input.durationSeconds);
+    const layout = scrubSheetLayout(input.durationSeconds, input.frameRate);
     const proxyIdentity = path.basename(input.proxyPath);
     const key = buildDerivedCacheKey({
       fingerprint: proxyIdentity,

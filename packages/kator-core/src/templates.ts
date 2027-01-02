@@ -229,9 +229,10 @@ export function normalizeTemplateProps(
     }
   }
   if (!schema) {
+    const style = normalizeFreeTitleStyle(props);
     return {
-      text: normalizeFreeTitleText(props['text']),
-      ...normalizeFreeTitleStyle(props),
+      text: normalizeFreeTitleText(props['text'], style.font),
+      ...style,
       ...entrance,
     };
   }

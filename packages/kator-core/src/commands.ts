@@ -908,6 +908,13 @@ function assertClipSourceBounds(
     assertHalfOpenInterval(sourceIn, sourceOut);
     return;
   }
+  if (compareRationalTime(sourceOut, asset.duration) > 0) {
+    const { ticks, rateNumerator, rateDenominator } = asset.duration;
+    throw new CoreValidationError(
+      'SOURCE_RANGE_OUT_OF_BOUNDS',
+      `sourceOut runs past the end of ${asset.assetId}, which is ${ticks} ticks long at ${rateNumerator}/${rateDenominator}. Use that as the latest sourceOut.`,
+    );
+  }
   assertWithinSourceBounds(sourceIn, sourceOut, asset.duration);
 }
 

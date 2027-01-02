@@ -1095,6 +1095,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'template.free.font': 'ពុម្ពអក្សរ',
   'template.free.font.sans': 'គ្មានជើង',
   'template.free.font.serif': 'មានជើង',
+  'template.free.font.display': 'ចំណងជើង',
+  'template.free.font.editorial': 'ទស្សនាវដ្ដី',
   'template.free.weight': 'កម្រាស់',
   'template.free.weight.regular': 'ធម្មតា',
   'template.free.weight.bold': 'ដិត',

@@ -15,17 +15,21 @@ interface Job<T> {
 }
 
 /**
- * Work for an agent that can take longer than one call of a tool. Jobs run one at a time. A call
- * waits a while and otherwise gets a job ID, with which the next call goes on waiting.
+ * Work for an agent that can take longer than one call of a tool. Jobs start in the
+ * order they came, `atOnce` of them at a time. A call waits a while and otherwise gets a job ID,
+ * with which the next call goes on waiting.
  */
 export class WaitingJobs<T extends object> {
   private readonly jobs = new Map<string, Job<T>>();
-  private last: Promise<unknown> = Promise.resolve();
+  /** Starts the next jobs, oldest first, when others end. */
+  private readonly queue: (() => void)[] = [];
+  private running = 0;
 
   constructor(
     /** Tells the agent how to go on waiting. */
     private readonly note: string,
     private readonly waitMs = WAIT_MS,
+    private readonly atOnce = 1,
   ) {}
 
   /** Starts the job, or joins the one that is running or made. One that failed starts again. */
@@ -33,11 +37,13 @@ export class WaitingJobs<T extends object> {
     jobId: string,
     work: (signal: AbortSignal, progress: (fraction: number) => void) => Promise<T>,
     signal?: AbortSignal,
+    /** How long this first call waits. Shorter lets the agent go on with other work meanwhile. */
+    firstWaitMs = this.waitMs,
   ) {
     if (signal?.aborted) return Promise.reject(this.stopped());
     let job = this.jobs.get(jobId);
     if (!job || job.state === 'failed') job = this.start(jobId, work);
-    return this.wait(jobId, job, signal);
+    return this.wait(jobId, job, signal, firstWaitMs);
   }
 
   /** Waits for a job that an earlier call left running. */
@@ -61,7 +67,8 @@ export class WaitingJobs<T extends object> {
     work: (signal: AbortSignal, progress: (fraction: number) => void) => Promise<T>,
   ): Job<T> {
     const controller = new AbortController();
-    const result = this.last.then(() => {
+    const turn = new Promise<void>((resolve) => this.queue.push(resolve));
+    const result = turn.then(() => {
       if (controller.signal.aborted) {
         throw new ServerOperationError('PROVIDER_UNAVAILABLE', 'The work was stopped', 409);
       }
@@ -76,7 +83,7 @@ export class WaitingJobs<T extends object> {
       unowned: false,
       state: 'open',
     };
-    this.last = result
+    void result
       .then(
         () => {
           job.state = 'made';
@@ -88,6 +95,8 @@ export class WaitingJobs<T extends object> {
       .finally(() => {
         job.ownership.abort();
         job.owners.clear();
+        this.running -= 1;
+        this.startNext();
       });
     this.jobs.delete(jobId);
     this.jobs.set(jobId, job);
@@ -95,7 +104,15 @@ export class WaitingJobs<T extends object> {
       if (this.jobs.size <= REMEMBERED_JOBS) break;
       if (old.state !== 'open') this.jobs.delete(id);
     }
+    this.startNext();
     return job;
+  }
+
+  private startNext(): void {
+    while (this.running < this.atOnce && this.queue.length) {
+      this.running += 1;
+      this.queue.shift()!();
+    }
   }
 
   private stopped(): ServerOperationError {
@@ -124,7 +141,7 @@ export class WaitingJobs<T extends object> {
     );
   }
 
-  private async wait(jobId: string, job: Job<T>, signal?: AbortSignal) {
+  private async wait(jobId: string, job: Job<T>, signal?: AbortSignal, waitMs = this.waitMs) {
     const done = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     if (signal?.aborted) throw this.stopped();
@@ -132,7 +149,7 @@ export class WaitingJobs<T extends object> {
     try {
       const made = await Promise.race([
         job.result,
-        new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), this.waitMs))),
+        new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), waitMs))),
         new Promise<never>((_resolve, reject) => {
           const stop = () => reject(this.stopped());
           if (signal?.aborted) stop();

@@ -499,6 +499,7 @@ export function OverlayVisualLayer({
       data-clip-id={item.clip.id}
       data-preview-upcoming={upcoming ? 'true' : undefined}
       data-hidden={item.trackHidden ? 'true' : undefined}
+      data-transparent={item.media?.transparent ? 'true' : undefined}
       src={previewUrl}
       crossOrigin="anonymous"
       muted={muted || item.trackMuted || upcoming}

@@ -57,9 +57,10 @@ import {
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
 import {
+  CLIP_FIRST_WAIT_MS,
+  clipPreviewFile,
   GeneratedClipMaker,
   generatedClipHash,
-  keptGeneratedClip,
 } from './clips/generated-clips.js';
 import { getSeparationReadiness, separateBackgroundAudio } from './audio-separation.js';
 import {
@@ -3511,14 +3512,14 @@ export function handleLocalRequest(
     }
     try {
       const hash = generatedClipHash(mediaId);
-      const clip = hash && keptGeneratedClip(runtime.projectManager.madeMediaDir, hash);
+      const clip = hash && clipPreviewFile(runtime.projectManager.madeMediaDir, hash);
       serveDerivedFile(req, res, {
         url,
         metadata,
         projectId,
         assetId: preview.grantScope,
         signer,
-        filePath: clip ? clip.file : '',
+        filePath: clip || '',
         contentType: 'video/mp4',
       });
     } catch {
@@ -5153,6 +5154,7 @@ export async function startLocalServer(
     localModels,
     undefined,
     appDiagnostics ? (event) => appDiagnostics.record(event) : undefined,
+    CLIP_FIRST_WAIT_MS,
   );
   const voiceHere = { stateDir: resolveStateDir(), models: localModels, tasks: localTasks };
   const speech = localSpeech(voiceHere);
