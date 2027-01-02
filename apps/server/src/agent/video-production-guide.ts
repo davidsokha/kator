@@ -336,7 +336,10 @@ For each line write three ideas, then drop the first:
 - **Cuts** join shapes or movements: round to round, falling to falling. One hard contrast (loud to silent, crowded to empty) at the turn.
 - **Sound:** one bed, two or three accents on cuts, and silence just before the payoff.
 
-## 4. Sketch the board first
+## 4. Know what things look like
+Before you draw a real thing (an animal, a plant, a machine, a place), write three to five facts about how it looks: its colours, its parts and how many, where they sit, and how large they are beside each other. A tomato flower has yellow petals, not purple ones; an octopus has its hearts in the body behind the eyes, not on its face. Draw from that list and check each preview against it. Light and style may change a colour's tone, not what the thing is. When you are not sure of a part, leave it out of the frame or in shadow, and say so in your closing reply.
+
+## 5. Sketch the board first
 Draw all shots as rough shapes in one page, one second each, and call make_clip with \`seconds: 6\` and \`previewAt: [0.5, 1.5, 2.5, 3.5, 4.5, 5.5]\`. You get the whole film on one sheet in seconds; nothing is saved. Only large shapes, tones and the place of the type; no details. For 7 or more shots call it twice.
 \`\`\`html
 ${BOARD_EXAMPLE}
@@ -369,7 +372,7 @@ Choose **one headline font and one text font** for the film:
 - Text beside it is sans bold at 6–7.5, so that it reads on a phone at a glance. A label of one or two words can be CAPITALS with letterSpacing 8.
 - Khmer has no display faces: use sans or serif bold, lineHeight 150.
 
-Contrast of size is what reads as design: make the headline about twice the label or more. Left-align as often as you centre; anchor type to an edge or to something in the picture. Break lines by sense. Colour type from the palette (a warm white, not FFFFFF). No card behind a title: make room in the shot, or use shadow: true. words_rise and lines_rise suit most titles; typewriter rarely.
+Contrast of size is what reads as design: make the headline about twice the label or more. Left-align as often as you centre; anchor type to an edge or to something in the picture. Break lines by sense. Colour type from the palette (a warm white, not FFFFFF). No card behind a title: make room in the shot, or use shadow: true. A title agrees with the voice and the picture word for word (not "No wings" while the voice speaks of her wings), and never names the payoff before the picture shows it: bring it in with that picture or after it. words_rise and lines_rise suit most titles; typewriter rarely.
 
 Captions stay quiet: \`cinema\` or \`outline\` for a premium film; pills only for a loud one.
 
@@ -502,7 +505,7 @@ Call \`get_edit_frames\` with 4–6 targeted timestamps:
 - **Long shots** (over 3s): one frame near the start and one near the end. If you have to search for the difference, shorten the shot or make something happen in it.
 - **Colour:** all shots side by side show more than one ground.
 
-Look at the frames side by side. Do two neighbours share a layout? Is a subject small and centred on a gradient? Is every title in the same place? Fix the weakest shot; that raises the film more than polishing the best one.
+Look at the frames side by side. Do two neighbours share a layout? Is a subject small and centred on a gradient? Is every title in the same place? Does one contradict the voice, or give the ending away? Does each real thing have its true colours and parts? Fix the weakest shot; that raises the film more than polishing the best one.
 
 ## 2. Resolve Deterministic Lint Warnings
 - \`TITLE_CAPTION_OVERLAP\`: move \`free_text\` \`y\` higher (e.g. 16–24%) or adjust caption \`bottom\`.

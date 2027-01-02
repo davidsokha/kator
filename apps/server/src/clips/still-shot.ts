@@ -15,6 +15,8 @@ const WITHIN_SECONDS = 2;
  * this was set on, those that only drifted stayed at 78 or less and all others reached 98.
  */
 const MIN_CHANGE = 90;
+/** A preview is cheap to correct, so it is judged more strictly. */
+const MIN_PREVIEW_CHANGE = 105;
 /** The share of the picture such a spot covers at least: a small figure that walks counts. */
 const SPOT = 0.002;
 /** How far a camera may go between two pictures: zoom, and shift in pixels of the small picture. */
@@ -123,18 +125,20 @@ export async function smallPictures(
 export async function isStillShot(
   pictures: readonly SmallPicture[],
   times: readonly number[],
+  preview = false,
 ): Promise<boolean> {
+  const enough = preview ? MIN_PREVIEW_CHANGE : MIN_CHANGE;
   if (pictures.length !== times.length || pictures.length < 2) return false;
   const last = times.length - 1;
   if (times[last]! - times[0]! < WITHIN_SECONDS) return false;
   for (let index = 0; index < last; index += 1) {
     const later = times.findIndex((time) => time >= times[index]! + WITHIN_SECONDS - 0.05);
     if (later < 0) break;
-    if (changeBeyondCamera(pictures[index]!, pictures[later]!) >= MIN_CHANGE) return false;
+    if (changeBeyondCamera(pictures[index]!, pictures[later]!) >= enough) return false;
     // Other work of Kator goes on in between.
     await pause();
   }
-  return changeBeyondCamera(pictures[0]!, pictures[last]!) < MIN_CHANGE;
+  return changeBeyondCamera(pictures[0]!, pictures[last]!) < enough;
 }
 
 export const STILL_SHOT_NOTE =

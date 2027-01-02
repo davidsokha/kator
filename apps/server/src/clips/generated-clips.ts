@@ -193,7 +193,9 @@ async function stillShotNotes(
   if (request.only || request.seconds < MIN_STILL_SECONDS || times.length < 2) return [];
   try {
     const pictures = await smallPictures(path.join(dir, '%02d.png'), size, signal);
-    return (await isStillShot(pictures, times)) ? [STILL_SHOT_NOTE] : [];
+    return (await isStillShot(pictures, times, request.previewAt !== undefined))
+      ? [STILL_SHOT_NOTE]
+      : [];
   } catch {
     return [];
   }

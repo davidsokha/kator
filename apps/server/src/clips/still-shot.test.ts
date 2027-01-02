@@ -35,6 +35,12 @@ describe('a shot in which nothing happens', () => {
     expect(await isStillShot(drift, times)).toBe(true);
     const walks = drift.map((still, n) => (n < 3 ? still : picture(1 + n * 0.02, n * 0.5, 32)));
     expect(await isStillShot(walks, times)).toBe(false);
+    // A faint change is enough for a finished clip, but not in a preview.
+    const faint = drift.map((_, n) => picture(1, 0, 20, 200 - n * 26));
+    expect(changeBeyondCamera(faint[0]!, faint[4]!)).toBeGreaterThan(90);
+    expect(changeBeyondCamera(faint[0]!, faint[4]!)).toBeLessThan(105);
+    expect(await isStillShot(faint, times)).toBe(false);
+    expect(await isStillShot(faint, times, true)).toBe(true);
   });
 
   it('is not judged by pictures that are close together', async () => {
