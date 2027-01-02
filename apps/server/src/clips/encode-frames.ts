@@ -18,22 +18,30 @@ export interface Encoder {
  * without the subject, and the subject on nothing. What the subject adds to the scene is the
  * difference, so its glow, its shadow and the film look over it are kept, and put back over the same
  * background it gives the whole scene again. Colours go on a little past the edge, on grey, because
- * video stores colour for blocks of four pixels; without that a dark line would surround it. The three pictures of a frame are given one time.
+ * video stores colour for blocks of four pixels; without that a dark line would surround it. The
+ * three pictures of a frame are given one time.
+ *
+ * `blend` divides the colour by the transparency, because `unpremultiply` leaves it as it is in
+ * FFmpeg 9.1 unless the picture is marked, and FFmpeg 8.0 cannot mark it.
  */
 const CUT_OUT = [
   '[0:v]scale,format=gbrap,split=3[a][b][c]',
   "[a]select='eq(mod(n,3),0)',setpts=N,format=gbrp[film]",
   "[b]select='eq(mod(n,3),1)',setpts=N,format=gbrp,split[under][under2]",
   "[c]select='eq(mod(n,3),2)',setpts=N,alphaextract,format=gray,split[alpha][alpha2]",
-  '[alpha2]format=gbrp[cover]',
+  '[alpha2]format=gbrp,split=3[cover][cover2][cover3]',
   '[under2]lutrgb=r=0:g=0:b=0[black]',
   '[under][black][cover]maskedmerge[behind]',
-  '[film][behind]blend=all_mode=subtract[added]',
+  '[film][behind]blend=all_mode=subtract,format=gbrp,split[added][added2]',
   '[alpha]split[alpha1][alpha3]',
-  '[added][alpha1]alphamerge,format=gbrap,split=3[sharp][soft][size]',
-  '[sharp]unpremultiply=inplace=1[subject]',
-  "[soft]gblur=sigma=3:steps=2,unpremultiply=inplace=1,lutrgb=a='min(maxval,val*12)'[edge]",
-  '[size]lutrgb=r=128:g=128:b=128:a=maxval[grey]',
+  '[added][cover2]blend=all_mode=divide,split[sharp][size]',
+  '[sharp][alpha1]alphamerge[subject]',
+  '[added2]gblur=sigma=3:steps=2[soft]',
+  '[cover3]gblur=sigma=3:steps=2,split[softcover][softcover2]',
+  '[soft][softcover]blend=all_mode=divide[spread]',
+  "[softcover2]extractplanes=g,lut=y='min(maxval,val*12)'[reach]",
+  '[spread][reach]alphamerge[edge]',
+  '[size]lutrgb=r=128:g=128:b=128[grey]',
   '[grey][edge]overlay=format=gbrp[wide]',
   '[wide][subject]overlay=format=gbrp,format=gbrp[colour]',
   '[colour][alpha3]alphamerge',
