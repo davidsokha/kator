@@ -120,7 +120,6 @@ import type {
   UploadsApi,
   SettingsSectionId,
 } from './editor/SettingsDialog.js';
-import { TelemetryNotice, type TelemetryNoticeApi } from './editor/TelemetryNotice.js';
 import { setCrashReporter } from './ErrorSurface.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
 import {
@@ -803,8 +802,6 @@ export function App() {
     [client],
   );
 
-  /** A choice made in Settings answers the notice too. */
-  const [telemetryChosen, setTelemetryChosen] = useState(false);
   const diagnosticsApi = useMemo<DiagnosticsApi | undefined>(
     () =>
       client
@@ -813,22 +810,8 @@ export function App() {
             setEnabled: (enabled) => client.setDiagnosticsEnabled(enabled),
             clear: () => client.clearDiagnostics(),
             readTelemetry: () => client.getTelemetry(),
-            setTelemetryLevel: async (level) => {
-              const updated = await client.setTelemetryLevel(level);
-              setTelemetryChosen(true);
-              return updated;
-            },
-          }
-        : undefined,
-    [client],
-  );
-  const telemetryNoticeApi = useMemo<TelemetryNoticeApi | undefined>(
-    () =>
-      client
-        ? {
-            read: () => client.getTelemetryNotice(),
-            markShown: () => client.markTelemetryNoticeShown(),
-            setLevel: (level) => client.setTelemetryLevel(level),
+            markTelemetryDisclosureSeen: () => client.markTelemetryDisclosureSeen(),
+            setTelemetryLevel: (level) => client.setTelemetryLevel(level),
           }
         : undefined,
     [client],
@@ -3960,7 +3943,6 @@ export function App() {
         outsideAgents={outsideAgents}
         requestedSettings={requestedSettings}
       />
-      {telemetryNoticeApi && !telemetryChosen ? <TelemetryNotice api={telemetryNoticeApi} /> : null}
     </>
   );
 }

@@ -1944,12 +1944,6 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.diagnostics.clearDesc': 'លុបកំណត់ហេតុវិនិច្ឆ័យក្នុងម៉ាស៊ីនចេញពីកុំព្យូទ័រនេះ។',
   'settings.diagnostics.clearKeepNotice': 'គម្រោង ឯកសារមេឌៀ ការជជែក និងចំណុចស្តារឡើងវិញមិនត្រូវបានកែប្រែទេ។',
   'settings.diagnostics.confirmClearBtn': 'សម្អាតកំណត់ហេតុ',
-  'telemetryNotice.title': 'ស្ថិតិប្រើប្រាស់មូលដ្ឋានកំពុងបើក',
-  'telemetryNotice.body':
-    'ចំនួនប្រចាំថ្ងៃ និងលេខកូដកំហុសជួយកែលម្អ Kator។ សំណួរ ឯកសារ និងឈ្មោះគម្រោងមិនត្រូវបានផ្ញើឡើយ។ ប្តូរក្នុង ការកំណត់ → ការថែទាំ។',
-  'telemetryNotice.failed': 'Kator មិនអាចរក្សាទុកជម្រើសរបស់អ្នកបានទេ។ សូមព្យាយាមម្តងទៀត។',
-  'telemetryNotice.turnOff': 'បិទ',
-  'telemetryNotice.ok': 'យល់ព្រម',
   'settings.diagnostics.telemetryLabel': 'តេឡេម៉េទ្រី',
   'settings.diagnostics.telemetryOff': 'បិទ',
   'settings.diagnostics.telemetryBasic': 'មូលដ្ឋាន',
@@ -2026,7 +2020,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'welcome.setup': 'ដំឡើង',
   'welcome.sectionDiagnostics': 'ការវិនិច្ឆ័យ',
   'welcome.telemetryTitle': 'ស្ថិតិការប្រើប្រាស់',
-  'welcome.telemetryDesc': 'រាប់តែចំនួនមុខងារប្រចាំថ្ងៃ។ មិនផ្ញើវីដេអូ ឬសំណើឡើយ។',
+  'welcome.telemetryDesc':
+    'កម្រិតមូលដ្ឋានផ្ញើចំនួនប្រើប្រាស់ប្រចាំថ្ងៃ កូដកំហុស និងប្រភេទឧបករណ៍ទូទៅទៅ Kator។ អ្នកអាចបិទវានៅទីនេះ ឬក្នុងការកំណត់។',
   'welcome.footerHint': 'ការទាញយកនៅតែបន្តនៅផ្ទៃខាងក្រោយ ប្រសិនបើអ្នកចាប់ផ្តើមឥឡូវនេះ។',
   'welcome.skip': 'រំលងសិន',
   'welcome.start': 'ចាប់ផ្តើម',

@@ -1993,12 +1993,6 @@ export const EN_MESSAGES = {
   'settings.diagnostics.clearKeepNotice':
     'Projects, media files, chats and recovery checkpoints are not changed.',
   'settings.diagnostics.confirmClearBtn': 'Clear logs',
-  'telemetryNotice.title': 'Basic usage stats are on',
-  'telemetryNotice.body':
-    'Daily counts and error codes help improve Kator. No prompts, files or project names. Change it in Settings → Maintenance.',
-  'telemetryNotice.failed': 'Kator could not save your choice. Try again.',
-  'telemetryNotice.turnOff': 'Turn off',
-  'telemetryNotice.ok': 'OK',
   'settings.diagnostics.telemetryLabel': 'Telemetry',
   'settings.diagnostics.telemetryOff': 'Off',
   'settings.diagnostics.telemetryBasic': 'Basic',
@@ -2083,7 +2077,8 @@ export const EN_MESSAGES = {
   'welcome.setup': 'Set up',
   'welcome.sectionDiagnostics': 'Diagnostics',
   'welcome.telemetryTitle': 'Usage totals',
-  'welcome.telemetryDesc': 'Daily feature counts only. Never media, prompts or paths.',
+  'welcome.telemetryDesc':
+    'Basic shares daily usage counts, error codes, and broad device categories with Kator. You can turn it off here or in Settings.',
   'welcome.footerHint': 'Downloads keep running in the background if you start now.',
   'welcome.skip': 'Skip for now',
   'welcome.start': 'Start',

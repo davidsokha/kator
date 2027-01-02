@@ -23,7 +23,6 @@ import type {
   TelemetryCrashCode,
   TelemetryLevel,
   TelemetryLocale,
-  TelemetryNoticeResponse,
   TelemetrySettingsResponse,
   TelemetryStatusResponse,
   UploadsResponse,
@@ -873,12 +872,8 @@ export class KatorAgentRpcClient {
     return this.request('GET', '/api/telemetry');
   }
 
-  getTelemetryNotice(): Promise<TelemetryNoticeResponse> {
-    return this.request('GET', '/api/telemetry/notice');
-  }
-
-  markTelemetryNoticeShown(): Promise<TelemetryNoticeResponse> {
-    return this.request('POST', '/api/telemetry/notice');
+  markTelemetryDisclosureSeen(): Promise<{ readonly persisted: boolean }> {
+    return this.request('POST', '/api/telemetry/disclosure');
   }
 
   setTelemetryLevel(level: TelemetryLevel): Promise<TelemetrySettingsResponse> {

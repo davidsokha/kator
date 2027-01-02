@@ -17,6 +17,7 @@ export interface DiagnosticsApi {
   readonly setEnabled: (enabled: boolean) => Promise<DiagnosticSettingsResponse>;
   readonly clear: () => Promise<DiagnosticClearResponse>;
   readonly readTelemetry?: () => Promise<TelemetryStatusResponse>;
+  readonly markTelemetryDisclosureSeen?: () => Promise<{ readonly persisted: boolean }>;
   readonly setTelemetryLevel?: (level: TelemetryLevel) => Promise<TelemetrySettingsResponse>;
 }
 

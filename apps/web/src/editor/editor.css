@@ -6915,42 +6915,6 @@
   transform: translateX(-50%);
 }
 
-.kator-telemetry-notice {
-  position: fixed;
-  right: var(--kator-space-4);
-  bottom: var(--kator-space-4);
-  z-index: var(--kator-z-overlay);
-  display: grid;
-  gap: var(--kator-space-1);
-  width: min(320px, calc(100vw - 2 * var(--kator-space-4)));
-  padding: var(--kator-space-3);
-  border: 1px solid var(--kator-border-popup);
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-menu);
-  color: var(--kator-text-primary);
-  box-shadow: var(--kator-shadow-popover);
-  font-size: var(--kator-size-base);
-  line-height: var(--kator-line-height-ui);
-}
-
-.kator-telemetry-notice strong {
-  font-size: var(--kator-size-title);
-  font-weight: var(--kator-weight-semibold);
-  line-height: var(--kator-line-height-tight);
-}
-
-.kator-telemetry-notice p {
-  margin: 0;
-  color: var(--kator-text-muted);
-}
-
-.kator-telemetry-notice__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--kator-space-1);
-  margin-top: var(--kator-space-1);
-}
-
 .kator-crash {
   display: grid;
   place-items: center;

@@ -7,7 +7,7 @@ import { defineConfig, devices } from '@playwright/test';
  * installed Chrome instead of Playwright's bundled Chromium.
  */
 const channel = process.env['KATOR_E2E_BROWSER_CHANNEL']?.trim();
-// Automated runs must not send usage stats, and the first-run notice would cover the page.
+// Automated runs must not send usage stats.
 process.env['KATOR_TELEMETRY_ENABLED'] = 'false';
 export default defineConfig({
   testDir: './e2e',

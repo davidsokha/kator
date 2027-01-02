@@ -62,7 +62,6 @@ interface TelemetryDay {
 interface PersistedTelemetryConfig {
   /** Absent until the user chooses; the default level then applies. */
   readonly level?: TelemetryLevel;
-  /** The user has seen that telemetry is on by default. */
   readonly noticeShown?: boolean;
   /** Last resolved UI locale (`en` | `km`), persisted for restarts and previous-day flushes. */
   readonly locale?: TelemetryLocale;
@@ -215,8 +214,7 @@ function isTelemetryDay(value: unknown): value is TelemetryDay {
 /**
  * Server-owned remote telemetry client (ADR-T01).
  *
- * `basic` by default, but nothing is sent until the editor has shown the first-run notice or the
- * user has chosen a level. A settings file that cannot be read means `off`. Sends the totals of the current UTC day soon after start and then
+ * Basic by default. Sending requires prior disclosure or a saved choice. Sends the totals of the current UTC day soon after start and then
  * every hour while they change; the collector replaces the row of the same day and ID. The random
  * ID is new every UTC day. It is saved only while telemetry is on, so a restart updates the same
  * row, and it is deleted once the day's final totals are sent, after two days, or on `off`.
@@ -252,7 +250,7 @@ export class TelemetryClient {
   private inFlight: AbortController | null = null;
   private periodicTimer: ReturnType<typeof setInterval> | null = null;
   private firstTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The user saw the notice or turned telemetry on less than the first-send delay ago. */
+  /** Telemetry was enabled less than the first-send delay ago. */
   private choiceIsNew = false;
   private closed = false;
 
@@ -286,7 +284,7 @@ export class TelemetryClient {
         : (stored.locale ?? 'en');
     this.lastSentUtcDay = stored.lastSentUtcDay ?? null;
     this.days = stored.days ?? [];
-    if (this.days.length > 0 && this.getEffectiveLevel() === 'off') {
+    if (this.days.length > 0 && !this.canSend()) {
       this.days = [];
       this.persisted = this.writeConfigToDisk();
     }
@@ -296,24 +294,29 @@ export class TelemetryClient {
     return this.chosenLevel ?? DEFAULT_TELEMETRY_LEVEL;
   }
 
-  /** Whether the editor still has to tell the user that telemetry is on by default. */
-  isNoticePending(): boolean {
-    this.readSharedConfig();
-    return this.chosenLevel === null && resolveTelemetryEnvLock(this.env) === null;
-  }
-
-  /** The notice is on screen, so the default level may send after the usual first delay. */
-  markNoticeShown(): void {
-    if (!this.isNoticePending() || this.noticeShown) return;
-    this.noticeShown = true;
-    this.choiceIsNew = true;
-    this.persisted = this.writeConfigToDisk();
-    if (this.periodicTimer) this.scheduleFirstFlush();
-  }
-
   getEffectiveLevel(): TelemetryLevel {
     if (resolveTelemetryEnvLock(this.env) !== null) return 'off';
     return this.getLevel();
+  }
+
+  private canSend(): boolean {
+    return this.getEffectiveLevel() !== 'off' && (this.chosenLevel !== null || this.noticeShown);
+  }
+
+  markDisclosureSeen(): boolean {
+    this.readSharedConfig();
+    if (this.chosenLevel !== null || this.noticeShown || this.getEffectiveLevel() === 'off') {
+      return true;
+    }
+    this.noticeShown = true;
+    this.persisted = this.writeConfigToDisk();
+    if (!this.persisted) {
+      this.noticeShown = false;
+      return false;
+    }
+    this.choiceIsNew = true;
+    if (this.periodicTimer) this.scheduleFirstFlush();
+    return true;
   }
 
   /** Starts the send checks; each one does nothing while telemetry is off. */
@@ -445,8 +448,8 @@ export class TelemetryClient {
     try {
       this.readSharedConfig();
       const effectiveLevel = this.getEffectiveLevel();
-      if (effectiveLevel === 'off') return false;
-      if (this.chosenLevel === null && !this.noticeShown) return false;
+      if (effectiveLevel === 'off' || !this.canSend()) return false;
+      if (this.firstTimer && this.choiceIsNew) return false;
       const now = this.now();
       const today = formatUtcDay(now);
       const oldest = formatUtcDay(now - TELEMETRY_MAX_DAY_AGE * DAY_MS);
@@ -527,17 +530,14 @@ export class TelemetryClient {
 
   /**
    * Attempts a bounded flush on graceful shutdown so short sessions do not lose dirty daily
-   * totals. Resolves immediately with `false` when telemetry is off, env-locked, or waiting for
-   * the first-run notice, and while a new choice or an unanswered notice still has its first-send
-   * delay, so quitting right after the notice sends nothing. Never throws or blocks shutdown past `timeoutMs`.
+   * totals. Skips the send while telemetry is off or a new choice is in its first-send delay.
+   * Never throws or blocks shutdown past the timeout.
    */
   async flushBeforeClose(timeoutMs = 1_500): Promise<boolean> {
     try {
       this.readSharedConfig();
-      if (this.getEffectiveLevel() === 'off') return false;
-      if (resolveTelemetryEnvLock(this.env) !== null) return false;
-      if (this.chosenLevel === null && !this.noticeShown) return false;
-      if (this.firstTimer && (this.choiceIsNew || this.chosenLevel === null)) return false;
+      if (!this.canSend()) return false;
+      if (this.firstTimer && this.choiceIsNew) return false;
       if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
 
       let timer: ReturnType<typeof setTimeout> | undefined;
