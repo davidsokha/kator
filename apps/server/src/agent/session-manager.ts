@@ -26,6 +26,7 @@ import { buildCreationPlaybook } from './video-production-guide.js';
 import type { ClipPreviewObserver } from '../clips/generated-clips.js';
 import { DiagnosticsStore } from '../diagnostics/diagnostics-store.js';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
+import { FilmInProgress } from './film-in-progress.js';
 import { redactSensitiveText } from '../security.js';
 import {
   ProviderSessionLostError,
@@ -118,6 +119,23 @@ const EXPORT_START_WAIT_MS = 20_000;
 
 const MAX_REFINING_COMMANDS_CHARS = 6000;
 
+/** Adds what a film's agent should know about its time to a result of `make_clip`. */
+function withHint(film: FilmInProgress, args: Record<string, unknown>, result: unknown): unknown {
+  const call =
+    args['jobId'] !== undefined
+      ? 'collect'
+      : Array.isArray(args['previewAt']) && args['previewAt'].length
+        ? 'preview'
+        : 'order';
+  const time = film.hint(call);
+  if (!time || !result || typeof result !== 'object') return result;
+  // Only the legend of a preview reaches the agent as text.
+  const { legend } = result as { legend?: unknown };
+  return legend && typeof legend === 'object'
+    ? { ...result, legend: { ...legend, time } }
+    : { ...result, time };
+}
+
 function withRefiningProposalContext(proposal: ProposalRecord, prompt: string): string {
   const raw = JSON.stringify(proposal.commands);
   const commandsText =
@@ -148,6 +166,8 @@ export class SessionManager {
   private readonly firstSceneStills = new Map<string, AgentSceneStill>();
   private readonly renderedClips = new Map<string, Map<string, RenderedClipPreview>>();
   private readonly sceneProgress = new Map<string, AgentSceneProgress>();
+  /** Only for a turn that makes a film from nothing. */
+  private readonly films = new Map<string, FilmInProgress>();
   private readonly activeTurns = new Map<string, RunningTurnHandle>();
   private readonly pendingPermissions = new Map<
     string,
@@ -577,7 +597,11 @@ export class SessionManager {
       !refining &&
       input.provider !== 'mock' &&
       document.tracks.every((track) => track.clips.length === 0);
-    if (createsFilm) prompt = `${buildCreationPlaybook(input.prompt)}\n\n${prompt}`;
+    if (createsFilm) {
+      prompt = `${buildCreationPlaybook(input.prompt)}\n\n${prompt}`;
+      const limit = this.policy.executionTimeoutMs ?? CREATION_TURN_TIMEOUT_MS;
+      this.films.set(sessionId, new FilmInProgress(limit));
+    }
     const turnPromise = this.executeTurn(
       adapter,
       record,
@@ -804,6 +828,27 @@ export class SessionManager {
     sessionId: string,
     signal: AbortSignal | undefined,
   ): ClipPreviewObserver | undefined {
+    const shown = this.showClip(sessionId, signal);
+    const film = this.films.get(sessionId);
+    if (!film) return shown;
+    return {
+      onStill: (name, png) => shown?.onStill(name, png),
+      onReady: (clip) => {
+        film.ready(clip);
+        shown?.onReady(clip);
+      },
+      onProgress: (name, fraction) => {
+        if (fraction !== null) film.begun(name);
+        shown?.onProgress(name, fraction);
+      },
+    };
+  }
+
+  /** Lets the editor show a shot while the agent works. */
+  private showClip(
+    sessionId: string,
+    signal: AbortSignal | undefined,
+  ): ClipPreviewObserver | undefined {
     const target = this.uiBindings.get(sessionId);
     if (!target || !signal) return undefined;
     const isCurrent = () =>
@@ -986,6 +1031,10 @@ export class SessionManager {
         repairCount: applied ? 1 : 0,
       });
     }
+    const film = this.films.get(caller.sessionId);
+    if (film && out.stagedProposal) film.staged = true;
+    if (film && toolName === 'make_speech') film.spoken(out.result);
+    const result = film && toolName === 'make_clip' ? withHint(film, args, out.result) : out.result;
     if (out.stagedProposal) {
       this.emit(caller.sessionId, 'proposal.staged', {
         proposalId: out.stagedProposal.proposalId,
@@ -994,11 +1043,11 @@ export class SessionManager {
       });
     }
     try {
-      this.onToolExecution?.({ toolName, args, ok: true, result: out.result });
+      this.onToolExecution?.({ toolName, args, ok: true, result });
     } catch {
       // Observer errors never interrupt tool execution.
     }
-    return out.result;
+    return result;
   }
 
   private recordToolAttempt(
@@ -1355,8 +1404,9 @@ export class SessionManager {
         }
       } else {
         const code = err instanceof ServerOperationError ? err.code : 'UNSUPPORTED_MUTATION';
+        const kept = await this.keepUnfinishedFilm(session);
         const message = redactSensitiveText(
-          err instanceof Error ? err.message : String(err),
+          `${err instanceof Error ? err.message : String(err)}${kept}`,
           [],
           [this.projectManager.projectDir, this.projectManager.runtimeDir],
         );
@@ -1387,7 +1437,42 @@ export class SessionManager {
       this.firstSceneStills.delete(session.sessionId);
       this.renderedClips.delete(session.sessionId);
       this.sceneProgress.delete(session.sessionId);
+      this.films.delete(session.sessionId);
       this.activeTurns.delete(session.sessionId);
+    }
+  }
+
+  /**
+   * Stages the finished shots of a film whose turn failed before it had an edit, for the user to
+   * look at. The editor never applies the edit of a failed turn by itself. Returns what to add to
+   * the message of the failure.
+   */
+  private async keepUnfinishedFilm(session: AgentSessionRecord): Promise<string> {
+    const film = this.films.get(session.sessionId);
+    if (!film || film.staged) return '';
+    try {
+      const { metadata, document } = this.projectManager.readState();
+      // The user may have begun a film of their own meanwhile.
+      if (document.tracks.some((track) => track.clips.length > 0)) return '';
+      const rescue = film.rescue(
+        metadata.defaultTimebase,
+        document.tracks.map(({ id }) => id),
+      );
+      if (!rescue) return '';
+      const { commands, shots } = rescue;
+      const args = { summary: 'Unfinished film: the shots that were ready', commands };
+      const staged = (await this.runTool(
+        session,
+        'propose_revision',
+        args,
+        true,
+        false,
+      )) as ProposalRecord;
+      if (staged.status !== 'reviewable') return '';
+      return ` Kator put the ${shots === 1 ? 'shot that was' : `${String(shots)} shots that were`} ready into an unfinished edit. Accept it, then ask the agent to finish the film.`;
+    } catch {
+      // The failure of the turn is what the user must hear about.
+      return '';
     }
   }
 
