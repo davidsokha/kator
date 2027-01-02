@@ -213,7 +213,7 @@ describe('speech an agent cannot hear', () => {
     ...META,
     assets: [
       ...META.assets,
-      ...['a', 'b'].map((letter) => ({
+      ...['a', 'b', 'c'].map((letter) => ({
         ...asset(`speech-${letter}`, 0, 0),
         aliasPath: source(letter),
         duration: createRationalTime('60', 30, 1),
@@ -253,6 +253,26 @@ describe('speech an agent cannot hear', () => {
     expect(problems(voice(say('s', 'a', 1), say('t', 'b', 2, 0, 2, silent)))).toEqual([]);
     // The dub of a clip is one recording with the pauses of the film.
     expect(problems(voice(say('s', 'a', 1), say('t', 'b', 2), '', 'audio-dub-km'))).toEqual([]);
+  });
+
+  it('is named when a narration has no captions', () => {
+    const lines = say('s', 'a', 0) + say('t', 'b', 3) + say('u', 'c', 6);
+    const told = (sub = '', track = lines) =>
+      film(clip('v', 0, 9), `<section id="voice">${track}</section>${sub}`);
+    const captions = (attrs = '', cue = true) =>
+      `<section id="sub" data-kator-caption-style="${JSON.stringify(DEFAULT_CAPTION_STYLE).replaceAll('"', '&quot;')}"${attrs}>${cue ? '<iframe id="c" src="kator:caption#t=0,2" at="0" data-kator-caption="Hello"></iframe>' : ''}</section>`;
+    const named = (after: ReturnType<typeof film>, before?: ReturnType<typeof film>) =>
+      problems(after, before).map(([code, clipId]) => [code, clipId]);
+    const missing = [['NARRATION_WITHOUT_CAPTIONS', 's']];
+    expect(named(told())).toEqual(missing);
+    expect(named(told(captions(' hidden')))).toEqual(missing);
+    expect(named(told(captions()))).toEqual([]);
+    // Known before the edit, and only now because the captions went.
+    expect(named(told(), told())).toEqual([]);
+    expect(named(told(), told(captions()))).toEqual(missing);
+    // Two lines, one of them in two pieces, are not a narration.
+    const few = say('s', 'a', 0, 0, 1) + say('s2', 'a', 2, 1, 2) + say('t', 'b', 4);
+    expect(named(told('', few))).toEqual([]);
   });
 });
 

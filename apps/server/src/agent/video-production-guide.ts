@@ -39,7 +39,7 @@ Work as a director first: a short prompt is a topic, not a brief. What the user 
 7. Two layers: mark the subject of each shot with layer "subject" (topic "svg_scene"). make_clip then returns mediaId (background) and subjectMediaId (the subject alone, see-through): insert both at the same time, the background on v1 and the subject on a video track above, so that the user can change either one alone. Leave a shot whole only when its subject fills the frame, such as a macro.
    Time: default to 20–25s in 5–6 shots of uneven length. A frame takes up to ~0.7s in two layers, ~0.5s whole, ~1s or more when sculpted, of a 30-minute turn: sculpt at most 8s in all, preview freely and re-render at most 1 clip.
 8. Transition-tail rule: most cuts are hard cuts. For a transition of T seconds render the outgoing clip (beat + T) seconds long, still moving, and insert it with sourceOut = beat.
-9. Assembly: as soon as the last clip is made, stage footage and narration (duckOthers: true) with propose_revision, mode: "replace", so that a turn cut short still leaves a film; then sounds, titles, setCaptions and transitions (mode: "add"). Titles are native free_text in the chosen pairing, on 2–4 key shots only, placed where that shot leaves room, never in the same spot every time and never repeating the caption.
+9. Assembly: as soon as the last clip is made, stage footage and narration (setClipAudio duckOthers: 25) with propose_revision, mode: "replace", so that a turn cut short still leaves a film; then sounds, titles, setCaptions (always with narration) and transitions (mode: "add"). Titles are native free_text in the chosen pairing, on 2–4 key shots only, placed where that shot leaves room, never in the same spot every time and never repeating the caption.
 10. QA: get_edit_frames on the hook, each shot and each transition; fix lint and anything weak. The picture has no holes: each scene lasts until the next one starts (TIMELINE_GAP). Pauses between narration lines, titles or sounds are normal; leave them. Call listen_to_edit if available, otherwise say you did not listen. Call export_sequence last only if the user asked for an MP4.
 More: get_production_guide({ topic }) also has voice timing, QA and preset recipes.`;
 
@@ -247,12 +247,12 @@ const GUIDE_SECTIONS: Record<ProductionGuideTopic, string> = {
    - Paste the same palette variables and \`kit.scene\` look into every page, so the shots belong to one film.
 
 4. **Two-Pass Assembly**
-   - **Pass 1 (\`propose_revision\`, \`mode: "replace"\`):** stage \`setStage\`, visual tracks (\`V1\`/\`V2\`), and narration track (\`A1\` with \`duckOthers: true\`). Do it as soon as the last clip is made, so that a turn cut short still leaves a film.
-   - **Pass 2 (\`propose_revision\`, \`mode: "add"\`):** add subtle SFX/ambient bed (\`A2\`), native \`free_text\` titles (one pairing, high contrast, non-redundant with captions), \`setCaptions\`, and \`setTransition\`.
+   - **Pass 1 (\`propose_revision\`, \`mode: "replace"\`):** stage \`setStage\`, visual tracks (\`V1\`/\`V2\`), and narration track (\`A1\`, each clip with \`setClipAudio\`: \`volume: 100, duckOthers: 25\`). Do it as soon as the last clip is made, so that a turn cut short still leaves a film.
+   - **Pass 2 (\`propose_revision\`, \`mode: "add"\`):** add subtle SFX/ambient bed (\`A2\`), native \`free_text\` titles (one pairing, high contrast, non-redundant with captions), \`setCaptions\` with every narrated line (many people watch without sound; leave them out only when the user or the preset wants none), and \`setTransition\`.
 
 5. **Visual & Audio QA**
    - Call \`get_edit_frames\` across hero (+0.4s), mid-scene, and cut/transition timestamps.
-   - Fix any \`lintEdit\` warnings (\`TITLE_CAPTION_OVERLAP\`, \`TITLE_OVER_SUBJECT\`, \`TITLES_IN_ONE_PLACE\`, \`TEXT_OUTSIDE_SAFE_ZONE\`, \`TITLE_TOO_BRIEF\`, \`MIXED_FONT_FAMILIES\`, \`SPEECH_CUT_OFF\`, \`SPEECH_OVERLAPS\`).
+   - Fix any \`lintEdit\` warnings (\`TITLE_CAPTION_OVERLAP\`, \`TITLE_OVER_SUBJECT\`, \`TITLES_IN_ONE_PLACE\`, \`TEXT_OUTSIDE_SAFE_ZONE\`, \`TITLE_TOO_BRIEF\`, \`MIXED_FONT_FAMILIES\`, \`SPEECH_CUT_OFF\`, \`SPEECH_OVERLAPS\`, \`NARRATION_WITHOUT_CAPTIONS\`).
    - Call \`listen_to_edit\` when available; otherwise verify via lint and \`make_speech\` results and note that audio was not listened to.
    - Call \`export_sequence\` last only if the user explicitly asked for an exported file.`,
 
@@ -298,6 +298,8 @@ A topic ("octopuses") is not a story. List five true things about it, then pick 
 5. Is the last line also the best one? If an earlier one is better, end there.
 
 ## 6. Example: "make a video about octopuses"
+It shows the method. **Never use this story, its lines or its pictures in a film**, also when the user asks for octopuses: then find another fact. The same goes for the octopus in topic \`storyboard\`.
+
 First draft: "Think you know ocean life? Octopuses are amazing creatures with three hearts, blue blood and eight arms!" It is a list, and it asks instead of telling.
 Final, 43 words:
 1. To swim, an octopus has to stop its own heart.
@@ -477,7 +479,7 @@ Layers are larger than the stage, so that the camera never shows their edge.
 - Call \`make_speech\` first with all narration lines in one batch.
 - Each line returns \`mediaId\`, \`seconds\`, and \`sourceOutTicks\`.
 - Place all narration on one dedicated speech track (e.g. \`a1\`) with **at least 0.25s** breathing room between lines.
-- Set \`duckOthers: true\` on speech clips via \`setClipAudio\` so music/SFX automatically dips under narration.
+- Set \`duckOthers: 25\` on speech clips via \`setClipAudio\`: while they play, music and effects go down to 25% of their level. It is a number from 0 to 100, or null for none; \`true\` is refused.
 
 ## 2. Transition-Tail Rule (Prevents Narration Drift)
 When \`setTransition\` adds a transition of length \`T\` seconds (e.g. \`0.5s\`) at a cut, Kator borrows spare footage from the outgoing clip's tail and incoming clip's head. If there is no spare handle, Kator shifts everything after the cut earlier—which can cause later narration clips to collide or get trimmed.
@@ -486,7 +488,7 @@ When \`setTransition\` adds a transition of length \`T\` seconds (e.g. \`0.5s\`)
 - Keep background and subject animation moving during the extra \`T\` seconds so the dissolve stays fluid and the timeline never shifts.
 
 ## 3. Sound Bed & SFX Discipline
-- Use \`list_sound_effects\` for subtle transitions (soft whoosh, chime, ambient room tone) on a separate audio track (\`a2\`) at low volume (e.g. 0.15–0.30).
+- Use \`list_sound_effects\` for subtle transitions (soft whoosh, chime, ambient room tone) on a separate audio track (\`a2\`) at low volume (\`setClipAudio\` \`volume: 15–30\`; it is a percentage).
 - Never stack multiple speech clips overlapping on two tracks (\`SPEECH_OVERLAPS\`) or trim more than 0.15s of spoken audio (\`SPEECH_CUT_OFF\`).`,
 
   qa: `# Pre-Finish Visual & Audio QA Checklist
@@ -511,6 +513,7 @@ Look at the frames side by side. Do two neighbours share a layout? Is a subject 
 - \`MIXED_FONT_FAMILIES\`: keep one text font (\`sans\` or \`serif\`) and at most one headline font (\`display\` or \`editorial\`) across titles unless asked otherwise.
 - \`TEXT_TOO_SMALL\`: increase \`size\` so words stay legible on phones.
 - \`SPEECH_CUT_OFF\` / \`SPEECH_OVERLAPS\`: widen clip \`sourceOut\` or space speech clips >=0.25s apart.
+- \`NARRATION_WITHOUT_CAPTIONS\`: add \`setCaptions\` with the narrated lines at the times they are spoken. Expected while only the first pass is staged.
 
 - \`TIMELINE_GAP\`: the picture is empty, or only text on black. Extend the scene before it, or put footage or a full-frame shape behind the text. Pauses on narration, title and sound tracks are normal and are not named.
 

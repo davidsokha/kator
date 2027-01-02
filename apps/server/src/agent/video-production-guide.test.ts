@@ -71,6 +71,12 @@ describe('video production guide & preset workflows', () => {
     expect(getProductionGuide('ink').guide).toContain(INK_EXAMPLE);
     expect(getProductionGuide('storyboard').guide).toContain(BOARD_EXAMPLE);
     expect(COMPACT_CREATION_PLAYBOOK).toContain('beat + T');
+    expect(getProductionGuide('story').guide).toContain('Never use this story');
+    // setClipAudio takes a level, and refuses true.
+    for (const topic of PRODUCTION_GUIDE_TOPICS) {
+      expect(getProductionGuide(topic).guide).not.toContain('duckOthers: true');
+    }
+    expect(COMPACT_CREATION_PLAYBOOK).not.toContain('duckOthers: true');
     expect(COMPACT_CREATION_PLAYBOOK).toContain(
       '2D illustration drawn with kit.ink (topic "ink") unless the user asks for 3D',
     );

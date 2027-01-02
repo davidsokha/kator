@@ -297,9 +297,9 @@ const DUB_TRACK = 'audio-dub-km';
 const MAX_SPEECH_CUT_SECONDS = 0.15;
 const MAX_SPEECH_OVERLAP_SECONDS = 0.1;
 
-/** Speech that is cut, or heard at the same time as other speech: an agent may not hear it. */
-function speechProblems(document: ParsedFilmDocument, metadata: ProjectMetadata) {
-  const speech = flattenGroups(document)
+/** Speech that is heard, in time order. */
+function spokenClips(document: ParsedFilmDocument): Shown[] {
+  return flattenGroups(document)
     .tracks.filter((track) => track.id !== DUB_TRACK && track.attrs['muted'] !== true)
     .flatMap((track) => track.clips)
     .filter((clip) => SPEECH_SOURCE.test(clip.sourcePath) && !clip.disabled && clipVolume(clip) > 0)
@@ -308,6 +308,24 @@ function speechProblems(document: ParsedFilmDocument, metadata: ProjectMetadata)
       return { clip, start, end: start + rationalTimeToSeconds(clipTimelineDuration(clip)) };
     })
     .sort((a, b) => a.start - b.start);
+}
+
+/** As many different spoken lines are a narration, not a remark. */
+const MIN_NARRATION_LINES = 3;
+
+/** The first line of a narration in a film that shows no captions at all. */
+function narrationWithoutCaptions(document: ParsedFilmDocument): Shown | null {
+  const speech = spokenClips(document);
+  if (new Set(speech.map(({ clip }) => clip.sourcePath)).size < MIN_NARRATION_LINES) return null;
+  const captions = findCaptionTrack(document);
+  const captioned =
+    captions && captions.attrs['hidden'] !== true && captionTrackCues(captions).length > 0;
+  return captioned ? null : speech[0]!;
+}
+
+/** Speech that is cut, or heard at the same time as other speech: an agent may not hear it. */
+function speechProblems(document: ParsedFilmDocument, metadata: ProjectMetadata) {
+  const speech = spokenClips(document);
   const problems: {
     readonly code: 'SPEECH_CUT_OFF' | 'SPEECH_OVERLAPS';
     readonly clipId: string;
@@ -612,6 +630,17 @@ export function lintEdit(
   for (const { code, clipId, key, message } of speechProblems(after, metadata)) {
     if (spokenBefore.has(`${code}|${key}`)) continue;
     warnings.push({ code, clipId, message, severity: 'warning' });
+  }
+
+  const uncaptioned = narrationWithoutCaptions(after);
+  if (uncaptioned && !narrationWithoutCaptions(before)) {
+    warnings.push({
+      code: 'NARRATION_WITHOUT_CAPTIONS',
+      clipId: uncaptioned.clip.id,
+      message:
+        'The film has narration but no captions, so nobody can follow it without sound; add them with setCaptions, unless the user or the chosen style wants none',
+      severity: 'warning',
+    });
   }
 
   if (propsOf) {
